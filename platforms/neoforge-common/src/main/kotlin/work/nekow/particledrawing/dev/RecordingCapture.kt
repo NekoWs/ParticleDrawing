@@ -3,7 +3,9 @@ package work.nekow.particledrawing.dev
 import com.mojang.blaze3d.platform.NativeImage
 import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
+import net.minecraft.commands.CommandSource
 import net.minecraft.commands.CommandResultCallback
+import net.minecraft.network.chat.Component
 import net.neoforged.fml.ModList
 import net.neoforged.api.distmarker.Dist
 import net.neoforged.bus.api.SubscribeEvent
@@ -11,6 +13,8 @@ import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.RenderFrameEvent
 import work.nekow.particledrawing.core.client.ShaderCompat
 import java.io.BufferedWriter
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -28,6 +32,7 @@ object RecordingCapture {
     private val directory = System.getenv("PD_CAPTURE_DIR")?.takeIf(String::isNotBlank)?.let(Path::of)
     private val timingOnly = System.getenv("PD_CAPTURE_TIMING") == "1"
     private val automation = System.getenv("PD_CAPTURE_AUTOMATION") == "1"
+    private val diagnostics = System.getenv("PD_CAPTURE_DIAGNOSTICS") == "1"
     private val requireShader = System.getenv("PD_CAPTURE_REQUIRE_SHADER") == "1"
     private val fps = System.getenv("PD_CAPTURE_FPS")?.toDoubleOrNull()?.takeIf { it == 0.0 || it in 1.0..240.0 } ?: 30.0
     private val interval = if (fps == 0.0) 0L else (1_000_000_000.0 / fps).toLong()
@@ -122,12 +127,48 @@ object RecordingCapture {
                 for (line in lines) {
                     // 每条命令重新取玩家位置，前一条命令可能刚传送过玩家。
                     val playerSource = player.createCommandSourceStack()
-                    var success = false
-                    val source = server.createCommandSourceStack().withEntity(player)
+                    val messages = mutableListOf<String>()
+                    val failureMessages = mutableListOf<String>()
+                    var callbackSuccess = false
+                    var callbackResult = 0
+                    var callbackCount = 0
+                    val output = object : CommandSource {
+                        override fun sendSystemMessage(message: Component) {
+                            messages += message.string
+                            // sendFailure applies Minecraft's red style before it reaches the source.
+                            if (message.style.color?.value == 0xFF5555) failureMessages += message.string
+                        }
+                        override fun acceptsSuccess() = true
+                        override fun acceptsFailure() = true
+                        override fun shouldInformAdmins() = false
+                    }
+                    val source = server.createCommandSourceStack().withSource(output).withEntity(player)
                         .withPosition(playerSource.position).withRotation(playerSource.rotation).withLevel(playerSource.level)
-                        .withSuppressedOutput().withCallback(CommandResultCallback { ok, _ -> success = success || ok })
+                        .withCallback(CommandResultCallback { ok, result ->
+                            callbackSuccess = callbackSuccess || ok
+                            callbackResult = result
+                            callbackCount++
+                        })
                     server.commands.performPrefixedCommand(source, line)
-                    check(success) { "Recording command failed in ${path.fileName}: $line" }
+                    if (diagnostics) {
+                        val detail = messages.joinToString(" | ").ifBlank { "no command output" }.take(1200)
+                        logger.info(
+                            "[PD-record] {} -> callbackSuccess={}, callbackResult={}, callbacks={}, commandFailed={}, output={}",
+                            line.take(600), callbackSuccess, callbackResult, callbackCount, failureMessages.isNotEmpty(), detail
+                        )
+                    }
+                    // Minecraft commands can report a successful boolean with a negative result
+                    // (for example weather clear), so only the callback success flag is decisive.
+                    if (!callbackSuccess || failureMessages.isNotEmpty()) {
+                        val detail = messages.joinToString(" | ").ifBlank { "no command output" }.take(1200)
+                        val error = IllegalStateException(
+                            "Recording command failed in ${path.fileName}: ${line.take(600)} " +
+                                "(callbackSuccess=$callbackSuccess, callbackResult=$callbackResult, " +
+                                "callbacks=$callbackCount, failureMessages=${failureMessages.size}, output=$detail)"
+                        )
+                        logger.error("{}", error.message)
+                        throw error
+                    }
                 }
                 completion.complete(Unit)
             } catch (error: Exception) {
@@ -153,7 +194,11 @@ object RecordingCapture {
         failed = true
         logger.error("PD recording failed", error)
         runCatching { take?.close() }
-        runCatching { Files.writeString(dir.resolve("capture.error"), (error.cause ?: error).toString()) }
+        runCatching {
+            val details = StringWriter()
+            error.printStackTrace(PrintWriter(details))
+            Files.writeString(dir.resolve("capture.error"), details.toString())
+        }
         if (automation) client.stop()
     }
 

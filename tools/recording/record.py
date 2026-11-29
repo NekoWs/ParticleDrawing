@@ -39,6 +39,7 @@ def parse_args():
     parser.add_argument("--warmup", type=positive, default=3, help="settling time after setup")
     parser.add_argument("--timeout", type=positive, default=180, help="client startup timeout in seconds")
     parser.add_argument("--offline", action="store_true", help="use cached Gradle dependencies")
+    parser.add_argument("--diagnostics", action="store_true", help="log command results and preserve the client log")
     args = parser.parse_args()
     if not (args.world / "level.dat").is_file():
         parser.error("--world must contain level.dat")
@@ -106,7 +107,8 @@ def record(args, profile, capture, log):
     from hidden_desktop import launch
 
     environment = dict(os.environ, PD_CAPTURE_DIR=str(capture), PD_CAPTURE_AUTOMATION="1", PD_CAPTURE_FPS="0",
-                       PD_CAPTURE_REQUIRE_SHADER="1" if args.instance else "0")
+                       PD_CAPTURE_REQUIRE_SHADER="1" if args.instance else "0",
+                       PD_CAPTURE_DIAGNOSTICS="1" if args.diagnostics else "0")
     if args.instance:
         from installed_client import java_launch
         executable, command = java_launch(args, profile)
@@ -218,13 +220,20 @@ def main():
         raise SystemExit("ffmpeg and ffprobe must be on PATH.")
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="pd-record-", dir=args.output.parent) as directory:
+    # Windows may keep a JIJ/cache jar mapped briefly after the client exits.
+    # The capture has already been copied/encoded, so ignore best-effort cleanup failures.
+    with tempfile.TemporaryDirectory(prefix="pd-record-", dir=args.output.parent,
+                                     ignore_cleanup_errors=True) as directory:
         session = Path(directory)
         log = session / "client.log"
         try:
             profile, capture = prepare(args, session)
             record(args, profile, capture, log)
             encode(ffmpeg, ffprobe, capture, args.output)
+            if args.diagnostics and log.is_file():
+                saved_log = args.output.with_suffix(".log")
+                shutil.copyfile(log, saved_log)
+                print(f"Client log: {saved_log}")
         except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
             if log.is_file():
                 with tempfile.NamedTemporaryFile(prefix="pd-record-", suffix=".log", dir=args.output.parent,
@@ -232,6 +241,14 @@ def main():
                     with log.open("rb") as source:
                         shutil.copyfileobj(source, saved_log)
                 print(f"Client log: {saved_log.name}", file=sys.stderr)
+                if args.diagnostics:
+                    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+                    markers = ("[PD-record]", "[PD-command]", "PD recording failed")
+                    relevant = [line for line in lines if any(marker in line for marker in markers)]
+                    if relevant:
+                        print("Recording diagnostics:", file=sys.stderr)
+                        for line in relevant[-30:]:
+                            print(line, file=sys.stderr)
             raise SystemExit(str(error)) from None
 
 

@@ -10,10 +10,13 @@ import net.minecraft.commands.Commands
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.i18n.LocalizedFailure
 import work.nekow.particledrawing.i18n.failureComponent
+import java.util.concurrent.ConcurrentHashMap
 
 internal object ParticleCommandsV2 {
     private val LOGGER = LogManager.getLogger("ParticleDrawing")
     private const val INPUT = "declaration"
+    private const val REJECTION_LOG_INTERVAL_NANOS = 5_000_000_000L
+    private val rejectionLogTimes = ConcurrentHashMap<String, Long>()
     val usages = linkedMapOf(
         "draw" to "draw <shape> [as <group>] ... [stagger <ticks>] [enter <style> <ticks>] [also <shape> ...] [then <action> ...] [dryrun]",
         "emitter" to "emitter <name> ... [start|burst [mode]] [dryrun]",
@@ -49,15 +52,12 @@ internal object ParticleCommandsV2 {
                     try {
                         parse(verb, CommandInput(StringArgumentType.getString(ctx, INPUT)), ctx.source)()
                     } catch (error: CommandSyntaxException) {
+                        logCommandFailure(verb, error)
                         throw error
                     } catch (error: RuntimeException) {
                         // 参数或状态错误是给执行者的正常反馈，只写一行文本，不带堆栈；
-                        // 命令方块每刻重试也不会刷屏。真正的意外异常仍留调试堆栈。
-                        if (error is LocalizedFailure) {
-                            LOGGER.trace("[PD-command] {} rejected: {}", verb, error.message)
-                        } else {
-                            LOGGER.debug("[PD-command] {} failed: {}", verb, error.message ?: error.javaClass.simpleName, error)
-                        }
+                        // 同一条命令反复失败时限频记录，保留报错信息而不让命令方块刷屏。
+                        logCommandFailure(verb, error)
                         ctx.source.replyFailure(error.failureComponent("error.command.v2.failed"))
                         0
                     }
@@ -92,5 +92,32 @@ internal object ParticleCommandsV2 {
             }
             else -> EmitterCommands.parse(verb, input, source)
         }
+
+    private fun logCommandFailure(verb: String, error: Throwable) {
+        val detail = when (error) {
+            is CommandSyntaxException -> error.rawMessage.string
+            else -> error.message ?: error.javaClass.simpleName
+        }
+        if (error is LocalizedFailure || error is CommandSyntaxException) {
+            val key = "$verb:$detail"
+            val now = System.nanoTime()
+            var shouldLog = false
+            rejectionLogTimes.compute(key) { _, previous ->
+                if (previous == null || now - previous >= REJECTION_LOG_INTERVAL_NANOS) {
+                    shouldLog = true
+                    now
+                } else previous
+            }
+            if (rejectionLogTimes.size > 1024) {
+                rejectionLogTimes.entries.removeIf { now - it.value >= REJECTION_LOG_INTERVAL_NANOS }
+            }
+            if (shouldLog) {
+                val category = if (error is CommandSyntaxException) "syntax rejected" else "rejected"
+                LOGGER.warn("[PD-command] {} {}: {}", verb, category, detail)
+            }
+        } else {
+            LOGGER.error("[PD-command] {} failed: {}", verb, detail, error)
+        }
+    }
 
 }
