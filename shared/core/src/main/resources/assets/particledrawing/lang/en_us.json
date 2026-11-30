@@ -990,5 +990,16 @@
   "particledrawing.log.recipe.stopped_evicted": "Stopped source %1$s exceeded the retention cap; forced REMOVE and reclaimed.",
   "particledrawing.error.group.members_after_delivery": "The group program has already been delivered; members cannot be added afterwards. Create a new group with all members before first delivery.",
   "particledrawing.error.command.v2.trailing": "Cannot write \"%1$s\" here. The option order may be wrong, a value may be missing, or spaces may need double quotes; press Tab to see available options.",
-  "particledrawing.command.animation.client_only": "This command can only be run on the client."
+  "particledrawing.command.animation.client_only": "This command can only be run on the client.",
+  "particledrawing.command.v2.op.define": "Defined %1$s",
+  "particledrawing.command.v2.op.copy": "Copied %1$s",
+  "particledrawing.command.v2.op.transform": "Transformed %1$s",
+  "particledrawing.command.v2.op.combine": "Combined %1$s",
+  "particledrawing.command.v2.op.filter": "Filtered %1$s",
+  "particledrawing.command.v2.op.sort": "Sorted %1$s",
+  "particledrawing.command.v2.op.shuffle": "Shuffled %1$s",
+  "particledrawing.command.v2.op.create": "Created %1$s",
+  "particledrawing.command.v2.op.reset": "Reset %1$s",
+  "particledrawing.command.v2.op.clear_all": "Cleared all groups",
+  "particledrawing.command.v2.action.edit": "Updated %1$s"
 }

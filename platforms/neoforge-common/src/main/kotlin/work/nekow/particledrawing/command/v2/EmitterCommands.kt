@@ -261,7 +261,7 @@ internal object EmitterCommands {
                         CommandParticleRecipes.install(dimension, name, draft)
                         updateAnchors(updates)
                     }
-                    result(source, name, draft, null, dryrun)
+                    result(source, name, draft, null, dryrun, "command.v2.action.edit")
                 }
             }
             else -> {
@@ -305,8 +305,12 @@ internal object EmitterCommands {
     internal fun success(source: CommandSourceStack, pattern: CommandNamePattern, op: String, count: Int): Int =
         if (pattern.isWildcard) pattern.report(source, count) else success(source, pattern.text, op)
 
-    private fun result(source: CommandSourceStack, name: String, draft: Draft, launch: Launch?, dryrun: Boolean): Int {
+    private fun result(
+        source: CommandSourceStack, name: String, draft: Draft, launch: Launch?, dryrun: Boolean,
+        actionKey: String? = null,
+    ): Int {
         val action = when {
+            actionKey != null -> translation(actionKey)
             launch == null -> translation("command.v2.action.config")
             launch.burst -> translation("command.v2.action.burst")
             else -> translation("command.v2.action.start")
@@ -331,6 +335,16 @@ internal object EmitterCommands {
             "apply" -> "command.v2.op.apply"
             "remove_selected" -> "command.v2.op.remove_selected"
             "dryrun" -> "command.v2.op.dryrun"
+            "define" -> "command.v2.op.define"
+            "copy" -> "command.v2.op.copy"
+            "transform" -> "command.v2.op.transform"
+            "combine" -> "command.v2.op.combine"
+            "filter" -> "command.v2.op.filter"
+            "sort" -> "command.v2.op.sort"
+            "shuffle" -> "command.v2.op.shuffle"
+            "create" -> "command.v2.op.create"
+            "reset" -> "command.v2.op.reset"
+            "clear_all" -> "command.v2.op.clear_all"
             else -> "command.v2.done"
         }
         source.reply({

@@ -8,6 +8,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext
 import work.nekow.particledrawing.api.EffectRegistry
 import work.nekow.particledrawing.core.server.AnimationSyncConfigTask
 import work.nekow.particledrawing.core.server.AnimationSyncService
+import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.core.server.ServerExitCompletion
 import work.nekow.particledrawing.core.server.ServerProgramCompletion
 import work.nekow.particledrawing.core.server.ServerProgramDelivery
@@ -18,6 +19,7 @@ import java.util.WeakHashMap
  * 服务器端载荷处理器：处理客户端上报的同步请求、特效字节请求与编排完成信号。
  */
 internal object ServerPayloadHandler {
+    private val LOGGER = LogManager.getLogger("ParticleDrawing")
 
     /** 已处理过同步请求的连接；弱引用键，连接断开后可被回收。 */
     private val handledConnections = Collections.newSetFromMap(
@@ -35,9 +37,21 @@ internal object ServerPayloadHandler {
                 context.finishCurrentTask(AnimationSyncConfigTask.TYPE)
                 return@enqueueWork
             }
-            val diff = AnimationSyncService.computeDiff(payload.hashes)
+            val report = AnimationSyncService.SyncReport()
+            val diff = AnimationSyncService.computeDiff(payload.hashes, report = report)
             for (file in diff) {
-                sendFile(context, file.name, file.bytes)
+                try {
+                    sendFile(context, file.name, file.bytes)
+                } catch (error: Exception) {
+                    report.sent--
+                    report.fail("下发失败 ${file.name}：${error.message}")
+                    LOGGER.warn("[PD-sync] 下发动画文件失败：{}（{}）", file.name, error.message)
+                }
+            }
+            if (report.walkFailed || report.readErrors > 0 || report.hashErrors > 0 || report.oversize > 0 || report.errors.isNotEmpty()) {
+                LOGGER.warn("[PD-sync] 同步完成但有异常：{}；{}", report.summary(), report.errors.joinToString("；"))
+            } else {
+                LOGGER.info("[PD-sync] 同步完成：{}", report.summary())
             }
             context.reply(AnimationSyncDonePayload(diff.size))
             // 配置任务收尾，让连接进入下一阶段

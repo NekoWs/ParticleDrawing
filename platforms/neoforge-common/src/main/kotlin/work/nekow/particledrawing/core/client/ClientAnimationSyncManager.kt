@@ -53,7 +53,11 @@ object ClientAnimationSyncManager {
             return
         }
         currentRoot = root
-        val hashes = AnimationSyncService.computeLocalHashes(root)
+        val report = AnimationSyncService.SyncReport()
+        val hashes = AnimationSyncService.computeLocalHashes(root, report)
+        if (report.scanned != hashes.size || report.errors.isNotEmpty()) {
+            LOGGER.warn("[PD-sync] 本地动画清单异常：{}；{}", report.summary(), report.errors.joinToString("；"))
+        }
         context.reply(AnimationSyncRequestPayload(hashes))
     }
 

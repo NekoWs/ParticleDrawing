@@ -13,7 +13,7 @@ class DiagnosticsTest {
     @Test
     fun `诊断按时间入队并可限制最近条数`() {
         Diagnostics.clear()
-        Diagnostics.report(DiagnosticLevel.INFO, "test", "one")
+        Diagnostics.report(DiagnosticLevel.WARN, "test", "one")
         Diagnostics.report(DiagnosticLevel.WARN, "test", "two", IllegalStateException("cause"))
         Diagnostics.report(DiagnosticLevel.ERROR, "test", "three")
 
@@ -29,7 +29,7 @@ class DiagnosticsTest {
         val seen = AtomicInteger()
         Diagnostics.sink = { seen.incrementAndGet() }
         try {
-            repeat(Diagnostics.MAX_RECORDS + 20) { Diagnostics.report(DiagnosticLevel.INFO, "test", "line-$it") }
+            repeat(Diagnostics.MAX_RECORDS + 20) { Diagnostics.report(DiagnosticLevel.WARN, "test", "line-$it") }
             assertEquals(Diagnostics.MAX_RECORDS + 20, seen.get())
             assertEquals(Diagnostics.MAX_RECORDS, Diagnostics.recent(Diagnostics.MAX_RECORDS + 10).size)
         } finally {

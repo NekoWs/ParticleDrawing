@@ -990,5 +990,16 @@
   "particledrawing.log.recipe.stopped_evicted": "已停止来源 %1$s 超出保留上限，已强制发送 REMOVE 并回收。",
   "particledrawing.error.group.members_after_delivery": "程序已经下发，不能再向该组添加成员；请新建组并在首次下发前加入全部成员。",
   "particledrawing.error.command.v2.trailing": "不能在此处继续写 \"%1$s\"。可能是选项顺序不对、缺少选项值，或含空格的文本/公式需要双引号括起；可在该位置按 Tab 查看可用项。",
-  "particledrawing.command.animation.client_only": "该命令只能在客户端执行。"
+  "particledrawing.command.animation.client_only": "该命令只能在客户端执行。",
+  "particledrawing.command.v2.op.define": "已定义 %1$s",
+  "particledrawing.command.v2.op.copy": "已复制 %1$s",
+  "particledrawing.command.v2.op.transform": "已变换 %1$s",
+  "particledrawing.command.v2.op.combine": "已合并 %1$s",
+  "particledrawing.command.v2.op.filter": "已筛选 %1$s",
+  "particledrawing.command.v2.op.sort": "已排序 %1$s",
+  "particledrawing.command.v2.op.shuffle": "已打乱 %1$s",
+  "particledrawing.command.v2.op.create": "已创建 %1$s",
+  "particledrawing.command.v2.op.reset": "已重置 %1$s",
+  "particledrawing.command.v2.op.clear_all": "已清空全部组",
+  "particledrawing.command.v2.action.edit": "已更新 %1$s"
 }

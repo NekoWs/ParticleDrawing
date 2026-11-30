@@ -31,12 +31,19 @@ object Diagnostics {
     fun report(level: DiagnosticLevel, source: String, message: String, error: Throwable? = null) {
         val detail = error?.let(::detailChain)
         val record = DiagnosticRecord(System.currentTimeMillis(), level, source, message, detail)
-        synchronized(lock) {
-            records.addLast(record)
-            while (records.size > MAX_RECORDS) records.removeFirst()
+        // INFO（如脚本 print）只走日志，不进环；否则逐帧输出会把真正的错误挤掉。
+        if (level != DiagnosticLevel.INFO) {
+            synchronized(lock) {
+                records.addLast(record)
+                while (records.size > MAX_RECORDS) records.removeFirst()
+            }
         }
-        // 回调在锁外执行，避免日志实现反向调用 Diagnostics 造成死锁。
-        sink?.invoke(record)
+        // 回调在锁外执行，避免日志实现反向调用 Diagnostics 造成死锁；sink 自身异常不得冒泡到渲染/音频线程。
+        try {
+            sink?.invoke(record)
+        } catch (_: Throwable) {
+            // 诊断上报失败不能再抛出，否则错误处理本身会打断渲染。
+        }
     }
 
     /** 最近 [limit] 条，按时间从旧到新。 */

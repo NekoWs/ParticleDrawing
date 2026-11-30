@@ -406,6 +406,7 @@ object ParticleDrawCommands {
         val infos = ClientAnimationManager.debugInfo()
         val engine = ClientParticleEngine.instance()
         val engineParticles = engine?.activeCount() ?: 0
+        replyDiagnostics(ctx)
 
         if (infos.isEmpty()) {
             ctx.source.reply({ translation("command.animation.none_playing", engineParticles).component() })
@@ -422,19 +423,21 @@ object ParticleDrawCommands {
             ctx.source.reply({ msg.component() })
         }
         ctx.source.reply({ translation("command.animation.debug_total", infos.size, engineParticles).component() })
-        val diagnostics = work.nekow.particledrawing.diagnostics.Diagnostics.recent(10)
-        if (diagnostics.isNotEmpty()) {
-            ctx.source.reply({ translation("command.animation.debug_diag_header", diagnostics.size).component() })
-            for (record in diagnostics) {
-                ctx.source.reply({
-                    translation(
-                        "command.animation.debug_diag",
-                        record.level.name.lowercase(), record.source, record.message, record.detail ?: "",
-                    ).component()
-                })
-            }
-        }
         return infos.size
+    }
+
+    private fun replyDiagnostics(ctx: CommandContext<CommandSourceStack>) {
+        val diagnostics = work.nekow.particledrawing.diagnostics.Diagnostics.recent(10)
+        if (diagnostics.isEmpty()) return
+        ctx.source.reply({ translation("command.animation.debug_diag_header", diagnostics.size).component() })
+        for (record in diagnostics) {
+            ctx.source.reply({
+                translation(
+                    "command.animation.debug_diag",
+                    record.level.name.lowercase(), record.source, record.message, record.detail ?: "",
+                ).component()
+            })
+        }
     }
 
     /**

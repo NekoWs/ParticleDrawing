@@ -169,7 +169,7 @@ internal object PointSetCommands {
         PointSets.checkCapacity(source.level, name)
         requireLocalized(!points.isEmpty) { translation("error.pointset.empty") }
         if (!dryrun) PointSets.define(source.level, name, points, label)
-        EmitterCommands.success(source, name, if (dryrun) "dryrun" else "define")
+        EmitterCommands.success(source, name, if (dryrun) "dryrun" else label.substringBefore(' '))
         return 1
     }
 
