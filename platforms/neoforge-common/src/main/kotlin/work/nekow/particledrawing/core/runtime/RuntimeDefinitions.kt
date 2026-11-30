@@ -106,7 +106,7 @@ internal object RuntimeDefinitions {
         val definitions = try {
             RuntimeJson.decodeDefinitions(path.readText())
         } catch (error: RuntimeException) {
-            logger.error("{} {}", translation("log.runtime.definition_read").resolve(), path, error)
+            logger.error("{} {}", translation("log.runtime.definition_read", path).resolve(), error)
             return RuntimeError(RuntimeErrorCode.INVALID_ARGUMENT, path.toString(), detail = error.message)
         }
         store.replaceAll(definitions)?.let { return it }
@@ -127,7 +127,7 @@ internal object RuntimeDefinitions {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
             dirty = false
         } catch (error: RuntimeException) {
-            logger.error("{} {}", translation("log.runtime.definition_write").resolve(), path, error)
+            logger.error("{} {}", translation("log.runtime.definition_write", path).resolve(), error)
         }
     }
 
@@ -140,7 +140,7 @@ internal object RuntimeDefinitions {
                 server.commands.dispatcher.execute(command, source)
             } catch (error: RuntimeException) {
                 logger.error(
-                    "{} {} ({})", translation("log.runtime.definition_replay").resolve(), definition.id, error.message,
+                    "{}", translation("log.runtime.definition_replay", definition.id, error.message ?: "").resolve(),
                 )
             }
         }

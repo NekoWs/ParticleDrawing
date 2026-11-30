@@ -3,6 +3,8 @@ package work.nekow.particledrawing.animation
 import work.nekow.particledrawing.light.LightShape
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.script.AudioValue
+import work.nekow.particledrawing.animation.script.LambdaVal
+import work.nekow.particledrawing.animation.script.ObjVal
 import work.nekow.particledrawing.animation.script.ParticleHost
 import work.nekow.particledrawing.animation.script.ScriptMorph
 import work.nekow.particledrawing.animation.script.ScriptException
@@ -217,7 +219,9 @@ class ClientAnimationPlayer(
     private val animationParticleById: Map<String, AnimParticle> = animation.particles.associateBy { it.id }
 
     // UV 表达式 runner 缓存：同一表达式字符串跨粒子复用编译产物。
-    private val uvExprCache = HashMap<String, ScriptRuntime.ExpressionRunner?>()
+    private val uvExprCache = HashMap<String, ScriptRuntime.ExpressionRunner>()
+    private val uvExprFailed = HashSet<String>()
+    private val uvEvalWarned = HashSet<String>()
 
     // 普通粒子 UV 表达式复用的 ProcessCtx；每次求值前改字段，vars 恒为 emptyMap。
     private val uvCtx = ScriptRuntime.ProcessCtx(
@@ -225,15 +229,18 @@ class ClientAnimationPlayer(
         fastMath = false, duration = 0.0,
     )
 
-    private fun uvExprRunner(expr: String): ScriptRuntime.ExpressionRunner? =
-        uvExprCache.getOrPut(expr) {
-            try {
-                ScriptRuntime.ExpressionRunner(expr)
-            } catch (e: Throwable) {
-                println(translation("log.uv.compile", e.message).resolve())
-                null
-            }
+    private fun uvExprRunner(expr: String): ScriptRuntime.ExpressionRunner? {
+        uvExprCache[expr]?.let { return it }
+        if (expr in uvExprFailed) return null
+        return try {
+            ScriptRuntime.ExpressionRunner(expr).also { uvExprCache[expr] = it }
+        } catch (e: Throwable) {
+            // 失败结果也要缓存：getOrPut 遇到 null 会每颗粒子每帧重新解析并刷日志。
+            uvExprFailed += expr
+            println(translation("log.uv.compile", e.message).resolve())
+            null
         }
+    }
 
     /** 求值单个 UV 字段表达式；出错/非有限回退到数值字段 [fallback]。 */
     private fun evalUvField(expr: String?, ctx: ScriptRuntime.ProcessCtx, fallback: Double): Double {
@@ -243,7 +250,7 @@ class ClientAnimationPlayer(
             val v = runner.eval(ctx)
             if (v.isFinite()) v else fallback
         } catch (e: Throwable) {
-            println(translation("log.uv.evaluate", e.message).resolve())
+            if (uvEvalWarned.add(expr)) println(translation("log.uv.evaluate", e.message).resolve())
             fallback
         }
     }
@@ -1592,6 +1599,18 @@ private fun deepCopyScriptValue(v: Any?, depth: Int = 0): Any? {
             for ((k, x) in v) out[k as String] = deepCopyScriptValue(x, depth + 1)
             out
         }
+        is ObjVal -> ObjVal(HashMap<String, Any?>().also { out ->
+            for ((k, x) in v.fields) out[k] = deepCopyScriptValue(x, depth + 1)
+        })
+        is LambdaVal -> LambdaVal(
+            v.params,
+            v.body,
+            v.closure.map { frame ->
+                HashMap<String, Any?>().also { out ->
+                    for ((k, x) in frame) out[k] = deepCopyScriptValue(x, depth + 1)
+                }
+            },
+        )
         else -> v
     }
 }

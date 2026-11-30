@@ -601,6 +601,47 @@ object RuntimeSelfTest {
                     run("setblock 0 60 0 minecraft:air") == 1 &&
                     samples >= 6 && bound == 1
             }
+            check("原子运行时：全表面采样") {
+                if (run("setblock 0 60 0 minecraft:stone") != 1 ||
+                    run("setblock 1 60 0 minecraft:stone") != 1 ||
+                    run("pdraw runtime instantiate rt_recipe as rt_faces_exposed at 0 60 0 from block 0 60 0 bind per_member sample surface footprint 0.5") != 1 ||
+                    run("pdraw runtime instantiate rt_recipe as rt_faces_all at 0 60 0 from block 0 60 0 bind per_member sample surface footprint 0.5 faces all") != 1
+                ) return@check false
+                fun sampleCount(name: String): Int =
+                    work.nekow.particledrawing.core.runtime.RuntimeInstances.find(level, name)
+                        ?.let { instance ->
+                            work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(instance.id)
+                                .sumOf { member -> member.sampleCount }
+                        } ?: 0
+                val exposed = sampleCount("rt_faces_exposed")
+                val all = sampleCount("rt_faces_all")
+                run("pdraw runtime instance stop rt_faces_exposed") == 1 &&
+                    run("pdraw runtime instance stop rt_faces_all") == 1 &&
+                    run("setblock 0 60 0 minecraft:air") == 1 &&
+                    run("setblock 1 60 0 minecraft:air") == 1 &&
+                    exposed > 0 && all > exposed
+            }
+            check("原子运行时：成员存在性与消退过渡") {
+                if (run("setblock 0 60 0 minecraft:stone") != 1 ||
+                    run("pdraw runtime instantiate rt_recipe as rt_present at 0 60 0 from block 0 60 0 bind per_member sample point") != 1 ||
+                    run("pdraw runtime guard add rt_present member \"*\" retire when \"member_present == 0\" fade 2 on block_break") != 1
+                ) return@check false
+                val instance = work.nekow.particledrawing.core.runtime.RuntimeInstances.find(level, "rt_present")
+                    ?: return@check false
+                val before = work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(instance.id).size
+                val clock = level.gameTime.toLong() + 1000
+                work.nekow.particledrawing.core.runtime.RuntimeInstances.tickDimension(level, clock)
+                run("setblock 0 60 0 minecraft:air") == 1
+                work.nekow.particledrawing.core.runtime.RuntimeEvents.handleBlockBreak(
+                    level, work.nekow.particledrawing.runtime.Pos3i(0, 60, 0), null,
+                )
+                val fadingState = work.nekow.particledrawing.core.runtime.RuntimeInstances
+                    .memberRecords(instance.id).firstOrNull()?.state
+                val stillPresent = work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(instance.id).size == before
+                run("pdraw runtime instance stop rt_present") == 1 &&
+                    fadingState == work.nekow.particledrawing.runtime.MemberState.STOPPING &&
+                    stillPresent
+            }
             check("原子运行时：可见性与 LOD") {
                 run("pdraw runtime visibility rt_instance dimension") == 1 &&
                     run("pdraw runtime lod rt_instance full 8 reduced 16 frozen 32") == 1 &&
@@ -610,6 +651,11 @@ object RuntimeSelfTest {
                 run("pdraw runtime guard add rt_instance keep while \"members > 0\" cadence 20 stop") == 1 &&
                     run("pdraw runtime guard list rt_instance") == 1 &&
                     run("pdraw runtime guard remove rt_instance *") == 1
+            }
+            check("原子运行时：member 输入作用域") {
+                // 实例级守卫与事件过滤器不提供成员上下文，必须显式拒绝而不是编译后永不生效。
+                run("pdraw runtime event subscribe block_break where \"member_present == 0\"") == 0 &&
+                    run("pdraw runtime guard add rt_instance retire when \"member_present == 0\" cadence 1") == 0
             }
             check("原子运行时：事件订阅与派发") {
                 run("pdraw runtime event subscribe block_break where \"event_x >= 0\" priority 1 label st_break") == 1 &&
@@ -622,12 +668,13 @@ object RuntimeSelfTest {
                     run("pdraw runtime budget list") >= 1 &&
                     run("pdraw runtime metrics instance rt_instance") >= 1 &&
                     run("pdraw runtime snapshot save selftest") == 1 &&
-                    run("pdraw runtime instance stop rt_instance") == 1
+                    run("pdraw runtime instance stop rt_instance") == 1 &&
+                    run("pdraw runtime budget remove global *") >= 0
             }
             check("原子运行时：预算实际扣减") {
                 if (run("pdraw runtime budget set global * births_per_tick 1000 priority 1") != 1) return@check false
                 work.nekow.particledrawing.core.runtime.RuntimeServer.budget.beginTick()
-                work.nekow.particledrawing.core.runtime.RuntimeServer.budget.request(
+                val ok = work.nekow.particledrawing.core.runtime.RuntimeServer.budget.request(
                     work.nekow.particledrawing.runtime.BudgetScope.GLOBAL,
                     work.nekow.particledrawing.runtime.BudgetLedger.GLOBAL_OWNER,
                     work.nekow.particledrawing.runtime.RuntimeResource.BIRTHS_PER_TICK,
@@ -639,6 +686,8 @@ object RuntimeSelfTest {
                         work.nekow.particledrawing.runtime.RuntimeResource.BIRTHS_PER_TICK,
                         10,
                     ) == 0L
+                run("pdraw runtime budget remove global *")
+                ok
             }
             check("原子运行时：快照恢复往返") {
                 if (run("pdraw runtime snapshot list") < 1) return@check false

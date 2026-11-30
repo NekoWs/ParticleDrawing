@@ -138,13 +138,17 @@ internal object RuntimeEvents {
         emit(WorldEvent(type, RuntimeWorlds.dimension(level), level.gameTime))
     }
 
-    fun handlePlayer(level: ServerLevel, player: ServerPlayer, joined: Boolean) {
+    /**
+     * 玩家进/离维度。离开事件发生在玩家已经传送到新维度之后，位置不再属于旧维度，
+     * 因此 [position] 传 null 表示“位置未知”，避免旧维度事件携带新维度坐标。
+     */
+    fun handlePlayer(level: ServerLevel, player: ServerPlayer, joined: Boolean, position: Vec3? = null) {
         emit(
             WorldEvent(
                 if (joined) WorldEventType.PLAYER_JOIN else WorldEventType.PLAYER_LEAVE,
                 RuntimeWorlds.dimension(level),
                 level.gameTime,
-                position = player.position().let { Vec3(it.x, it.y, it.z) },
+                position = position ?: if (joined) player.position().let { Vec3(it.x, it.y, it.z) } else null,
                 entity = player.uuid,
             ),
         )

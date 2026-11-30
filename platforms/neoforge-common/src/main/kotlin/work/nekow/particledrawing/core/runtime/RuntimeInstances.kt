@@ -166,7 +166,7 @@ internal object RuntimeInstances {
                 tickInstance(instance)
             } catch (error: RuntimeException) {
                 failInstance(instance, RuntimeError.internal(error.message ?: error.javaClass.simpleName))
-                logger.error("{} {}", translation("log.runtime.instance_tick").resolve(), instance.id, error)
+                logger.error("{} {}", translation("log.runtime.instance_tick", instance.id).resolve(), error)
             }
         }
         tickGuards(dimension)
@@ -248,12 +248,12 @@ internal object RuntimeInstances {
             instance.lastError = RuntimeError.state(instance.id.toString(), "bound recipe missing")
             return
         }
-        releaseMemberSources(instance, remove = false)
-        releaseMerged(instance, remove = false)
+        releaseMemberSources(instance, remove = true)
+        releaseMerged(instance, remove = true)
         val bound = runCatching { bindInstance(instance, level, recipe, instance.sampling.bindLimit) }
             .onFailure {
                 instance.lastError = RuntimeError.internal(it.message)
-                logger.error("{} {}", translation("log.runtime.rebind").resolve(), instance.id, it)
+                logger.error("{} {}", translation("log.runtime.rebind", instance.id).resolve(), it)
             }
             .getOrNull() ?: return
         if (bound.first == 0 && instance.bindMode != BindMode.NONE) return
@@ -393,7 +393,13 @@ internal object RuntimeInstances {
                 val position = owner?.let(RuntimeWorlds::ownerPosition)
                     ?: elements.firstOrNull()?.position
                     ?: Vec3.ZERO
-                listOf(SourceElement("owner", position, params = elements.flatMap { it.params.entries }.associate { it.key to it.value }))
+                listOf(
+                    SourceElement(
+                        "owner", position,
+                        params = elements.flatMap { it.params.entries }.associate { it.key to it.value },
+                        blockId = elements.mapNotNull { it.blockId }.distinct().singleOrNull(),
+                    ),
+                )
             }
             MemberUnit.GROUP -> elements.groupBy { element ->
                 val hash = element.key.indexOf('#')
@@ -404,7 +410,10 @@ internal object RuntimeInstances {
                     grouped.sumOf { it.position.y } / grouped.size,
                     grouped.sumOf { it.position.z } / grouped.size,
                 )
-                SourceElement(key, position, params = grouped.first().params, type = grouped.first().type)
+                SourceElement(
+                    key, position, params = grouped.first().params, type = grouped.first().type,
+                    blockId = grouped.mapNotNull { it.blockId }.distinct().singleOrNull(),
+                )
             }
         }
 
@@ -480,8 +489,17 @@ internal object RuntimeInstances {
         if (handle != null) {
             instance.memberSources[member.key] = handle
             sourceOwners[handle.id] = instance.id
+            // 重绑（LOD 解冻/关卡恢复）会丢掉旧来源上的 closing；若该成员仍在消退期，补写一次。
+            reapplyPendingFade(instance, member.key)
         }
         return null
+    }
+
+    private fun reapplyPendingFade(instance: ServerInstance, memberKey: String) {
+        val fading = pendingRetires.values.any {
+            it.instanceId == instance.id && it.memberKey == memberKey && it.fadeApplied
+        }
+        if (fading) startMemberFade(instance, memberKey)
     }
 
     private fun releaseMerged(instance: ServerInstance, remove: Boolean = true) {
@@ -582,11 +600,17 @@ internal object RuntimeInstances {
 
     private fun startSource(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, mode: InstanceMode, owner: UUID,
-    ): ParticleSourceHandle? = when (mode) {
-        InstanceMode.SYNCED -> ParticleSources.startSynced(level, recipe, anchor, owner = owner)
-        InstanceMode.INSTANCED -> ParticleSources.startInstanced(level, recipe, anchor, owner = owner)
-        InstanceMode.STANDARD, InstanceMode.LOGICAL -> ParticleSources.start(level, recipe, anchor, owner = owner)
-        InstanceMode.GPU -> null
+    ): ParticleSourceHandle? {
+        val id = when (mode) {
+            InstanceMode.SYNCED -> ServerParticleSources.start(level, recipe, anchor, burst = false, synced = true, owner = owner)
+            InstanceMode.INSTANCED -> ServerParticleSources.start(
+                level, recipe, anchor, burst = false,
+                mode = work.nekow.particledrawing.api.ParticleRecipeMode.INSTANCED, owner = owner,
+            )
+            InstanceMode.STANDARD, InstanceMode.LOGICAL -> ServerParticleSources.start(level, recipe, anchor, burst = false, owner = owner)
+            InstanceMode.GPU -> return null
+        }
+        return ParticleSourceHandle(id, level)
     }
 
     /** 来源在首次同步前就登记 owner，保证首次下发的可见性过滤同样生效。 */
@@ -705,7 +729,7 @@ internal object RuntimeInstances {
         instances.remove(instance.id)
         RuntimeServer.metrics.increment("global", "instances_failed")
         markDirty()
-        logger.warn("{} {} {}", translation("log.runtime.instance_failed").resolve(), instance.id, error.code)
+        logger.warn("{}", translation("log.runtime.instance_failed", instance.id, error.code).resolve())
         if (instance.lodPolicy != null) instance.lodTracker = null
     }
 
@@ -745,7 +769,13 @@ internal object RuntimeInstances {
         }
         removed.forEach { id ->
             guards.remove(id)
-            pendingRetires.entries.removeIf { it.value.guardId == id }
+            val pending = pendingRetires.entries.filter { it.value.guardId == id }
+            pending.forEach { (key, retire) ->
+                if (retire.fadeApplied && retire.memberKey != null) {
+                    cancelMemberFade(instance, retire.memberKey)
+                }
+                pendingRetires.remove(key)
+            }
         }
         instance.guardIds.removeAll(removed.toSet())
         instance.bump()
@@ -811,16 +841,19 @@ internal object RuntimeInstances {
         instance.memberSources[memberKey]?.let { handle ->
             runCatching { handle.variable(CLOSING_VARIABLE, 0.0) }
         }
+        val state = if (instance.memberSources.containsKey(memberKey)) MemberState.ACTIVE else MemberState.PENDING
         instance.members.patch(
             memberKey,
-            MemberPatch(state = MemberState.ACTIVE, updatedAtTick = gameTime),
+            MemberPatch(state = state, updatedAtTick = gameTime),
         )
     }
 
     fun handleEvent(event: WorldEvent) {
         if (event.type == WorldEventType.CUSTOM) return
+        // 事件发生在 ServerTickEvent.Post 之前，实例的 gameTime 还是上一 tick；用事件刻推进，
+        // 让 grace/fade 从事件发生刻开始算。
+        if (event.gameTick > gameTime) gameTime = event.gameTick
         for (spec in guards.matchingEvent(event)) evaluateGuard(spec, event)
-        // 事件是即时入口：同刻推进消退，保证 2 刻退休从事件发生刻开始算。
         tickPendingRetires()
     }
 
@@ -834,8 +867,11 @@ internal object RuntimeInstances {
             is GuardTarget.Instance -> emptyList<MemberRecord>()
         }
         if (spec.scope == GuardScope.MEMBER) {
+            // 只有条件真正引用 member_present 时才读世界，避免 cadence 1 的大量无效方块读。
+            val needsPresent = spec.keepWhile?.usedInputs?.contains(RuntimeInputs.MEMBER_PRESENT) == true ||
+                spec.retireWhen?.usedInputs?.contains(RuntimeInputs.MEMBER_PRESENT) == true
             for (member in members) {
-                val input = guardInputs(instance, event, member)
+                val input = guardInputs(instance, event, member, needsPresent)
                 applyGuardDecision(spec, instance, member, GuardEvaluator.evaluate(spec, input))
             }
         } else {
@@ -847,7 +883,7 @@ internal object RuntimeInstances {
         evaluation.error?.let { error ->
             RuntimeServer.metrics.increment("instance:${instance.id}", "guard_errors")
             if (loggedGuardErrors.add(spec.id)) {
-                logger.warn("{} {} {}", translation("log.runtime.guard_error").resolve(), instance.id, error.detail ?: "")
+                logger.warn("{}", translation("log.runtime.guard_error", instance.id, error.detail ?: "").resolve())
             }
             if (guards.recordError(spec.id) > spec.maxErrors) guards.markRetired(spec.id)
             when (evaluation.errorPolicy) {
@@ -877,7 +913,8 @@ internal object RuntimeInstances {
         }
         if (spec.once) guards.markRetired(spec.id)
         if (pendingRetires.containsKey(retireKey)) return
-        val fadeTicks = if (member != null) spec.fadeTicks else 0
+        // merged 绑定只有一份实例级来源，无法按成员单独淡出，因此忽略 fade。
+        val fadeTicks = if (member != null && instance.bindMode != BindMode.MERGED) spec.fadeTicks else 0
         pendingRetires[retireKey] = PendingRetire(
             guardId = spec.id,
             instanceId = instance.id,
@@ -891,7 +928,12 @@ internal object RuntimeInstances {
         if (spec.graceTicks <= 0) tickPendingRetires()
     }
 
-    private fun guardInputs(instance: ServerInstance, event: WorldEvent?, member: MemberRecord?): Map<String, Any?> {
+    private fun guardInputs(
+        instance: ServerInstance,
+        event: WorldEvent?,
+        member: MemberRecord?,
+        needsMemberPresent: Boolean = false,
+    ): Map<String, Any?> {
         val input = LinkedHashMap<String, Any?>()
         input[RuntimeInputs.OWNER_VALID] = if (instance.owner == null) 1.0 else if (RuntimeWorlds.ownerState(instance.owner!!).valid) 1.0 else 0.0
         input[RuntimeInputs.OWNER_PRESENT] = if (instance.owner != null) 1.0 else 0.0
@@ -906,7 +948,7 @@ internal object RuntimeInstances {
             input[RuntimeInputs.MEMBER_Z] = member.position?.z ?: 0.0
             input[RuntimeInputs.MEMBER_SAMPLES] = member.sampleCount.toDouble()
             input[RuntimeInputs.MEMBER_BOUND] = member.sampleCountBound.toDouble()
-            input[RuntimeInputs.MEMBER_PRESENT] = memberPresent(instance, member)
+            if (needsMemberPresent) input[RuntimeInputs.MEMBER_PRESENT] = memberPresent(instance, member)
             for ((name, value) in member.params) input[name] = value
         }
         if (event != null) {
@@ -923,8 +965,10 @@ internal object RuntimeInstances {
      * 区域来源会为成员写入方块 ID 标签，用标签非空区分方块成员。
      */
     private fun memberPresent(instance: ServerInstance, member: MemberRecord): Double {
-        if (member.tags.isEmpty()) return 1.0
+        if (member.blockId == null) return 1.0
         val position = member.position ?: return 1.0
+        // 与普通世界查询共用 queries_per_tick 预算；预算耗尽时按“未知”处理。
+        if (!RuntimeWorlds.consumeQuery()) return 1.0
         val level = RuntimeWorlds.level(instance.dimension) ?: return 1.0
         val blockPos = BlockPos.containing(position.x, position.y, position.z)
         if (!level.isLoaded(blockPos)) return 1.0
@@ -1000,8 +1044,8 @@ internal object RuntimeInstances {
             return
         }
         if (instance.frozen) return
-        instance.memberSources.values.forEach { runCatching { it.remove() } }
-        instance.memberSources.clear()
+        releaseMemberSources(instance, remove = true)
+        releaseMerged(instance, remove = true)
         runCatching { bindInstance(instance, level, recipe, instance.sampling.bindLimit) }
             .onFailure {
                 instance.lastError = RuntimeError.internal(it.message ?: it.javaClass.simpleName)
@@ -1107,6 +1151,7 @@ internal object RuntimeInstances {
                 sampleCountBound = member.sampleCountBound,
                 position = member.position,
                 frame = member.frame,
+                blockId = member.blockId,
                 binding = null,
             )
         },
@@ -1121,7 +1166,7 @@ internal object RuntimeInstances {
         val snapshots = try {
             RuntimeJson.decodeSnapshots(path.readText())
         } catch (error: RuntimeException) {
-            logger.error("{} {}", translation("log.runtime.snapshot_read").resolve(), path, error)
+            logger.error("{} {}", translation("log.runtime.snapshot_read", path).resolve(), error)
             return RuntimeError.invalid(path.toString(), error.message)
         }
         var added = 0
@@ -1130,7 +1175,7 @@ internal object RuntimeInstances {
             if (addSnapshot(snapshot)) added++ else skipped++
         }
         if (skipped > 0) {
-            logger.warn("{} {}", translation("log.runtime.snapshot_skipped").resolve(), skipped)
+            logger.warn("{}", translation("log.runtime.snapshot_skipped", skipped).resolve())
         }
         if (added > 0) {
             markDirty()
@@ -1203,7 +1248,7 @@ internal object RuntimeInstances {
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
             dirty = false
         } catch (error: RuntimeException) {
-            logger.error("{} {}", translation("log.runtime.snapshot_write").resolve(), path, error)
+            logger.error("{} {}", translation("log.runtime.snapshot_write", path).resolve(), error)
         }
     }
 

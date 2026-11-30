@@ -80,6 +80,9 @@ data class GuardSpec(
         require(keepWhile == null || retireWhen == null) { "guard conditions are mutually exclusive" }
         require(cadenceTicks > 0 || onEvents.isNotEmpty()) { "guard needs a cadence or an event trigger" }
         require(WorldEventType.CUSTOM !in onEvents) { "custom events cannot drive guards" }
+        require(scope == GuardScope.MEMBER || listOfNotNull(keepWhile, retireWhen).none {
+            it.usedInputs.any { name -> name in RuntimeInputs.MEMBER_INPUTS }
+        }) { "member inputs require member-scoped guard" }
     }
 
     val eventDriven: Boolean get() = onEvents.isNotEmpty()

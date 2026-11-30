@@ -35,7 +35,8 @@ private const val MAX_FBM_OCTAVES = 64
 
 private class Permutation(val perm: IntArray, val permMod12: IntArray)
 
-private val simplexCache = HashMap<Int, Permutation>()
+private const val MAX_CACHED_SEEDS = 64
+private val simplexCache = java.util.concurrent.ConcurrentHashMap<Int, Permutation>()
 
 private fun makePermutation(seed: Int): Permutation {
     simplexCache[seed]?.let { return it }
@@ -50,7 +51,10 @@ private fun makePermutation(seed: Int): Permutation {
     }
     val perm = IntArray(512) { p[it and 255] }
     val permMod12 = IntArray(512) { perm[it] % 12 }
-    return Permutation(perm, permMod12).also { simplexCache[seed] = it }
+    val permutation = Permutation(perm, permMod12)
+    // 显式 seed 来自用户脚本：只缓存前 MAX_CACHED_SEEDS 个，避免无界增长（单条约 8KB）。
+    if (simplexCache.size < MAX_CACHED_SEEDS) simplexCache.putIfAbsent(seed, permutation)
+    return simplexCache[seed] ?: permutation
 }
 
 private fun grad3Dot(gi: Int, x: Double, y: Double, z: Double): Double {

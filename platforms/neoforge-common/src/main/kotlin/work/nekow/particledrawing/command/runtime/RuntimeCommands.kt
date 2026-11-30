@@ -60,6 +60,7 @@ import work.nekow.particledrawing.runtime.ParamValues
 import work.nekow.particledrawing.runtime.Pos3i
 import work.nekow.particledrawing.runtime.QueryField
 import work.nekow.particledrawing.runtime.RuntimeError
+import work.nekow.particledrawing.runtime.RuntimeInputs
 import work.nekow.particledrawing.runtime.RuntimeJson
 import work.nekow.particledrawing.runtime.SampleFaces
 import work.nekow.particledrawing.runtime.SampleMode
@@ -83,7 +84,7 @@ internal object RuntimeCommands {
             .executes { usage(it.source) }
             .then(
                 Commands.argument("args", StringArgumentType.greedyString())
-                    .suggests { ctx, builder -> suggest(ctx.source, builder) }
+                    .suggests { ctx, builder -> suggest(ctx.source, builder, ctx) }
                     .executes { ctx ->
                         try {
                             parse(CommandInput(StringArgumentType.getString(ctx, "args"), suggestionSource = ctx.source), ctx.source)()
@@ -101,7 +102,11 @@ internal object RuntimeCommands {
         return 1
     }
 
-    private fun suggest(source: CommandSourceStack, builder: SuggestionsBuilder): CompletableFuture<Suggestions> {
+    private fun suggest(
+        source: CommandSourceStack,
+        builder: SuggestionsBuilder,
+        context: com.mojang.brigadier.context.CommandContext<CommandSourceStack>,
+    ): CompletableFuture<Suggestions> {
         val forward = CommandInput(builder.remaining, suggesting = true, suggestionSource = source)
         try {
             parse(forward, source)
@@ -110,7 +115,7 @@ internal object RuntimeCommands {
         } catch (_: RuntimeException) {
             // 保留出错位置前的候选
         }
-        return forward.buildSuggestions(builder)
+        return forward.buildSuggestions(builder, context)
     }
 
     private fun parse(input: CommandInput, source: CommandSourceStack): () -> Int {
@@ -689,7 +694,15 @@ internal object RuntimeCommands {
                 var label = ""
                 while (true) {
                     when {
-                        input.take("where") -> condition = CompiledCondition.compile(input.formula("where"))
+                        input.take("where") -> {
+                            val compiled = CompiledCondition.compile(input.formula("where"))
+                            if (compiled.usedInputs.any { it in RuntimeInputs.MEMBER_INPUTS }) {
+                                throw work.nekow.particledrawing.i18n.LocalizedArgumentException(
+                                    translation("command.runtime.event.member_scope"),
+                                )
+                            }
+                            condition = compiled
+                        }
                         input.take("once") -> once = true
                         input.take("priority") -> priority = input.integer("priority", -1024, 1024)
                         input.take("label") -> label = input.name()
@@ -837,6 +850,9 @@ internal object RuntimeCommands {
                     } else if (cadence == 0 && events.isEmpty()) {
                         source.replyFailure(translation("command.runtime.guard.trigger").component())
                         0
+                    } else if (fade > 0 && memberPattern == null) {
+                        source.replyFailure(translation("command.runtime.guard.fade_scope").component())
+                        0
                     } else {
                         // 条件里可以直接引用实例参数，编译时把参数名加入闭合输入。
                         val compiled = runCatching { CompiledCondition.compile(conditionText, instance.params.keys) }
@@ -847,6 +863,11 @@ internal object RuntimeCommands {
                             0
                         } else {
                             val condition = compiled.getOrThrow()
+                            if (memberPattern == null && condition.usedInputs.any { it in RuntimeInputs.MEMBER_INPUTS }) {
+                                throw work.nekow.particledrawing.i18n.LocalizedArgumentException(
+                                    translation("command.runtime.guard.member_scope"),
+                                )
+                            }
                             val spec = GuardSpec(
                                 id = UUID.randomUUID(),
                                 scope = if (memberPattern == null) GuardScope.INSTANCE else GuardScope.MEMBER,
@@ -1232,9 +1253,14 @@ internal object RuntimeCommands {
         return when (val kind = input.choice(listOf("block", "region", "pointset", "entities", "entity"))) {
             "block" -> {
                 val position = input.coordinates().getPosition(source).toCore()
+                val blockPos = net.minecraft.core.BlockPos.containing(position.toMinecraft())
+                val blockId = runCatching { RuntimeWorlds.blockId(source.level.getBlockState(blockPos)) }.getOrNull()
                 MemberSource.One(
                     work.nekow.particledrawing.runtime.SourceElement(
                         Pos3i.containing(position).packed(), position,
+                        tags = blockId?.let { setOf(it.toString()) } ?: emptySet(),
+                        type = blockId,
+                        blockId = blockId,
                     ),
                 )
             }

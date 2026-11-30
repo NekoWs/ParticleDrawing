@@ -186,9 +186,14 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 
 实例参数名也可直接作为变量使用。条件错误按 `on_error` 处理，并且同一守卫只记录一次日志。
 
-`member_present` 只对方块成员有意义：成员位置所在方块变为空气时为 `0`，区块未加载或非方块成员按 `1`（未知不当作消失）。因此区域成员可以用 `retire when "member_present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
+`member_present` 只对“方块来源”的成员有意义：区域来源与 `from block` 会为成员记录方块 ID，成员位置所在方块变为空气时为 `0`；被非空气方块替换、区块未加载或非方块成员按 `1`（未知不当作消失）。`unit group` / `unit owner` 只有在组内所有方块 ID 一致时才保留该 ID；通过 API 直接构造的成员没有方块 ID，恒为 `1`。读取会消耗 `queries_per_tick` 预算，预算耗尽时按未知（`1`）处理。因此区域成员可以用 `retire when "member_present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
 
-成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。来源没有 `closing` 变量时忽略（仍按时移除）。
+注意 `block_break` 事件在方块被移除**之前**触发，所以事件驱动的守卫在同一次 `on block_break` 求值里读到的 `member_present` 仍是 `1`；要跟“变空气”请用周期守卫，或把判断延后到下一 tick。
+
+成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。配方若要在公式里使用 `closing`，必须先在发射器里声明该变量（例如 `variable closing 0`）；只写不读时未声明会被忽略，但公式引用未声明变量会导致绑定失败。`bind merged` 只有一份实例级来源，无法按成员单独淡出，因此忽略成员级 `fade`（命令仍接受参数，但不产生过渡）。LOD 解冻/关卡恢复会重绑来源，消退期内的成员会在新来源上重新写 `closing`；`guard remove` 在消退期内会撤销 `closing` 并把成员恢复为可继续状态。
+
+`member_*` 输入（`member_x/y/z/samples/bound/present`）只有成员级守卫能提供；实例级守卫与事件过滤器在编译期拒绝引用它们，避免“编译成功但永不生效”。
+
 
 ### 4.6 可见性、LOD、预算、指标、快照
 
@@ -208,8 +213,10 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 - 资源类型：`particles` / `births_per_tick` / `queries_per_tick` / `network_bytes` / `draw_calls`。逐刻资源在 `beginTick` 清零；同优先级按权重分配配额，超限只返回剩余额度并标记降级。
 
 预算执行点：`queries_per_tick` 在每个世界查询（点/区域）前扣减；`births_per_tick` 在每次绑定/重建成员来源时按样本数一次性扣减（standard 模式的逐颗出生在客户端完成，服务端不逐颗扣减，因此它是“绑定预算”）。配置在下一 tick 生效，同一 tick 内的变更会立即重算配额。
-- LOD 带滞回；`frozen` 时暂停成员来源并在恢复时重新绑定（成员身份与参数保留）。超过 `frozen` 距离后实例标记为剔除（`culled`），连来源同步也停止，玩家靠近后自动恢复。
-- 可见性在服务端向玩家同步来源前过滤（standard 与 synced 都生效）。`range` 要求同维度且位置已知（未知位置按不可见处理）。
+- LOD 带滞回；`frozen` 时暂停成员来源并在恢复时移除旧来源、重新绑定（成员身份与参数保留，粒子重新出生）。超过 `frozen` 距离后实例标记为剔除（`culled`），连来源同步也停止，玩家靠近后自动恢复。
+- 可见性在服务端向玩家同步来源前过滤（standard 与 synced 都生效）。`range` 要求同维度且位置已知（未知位置按不可见处理）。standard/instanced 来源在玩家不再满足策略时会收到 `STOP` 并移出已授予集合，之后重新满足时重新发 `START`（现有粒子走完寿命，不保证无缝）；`burst` 一次性来源不会重放。
+- 玩家事件：`player_join` 在登录与每次进入维度（换维度、跨维度重生）时发出，`player_leave` 在离开旧维度/退出时发出；同维度重生不会重建客户端关卡，因此不重发 standard 来源、也不重复触发玩家事件。离开事件的位置为未知（不携带新维度坐标）。
+
 
 ## 5. 公式里的采样元数据（CP-17）
 
@@ -218,10 +225,13 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 | 字段 | 含义 |
 | --- | --- |
 | `localIndex` | 成员内局部序号，不随过滤重编号 |
-| `face` | 方块六面（0..5）或网格三角面编号 |
+| `face` | 方块六面（`Direction` 序号 0..5：下/上/北/南/西/东）或网格三角面编号 |
 | `boundary` | 1 = 边，2 = 角，可叠加 |
-| `area` | 采样元面积 |
+| `area` | 采样元面积（方块表面为 footprint²；网格为“该三角面面积 / 该面样本数”） |
 | `member` | 所属运行时成员编号 |
+
+表面采样默认只采外露面；`sample surface ... faces all` 连被相邻方块遮挡的内侧面也采。相邻成员方块的共享平面会各采一次（两成员各自一份同位置样本），且每个成员达到 `perMemberLimit` 时静默截断，调大 `perMemberLimit` 或缩小区域可避免。`sample_face` 在两种模式下都是方向序号（0..5），不是“第几个被采到的面”。
+
 
 公式里可读：`sample_index`、`sample_face`、`sample_edge`、`sample_corner`、`sample_area`、`sample_member`、`sample_has_normal`，以及原有的 `sample_nx/ny/nz`、`sample_has_uv`、`sample_tex_u/v`。
 
@@ -247,7 +257,8 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 - 关卡卸载：该维度实例 `PAUSE`（保留内存，停出生），重载时 `RESUME`。
 - 区块卸载/加载：只处理 owner 落在该区块的实例；`RETAIN` 政策不参与区块暂停。
 - `stop` 与 `remove` 是不同语义：前者让现有粒子自然结束，后者立即清理。
-- 守卫退休支持 grace；成员级守卫命中后按成员单独进入 grace，守卫本身保留以覆盖后续新增成员。守卫必须至少有 `cadence` 或 `on <事件>`，`custom` 事件不能驱动守卫。事件派发过程中新事件排队，处理器异常只记录到派发报告。
+- 守卫退休支持 grace；成员级守卫命中后按成员单独进入 grace，守卫本身保留以覆盖后续新增成员。守卫必须至少有 `cadence` 或 `on <事件>`，`custom` 事件不能驱动守卫。事件派发过程中新事件排队，处理器异常只记录到派发报告。事件驱动守卫用事件发生的 tick 作为 grace/fade 起点；方块破坏事件在方块被移除前触发，所以同一事件里读 `member_present` 仍是 `1`。
+- 运行时 tick 的整体异常会被隔离并限频记录，不会中断同一 tick 的既有粒子/动画/发射器系统。
 
 ## 8. API
 
@@ -267,7 +278,12 @@ handle.removeMembers("pillar*")
 
 // 事件与守卫
 val subscription = ParticleRuntime.onEvent(level, setOf(WorldEventType.BLOCK_BREAK)) { event -> /* ... */ }
-handle.guard(RuntimeGuards.retireWhen(handle.id, "member_bound == 0", memberPattern = "block_*", graceTicks = 20))
+handle.guard(RuntimeGuards.retireWhen(handle.id, "member_bound == 0", memberPattern = "block_*", graceTicks = 20, fadeTicks = 10))
+handle.guard(RuntimeGuards.retireWhen(handle.id, "member_present == 0", cadenceTicks = 1, memberPattern = "block_*"))
+
+// 表面采样：faces = SampleFaces.ALL 时连被遮挡内侧面也采
+val surfaceSpec = runtimeInstantiateSpec(definition.id, source, sampleMode = SampleMode.SURFACE, faces = SampleFaces.ALL)
+
 
 // 查询/指标/快照
 val state = ParticleRuntime.queryPoint(level, Vec3(0.0, 64.0, 0.0))

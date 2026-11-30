@@ -949,5 +949,9 @@
   "particledrawing.log.runtime.instance_failed": "实例进入失败状态并已移除：%1$s %2$s",
   "particledrawing.log.runtime.snapshot_skipped": "有 %1$s 个快照实例无法恢复，已跳过",
   "particledrawing.command.runtime.guard.condition": "守卫条件无效：%1$s",
-  "particledrawing.error.runtime.region_truncated": "区域匹配超过上限 %1$s，请缩小范围或提高 limit。"
+  "particledrawing.error.runtime.region_truncated": "区域匹配超过上限 %1$s，请缩小范围或提高 limit。",
+  "particledrawing.command.runtime.guard.fade_scope": "fade 只能用于 member <pattern> 守卫。",
+  "particledrawing.command.runtime.guard.member_scope": "member_* 输入只适用于 member <pattern> 守卫。",
+  "particledrawing.command.runtime.event.member_scope": "事件条件不能引用 member_* 输入。",
+  "particledrawing.log.runtime.tick": "原子运行时 tick 异常：%1$s"
 }

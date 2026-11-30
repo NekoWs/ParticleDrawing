@@ -7,7 +7,11 @@ import work.nekow.particledrawing.i18n.translation
 object GroupExpressionOutputs {
     fun validate(code: String) {
         val unsupported = code.split(';').flatMap { statement ->
-            statement.substringBefore('=').trim().removeSurrounding("[", "]").split(',').map(String::trim)
+            // 复合赋值（vx += 1 / light *= 2）的目标名要去掉尾部运算符再比对，
+            // 否则 substringBefore('=') 会得到 "vx +" 而绕过黑名单。
+            statement.substringBefore('=').trim()
+                .trimEnd('+', '-', '*', '/', '%', '=', ' ')
+                .removeSurrounding("[", "]").split(',').map(String::trim)
         }.filter { it in setOf("vx", "vy", "vz", "glow", "light") }.distinct()
         requireLocalized(unsupported.isEmpty()) { translation("error.expression.output", unsupported.joinToString()) }
     }

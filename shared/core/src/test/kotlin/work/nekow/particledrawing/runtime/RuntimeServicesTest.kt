@@ -208,7 +208,8 @@ class RuntimeServicesTest {
     }
 
     @Test
-    fun `守卫簿按事件与周期取到期项`() {        val book = GuardBook()
+    fun `守卫簿按事件与周期取到期项`() {
+        val book = GuardBook()
         val instance = UUID.randomUUID()
         val periodic = GuardSpec(
             UUID.randomUUID(), GuardScope.MEMBER, GuardTarget.Member(instance, "block_*"),

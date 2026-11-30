@@ -27,6 +27,24 @@ class SyncedRecipeTest {
     private val recipe = ParticleRecipe(listOf(seed), rate = 1, maxAlive = 8,
         lifetime = 12, visual = ParticleVisual().apply { trailTicks = 6 })
 
+    @Test fun `子配方超过 64 个样本时单次事件全部出生`() {
+        val child = recipe.copy(
+            seeds = List(100) { ParticleSeed(Vec3.ZERO) },
+            rate = 1, maxAlive = 128, lifetime = 8,
+        )
+        val source = SyncedRecipe(
+            recipe.copy(
+                collision = RecipeCollision.SOLID, bounce = 0.0, friction = 0.0,
+                birth = mapOf("vx" to "0.0", "vy" to "-1.0"),
+                emissions = listOf(RecipeEmission(ParticleEvent.CONTACT, child)),
+            ),
+            burst = true, world = floor,
+        )
+        val anchor = RecipeFrame(Vec3(0.0, 1.0, 0.0))
+        repeat(4) { source.tick(anchor) }
+        val particles = source.snapshot(includeHistory = true).particles
+        assertTrue(particles.size >= 100, "child seeds were truncated: ${particles.size}")
+    }
     @Test fun `晚加入的快照保留撞击前后的路径和已出生的子粒子`() {
         val child = recipe.copy(
             lifetime = 8,

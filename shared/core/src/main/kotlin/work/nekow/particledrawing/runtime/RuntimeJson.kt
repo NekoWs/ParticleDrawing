@@ -179,6 +179,7 @@ object RuntimeJson {
         addProperty("binding", member.binding)
         add("position", member.position?.let(::vecToJson))
         add("frame", member.frame?.let(::frameToJson))
+        addProperty("blockId", member.blockId?.toString())
         add("tags", JsonArray().also { array -> member.tags.forEach { array.add(it) } })
         add("params", JsonObject().also { params ->
             member.params.forEach { (name, value) -> params.addProperty(name, value) }
@@ -196,6 +197,7 @@ object RuntimeJson {
         position = source.arrayOrNull("position")?.let(::vecFromJson),
         frame = source.objectOrNull("frame")?.let(::frameFromJson),
         binding = source.stringOrNull("binding"),
+        blockId = source.stringOrNull("blockId")?.let(ResourceId::parse),
     )
 
     fun scopeToJson(scope: RuntimeScope): JsonObject = JsonObject().apply {
@@ -421,7 +423,9 @@ object RuntimeJson {
         footprint = source.get("footprint")?.takeUnless { it.isJsonNull }?.asDouble ?: 0.2,
         maxGap = source.get("maxGap")?.takeUnless { it.isJsonNull }?.asDouble,
         boundary = CoverageBoundary.entries.firstOrNull { it.name == source.stringOrNull("boundary") } ?: CoverageBoundary.NONE,
-        faces = SampleFaces.entries.firstOrNull { it.name == source.stringOrNull("faces") } ?: SampleFaces.EXPOSED,
+        faces = source.stringOrNull("faces")?.let { name ->
+            SampleFaces.entries.firstOrNull { it.name == name } ?: malformed("faces")
+        } ?: SampleFaces.EXPOSED,
         perMemberLimit = source.intOr("perMemberLimit", 4096),
         bindLimit = source.intOr("bindLimit", 1024),
     )

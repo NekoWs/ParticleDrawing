@@ -73,6 +73,26 @@ class RecipeDistanceAndMeshTest {
         }
     }
 
+    @Test fun `网格采样面积按该面样本数均分`() {
+        val triangles = listOf(
+            work.nekow.particledrawing.api.ParticleTriangle(Vec3(0.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 0.0, 1.0)),
+            work.nekow.particledrawing.api.ParticleTriangle(Vec3(0.0, 1.0, 0.0), Vec3(3.0, 1.0, 0.0), Vec3(0.0, 1.0, 2.0)),
+        )
+        val samples = ParticleMeshSampler.surface(triangles, 1000, 7)
+        val byFace = samples.groupBy { it.face }
+        assertTrue(byFace.keys.containsAll(setOf(0, 1)))
+        for ((face, list) in byFace) {
+            val triangle = triangles[face]
+            val ab = triangle.b.subtract(triangle.a)
+            val ac = triangle.c.subtract(triangle.a)
+            val area = ab.cross(ac).length() / 2.0
+            for (sample in list) {
+                assertTrue(kotlin.math.abs(sample.area - area / list.size) < 1e-9, "face $face area per sample mismatch")
+            }
+            assertTrue(kotlin.math.abs(list.sumOf { it.area } - area) < 1e-9, "face $face total area mismatch")
+        }
+    }
+
     @Test fun `每次取样读取新姿势并共用重心权重插值法线和 UV`() {
         val original = ParticleMeshSampler.objProvider("""
             v 0 0 0

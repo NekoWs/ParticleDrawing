@@ -15,6 +15,9 @@ import work.nekow.particledrawing.animation.ServerEffectManager
 import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.util.ParticleUtils
 import work.nekow.particledrawing.core.runtime.RuntimeServer
+import work.nekow.particledrawing.core.runtime.RuntimeWorlds
+import work.nekow.particledrawing.math.ResourceId
+import java.util.UUID
 
 /**
  * 服务端 tick 事件处理器：驱动粒子引擎与动画播放器每 tick 更新。
@@ -22,6 +25,8 @@ import work.nekow.particledrawing.core.runtime.RuntimeServer
 @EventBusSubscriber(modid = ParticleDrawing.MODID)
 @Suppress("unused")
 object ServerParticleHandler {
+    /** 玩家最近一次所在维度；用于区分同维度重生（客户端不重建关卡）与跨维度重生。 */
+    private val lastDimensions = HashMap<UUID, ResourceId>()
 
     @SubscribeEvent
     @JvmStatic
@@ -101,11 +106,14 @@ object ServerParticleHandler {
         (event.entity as? ServerPlayer)?.let { player ->
             // NeoForge 的 from/to 是 ResourceKey<Level>，必须经服务器解析成真正的关卡。
             val server = (player.level() as? ServerLevel)?.server
-            server?.getLevel(event.from)?.let { level -> RuntimeServer.onPlayerLeave(level, player) }
+            val oldLevel = lastDimensions[player.uuid]?.let { id -> server?.allLevels?.firstOrNull { RuntimeWorlds.dimension(it) == id } }
+                ?: server?.getLevel(event.from)
+            oldLevel?.let { level -> RuntimeServer.onPlayerLeave(level, player) }
             server?.getLevel(event.to)?.let { level ->
                 RuntimeServer.onPlayerJoin(level, player)
                 RuntimeServer.onPlayerDimensionChange(level, player)
             }
+            (player.level() as? ServerLevel)?.let { level -> lastDimensions[player.uuid] = RuntimeWorlds.dimension(level) }
             ServerParticleSources.forget(player.uuid)
             ServerAnimationManager.syncPlaybacksToPlayer(player)
             ServerEffectManager.syncPlaybacksToPlayer(player)
@@ -117,12 +125,24 @@ object ServerParticleHandler {
     @SubscribeEvent
     @JvmStatic
     fun onPlayerRespawn(event: PlayerEvent.PlayerRespawnEvent) {
-        (event.entity as? ServerPlayer)?.let {
-            ServerParticleSources.forget(it.uuid)
-            ParticleForceFields.sync(it)
-            ServerAnimationManager.syncPlaybacksToPlayer(it)
-            ServerEffectManager.syncPlaybacksToPlayer(it)
-            ServerEmitterManager.syncToPlayer(it)
+        (event.entity as? ServerPlayer)?.let { player ->
+            val level = player.level() as? ServerLevel
+            val current = level?.let(RuntimeWorlds::dimension)
+            val previous = lastDimensions[player.uuid]
+            // 同维度重生不会重建 ClientLevel，已发送的 standard 来源声明仍然有效；
+            // 只有跨维度重生才需要重新声明并补发维度事件（PlayerRespawnEvent 不会触发 PlayerChangedDimensionEvent）。
+            if (level != null && current != null && previous != null && previous != current) {
+                val oldLevel = level.server.allLevels.firstOrNull { RuntimeWorlds.dimension(it) == previous }
+                oldLevel?.let { RuntimeServer.onPlayerLeave(it, player) }
+                RuntimeServer.onPlayerJoin(level, player)
+                RuntimeServer.onPlayerDimensionChange(level, player)
+                ServerParticleSources.forget(player.uuid)
+            }
+            if (current != null) lastDimensions[player.uuid] = current
+            ParticleForceFields.sync(player)
+            ServerAnimationManager.syncPlaybacksToPlayer(player)
+            ServerEffectManager.syncPlaybacksToPlayer(player)
+            ServerEmitterManager.syncToPlayer(player)
         }
     }
 
@@ -131,7 +151,10 @@ object ServerParticleHandler {
     fun onPlayerLoggedIn(event: PlayerEvent.PlayerLoggedInEvent) {
         (event.entity as? ServerPlayer)?.let {
             ServerParticleSources.forget(it.uuid)
-            (it.level() as? ServerLevel)?.let { level -> RuntimeServer.onPlayerJoin(level, it) }
+            (it.level() as? ServerLevel)?.let { level ->
+                lastDimensions[it.uuid] = RuntimeWorlds.dimension(level)
+                RuntimeServer.onPlayerJoin(level, it)
+            }
             ParticleForceFields.sync(it)
             ServerAnimationManager.syncPlaybacksToPlayer(it)
             ServerEffectManager.syncPlaybacksToPlayer(it)
@@ -144,6 +167,7 @@ object ServerParticleHandler {
     @SubscribeEvent
     @JvmStatic
     fun onPlayerLoggedOut(event: PlayerEvent.PlayerLoggedOutEvent) {
+        lastDimensions.remove(event.entity.uuid)
         (event.entity as? ServerPlayer)?.let { player ->
             (player.level() as? ServerLevel)?.let { level -> RuntimeServer.onPlayerLeave(level, player) }
         }

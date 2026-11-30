@@ -35,9 +35,17 @@ class RuntimeContractTest {
 
     @Test
     fun `批量成员保持插入顺序且种子稳定`() {
-        val build = buildMembers(listOf(SourceElement("a", Vec3.ZERO), SourceElement("b", Vec3.ZERO)), instanceSeed = 7)
+        val build = buildMembers(
+            listOf(
+                SourceElement("a", Vec3.ZERO, blockId = ResourceId.parse("minecraft:stone")),
+                SourceElement("b", Vec3.ZERO),
+            ),
+            instanceSeed = 7,
+        )
         assertNull(build.error)
         assertEquals(listOf("a", "b"), build.members.map { it.key })
+        assertEquals(ResourceId.parse("minecraft:stone"), build.members[0].blockId)
+        assertNull(build.members[1].blockId)
         assertEquals(build.members[0].seed, buildMembers(listOf(SourceElement("a", Vec3.ZERO)), instanceSeed = 7).members[0].seed)
     }
 
@@ -250,6 +258,17 @@ class RuntimeContractTest {
         val text = RuntimeJson.encodeSnapshots(listOf(snapshot))
         assertFailsWith<Exception> { RuntimeJson.decodeSnapshots(text.replace("\"version\": 1", "\"version\": 0")) }
         assertFailsWith<Exception> { RuntimeJson.decodeSnapshots(text.replace("\"mode\": \"STANDARD\"", "\"mode\": \"NOPE\"")) }
+    }
+
+    @Test
+    fun `采样面模式未知值拒绝加载`() {
+        val sampling = SampleSpec(mode = SampleMode.SURFACE, faces = SampleFaces.ALL)
+        val json = RuntimeJson.sampleSpecToJson(sampling)
+        assertEquals(SampleFaces.ALL, RuntimeJson.sampleSpecFromJson(json).faces)
+        val malformed = com.google.gson.JsonParser.parseString(
+            json.toString().replace("\"ALL\"", "\"BOGUS\""),
+        ).asJsonObject
+        assertFailsWith<Exception> { RuntimeJson.sampleSpecFromJson(malformed) }
     }
 
     @Test

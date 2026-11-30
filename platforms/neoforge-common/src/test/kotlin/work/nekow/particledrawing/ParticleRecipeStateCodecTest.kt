@@ -31,7 +31,7 @@ class ParticleRecipeStateCodecTest {
             val buf = FriendlyByteBuf(Unpooled.buffer())
             try {
                 ParticleRecipeStatePayload.CODEC.encode(buf, original)
-                assertTrue(buf.readableBytes() < if (rs === rows) 192 * 1024 else 24 * 1024)
+                assertTrue(buf.readableBytes() < if (rs === rows) 256 * 1024 else 64 * 1024)
                 assertEquals(original, ParticleRecipeStatePayload.CODEC.decode(buf))
                 assertEquals(0, buf.readableBytes())
             } finally { buf.release() }

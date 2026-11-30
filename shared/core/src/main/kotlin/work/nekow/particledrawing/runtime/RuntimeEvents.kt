@@ -76,6 +76,13 @@ data class EventFilter(
     val customKeys: Set<ResourceId> = emptySet(),
     val condition: CompiledCondition? = null,
 ) {
+    init {
+        // 事件通道不提供成员上下文，条件里不允许引用 member_*。
+        require(condition == null || condition.usedInputs.none { it in RuntimeInputs.MEMBER_INPUTS }) {
+            "member inputs are not available in event filters"
+        }
+    }
+
     fun matches(event: WorldEvent): Boolean {
         if (types.isNotEmpty() && event.type !in types) return false
         // 自定义事件必须显式给出 key：types 为空只表示全部内置类型。

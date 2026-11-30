@@ -139,7 +139,13 @@ class ScalarProgram(
                 ScalarOp.ADD -> { sp--; stack[sp - 1] += stack[sp] }
                 ScalarOp.SUB -> { sp--; stack[sp - 1] -= stack[sp] }
                 ScalarOp.MUL -> { sp--; stack[sp - 1] *= stack[sp] }
-                ScalarOp.DIV -> { sp--; stack[sp - 1] /= stack[sp] }
+                ScalarOp.DIV -> {
+                    sp--
+                    val divisor = stack[sp]
+                    // 与解释器一致：除零是脚本错误，不能静默产生 Infinity/NaN。
+                    if (divisor == 0.0) throw ScriptException("division by zero")
+                    stack[sp - 1] /= divisor
+                }
                 ScalarOp.REM -> { sp--; stack[sp - 1] %= stack[sp] }
                 ScalarOp.POW -> { sp--; stack[sp - 1] = stack[sp - 1].pow(stack[sp]) }
                 ScalarOp.LT -> { sp--; stack[sp - 1] = if (stack[sp - 1] < stack[sp]) 1.0 else 0.0 }
@@ -277,6 +283,9 @@ class VarDef(val name: String, val base: Double, val kf: List<Keyframe>)
  * @param extNames 外部输入通道变量名（如实体坐标 e_x/e_y/e_z），只登记槽位、不生成求值程序
  */
 fun compileFunctionObject(code: String, varDefs: List<VarDef>, extNames: List<String> = emptyList()): CompiledFunction? {
+    // 快路径逐栈求值，&& / || 目前不短路；右侧含除零/mod 等可抛错调用时与解释器分叉。
+    // 在实现条件跳转前，含逻辑运算符的代码一律回退解释器，保证语义一致。
+    if ("&&" in code || "||" in code) return null
     val extCount = extNames.size
     val varCount = varDefs.size
     val nameToSlot = HashMap<String, Int>((varCount + extCount) * 2)

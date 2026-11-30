@@ -15,7 +15,7 @@ data class ParticleTriangle @JvmOverloads constructor(
 )
 
 data class ParticleMeshUv(val u: Double, val v: Double)
-data class ParticleMeshPoint(
+data class ParticleMeshPoint @JvmOverloads constructor(
     val position: Vec3,
     val normal: Vec3,
     val uv: ParticleMeshUv?,
@@ -82,7 +82,7 @@ object ParticleMeshSampler {
         requireLocalized(total > 0.0) { translation("error.mesh.empty") }
 
         val next = mulberry32(seed)
-        return List(count) {
+        val raw = List(count) {
             val sample = next() * total
             val face = faces[faceIndex(faces, sample)]
             val spread = sqrt(next())
@@ -98,7 +98,14 @@ object ParticleMeshSampler {
             val uv = face.triangle.uv?.let { (ta, tb, tc) ->
                 ParticleMeshUv(ta.u * a + tb.u * b + tc.u * c, ta.v * a + tb.v * b + tc.v * c)
             }
-            ParticleMeshPoint(position, normal, uv, face.originalIndex, face.area / count)
+            ParticleMeshPoint(position, normal, uv, face.originalIndex, 0.0)
+        }
+        // area 是“该样本代表的三角面面积”：按每个面实际分到的样本数均分该面面积，
+        // 不能除以总样本数（多面模型会系统性偏小）。
+        val faceCounts = raw.groupingBy { it.face }.eachCount()
+        val faceAreas = faces.associate { it.originalIndex to it.area }
+        return raw.map { point ->
+            point.copy(area = (faceAreas[point.face] ?: 0.0) / (faceCounts[point.face] ?: 1))
         }
     }
 

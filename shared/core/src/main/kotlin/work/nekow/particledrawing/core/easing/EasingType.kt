@@ -125,7 +125,10 @@ class EasingType private constructor(
          */
         @JvmStatic
         fun deserialize(data: DoubleArray): EasingType {
-            requireLocalized(data.size >= 5 && data[0].isFinite()) { translation("error.easing.type") }
+            // 序列化契约是固定 5 元组，类型序号必须是整数；容忍 2.9/-1.5 会静默映射成别的缓动。
+            requireLocalized(data.size == 5 && data[0].isFinite() && data[0] % 1.0 == 0.0) {
+                translation("error.easing.type")
+            }
             val ordinal = data[0].toInt()
             if (ordinal == STEP_ORDINAL) return NONE
             if (ordinal in PRESET_ARRAY.indices) return PRESET_ARRAY[ordinal]

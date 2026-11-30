@@ -48,6 +48,7 @@ internal object RuntimeSourceSets {
                 position = center,
                 tags = if (cell.blockId == null) emptySet() else setOf(cell.blockId.toString()),
                 type = cell.blockId,
+                blockId = cell.blockId,
             )
         }
     }

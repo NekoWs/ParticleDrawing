@@ -30,6 +30,8 @@ import work.nekow.particledrawing.i18n.translation
 class CompiledCondition private constructor(
     val source: String,
     private val runner: ScriptRuntime.ExpressionRunner,
+    /** 表达式实际引用到的变量名（含实例参数）；供宿主按作用域校验/按需注入输入。 */
+    val usedInputs: Set<String>,
 ) {
     private val values = HashMap<String, Any?>(16)
     private val context = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values)
@@ -77,8 +79,9 @@ class CompiledCondition private constructor(
             } catch (error: RuntimeException) {
                 throw LocalizedArgumentException(translation("error.runtime.condition_syntax", text), error)
             }
-            validate(node, RuntimeInputs.NAMES + extraInputs)
-            return CompiledCondition(text, ScriptRuntime.ExpressionRunner(node))
+            val used = LinkedHashSet<String>()
+            validate(node, RuntimeInputs.NAMES + extraInputs, used)
+            return CompiledCondition(text, ScriptRuntime.ExpressionRunner(node), used)
         }
 
         @JvmStatic
@@ -92,42 +95,45 @@ class CompiledCondition private constructor(
 
         private val CONSTANTS = setOf("PI", "E", "TAU", "HALF_PI", "QUARTER_PI", "DEG2RAD", "RAD2DEG")
 
-        private fun validate(node: Node, allowed: Set<String>) {
+        private fun validate(node: Node, allowed: Set<String>, used: MutableSet<String>) {
             when (node) {
                 is NumNode, is BoolNode, is StrNode, is UndefinedNode -> Unit
-                is VarNode -> requireLocalized(node.name in CONSTANTS || node.name in allowed) {
-                    translation("error.runtime.condition_unknown", node.name)
+                is VarNode -> {
+                    requireLocalized(node.name in CONSTANTS || node.name in allowed) {
+                        translation("error.runtime.condition_unknown", node.name)
+                    }
+                    if (node.name !in CONSTANTS) used += node.name
                 }
-                is UnaryNode -> validate(node.operand, allowed)
+                is UnaryNode -> validate(node.operand, allowed, used)
                 is TernaryNode -> {
-                    validate(node.cond, allowed)
-                    validate(node.thenExpr, allowed)
-                    validate(node.elseExpr, allowed)
+                    validate(node.cond, allowed, used)
+                    validate(node.thenExpr, allowed, used)
+                    validate(node.elseExpr, allowed, used)
                 }
                 is BinaryNode -> {
-                    validate(node.left, allowed)
-                    validate(node.right, allowed)
+                    validate(node.left, allowed, used)
+                    validate(node.right, allowed, used)
                 }
-                is CompNode -> validate(node.target, allowed)
-                is MemberNode -> validate(node.obj, allowed)
+                is CompNode -> validate(node.target, allowed, used)
+                is MemberNode -> validate(node.obj, allowed, used)
                 is IndexNode -> {
-                    validate(node.target, allowed)
-                    validate(node.index, allowed)
+                    validate(node.target, allowed, used)
+                    validate(node.index, allowed, used)
                 }
-                is work.nekow.particledrawing.animation.script.ArrayNode -> node.items.forEach { validate(it, allowed) }
+                is work.nekow.particledrawing.animation.script.ArrayNode -> node.items.forEach { validate(it, allowed, used) }
                 is CallNode -> {
                     val callee = node.callee as? VarNode
                     requireLocalized(callee != null && callee.name in BuiltinRegistry.names) {
                         translation("error.runtime.condition_call")
                     }
-                    node.args.forEach { validate(it, allowed) }
+                    node.args.forEach { validate(it, allowed, used) }
                 }
                 is MethodNode -> {
                     requireLocalized(node.method in METHODS) {
                         translation("error.runtime.condition_method", node.method)
                     }
-                    validate(node.obj, allowed)
-                    node.args.forEach { validate(it, allowed) }
+                    validate(node.obj, allowed, used)
+                    node.args.forEach { validate(it, allowed, used) }
                 }
                 else -> throw LocalizedArgumentException(translation("error.runtime.condition_shape"))
             }
@@ -173,6 +179,10 @@ object RuntimeInputs {
         MEMBER_X, MEMBER_Y, MEMBER_Z, MEMBER_SAMPLES, MEMBER_BOUND, MEMBER_PRESENT,
         EVENT_X, EVENT_Y, EVENT_Z, EVENT_NX, EVENT_NY, EVENT_NZ, EVENT_VX, EVENT_VY, EVENT_VZ,
     )
+
+    /** 只有成员级求值/成员守卫才能提供的输入；实例级守卫与事件过滤器应拒绝。 */
+    @JvmField
+    val MEMBER_INPUTS: Set<String> = setOf(MEMBER_X, MEMBER_Y, MEMBER_Z, MEMBER_SAMPLES, MEMBER_BOUND, MEMBER_PRESENT)
 
     /** 常用输入构造器：事件、查询、成员字段都能直接映射到条件变量。 */
     @JvmStatic

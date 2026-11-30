@@ -329,7 +329,6 @@ internal object RuntimeWorlds {
         val samples = ArrayList<SamplePoint>()
         val seen = HashSet<Long>()
         val origin = Vec3(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble())
-        var face = 0
         for (box in boxes) {
             for (direction in Direction.values()) {
                 val axis = direction.axis
@@ -396,7 +395,7 @@ internal object RuntimeWorlds {
                             metadata = SampleMetadata(
                                 localIndex = samples.size,
                                 normal = Vec3(direction.stepX.toDouble(), direction.stepY.toDouble(), direction.stepZ.toDouble()),
-                                face = face,
+                                face = direction.ordinal,
                                 boundary = if (boundary == work.nekow.particledrawing.runtime.CoverageBoundary.INCLUDE) {
                                     SampleMetadata.boundary(edgeA || edgeB, edgeA && edgeB)
                                 } else SampleBoundaries.NONE,
@@ -405,7 +404,6 @@ internal object RuntimeWorlds {
                         )
                     }
                 }
-                face++
             }
         }
         return samples

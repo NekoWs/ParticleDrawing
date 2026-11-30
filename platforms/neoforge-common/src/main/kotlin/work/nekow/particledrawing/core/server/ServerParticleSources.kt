@@ -237,6 +237,25 @@ internal object ServerParticleSources {
             val level = server.allLevels.firstOrNull { ParticleUtils.dimensionUUID(it) == e.dimension } ?: continue
             send(e, level, ParticleRecipePayload(id, RecipeOperation.STOP))
         }
+        // 运行时可见性：已经下发过的玩家如果不再满足策略，要撤销（发 STOP 并移出 sent），
+        // 否则 standard/instanced 来源会永久继续向该玩家同步更新。
+        val levelsByDimension = server.allLevels.associateBy { ParticleUtils.dimensionUUID(it) }
+        for ((id, e) in entries) {
+            if (e.synced != null || e.sent.isEmpty()) continue
+            if (!e.emitting) {
+                e.sent.clear()
+                continue
+            }
+            val level = levelsByDimension[e.dimension] ?: continue
+            val online = level.players().associateBy { it.uuid }
+            for (uuid in e.sent.toList()) {
+                val player = online[uuid] ?: continue
+                if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) {
+                    PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.STOP))
+                    e.sent.remove(uuid)
+                }
+            }
+        }
         for (player in server.playerList.players) sync(player)
     }
     fun discard(dimension: UUID) {

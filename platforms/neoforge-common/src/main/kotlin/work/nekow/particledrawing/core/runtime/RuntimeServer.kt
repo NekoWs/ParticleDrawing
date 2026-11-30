@@ -55,7 +55,15 @@ internal object RuntimeServer {
         budget.configure(BudgetScope.GLOBAL, BudgetLedger.GLOBAL_OWNER, RuntimeResource.QUERIES_PER_TICK, MAX_QUERIES_PER_TICK)
         budget.configure(BudgetScope.GLOBAL, BudgetLedger.GLOBAL_OWNER, RuntimeResource.BIRTHS_PER_TICK, MAX_BIRTHS_PER_TICK)
         RuntimeDefinitions.load(server)?.let { error ->
-            logger.warn("{} {} {}", translation("log.runtime.definition_load").resolve(), error.code, error.detail ?: error.target ?: "")
+            logger.warn(
+                "{}",
+                translation(
+                    "log.runtime.definition_load",
+                    error.code,
+                    error.detail ?: "",
+                    error.target ?: "",
+                ).resolve(),
+            )
         }
         for (level in server.allLevels) registerLevel(level)
         RuntimeInstances.init(server)
@@ -96,9 +104,18 @@ internal object RuntimeServer {
         levelCallbacks.remove(dimension)?.let(scheduler::remove)
     }
 
-    /** 每 tick 的主入口；按维度独立推进，不依赖主世界。 */
+    /** 每 tick 的主入口；按维度独立推进，不依赖主世界。单个运行时异常不能拖垮同一 tick 的其它粒子系统。 */
     fun tick(server: MinecraftServer) {
         this.server = server
+        try {
+            tickInternal(server)
+        } catch (error: RuntimeException) {
+            metrics.increment("global", "tick_errors")
+            logger.error("{} {}", translation("log.runtime.tick", error.message ?: error.javaClass.simpleName).resolve(), error)
+        }
+    }
+
+    private fun tickInternal(server: MinecraftServer) {
         if (!initialized) onServerStarted(server)
         val gameTime = server.tickCount.toLong()
         if (gameTime != lastBudgetTick) {
@@ -160,7 +177,7 @@ internal object RuntimeServer {
                     RuntimeInstances.onChunkUnload(item.level, item.chunk)
                 }
             } catch (error: RuntimeException) {
-                logger.warn("{} {}", translation("log.runtime.chunk_event").resolve(), error.message ?: error.javaClass.simpleName)
+                logger.warn("{}", translation("log.runtime.chunk_event", error.message ?: error.javaClass.simpleName).resolve())
             }
         }
     }
@@ -193,7 +210,8 @@ internal object RuntimeServer {
     }
 
     fun onPlayerLeave(level: ServerLevel, player: ServerPlayer) {
-        RuntimeEvents.handlePlayer(level, player, joined = false)
+        // 换维度事件触发时玩家已在新维度，旧维度事件不能带新维度坐标。
+        RuntimeEvents.handlePlayer(level, player, joined = false, position = null)
     }
 
     // ── 供现有粒子来源使用的可见性过滤 ─────────────────────────────────────

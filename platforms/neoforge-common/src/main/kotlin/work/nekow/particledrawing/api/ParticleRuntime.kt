@@ -296,6 +296,7 @@ object RuntimeGuards {
         cadenceTicks: Int = 20,
         events: Set<WorldEventType> = emptySet(),
         graceTicks: Int = 0,
+        fadeTicks: Int = 0,
         policy: GuardPolicy = GuardPolicy.REMOVE,
         onError: GuardErrorPolicy = GuardErrorPolicy.IGNORE,
         memberPattern: String? = null,
@@ -309,6 +310,7 @@ object RuntimeGuards {
             cadenceTicks = cadenceTicks,
             onEvents = events,
             graceTicks = graceTicks,
+            fadeTicks = fadeTicks,
             policy = policy,
             onError = onError,
         )
@@ -323,6 +325,7 @@ object RuntimeGuards {
         cadenceTicks: Int = 20,
         events: Set<WorldEventType> = emptySet(),
         graceTicks: Int = 0,
+        fadeTicks: Int = 0,
         policy: GuardPolicy = GuardPolicy.REMOVE,
         onError: GuardErrorPolicy = GuardErrorPolicy.IGNORE,
         memberPattern: String? = null,
@@ -336,6 +339,7 @@ object RuntimeGuards {
             cadenceTicks = cadenceTicks,
             onEvents = events,
             graceTicks = graceTicks,
+            fadeTicks = fadeTicks,
             policy = policy,
             onError = onError,
         )
@@ -360,6 +364,7 @@ fun runtimeInstantiateSpec(
     visibility: VisibilityPolicy = VisibilityPolicy.DEFAULT,
     lodPolicy: LodPolicy? = null,
     boundary: CoverageBoundary = CoverageBoundary.NONE,
+    faces: work.nekow.particledrawing.runtime.SampleFaces = work.nekow.particledrawing.runtime.SampleFaces.EXPOSED,
     bindLimit: Int = 1024,
 ): InstantiateSpec = InstantiateSpec(
     definition = definition,
@@ -374,7 +379,7 @@ fun runtimeInstantiateSpec(
     anchor = anchor,
     ownerPolicy = policy,
     scope = RuntimeScope(),
-    sampling = SampleSpec(mode = sampleMode, footprint = footprint, boundary = boundary, bindLimit = bindLimit),
+    sampling = SampleSpec(mode = sampleMode, footprint = footprint, boundary = boundary, faces = faces, bindLimit = bindLimit),
     visibility = visibility,
     lodPolicy = lodPolicy,
 )

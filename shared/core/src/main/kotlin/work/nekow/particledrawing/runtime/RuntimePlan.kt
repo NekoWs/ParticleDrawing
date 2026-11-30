@@ -55,6 +55,8 @@ data class SourceElement(
     val tags: Set<String> = emptySet(),
     /** 元素引用的方块/实体类型，供 key 派生与谓词映射使用。 */
     val type: ResourceId? = null,
+    /** 方块来源的方块 id；用于成员存在性判断，非方块来源为 null。 */
+    val blockId: ResourceId? = null,
 )
 
 /** 成员来源声明；宿主负责把声明解析成 [SourceElement] 列表。 */
@@ -254,6 +256,7 @@ fun buildMembers(
             position = element.position,
             frame = element.frame,
             binding = element.type?.toString(),
+            blockId = element.blockId,
         )
     }
     return MemberBuildResult(members)
@@ -308,6 +311,7 @@ data class MemberSnapshot(
     val position: Vec3? = null,
     val frame: Frame? = null,
     val binding: String? = null,
+    val blockId: ResourceId? = null,
 )
 
 /**
@@ -352,6 +356,7 @@ data class InstanceSnapshot(
             updatedAtTick = createdTick,
             position = snapshot.position,
             frame = snapshot.frame,
+            blockId = snapshot.blockId,
             sampleCount = snapshot.sampleCount,
             sampleCountBound = snapshot.sampleCountBound,
             binding = snapshot.binding,

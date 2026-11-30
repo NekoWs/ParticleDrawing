@@ -949,5 +949,9 @@
   "particledrawing.log.runtime.instance_failed": "Instance failed and was removed: %1$s %2$s",
   "particledrawing.log.runtime.snapshot_skipped": "%1$s snapshot instances could not be restored and were skipped",
   "particledrawing.command.runtime.guard.condition": "Invalid guard condition: %1$s",
-  "particledrawing.error.runtime.region_truncated": "Region matches exceed the limit of %1$s; narrow the area or raise limit."
+  "particledrawing.error.runtime.region_truncated": "Region matches exceed the limit of %1$s; narrow the area or raise limit.",
+  "particledrawing.command.runtime.guard.fade_scope": "fade is only available for member-scoped guards.",
+  "particledrawing.command.runtime.guard.member_scope": "member_* inputs are only available to member-scoped guards.",
+  "particledrawing.command.runtime.event.member_scope": "Event conditions cannot reference member_* inputs.",
+  "particledrawing.log.runtime.tick": "Runtime tick failed: %1$s"
 }

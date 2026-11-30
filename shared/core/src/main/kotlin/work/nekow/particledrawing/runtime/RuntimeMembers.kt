@@ -27,6 +27,8 @@ data class MemberRecord(
     val sampleCountBound: Int = 0,
     val binding: String? = null,
     val lastError: RuntimeError? = null,
+    /** 方块来源的方块 id；用于成员存在性判断。 */
+    val blockId: work.nekow.particledrawing.math.ResourceId? = null,
 )
 
 /** 成员批量更新时的字段集合；空集合/空 map 表示不改，可清空的字段用显式 clear 标记。 */
