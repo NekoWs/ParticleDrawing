@@ -214,7 +214,7 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 
 预算执行点：`queries_per_tick` 在每个世界查询（点/区域）前扣减；`births_per_tick` 在每次绑定/重建成员来源时按样本数一次性扣减（standard 模式的逐颗出生在客户端完成，服务端不逐颗扣减，因此它是“绑定预算”）。配置在下一 tick 生效，同一 tick 内的变更会立即重算配额。
 - LOD 带滞回；`frozen` 时暂停成员来源并在恢复时移除旧来源、重新绑定（成员身份与参数保留，粒子重新出生）。超过 `frozen` 距离后实例标记为剔除（`culled`），连来源同步也停止，玩家靠近后自动恢复。
-- 可见性在服务端向玩家同步来源前过滤（standard 与 synced 都生效）。`range` 要求同维度且位置已知（未知位置按不可见处理）。standard/instanced 来源在玩家不再满足策略时会收到 `STOP` 并移出已授予集合，之后重新满足时重新发 `START`（现有粒子走完寿命，不保证无缝）；`burst` 一次性来源不会重放。
+- 可见性在服务端向玩家同步来源前过滤（standard 与 synced 都生效）。`range` 要求同维度且位置已知（未知位置按不可见处理）。standard/instanced 来源在玩家不再满足策略时会收到 `STOP` 并移出已授予集合，之后重新满足时重新发 `START`（现有粒子走完寿命，不保证无缝）；`burst` 一次性来源不会重放，也不允许和 owner 可见性门控组合（`burst` 只在投递时刻对当时可见的玩家生效）。停止（`stop`）的来源仍保留“曾收到 START 的玩家”集合，以便后续 `clear/delete` 的 `REMOVE` 能真正清掉客户端无限寿命粒子；该集合在来源条目删除时释放。
 - 玩家事件：`player_join` 在登录与每次进入维度（换维度、跨维度重生）时发出，`player_leave` 在离开旧维度/退出时发出；同维度重生不会重建客户端关卡，因此不重发 standard 来源、也不重复触发玩家事件。离开事件的位置为未知（不携带新维度坐标）。
 
 
@@ -230,7 +230,7 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 | `area` | 采样元面积（方块表面为 footprint²；网格为“该三角面面积 / 该面样本数”） |
 | `member` | 所属运行时成员编号 |
 
-表面采样默认只采外露面；`sample surface ... faces all` 连被相邻方块遮挡的内侧面也采。相邻成员方块的共享平面会各采一次（两成员各自一份同位置样本），且每个成员达到 `perMemberLimit` 时静默截断，调大 `perMemberLimit` 或缩小区域可避免。`sample_face` 在两种模式下都是方向序号（0..5），不是“第几个被采到的面”。
+表面采样默认只采外露面；`sample surface ... faces all` 连被相邻方块遮挡的内侧面也采。相邻成员方块的共享平面只由先遇到的成员采样一次（同一实例绑定过程内去重），不会产生同位置重复粒子。每个成员达到 `perMemberLimit` 时会截断，并计入 `metrics` 的 `sample_truncated`、首次告警一次；需要完整覆盖时调大 `perMemberLimit` 或缩小区域。`sample_face` 在两种模式下都是方向序号（0..5），不是“第几个被采到的面”。
 
 
 公式里可读：`sample_index`、`sample_face`、`sample_edge`、`sample_corner`、`sample_area`、`sample_member`、`sample_has_normal`，以及原有的 `sample_nx/ny/nz`、`sample_has_uv`、`sample_tex_u/v`。
@@ -292,6 +292,10 @@ ParticleRuntime.save()
 ```
 
 Java 可直接调用 `ParticleRuntime` 的 `@JvmStatic` 方法；`RuntimeInstanceHandle` / `RuntimeEventHandle` 是稳定句柄。
+
+### 命令错误上报
+
+`/pdraw` 下所有命令入口统一经过失败上报：失败时聊天栏会收到“命令执行失败（上下文）：原因 [错误 ID]”，服务端日志用同一 ID 记录；非预期异常会附完整堆栈，用户输入错误只给本地化原因。命令补全吞掉不完整输入属于正常行为，不产生错误。`/pdraw runtime event emit` 若订阅处理失败会回显失败订阅数与首条原因。
 
 ## 9. 组合验收：用原子能力重建“方块包裹”
 

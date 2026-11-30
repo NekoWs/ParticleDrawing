@@ -469,14 +469,21 @@ internal object ProgramCommands {
                     action.ticks * 50L
                 }
                 is Action.Entity -> {
-                    if (!relaxed) requireLocalized(action.handle !in variables && entities.add(action.handle)) {
-                        translation("error.group.handle_taken", action.handle)
+                    if (!relaxed) {
+                        // 实体注册表只随首次全量程序下发；追加段再定义会导致客户端只更新新段。
+                        requireLocalized(current == null) { translation("error.command.v2.define_after_delivery") }
+                        requireLocalized(action.handle !in variables && entities.add(action.handle)) {
+                            translation("error.group.handle_taken", action.handle)
+                        }
                     }
                     0L
                 }
                 is Action.VariableSet -> {
-                    if (!relaxed) requireLocalized(action.name !in entities && variables.add(action.name)) {
-                        translation("error.group.handle_taken", action.name)
+                    if (!relaxed) {
+                        requireLocalized(current == null) { translation("error.command.v2.define_after_delivery") }
+                        requireLocalized(action.name !in entities && variables.add(action.name)) {
+                            translation("error.group.handle_taken", action.name)
+                        }
                     }
                     0L
                 }
@@ -515,7 +522,13 @@ internal object ProgramCommands {
         entry.activated = state.active
         entry.programState = state
         CommandParticleGroups.runWhenMembersReady(dimension, entry) {
-            if (replace) check(entry.group.resetRecordedProgram()) else entry.group.beginCommandAppend()
+            if (replace) {
+                work.nekow.particledrawing.i18n.checkLocalized(entry.group.resetRecordedProgram()) {
+                    translation("error.command.v2.reset_delivered")
+                }
+            } else {
+                entry.group.beginCommandAppend()
+            }
             apply(entry.group, steps)
         }
     }

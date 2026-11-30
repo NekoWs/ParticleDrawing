@@ -39,6 +39,17 @@ class ParticleHandle(
     }
 
     /**
+     * 取消尚未到点的延迟生成；已经出生或已过期的返回 false。
+     * 取消后该 handle 不会再生成粒子，可以安全丢弃。
+     */
+    fun cancelPending(): Boolean {
+        if (pendingDueTick <= 0 || !isPending()) return false
+        AnimationScheduler.cancelOwned(id)
+        pendingDueTick = 0
+        return true
+    }
+
+    /**
      * 使用缓动将粒子移动到新位置。
      * @param target 目标位置
      * @param durationTicks 持续 tick 数
@@ -400,6 +411,8 @@ class ParticleHandle(
      * 立即销毁此粒子。
      */
     fun remove() {
+        // 延迟生成中的粒子尚未存在于引擎，destroyParticle 是 no-op；必须先撤销已排程的出生。
+        if (cancelPending()) return
         manager.getEngine().destroyParticle(id, manager.getPlayers())
     }
 
@@ -682,7 +695,7 @@ class ParticleHandle(
 
             if (delayTicks > 0) {
                 val due = AnimationScheduler.currentTick() + delayTicks.coerceAtLeast(1)
-                AnimationScheduler.schedule(manager.dimensionId, delayTicks) {
+                AnimationScheduler.scheduleOwned(manager.dimensionId, delayTicks, id) {
                     engine.spawnParticle(id, position, color, scale, lifetime,
                         groupId, glowing, lightLevel, offsetFromPivot, players, spec, curve, null)
                 }

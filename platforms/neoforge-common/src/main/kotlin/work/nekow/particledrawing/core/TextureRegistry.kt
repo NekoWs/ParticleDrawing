@@ -30,6 +30,8 @@ object TextureRegistry {
 
     /** 用户贴图的 id 起点（1..99 留给内置形状）。 */
     private const val FIRST_USER_ID = 100
+    /** 协议 id 上限，防止 declare 接受溢出/荒谬值。 */
+    private const val MAX_USER_ID = 1 shl 20
 
     /** 登记表条数上限：再多就说明调用方没有回收，拒绝继续生长。 */
     private const val MAX_ENTRIES = 4096
@@ -48,6 +50,8 @@ object TextureRegistry {
     private val byName = ConcurrentHashMap<String, Entry>()
     private val byId = ConcurrentHashMap<Int, Entry>()
     private val nextUserId = AtomicInteger(FIRST_USER_ID)
+    /** 登记/声明是 check-then-act，必须原子；读取仍走 ConcurrentHashMap。 */
+    private val registryLock = Any()
 
     init {
         for (style in ParticleStyle.entries) {
@@ -86,7 +90,7 @@ object TextureRegistry {
      * @return 登记项；名字或数据非法返回 null，同名重复登记返回已有项并只记一条警告
      */
     @JvmStatic
-    fun register(name: String, pngBytes: ByteArray): Entry? {
+    fun register(name: String, pngBytes: ByteArray): Entry? = synchronized(registryLock) {
         if (!isValidName(name)) {
             LOGGER.warn(translation("log.texture.invalid_name").resolve(), name.length)
             return null
@@ -107,7 +111,9 @@ object TextureRegistry {
             }
             return existing
         }
-        val entry = Entry(name, nextUserId.getAndIncrement(), false)
+        var id = nextUserId.getAndIncrement()
+        while (byId.containsKey(id)) id = nextUserId.getAndIncrement()
+        val entry = Entry(name, id, false)
         entry.bytes = pngBytes
         byName[name] = entry
         byId[entry.id] = entry
@@ -118,15 +124,33 @@ object TextureRegistry {
      * 只登记「id → 名字」，客户端收到下发包时调用；字节还没到齐也能先按 id 找到名字。
      */
     @JvmStatic
-    fun declare(id: Int, name: String): Entry? {
-        if (id <= 0 || !isValidName(name)) return null
+    fun declare(id: Int, name: String): Entry? = synchronized(registryLock) {
+        if (id < FIRST_USER_ID || id > MAX_USER_ID || !isValidName(name)) {
+            if (id in 1 until FIRST_USER_ID) {
+                LOGGER.warn(translation("log.texture.reserved_id", id, name).resolve())
+            }
+            return null
+        }
+        val occupied = byId[id]
+        if (occupied != null && occupied.name != name) {
+            // 同一 id 已经映射到另一个名字：拒绝覆盖，保持 nameOf(id)/byName(name) 一致。
+            LOGGER.warn(translation("log.texture.id_conflict", id, occupied.name, name).resolve())
+            return null
+        }
         byName[name]?.let { known ->
+            // 同一名字已经登记过（本地登记或先前下发）：id 映射指向同一项，避免两份 Entry。
             byId[id] = known
+            nextUserId.updateAndGet { maxOf(it, id + 1) }
             return known
+        }
+        if (byName.size >= MAX_ENTRIES) {
+            LOGGER.warn(translation("log.texture.limit", MAX_ENTRIES).resolve())
+            return null
         }
         val entry = Entry(name, id, false)
         byName[name] = entry
         byId[id] = entry
+        nextUserId.updateAndGet { maxOf(it, id + 1) }
         return entry
     }
 
@@ -148,7 +172,7 @@ object TextureRegistry {
      * 换连接时清掉从服务器学来的映射（不同服务器的 id 空间互相独立），保留本地登记（有字节）的项。
      */
     @JvmStatic
-    fun clearDeclared() {
+    fun clearDeclared() = synchronized(registryLock) {
         val it = byId.entries.iterator()
         while (it.hasNext()) {
             val entry = it.next().value

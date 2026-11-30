@@ -42,6 +42,7 @@ import work.nekow.particledrawing.util.ParticleUtils
  * 超限时返回未加载/截断等显式状态，不静默伪装成功。
  */
 internal object RuntimeWorlds {
+    private val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
     private var queryBudget = 65_536
 
     fun beginTick(maxQueries: Int = 65_536) {
@@ -125,6 +126,9 @@ internal object RuntimeWorlds {
                 runCatching {
                     val key = work.nekow.particledrawing.platform.PlatformCompat.biomeId(level, pos) ?: return@runCatching null
                     ResourceId(key.namespace, key.path)
+                }.onFailure { error ->
+                    RuntimeServer.metrics.increment("global", "world_query_field_failures")
+                    logger.debug("biome query failed at {}: {}", pos, error.message)
                 }.getOrNull()
             } else null,
             blockEntity = if (QueryField.BLOCK_ENTITY in fields) {
@@ -132,6 +136,9 @@ internal object RuntimeWorlds {
                     val blockEntity = level.getBlockEntity(pos) ?: return@runCatching null
                     val key = BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(blockEntity.type) ?: return@runCatching null
                     ResourceId(key.namespace, key.path)
+                }.onFailure { error ->
+                    RuntimeServer.metrics.increment("global", "world_query_field_failures")
+                    logger.debug("block entity query failed at {}: {}", pos, error.message)
                 }.getOrNull()
             } else null,
             nearestEntity = nearest,
@@ -309,6 +316,7 @@ internal object RuntimeWorlds {
      *
      * 每个碰撞盒的 6 个面按朝向检查邻居是否遮挡，未被遮挡的面用网格采样；
      * 采样点带法线、面编号、边界标记和局部序号，尺寸由覆盖目标给出。
+     * `faces all` 时额外跳过“邻居也是本实例成员”的共享面，避免相邻成员重复采样。
      */
     fun surfaceSamples(
         level: ServerLevel,
@@ -319,12 +327,13 @@ internal object RuntimeWorlds {
             work.nekow.particledrawing.runtime.CoverageBoundary.NONE,
         exposedOnly: Boolean = true,
         limit: Int = 8192,
-    ): List<SamplePoint> {
+        claimed: MutableSet<Vec3>? = null,
+    ): SurfaceSampleSet {
         val blockPos = BlockPos(pos.x, pos.y, pos.z)
-        if (!level.chunkSource.hasChunk(blockPos.x shr 4, blockPos.z shr 4)) return emptyList()
+        if (!level.chunkSource.hasChunk(blockPos.x shr 4, blockPos.z shr 4)) return SurfaceSampleSet(emptyList(), false)
         val state = level.getBlockState(blockPos)
         val boxes = state.getCollisionShape(level, blockPos).toAabbs()
-        if (boxes.isEmpty()) return emptyList()
+        if (boxes.isEmpty()) return SurfaceSampleSet(emptyList(), false)
         val spacing = work.nekow.particledrawing.runtime.CoverageSampler.spacing(footprint, maxGap)
         val samples = ArrayList<SamplePoint>()
         val seen = HashSet<Long>()
@@ -374,7 +383,7 @@ internal object RuntimeWorlds {
                 val countB = maxOf(1, kotlin.math.ceil(spanB / spacing).toInt())
                 for (ia in 0..countA) {
                     for (ib in 0..countB) {
-                        if (samples.size >= limit) return samples
+                        if (samples.size >= limit) return SurfaceSampleSet(samples, true)
                         if (boundary == work.nekow.particledrawing.runtime.CoverageBoundary.EXCLUDE &&
                             (ia == 0 || ia == countA || ib == 0 || ib == countB)
                         ) continue
@@ -388,6 +397,8 @@ internal object RuntimeWorlds {
                         val world = origin.add(local)
                         val key = quantized(world)
                         if (!seen.add(key)) continue
+                        // faces all：跨成员共享的平面由首次遇到的成员采样，之后同一世界坐标直接跳过。
+                        if (claimed != null && !claimed.add(world)) continue
                         val edgeA = ia == 0 || ia == countA
                         val edgeB = ib == 0 || ib == countB
                         samples += SamplePoint(
@@ -406,8 +417,11 @@ internal object RuntimeWorlds {
                 }
             }
         }
-        return samples
+        return SurfaceSampleSet(samples, false)
     }
+
+    /** 方块表面采样结果；[truncated] 表示采样点达到 limit 被截断，调用方应上报而不是静默丢弃。 */
+    data class SurfaceSampleSet(val points: List<SamplePoint>, val truncated: Boolean)
 
     // ── 基础方块查询 ───────────────────────────────────────────────────────
 

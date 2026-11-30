@@ -40,6 +40,17 @@ internal interface LocalizedFailure { val text: LocalizedText }
 internal fun Throwable.diagnostic(): Any? =
     (this as? LocalizedFailure)?.text ?: message?.takeIf { it.isNotBlank() }
 
+/** 不含堆栈的可读摘要：本地化异常给翻译文本，其它异常展开类型与消息链。 */
+internal fun Throwable.diagnosticSummary(): String {
+    val localized = (this as? LocalizedFailure)?.text
+    if (localized != null) return localized.resolve()
+    val chain = generateSequence(this) { it.cause }.take(5).toList()
+    return chain.joinToString(" <- ") { error ->
+        val message = error.message?.takeIf { it.isNotBlank() }
+        if (message == null) error.javaClass.simpleName else "${error.javaClass.simpleName}: $message"
+    }
+}
+
 internal class LocalizedArgumentException(override val text: LocalizedText, cause: Throwable? = null) :
     IllegalArgumentException(text.resolve(), cause), LocalizedFailure
 

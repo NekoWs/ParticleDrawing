@@ -1,22 +1,14 @@
 package work.nekow.particledrawing.command.v2
 
-import work.nekow.particledrawing.i18n.replyFailure
-
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.exceptions.CommandSyntaxException
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
-import org.apache.logging.log4j.LogManager
-import work.nekow.particledrawing.i18n.LocalizedFailure
-import work.nekow.particledrawing.i18n.failureComponent
-import java.util.concurrent.ConcurrentHashMap
+import work.nekow.particledrawing.command.CommandFailureReporter
 
 internal object ParticleCommandsV2 {
-    private val LOGGER = LogManager.getLogger("ParticleDrawing")
     private const val INPUT = "declaration"
-    private const val REJECTION_LOG_INTERVAL_NANOS = 5_000_000_000L
-    private val rejectionLogTimes = ConcurrentHashMap<String, Long>()
     val usages = linkedMapOf(
         "draw" to "draw <shape> [as <group>] ... [stagger <ticks>] [enter <style> <ticks>] [also <shape> ...] [then <action> ...] [dryrun]",
         "emitter" to "emitter <name> ... [start|burst [mode]] [dryrun]",
@@ -52,14 +44,11 @@ internal object ParticleCommandsV2 {
                     try {
                         parse(verb, CommandInput(StringArgumentType.getString(ctx, INPUT)), ctx.source)()
                     } catch (error: CommandSyntaxException) {
-                        logCommandFailure(verb, error)
+                        CommandFailureReporter.log("particle $verb", error)
                         throw error
                     } catch (error: RuntimeException) {
-                        // 参数或状态错误是给执行者的正常反馈，只写一行文本，不带堆栈；
-                        // 同一条命令反复失败时限频记录，保留报错信息而不让命令方块刷屏。
-                        logCommandFailure(verb, error)
-                        ctx.source.replyFailure(error.failureComponent("error.command.v2.failed"))
-                        0
+                        // 统一回显：本地化参数错误给原因，非预期异常给类型+消息链与错误 ID。
+                        CommandFailureReporter.report(ctx.source, "particle $verb", error)
                     }
                 }))
         }
@@ -92,32 +81,4 @@ internal object ParticleCommandsV2 {
             }
             else -> EmitterCommands.parse(verb, input, source)
         }
-
-    private fun logCommandFailure(verb: String, error: Throwable) {
-        val detail = when (error) {
-            is CommandSyntaxException -> error.rawMessage.string
-            else -> error.message ?: error.javaClass.simpleName
-        }
-        if (error is LocalizedFailure || error is CommandSyntaxException) {
-            val key = "$verb:$detail"
-            val now = System.nanoTime()
-            var shouldLog = false
-            rejectionLogTimes.compute(key) { _, previous ->
-                if (previous == null || now - previous >= REJECTION_LOG_INTERVAL_NANOS) {
-                    shouldLog = true
-                    now
-                } else previous
-            }
-            if (rejectionLogTimes.size > 1024) {
-                rejectionLogTimes.entries.removeIf { now - it.value >= REJECTION_LOG_INTERVAL_NANOS }
-            }
-            if (shouldLog) {
-                val category = if (error is CommandSyntaxException) "syntax rejected" else "rejected"
-                LOGGER.warn("[PD-command] {} {}: {}", verb, category, detail)
-            }
-        } else {
-            LOGGER.error("[PD-command] {} failed: {}", verb, detail, error)
-        }
-    }
-
 }

@@ -6,6 +6,7 @@ import net.minecraft.world.level.storage.LevelResource
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.command.CommandParticleRecipes
+import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.runtime.Definition
@@ -110,44 +111,61 @@ internal object RuntimeDefinitions {
             return RuntimeError(RuntimeErrorCode.INVALID_ARGUMENT, path.toString(), detail = error.message)
         }
         store.replaceAll(definitions)?.let { return it }
-        replayCommands(server)
+        lastReplayFailures = replayCommands(server)
         dirty = false
         return null
     }
 
+    /** 最近一次加载/重载里回放失败的 COMMAND 定义数；0 表示全部成功。 */
+    fun replayFailureCount(): Int = lastReplayFailures
+
     /** 只重读磁盘定义并整体替换（`/pdraw runtime definition reload`）。 */
     fun reload(server: MinecraftServer): RuntimeError? = load(server)
 
-    fun saveToDisk(server: MinecraftServer) {
+    /** 写盘；失败返回错误并保留 dirty，让下一次自动保存重试。 */
+    fun saveToDisk(server: MinecraftServer): RuntimeError? {
         val path = file(server)
-        try {
+        return try {
             Files.createDirectories(path.parent)
             val temporary = path.resolveSibling(path.fileName.toString() + ".tmp")
             Files.writeString(temporary, RuntimeJson.encodeDefinitions(store.loadOrder()))
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
             dirty = false
+            null
         } catch (error: RuntimeException) {
             logger.error("{} {}", translation("log.runtime.definition_write", path).resolve(), error)
+            RuntimeError(RuntimeErrorCode.INTERNAL, path.toString(), detail = error.diagnosticSummary())
         }
     }
 
-    /** 按依赖顺序回放 COMMAND 定义；失败只记录，不阻塞其它定义。 */
-    private fun replayCommands(server: MinecraftServer) {
+    /** 按依赖顺序回放 COMMAND 定义；单条失败只记录并计数，不阻塞其它定义。返回失败条数。 */
+    private fun replayCommands(server: MinecraftServer): Int {
         val source = server.createCommandSourceStack()
+        var failures = 0
         for (definition in store.loadOrder()) {
             val command = (definition.source as? DefinitionSource.Command)?.command ?: continue
             try {
                 server.commands.dispatcher.execute(command, source)
-            } catch (error: RuntimeException) {
+            } catch (error: Exception) {
+                // CommandSyntaxException 不是 RuntimeException，必须一起捕获，否则会中断整个加载。
+                failures++
                 logger.error(
-                    "{}", translation("log.runtime.definition_replay", definition.id, error.message ?: "").resolve(),
+                    "{}",
+                    translation(
+                        "log.runtime.definition_replay",
+                        definition.id,
+                        error.diagnosticSummary(),
+                    ).resolve(),
+                    error,
                 )
             }
         }
+        return failures
     }
 
     private fun file(server: MinecraftServer): Path =
         server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("particledrawing").resolve("definitions.json")
 
     private const val SAVE_INTERVAL = 200
+    private var lastReplayFailures = 0
 }

@@ -27,6 +27,7 @@ class ParticleBatchTest {
         val sent = ArrayList<Pair<List<UUID>, List<Vec3>>>()
         val velocities = ArrayList<Pair<List<UUID>, List<Vec3>>>()
         val forces = ArrayList<Triple<List<UUID>, List<Vec3>, Int>>()
+        val cancelled = ArrayList<UUID>()
         val core = BatchCore<Fake>(
             idOf = { it.id },
             stateOf = { f -> f.pos?.let { it to f.vel } },
@@ -35,6 +36,7 @@ class ParticleBatchTest {
             sendForces = { ids, values, ticks -> forces.add(Triple(ids, values, ticks)); ids.size },
             destroy = { it.destroyed = true },
             isPending = { it.pending },
+            cancelPending = { f -> f.pending = false; cancelled += f.id },
         )
     }
 
@@ -248,5 +250,26 @@ class ParticleBatchTest {
         h.core.track(dead, Vec3(1.0, 0.0, 0.0))
         assertEquals(0, h.sent.size, "失效成员不该发包")
         assertEquals(0, h.core.members().size)
+    }
+
+    @Test
+    fun `clear 取消延迟成员并销毁已出生成员`() {
+        val h = Harness()
+        val alive = Fake().apply { pos = Vec3.ZERO }
+        val pending = Fake().apply { pos = null; pending = true }
+        h.core.add(alive); h.core.add(pending)
+        h.core.clear()
+        assertTrue(alive.destroyed, "已出生成员应走 destroy")
+        assertEquals(listOf(pending.id), h.cancelled, "延迟成员必须取消排程而不是静默丢失")
+        assertEquals(0, h.core.size())
+    }
+
+    @Test
+    fun `remove 延迟成员时取消排程`() {
+        val h = Harness()
+        val pending = Fake().apply { pos = null; pending = true }
+        h.core.add(pending)
+        assertTrue(h.core.remove(pending))
+        assertEquals(listOf(pending.id), h.cancelled)
     }
 }

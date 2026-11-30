@@ -729,7 +729,14 @@ class ServerParticleEngine(
 
     /** 组已移除：丢掉尚未出生成员的预挂关系。 */
     fun clearPendingGroup(groupId: UUID) {
+        val pendingIds = pendingGroups.entries.filter { it.value == groupId }.map { it.key }
         pendingGroups.entries.removeIf { it.value == groupId }
+        if (pendingIds.isNotEmpty()) {
+            // 已排程的延迟出生任务必须一起撤销，否则到点仍会生出没有组归属的粒子。
+            AnimationScheduler.cancelOwned(pendingIds.toHashSet())
+            val group = groups[groupId]
+            if (group != null) pendingIds.forEach { group.removeMember(it) }
+        }
     }
 
     private fun track(playerId: UUID, particleId: UUID, groupId: UUID? = null) {

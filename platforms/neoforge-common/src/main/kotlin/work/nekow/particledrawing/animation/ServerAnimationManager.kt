@@ -14,6 +14,7 @@ import work.nekow.particledrawing.core.network.VariableUpdatePayload
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
@@ -50,9 +51,16 @@ object ServerAnimationManager {
     @JvmStatic
     fun play(dimensionId: UUID, players: Collection<ServerPlayer>, data: ByteArray, origin: Vec3): UUID {
         checkPlaybackRoom()
+        // 解析失败必须在登记/下发前失败：否则会留下 maxMs=0、永远清不掉的播放记录，
+        // 且客户端收到的坏文件只会各自 warn，命令却显示成功。
+        val anim = try {
+            AnimationLoader.parse(data)
+        } catch (error: Exception) {
+            throw work.nekow.particledrawing.i18n.LocalizedArgumentException(
+                translation("error.animation.parse", error.diagnosticSummary()), error,
+            )
+        }
         val id = UUID.randomUUID()
-        // 解析时间轴参数（loop/长度）用于算进度；解析失败仍然下发，由客户端各自拒绝播放
-        val anim = try { AnimationLoader.parse(data) } catch (_: Exception) { null }
         val startGameTick = players.firstOrNull()?.level()?.gameTime ?: 0L
         val payload = PlayAnimationPayload(id, origin.x, origin.y, origin.z, startGameTick, data)
         val ids = HashSet<UUID>()
@@ -60,8 +68,8 @@ object ServerAnimationManager {
             PacketDistributor.sendToPlayer(player, payload)
             ids.add(player.uuid)
         }
-        playbacks[id] = Playback(id, dimensionId, ids, origin, data, null, startGameTick, anim?.timelineLength() ?: 0,
-            anim?.loop ?: false, variableNames(anim))
+        playbacks[id] = Playback(id, dimensionId, ids, origin, data, null, startGameTick, anim.timelineLength(),
+            anim.loop, variableNames(anim))
         return id
     }
 

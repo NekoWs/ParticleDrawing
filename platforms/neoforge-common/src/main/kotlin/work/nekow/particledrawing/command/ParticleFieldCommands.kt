@@ -20,7 +20,6 @@ import java.util.concurrent.CompletableFuture
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.replyFailure
-import work.nekow.particledrawing.i18n.failureComponent
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
@@ -106,7 +105,6 @@ internal object ParticleFieldCommands {
         ctx.source.reply({ translation(successKey, ResourceId.parse(rawId)).component() })
         1
     } catch (error: Exception) {
-        ctx.source.replyFailure(error.failureComponent("error.field.parameters"))
-        0
+        work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "field $successKey", error)
     }
 }

@@ -10,6 +10,7 @@ import work.nekow.particledrawing.runtime.EventFilter
 import work.nekow.particledrawing.runtime.EventSubscription
 import work.nekow.particledrawing.runtime.WorldEvent
 import work.nekow.particledrawing.runtime.WorldEventType
+import work.nekow.particledrawing.i18n.translation
 import java.util.UUID
 
 /**
@@ -21,6 +22,9 @@ import java.util.UUID
  */
 internal object RuntimeEvents {
     private val channel = EventChannel()
+    private val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
+    private const val EVENT_ERROR_LOG_INTERVAL_NANOS = 5_000_000_000L
+    private val eventErrorLogTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun subscribe(
         filter: EventFilter,
@@ -43,6 +47,28 @@ internal object RuntimeEvents {
      */
     fun emit(event: WorldEvent): EventDispatchReport {
         val report = channel.emit(event)
+        if (report.errors.isNotEmpty()) {
+            // 订阅处理器/条件异常不能只留在报告里：计数 + 限频日志，否则用户只会看到“事件没反应”。
+            RuntimeServer.metrics.increment("global", "event_errors", report.errors.size.toLong())
+            val first = report.errors.first()
+            val key = "${first.label}:${first.message}"
+            val now = System.nanoTime()
+            var shouldLog = false
+            eventErrorLogTimes.compute(key) { _, previous ->
+                if (previous == null || now - previous >= EVENT_ERROR_LOG_INTERVAL_NANOS) {
+                    shouldLog = true
+                    now
+                } else previous
+            }
+            if (shouldLog) {
+                logger.warn(
+                    "{}", translation("log.runtime.event_error", first.label, first.message).resolve(),
+                )
+            }
+            if (eventErrorLogTimes.size > 512) {
+                eventErrorLogTimes.entries.removeIf { now - it.value >= EVENT_ERROR_LOG_INTERVAL_NANOS }
+            }
+        }
         RuntimeInstances.handleEvent(event)
         return report
     }

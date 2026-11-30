@@ -3,7 +3,9 @@ package work.nekow.particledrawing.command
 import work.nekow.particledrawing.platform.PlatformCompat
 import com.mojang.brigadier.arguments.FloatArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
+import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
@@ -37,7 +39,6 @@ import java.util.concurrent.CompletableFuture
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.replyFailure
-import work.nekow.particledrawing.i18n.failureComponent
 import work.nekow.particledrawing.i18n.translation
 
 /**
@@ -52,6 +53,20 @@ object ParticleDrawCommands {
      *
      * @param event 命令注册事件
      */
+    /** 命令执行统一出口：任何未处理异常都带错误 ID 回显；语法异常保留位置信息交给原版渲染。 */
+    private fun safeCommand(source: CommandSourceStack, context: String, action: () -> Int): Int = try {
+        action()
+    } catch (error: CommandSyntaxException) {
+        work.nekow.particledrawing.command.CommandFailureReporter.log(context, error)
+        throw error
+    } catch (error: RuntimeException) {
+        work.nekow.particledrawing.command.CommandFailureReporter.report(source, context, error)
+    }
+
+    private fun <T : com.mojang.brigadier.builder.ArgumentBuilder<CommandSourceStack, T>> T.safeExecutes(
+        context: String,
+        action: (CommandContext<CommandSourceStack>) -> Int,
+    ): T = executes { ctx -> safeCommand(ctx.source, context) { action(ctx) } }
     @SubscribeEvent
     @JvmStatic
     fun onRegisterCommands(event: RegisterCommandsEvent) {
@@ -59,44 +74,55 @@ object ParticleDrawCommands {
 
         val animation = Commands.literal("animation")
                 .requires(work.nekow.particledrawing.platform.PlatformCompat.gamemastersOnly())
-                .executes(::animationUsage)
-                .then(Commands.literal("list").executes(::listAnimations))
+                .safeExecutes("animation usage") { ctx -> animationUsage(ctx) }
+                .then(Commands.literal("list").safeExecutes("animation list") { ctx -> listAnimations(ctx) })
                 .then(Commands.literal("play")
                     .then(Commands.argument("name", StringArgumentType.string())
                         .suggests(::suggestAnimations)
-                        .executes(::playAnimation)
-                        .then(Commands.argument("pos", Vec3Argument.vec3()).executes(::playAnimation))))
-                .then(Commands.literal("stop").executes(::stopAnimations))
+                        .safeExecutes("animation play") { ctx -> playAnimation(ctx) }
+                        .then(Commands.argument("pos", Vec3Argument.vec3()).safeExecutes("animation play") { ctx -> playAnimation(ctx) })))
+                .then(Commands.literal("stop").safeExecutes("animation stop") { ctx -> stopAnimations(ctx) })
                 .then(Commands.literal("keyframes")
                     .then(Commands.literal("play")
                         .then(Commands.argument("asset", StringArgumentType.greedyString())
                             .suggests { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.KEYFRAMES) }
-                            .executes { ctx ->
+                            .safeExecutes("animation keyframes play") { ctx ->
                                 val name = StringArgumentType.getString(ctx, "asset")
                                 val asset = Identifier.tryParse(name)
                                 if (asset == null || name.length > 240 || asset.path.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
                                     ctx.source.replyFailure(translation("error.resource.invalid", "particle_keyframes", name).component())
-                                    return@executes 0
+                                    0
+                                } else {
+                                    val pos = ctx.source.position
+                                    val payload = ParticleKeyframesPayload(
+                                        asset, pos.x, pos.y, pos.z, ctx.source.rotation.y,
+                                    )
+                                    var sent = 0
+                                    for (player in ctx.source.level.players()) {
+                                        PacketDistributor.sendToPlayer(player, payload)
+                                        sent++
+                                    }
+                                    ctx.source.reply({ translation("command.animation.keyframes.play", sent).component() })
+                                    1
                                 }
-                                val pos = ctx.source.position
-                                val payload = ParticleKeyframesPayload(
-                                    asset, pos.x, pos.y, pos.z, ctx.source.rotation.y,
-                                )
-                                for (player in ctx.source.level.players()) PacketDistributor.sendToPlayer(player, payload)
-                                1
                             }))
-                    .then(Commands.literal("stop").executes { ctx ->
+                    .then(Commands.literal("stop").safeExecutes("animation keyframes stop") { ctx ->
                         val payload = ParticleKeyframesPayload(null)
-                        for (player in ctx.source.level.players()) PacketDistributor.sendToPlayer(player, payload)
+                        var sent = 0
+                        for (player in ctx.source.level.players()) {
+                            PacketDistributor.sendToPlayer(player, payload)
+                            sent++
+                        }
+                        ctx.source.reply({ translation("command.animation.keyframes.stop", sent).component() })
                         1
                     }))
                 .then(Commands.literal("camera")
-                    .executes(::cameraUsage)
-                    .then(Commands.literal("stop").executes(::stopCamera))
+                    .safeExecutes("animation camera usage") { ctx -> cameraUsage(ctx) }
+                    .then(Commands.literal("stop").safeExecutes("animation camera stop") { ctx -> stopCamera(ctx) })
                     .then(Commands.argument("name", StringArgumentType.string())
                         .suggests { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.CAMERA) }
-                        .executes(::switchCamera)))
-                .then(Commands.literal("debug").executes(::debugAnimations))
+                        .safeExecutes("animation camera") { ctx -> switchCamera(ctx) }))
+                .then(Commands.literal("debug").safeExecutes("animation debug") { ctx -> debugAnimations(ctx) })
                 .then(Commands.literal("var")
                     .then(Commands.argument("name", StringArgumentType.string())
                         .suggests { ctx, builder ->
@@ -104,34 +130,34 @@ object ParticleDrawCommands {
                             CommandSuggestionCatalog.suggestBrigadierStrings(builder, ServerAnimationManager.variableNames(dimension))
                                 .buildFuture()
                         }
-                        .then(Commands.argument("value", StringArgumentType.greedyString()).executes(::updateVariable))))
+                        .then(Commands.argument("value", StringArgumentType.greedyString()).safeExecutes("animation var") { ctx -> updateVariable(ctx) })))
 
         dispatcher.register(
             Commands.literal("pdraw")
-                .executes { HelpBook.open(it.source, 1) }
+                .safeExecutes("help") { HelpBook.open(it.source, 1) }
                 .then(ParticleDrawParticleCommands.tree())
                 .then(RuntimeCommands.tree())
                 .then(Commands.literal("help")
-                    .executes { HelpBook.open(it.source, 1) }
+                    .safeExecutes("help") { HelpBook.open(it.source, 1) }
                     .then(Commands.argument("args", StringArgumentType.greedyString())
                         .suggests(::suggestHelpArgs)
-                        .executes { ctx -> openHelp(ctx, StringArgumentType.getString(ctx, "args")) }))
+                        .safeExecutes("help") { ctx -> openHelp(ctx, StringArgumentType.getString(ctx, "args")) }))
                 .then(animation)
                 .then(Commands.literal("texture")
-                    .then(Commands.literal("reload").executes(::reloadTextures)))
-                .then(Commands.literal("light").executes(::lightProbe))
+                    .then(Commands.literal("reload").safeExecutes("texture reload") { ctx -> reloadTextures(ctx) }))
+                .then(Commands.literal("light").safeExecutes("light") { ctx -> lightProbe(ctx) })
                 .then(Commands.literal("camera")
-                    .executes(::freeCameraUsage)
-                    .then(Commands.literal("stop").executes(::stopFreeCamera))
+                    .safeExecutes("camera usage") { ctx -> freeCameraUsage(ctx) }
+                    .then(Commands.literal("stop").safeExecutes("camera stop") { ctx -> stopFreeCamera(ctx) })
                     .then(Commands.literal("pos")
                         .then(Commands.argument("pos", Vec3Argument.vec3())
                             .then(Commands.argument("yaw", FloatArgumentType.floatArg(-180.0f, 180.0f))
                                 .then(Commands.argument("pitch", FloatArgumentType.floatArg(-90.0f, 90.0f))
-                                    .executes { ctx -> applyFreeCameraPos(ctx, 70.0f, 12.0f) }
+                                    .safeExecutes("camera pos") { ctx -> applyFreeCameraPos(ctx, 70.0f, 12.0f) }
                                     .then(Commands.argument("fov", FloatArgumentType.floatArg(1.0f, 179.0f))
-                                        .executes { ctx -> applyFreeCameraPos(ctx, FloatArgumentType.getFloat(ctx, "fov"), 12.0f) }
+                                        .safeExecutes("camera pos") { ctx -> applyFreeCameraPos(ctx, FloatArgumentType.getFloat(ctx, "fov"), 12.0f) }
                                         .then(Commands.argument("smooth", FloatArgumentType.floatArg(0.0f, 60.0f))
-                                            .executes { ctx ->
+                                            .safeExecutes("camera pos") { ctx ->
                                                 applyFreeCameraPos(
                                                     ctx,
                                                     FloatArgumentType.getFloat(ctx, "fov"),
@@ -141,11 +167,11 @@ object ParticleDrawCommands {
                     .then(Commands.literal("look")
                         .then(Commands.argument("pos", Vec3Argument.vec3())
                             .then(Commands.argument("target", Vec3Argument.vec3())
-                                .executes { ctx -> applyFreeCameraLook(ctx, 70.0f, 12.0f) }
+                                .safeExecutes("camera look") { ctx -> applyFreeCameraLook(ctx, 70.0f, 12.0f) }
                                 .then(Commands.argument("fov", FloatArgumentType.floatArg(1.0f, 179.0f))
-                                    .executes { ctx -> applyFreeCameraLook(ctx, FloatArgumentType.getFloat(ctx, "fov"), 12.0f) }
+                                    .safeExecutes("camera look") { ctx -> applyFreeCameraLook(ctx, FloatArgumentType.getFloat(ctx, "fov"), 12.0f) }
                                     .then(Commands.argument("smooth", FloatArgumentType.floatArg(0.0f, 60.0f))
-                                        .executes { ctx ->
+                                        .safeExecutes("camera look") { ctx ->
                                             applyFreeCameraLook(
                                                 ctx,
                                                 FloatArgumentType.getFloat(ctx, "fov"),
@@ -232,7 +258,7 @@ object ParticleDrawCommands {
     /**
      * /pdraw animation list：列出可用的动画。
      */
-    private fun listAnimations(ctx: CommandContext<CommandSourceStack>): Int {
+    private fun listAnimations(ctx: CommandContext<CommandSourceStack>): Int = try {
         val names = AnimationLoader.list()
         val msg = if (names.isEmpty()) {
             translation("command.animation.empty")
@@ -240,7 +266,9 @@ object ParticleDrawCommands {
             translation("command.animation.list", names.joinToString(", "))
         }
         ctx.source.reply({ msg.component() })
-        return names.size
+        names.size
+    } catch (error: RuntimeException) {
+        work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "animation list", error)
     }
 
     /** /pdraw animation play <name> 的参数补全：animations/ 下可播放的 .pdrawc 名称。 */
@@ -260,8 +288,7 @@ object ParticleDrawCommands {
         val data = try {
             AnimationLoader.load(name)
         } catch (error: Exception) {
-            ctx.source.replyFailure(error.failureComponent("error.animation.play"))
-            return 0
+            return work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "animation play", error)
         } ?: run {
             val reason = if (AnimationLoader.has(name)) translation("error.animation.signature", name)
                 else translation("error.animation.not_found", name)
@@ -283,7 +310,11 @@ object ParticleDrawCommands {
             player.position().add(player.lookAngle.scale(3.0))
         }
 
-        ServerAnimationManager.play(dim, level.players(), data, origin)
+        try {
+            ServerAnimationManager.play(dim, level.players(), data, origin)
+        } catch (error: RuntimeException) {
+            return work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "animation play", error)
+        }
         ctx.source.reply({ translation("command.animation.play", name).component() })
         return 1
     }
@@ -398,6 +429,20 @@ object ParticleDrawCommands {
         val value = StringArgumentType.getString(ctx, "value")
         val level = ctx.source.level
         val dim = ParticleUtils.dimensionUUID(level)
+        val numeric = value.toDoubleOrNull()
+        if (numeric == null || !numeric.isFinite()) {
+            ctx.source.replyFailure(translation("error.animation.variable_value", value).component())
+            return 0
+        }
+        val playbacks = ServerAnimationManager.activePlaybacks(dim)
+        if (playbacks.isEmpty()) {
+            ctx.source.replyFailure(translation("error.animation.variable_no_playback").component())
+            return 0
+        }
+        if (name !in ServerAnimationManager.variableNames(dim)) {
+            ctx.source.replyFailure(translation("error.animation.variable_missing", name).component())
+            return 0
+        }
         ServerAnimationManager.updateVariableForDimension(dim, name, value, level.players())
         ctx.source.reply({ translation("command.animation.variable", name, value).component() })
         return 1

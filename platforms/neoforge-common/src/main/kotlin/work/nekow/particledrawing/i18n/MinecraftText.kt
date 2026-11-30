@@ -16,6 +16,8 @@ internal fun LocalizedText.component(): Component {
 
 internal fun Throwable.failureComponent(fallback: String): Component {
     val detail = diagnostic()
+    // 玩家可见文本保持本地化；非本地化异常只在 NotImplemented 的兜底层给本地化 fallback，
+    // 原始类型/消息由 CommandFailureReporter 写日志并带错误 ID 回显（见 command/CommandFailureReporter.kt）。
     return if (detail is LocalizedText) detail.component() else translation(fallback).component()
 }
 

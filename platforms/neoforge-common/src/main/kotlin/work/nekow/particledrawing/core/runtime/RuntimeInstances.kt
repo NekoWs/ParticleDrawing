@@ -66,6 +66,8 @@ internal object RuntimeInstances {
         val createdGameTime: Long,
         var lastError: RuntimeError?,
         var generation: Long,
+        /** 采样达到 perMemberLimit 时只告警一次，避免大区域刷屏。 */
+        var warnedTruncation: Boolean = false,
         val members: KeyedMemberSet = KeyedMemberSet(),
         val memberSources: LinkedHashMap<String, ParticleSourceHandle> = LinkedHashMap(),
         var mergedSource: ParticleSourceHandle? = null,
@@ -265,7 +267,10 @@ internal object RuntimeInstances {
     private fun releaseMemberSources(instance: ServerInstance, remove: Boolean) {
         for (handle in instance.memberSources.values) {
             sourceOwners.remove(handle.id)
-            runCatching { if (remove) handle.remove() else handle.stop() }
+            runCatching { if (remove) handle.remove() else handle.stop() }.onFailure {
+                logger.warn("{} {}", translation("log.runtime.source_cleanup", handle.id).resolve(), it)
+                RuntimeServer.metrics.increment("instance:${instance.id}", "source_cleanup_errors")
+            }
         }
         instance.memberSources.clear()
     }
@@ -431,12 +436,15 @@ internal object RuntimeInstances {
         var bound = 0
         var samples = 0
         val limit = minOf(bindLimit, freeSourceCapacity())
+        val claimed = if (instance.sampling.mode == SampleMode.SURFACE && instance.sampling.faces == SampleFaces.ALL) {
+            HashSet<Vec3>()
+        } else null
         for ((memberIndex, member) in instance.members.records().withIndex()) {
             if (bound >= limit) {
                 instance.members.patch(member.key, MemberPatch(lastError = RuntimeError.limit("sources")))
                 continue
             }
-            val result = bindMember(instance, level, member, recipe, memberIndex)
+            val result = bindMember(instance, level, member, recipe, memberIndex, claimed)
             if (result == null) {
                 bound++
                 samples += instance.members.get(member.key)?.sampleCount ?: 0
@@ -452,8 +460,11 @@ internal object RuntimeInstances {
 
     private fun bindMember(
         instance: ServerInstance, level: ServerLevel, member: MemberRecord, recipe: ParticleRecipe, memberIndex: Int = 0,
+        claimed: MutableSet<Vec3>? = null,
     ): RuntimeError? {
-        val seeds = memberSeeds(instance, level, member, recipe).map { seed -> seed.copy(member = memberIndex) }
+        val seedSet = memberSeeds(instance, level, member, recipe, claimed = claimed)
+        if (seedSet.truncated) reportSampleTruncation(instance)
+        val seeds = seedSet.seeds.map { seed -> seed.copy(member = memberIndex) }
         if (seeds.isEmpty()) return RuntimeError.invalid("samples")
         if (RuntimeServer.requestBirths(seeds.size.toLong()) <= 0) return RuntimeError.limit("births")
         val memberRecipe = recipe.copy(
@@ -505,7 +516,10 @@ internal object RuntimeInstances {
     private fun releaseMerged(instance: ServerInstance, remove: Boolean = true) {
         instance.mergedSource?.let { handle ->
             sourceOwners.remove(handle.id)
-            runCatching { if (remove) handle.remove() else handle.stop() }
+            runCatching { if (remove) handle.remove() else handle.stop() }.onFailure {
+                logger.warn("{} {}", translation("log.runtime.source_cleanup", handle.id).resolve(), it)
+                RuntimeServer.metrics.increment("instance:${instance.id}", "source_cleanup_errors")
+            }
         }
         instance.mergedSource = null
     }
@@ -526,10 +540,14 @@ internal object RuntimeInstances {
         val seeds = ArrayList<ParticleSeed>()
         val memberList = instance.members.records()
         val counts = LinkedHashMap<String, Int>()
+        val claimed = if (instance.sampling.mode == SampleMode.SURFACE && instance.sampling.faces == SampleFaces.ALL) {
+            HashSet<Vec3>()
+        } else null
         for ((index, member) in memberList.withIndex()) {
-            val memberSeeds = memberSeeds(instance, level, member, recipe, origin)
-            counts[member.key] = memberSeeds.size
-            memberSeeds.forEach { seed -> seeds += seed.copy(member = index) }
+            val seedSet = memberSeeds(instance, level, member, recipe, origin, claimed)
+            if (seedSet.truncated) reportSampleTruncation(instance)
+            counts[member.key] = seedSet.seeds.size
+            seedSet.seeds.forEach { seed -> seeds += seed.copy(member = index) }
             if (seeds.size > ParticleRecipe.MAX_SEEDS) {
                 instance.lastError = RuntimeError.limit("merged seeds")
                 return 0 to 0
@@ -566,31 +584,44 @@ internal object RuntimeInstances {
         return memberList.size to seeds.size
     }
 
+    private data class MemberSeedSet(val seeds: List<ParticleSeed>, val truncated: Boolean = false)
+
     private fun memberSeeds(
         instance: ServerInstance,
         level: ServerLevel,
         member: MemberRecord,
         recipe: ParticleRecipe,
         origin: Vec3 = member.position ?: Vec3.ZERO,
-    ): List<ParticleSeed> {
+        claimed: MutableSet<Vec3>? = null,
+    ): MemberSeedSet {
         return when (instance.sampling.mode) {
-            SampleMode.RECIPE -> recipe.seeds
-            SampleMode.POINT -> listOf(ParticleSeed(Vec3.ZERO, u = 0.0, localIndex = 0, member = 0))
+            SampleMode.RECIPE -> MemberSeedSet(recipe.seeds)
+            SampleMode.POINT -> MemberSeedSet(listOf(ParticleSeed(Vec3.ZERO, u = 0.0, localIndex = 0, member = 0)))
             SampleMode.SURFACE -> {
-                val position = member.position ?: return emptyList()
+                val position = member.position ?: return MemberSeedSet(emptyList())
                 val cell = Pos3i.containing(position)
-                val points = RuntimeWorlds.surfaceSamples(
+                val result = RuntimeWorlds.surfaceSamples(
                     level, cell, instance.sampling.footprint, instance.sampling.maxGap,
-                    instance.sampling.boundary, instance.sampling.faces == SampleFaces.EXPOSED, instance.sampling.perMemberLimit,
+                    instance.sampling.boundary, instance.sampling.faces == SampleFaces.EXPOSED,
+                    instance.sampling.perMemberLimit, claimed,
                 )
-                points.mapIndexed { index, point ->
+                val seeds = result.points.mapIndexed { index, point ->
                     val local = point.position.subtract(origin)
                     point.metadata.copy(localIndex = index).toSeed(
-                        local, Color.WHITE, u = if (points.size == 1) 0.0 else index.toDouble() / (points.size - 1),
+                        local, Color.WHITE, u = if (result.points.size == 1) 0.0 else index.toDouble() / (result.points.size - 1),
                     )
                 }
+                MemberSeedSet(seeds, result.truncated)
             }
         }
+    }
+
+    /** 采样截断不是绑定失败，但必须可见：首次告警 + 每次计入指标，用户可从 metrics 发现。 */
+    private fun reportSampleTruncation(instance: ServerInstance) {
+        RuntimeServer.metrics.increment("instance:${instance.id}", "sample_truncated")
+        if (instance.warnedTruncation) return
+        instance.warnedTruncation = true
+        logger.warn("{}", translation("log.runtime.sample_truncated", instance.id).resolve())
     }
 
     private fun anchorOf(member: MemberRecord): RecipeAnchor {
@@ -748,8 +779,16 @@ internal object RuntimeInstances {
     }
 
     private fun pauseAllSources(instance: ServerInstance) {
-        instance.memberSources.values.forEach { runCatching { it.stop() } }
-        runCatching { instance.mergedSource?.stop() }
+        instance.memberSources.values.forEach {
+            runCatching { it.stop() }.onFailure { error ->
+                logger.warn("{} {}", translation("log.runtime.source_cleanup", it.id).resolve(), error)
+                RuntimeServer.metrics.increment("instance:${instance.id}", "source_cleanup_errors")
+            }
+        }
+        runCatching { instance.mergedSource?.stop() }.onFailure { error ->
+            logger.warn("{} {}", translation("log.runtime.source_cleanup", instance.mergedSource?.id).resolve(), error)
+            RuntimeServer.metrics.increment("instance:${instance.id}", "source_cleanup_errors")
+        }
     }
 
     // ── 守卫 ────────────────────────────────────────────────────────────────
@@ -828,7 +867,9 @@ internal object RuntimeInstances {
     /** 成员退休过渡：只写来源变量并进入 STOPPING，不提前删粒子。 */
     private fun startMemberFade(instance: ServerInstance, memberKey: String) {
         instance.memberSources[memberKey]?.let { handle ->
-            runCatching { handle.variable(CLOSING_VARIABLE, 1.0) }
+            runCatching { handle.variable(CLOSING_VARIABLE, 1.0) }.onFailure {
+                logger.debug("{} {}", translation("log.runtime.closing_variable", handle.id).resolve(), it.message)
+            }
         }
         instance.members.patch(
             memberKey,
@@ -839,7 +880,9 @@ internal object RuntimeInstances {
     /** 条件恢复时撤销消退，避免已经置 1 的 closing 留在来源上。 */
     private fun cancelMemberFade(instance: ServerInstance, memberKey: String) {
         instance.memberSources[memberKey]?.let { handle ->
-            runCatching { handle.variable(CLOSING_VARIABLE, 0.0) }
+            runCatching { handle.variable(CLOSING_VARIABLE, 0.0) }.onFailure {
+                logger.debug("{} {}", translation("log.runtime.closing_variable", handle.id).resolve(), it.message)
+            }
         }
         val state = if (instance.memberSources.containsKey(memberKey)) MemberState.ACTIVE else MemberState.PENDING
         instance.members.patch(

@@ -65,6 +65,11 @@ internal object RuntimeServer {
                 ).resolve(),
             )
         }
+        val replayFailures = RuntimeDefinitions.replayFailureCount()
+        if (replayFailures > 0) {
+            logger.warn("{}", translation("log.runtime.definition_replay_failed", replayFailures).resolve())
+            metrics.increment("global", "definition_replay_errors", replayFailures.toLong())
+        }
         for (level in server.allLevels) registerLevel(level)
         RuntimeInstances.init(server)
         RuntimeInstances.onServerStart(server)

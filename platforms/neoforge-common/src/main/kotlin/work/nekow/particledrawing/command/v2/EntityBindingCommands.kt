@@ -5,6 +5,9 @@ import work.nekow.particledrawing.api.EntityParticleBurst
 import work.nekow.particledrawing.api.EntityParticleEffects
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
+import work.nekow.particledrawing.i18n.component
+import work.nekow.particledrawing.i18n.reply
+import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -21,8 +24,17 @@ internal object EntityBindingCommands {
             input.finish()
             return {
                 val entity = entity(source)
-                val count = pattern.select(ServerEntityParticleEffects.names(entity)).count { EntityParticleEffects.unbind(entity, it) }
-                if (pattern.isWildcard) pattern.report(source, count) else count
+                val names = pattern.select(ServerEntityParticleEffects.names(entity))
+                val removed = names.filter { EntityParticleEffects.unbind(entity, it) }
+                if (pattern.isWildcard) {
+                    pattern.report(source, removed.size)
+                } else if (removed.isEmpty()) {
+                    source.replyFailure(translation("error.binding.missing", pattern.text).component())
+                    0
+                } else {
+                    source.reply({ translation("command.v2.unbind", removed.first()).component() })
+                    1
+                }
             }
         }
 
@@ -48,18 +60,23 @@ internal object EntityBindingCommands {
         input.finish()
         return {
             val entity = entity(source)
-            if (!EntityParticleEffects.isBound(entity, name)) {
-                EntityParticleEffects.bind(
-                    entity, name, emission?.let { EmitterCommands.bindingRecipe(source, it) },
-                    events.mapValues { (_, event) ->
-                        EntityParticleBurst(
-                            EmitterCommands.bindingRecipe(source, event.template), event.each, event.stop, event.mode,
-                        )
-                    },
-                    emissionMode,
-                )
+            val bound = EntityParticleEffects.bind(
+                entity, name, emission?.let { EmitterCommands.bindingRecipe(source, it) },
+                events.mapValues { (_, event) ->
+                    EntityParticleBurst(
+                        EmitterCommands.bindingRecipe(source, event.template), event.each, event.stop, event.mode,
+                    )
+                },
+                emissionMode,
+            )
+            if (!bound) {
+                // 同名重复绑定不会替换参数；必须明确告诉调用方，而不是假装成功。
+                source.replyFailure(translation("error.binding.exists", name).component())
+                0
+            } else {
+                source.reply({ translation("command.v2.bind", name).component() })
+                1
             }
-            1
         }
     }
 

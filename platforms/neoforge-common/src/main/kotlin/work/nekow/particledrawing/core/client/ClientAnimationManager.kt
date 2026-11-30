@@ -18,6 +18,7 @@ import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EffectOptions
 import work.nekow.particledrawing.core.network.PlayEffectPayload
+import work.nekow.particledrawing.i18n.diagnosticSummary
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.floor
@@ -216,7 +217,10 @@ object ClientAnimationManager {
     /** 收到服务端下发的特效字节：验签缓存，并开播所有等待该 key 的挂起播放。 */
     @JvmStatic
     fun onEffectData(key: Identifier, data: ByteArray) {
-        if (!PdrawcReader.verify(data)) return
+        if (!PdrawcReader.verify(data)) {
+            LOGGER.warn("[ParticleDrawing] effect data failed signature verification: {}", key)
+            return
+        }
         if (effectCache.size < MAX_EFFECT_CACHE || effectCache.containsKey(key)) effectCache[key] = data
         val it = pendingEffectPlays.entries.iterator()
         while (it.hasNext()) {
@@ -290,7 +294,8 @@ object ClientAnimationManager {
     ) {
         val animation = try {
             AnimationLoader.parse(data)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            LOGGER.warn("[ParticleDrawing] failed to parse effect {}: {}", key, error.diagnosticSummary())
             return
         }
         playAnchored(playbackId, animation, anchor, options, startGameTick)
@@ -646,7 +651,11 @@ object ClientAnimationManager {
         }
         for (texName in animation.textures) {
             val bytes = animation.texData[texName] ?: continue
-            try { TextureCache.load(texName, bytes) } catch (_: Exception) {}
+            try {
+                TextureCache.load(texName, bytes)
+            } catch (error: Exception) {
+                LOGGER.warn("[ParticleDrawing] failed to preload texture {}: {}", texName, error.diagnosticSummary())
+            }
         }
     }
 }

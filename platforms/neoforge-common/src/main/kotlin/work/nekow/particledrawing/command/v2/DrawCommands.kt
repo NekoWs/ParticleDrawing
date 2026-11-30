@@ -318,13 +318,18 @@ internal object DrawCommands {
         if (engine.getGroup(group.id) == null) engine.createGroup(group.id, group.pivot)
         engine.reserveDraw(group.id, particles.size)
         fun place(particle: Particle) {
-            if (!engine.claimDraw(group.id)) return
+            if (!engine.claimDraw(group.id)) {
+                work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "draw_claims_missing")
+                return
+            }
             val p = particle.placement
             val builder = manager.create().position(p.position).color(p.color).scale(p.scale).lifetime(p.lifetime)
                 .group(group.id).offsetFromPivot(p.position.subtract(group.pivot))
             if (!p.visual.isPristine()) builder.visual(p.visual).glowing(p.visual.glowing).lightLevel(p.visual.lightLevel)
             p.lifeCurve?.let(builder::lifeCurve)
-            val handle = checkNotNull(builder.spawn())
+            val handle = work.nekow.particledrawing.i18n.requireNotNullLocalized(builder.spawn()) {
+                translation("error.command.v2.draw_capacity")
+            }
             particle.velocity?.let(handle::setVelocity)
             particle.force?.let { handle.applyForce(it, particle.forceTicks) }
         }

@@ -9,6 +9,7 @@ import work.nekow.particledrawing.core.easing.EasingType
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -45,5 +46,26 @@ class CoreDefectRegressionTest {
         assertFailsWith<Exception> { EasingType.deserialize(doubleArrayOf(2.9, 0.0, 0.0, 0.0, 0.0)) }
         assertFailsWith<Exception> { EasingType.deserialize(doubleArrayOf(-1.5, 0.0, 0.0, 0.0, 0.0)) }
         assertFailsWith<Exception> { EasingType.deserialize(doubleArrayOf(0.0, 0.0, 0.0, 0.0)) }
+    }
+
+    @Test
+    fun `旧工程可声明 sample_ 前缀变量并遮蔽内建采样输入`() {
+        val recipe = work.nekow.particledrawing.api.ParticleRecipe(
+            seeds = listOf(work.nekow.particledrawing.api.ParticleSeed(work.nekow.particledrawing.math.Vec3.ZERO, face = 3)),
+            variables = mapOf("sample_face" to 7.0),
+            birth = mapOf("x" to "sample_face"),
+        )
+        for (preferFast in listOf(true, false)) {
+            val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(recipe, burst = true, preferFast = preferFast)
+            runtime.tick()
+            assertEquals(7.0, runtime.particles.single().value("x"), "preferFast=$preferFast")
+        }
+        // 非 sample_* 的封闭输入仍然保留，不能被用户变量覆盖。
+        assertFailsWith<Exception> {
+            work.nekow.particledrawing.api.ParticleRecipe(
+                seeds = listOf(work.nekow.particledrawing.api.ParticleSeed(work.nekow.particledrawing.math.Vec3.ZERO)),
+                variables = mapOf("world_loaded" to 1.0),
+            ).validate()
+        }
     }
 }

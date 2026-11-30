@@ -834,7 +834,7 @@ class ClientAnimationPlayer(
             applyCameraOrbit(pos, target, rot, cam.rotLocal, cam.roll)
         }
         val roll = cam.roll
-        val fov = scalarAt(TrackPr.FOV, id, t, cam.fov)
+        val fov = scalarAt(TrackPr.FOV, id, t, cam.fov) + opDeltaAt(TrackPr.FOV, id, t)
         return CameraPose(pos, target, roll, fov)
     }
 
@@ -899,9 +899,9 @@ class ClientAnimationPlayer(
 
     /** 摄像机单分量求值（pos/target；set=绝对值，op=增量叠加到基础值）。 */
     private fun cameraComponentAt(id: String, pr: TrackPr, base: Double, t: Double): Double {
-        val tr = findTrackByPr(pr, id) ?: return base
-        if (tr.keyframes.isEmpty()) return base
-        return if (tr.mode == AnimTrack.Mode.OP) base + trackValueAt(tr, t, 0.0) else trackValueAt(tr, t, base)
+        // 相机分量与粒子/函数对象一致：SET 轨道给绝对值，OP 轨道按增量叠加；两者都缺时用模型基值。
+        val setValue = findTrackByPr(pr, id)?.let { trackValueAt(it, t, base) } ?: base
+        return setValue + opDeltaAt(pr, id, t)
     }
 
     /**

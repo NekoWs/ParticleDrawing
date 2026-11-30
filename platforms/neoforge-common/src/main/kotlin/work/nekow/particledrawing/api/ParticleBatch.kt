@@ -31,6 +31,7 @@ class ParticleBatch(internal val manager: ParticleManager) {
         sendForces = { ids, accelerations, ticks -> manager.applyForceAll(ids, accelerations, ticks) },
         destroy = { it.remove() },
         isPending = { it.isPending() },
+        cancelPending = { it.cancelPending() },
     )
 
     /** 登记一个已有粒子；`Builder.spawn()` 的返回值可直接传入，null 忽略。 */
@@ -169,6 +170,7 @@ internal class BatchCore<T>(
     private val sendForces: (List<UUID>, List<Vec3>, Int) -> Int,
     private val destroy: (T) -> Unit,
     private val isPending: (T) -> Boolean = { false },
+    private val cancelPending: (T) -> Unit = {},
 ) {
 
     private val members = ArrayList<T>()
@@ -180,7 +182,11 @@ internal class BatchCore<T>(
         return member
     }
 
-    fun remove(member: T): Boolean = members.remove(member)
+    fun remove(member: T): Boolean {
+        if (!members.remove(member)) return false
+        if (isPending(member)) cancelPending(member)
+        return true
+    }
 
     fun size(): Int {
         evictDead()
@@ -285,7 +291,7 @@ internal class BatchCore<T>(
 
     fun clear() {
         for (member in members) {
-            if (stateOf(member) != null) destroy(member)
+            if (stateOf(member) != null) destroy(member) else cancelPending(member)
         }
         members.clear()
     }

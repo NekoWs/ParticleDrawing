@@ -16,7 +16,6 @@ import work.nekow.particledrawing.core.runtime.RuntimeInstances
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.runtime.RuntimeWorlds
 import work.nekow.particledrawing.i18n.component
-import work.nekow.particledrawing.i18n.failureComponent
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.translation
@@ -89,10 +88,10 @@ internal object RuntimeCommands {
                         try {
                             parse(CommandInput(StringArgumentType.getString(ctx, "args"), suggestionSource = ctx.source), ctx.source)()
                         } catch (error: CommandSyntaxException) {
+                            work.nekow.particledrawing.command.CommandFailureReporter.log("runtime", error)
                             throw error
                         } catch (error: RuntimeException) {
-                            ctx.source.replyFailure(error.failureComponent("error.command.v2.failed"))
-                            0
+                            work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "runtime", error)
                         }
                     },
             )
@@ -398,11 +397,19 @@ internal object RuntimeCommands {
                         source.replyFailure(error.message().component())
                         0
                     } else {
-                        if (fromEmitter == null && command != null) {
-                            runCatching { source.server.commands.dispatcher.execute(command, source) }
+                        val replayError = if (fromEmitter == null && command != null) {
+                            runCatching { source.server.commands.dispatcher.execute(command, source) }.exceptionOrNull()
+                        } else null
+                        if (replayError != null) {
+                            // 定义已经写入，但回放命令失败：必须把原因报给执行者，不能只回“已保存”。
+                            work.nekow.particledrawing.command.CommandFailureReporter.report(
+                                source, "runtime definition replay", replayError,
+                            )
+                            0
+                        } else {
+                            source.reply({ translation("command.runtime.definition.saved", name.toString()).component() })
+                            1
                         }
-                        source.reply({ translation("command.runtime.definition.saved", name.toString()).component() })
-                        1
                     }
                 }
             }
@@ -477,8 +484,16 @@ internal object RuntimeCommands {
                         for (level in source.server.allLevels) {
                             RuntimeInstances.reconcile(level, work.nekow.particledrawing.runtime.ReconcileTrigger.RELOAD)
                         }
-                        source.reply({ translation("command.runtime.definition.reloaded").component() })
-                        1
+                        val replayFailures = RuntimeDefinitions.replayFailureCount()
+                        if (replayFailures > 0) {
+                            source.replyFailure(
+                                translation("command.runtime.definition.replay_failed", replayFailures).component(),
+                            )
+                            0
+                        } else {
+                            source.reply({ translation("command.runtime.definition.reloaded").component() })
+                            1
+                        }
                     }
                 }
             }
@@ -680,13 +695,13 @@ internal object RuntimeCommands {
     private fun event(input: CommandInput, source: CommandSourceStack): () -> Int {
         return when (val op = input.choice(listOf("subscribe", "unsubscribe", "list", "emit"))) {
             "subscribe" -> {
-                val typeText = input.value("event", WorldEventType.BUILTIN.map { it.label } + listOf("custom"))
+                val typeText = input.choice(WorldEventType.BUILTIN.map { it.label } + listOf("custom"))
                 val customKey = if (typeText == "custom") {
                     val raw = if (input.take("key")) input.value("key") else input.value("custom event")
                     ResourceId.parse(raw)
                 } else null
                 val types = if (customKey != null) setOf(WorldEventType.CUSTOM) else setOf(
-                    WorldEventType.parse(typeText) ?: error("unexpected"),
+                    WorldEventType.BUILTIN.first { it.label == typeText },
                 )
                 var condition: CompiledCondition? = null
                 var once = false
@@ -795,10 +810,20 @@ internal object RuntimeCommands {
                 input.finish()
                 return {
                     val report = RuntimeEvents.emitCustom(key, RuntimeWorlds.dimension(source.level), position, payload = payload)
-                    source.reply({
-                        translation("command.runtime.event.emitted", report.delivered, report.matched).component()
-                    })
-                    1
+                    if (report.errors.isNotEmpty()) {
+                        val first = report.errors.first()
+                        source.replyFailure(
+                            translation(
+                                "command.runtime.event.errors", report.errors.size, first.label, first.message,
+                            ).component(),
+                        )
+                        0
+                    } else {
+                        source.reply({
+                            translation("command.runtime.event.emitted", report.delivered, report.matched).component()
+                        })
+                        1
+                    }
                 }
             }
             else -> error("unreachable")
@@ -836,7 +861,7 @@ internal object RuntimeCommands {
                         }
                         input.take("on") -> {
                             val eventName = input.choice(WorldEventType.BUILTIN.map { it.label })
-                            events += requireNotNull(WorldEventType.parse(eventName))
+                            events += WorldEventType.parse(eventName) ?: input.invalid("event type", eventName)
                         }
                         else -> break
                     }
@@ -1019,15 +1044,15 @@ internal object RuntimeCommands {
     private fun budget(input: CommandInput, source: CommandSourceStack): () -> Int {
         return when (val op = input.choice(listOf("set", "list", "remove"))) {
             "set" -> {
-                val scopeName = input.value("scope", work.nekow.particledrawing.runtime.BudgetScope.entries.map { entry -> entry.name.lowercase() })
-                val scope = work.nekow.particledrawing.runtime.BudgetScope.entries.firstOrNull {
+                val scopeName = input.choice(work.nekow.particledrawing.runtime.BudgetScope.entries.map { entry -> entry.name.lowercase() })
+                val scope = work.nekow.particledrawing.runtime.BudgetScope.entries.first {
                     it.name.equals(scopeName, ignoreCase = true)
-                } ?: error("scope")
+                }
                 val id = input.value("id")
-                val resourceName = input.value("resource", work.nekow.particledrawing.runtime.RuntimeResource.entries.map { entry -> entry.name.lowercase() })
-                val resource = work.nekow.particledrawing.runtime.RuntimeResource.entries.firstOrNull {
+                val resourceName = input.choice(work.nekow.particledrawing.runtime.RuntimeResource.entries.map { entry -> entry.name.lowercase() })
+                val resource = work.nekow.particledrawing.runtime.RuntimeResource.entries.first {
                     it.name.equals(resourceName, ignoreCase = true)
-                } ?: error("resource")
+                }
                 val amount = input.integer("amount", 0, Int.MAX_VALUE)
                 val priority = if (input.take("priority")) input.integer("priority", -1024, 1024) else 0
                 val weight = if (input.take("weight")) input.number("weight") else 1.0
@@ -1060,10 +1085,10 @@ internal object RuntimeCommands {
                 }
             }
             "remove" -> {
-                val scopeName = input.value("scope", work.nekow.particledrawing.runtime.BudgetScope.entries.map { entry -> entry.name.lowercase() })
-                val scope = work.nekow.particledrawing.runtime.BudgetScope.entries.firstOrNull {
+                val scopeName = input.choice(work.nekow.particledrawing.runtime.BudgetScope.entries.map { entry -> entry.name.lowercase() })
+                val scope = work.nekow.particledrawing.runtime.BudgetScope.entries.first {
                     it.name.equals(scopeName, ignoreCase = true)
-                } ?: error("scope")
+                }
                 val id = input.value("id")
                 input.finish()
                 return {
@@ -1125,11 +1150,30 @@ internal object RuntimeCommands {
                         source.replyFailure(translation("command.runtime.snapshot.disabled").component())
                         0
                     } else {
-                        Files.createDirectories(path.parent)
-                        Files.writeString(path, RuntimeJson.encodeSnapshots(RuntimeInstances.snapshots()))
-                        RuntimeDefinitions.saveToDisk(source.server)
-                        source.reply({ translation("command.runtime.snapshot.saved", path.toString()).component() })
-                        1
+                        val fileError = runCatching {
+                            Files.createDirectories(path.parent)
+                            Files.writeString(path, RuntimeJson.encodeSnapshots(RuntimeInstances.snapshots()))
+                        }.exceptionOrNull()
+                        if (fileError != null) {
+                            work.nekow.particledrawing.command.CommandFailureReporter.report(
+                                source, "runtime snapshot save", fileError,
+                            )
+                        } else {
+                            val definitionError = RuntimeDefinitions.saveToDisk(source.server)
+                            if (definitionError != null) {
+                                source.replyFailure(
+                                    translation(
+                                        "command.runtime.snapshot.definitions_failed",
+                                        path.toString(),
+                                        definitionError.detail ?: definitionError.code.name,
+                                    ).component(),
+                                )
+                                0
+                            } else {
+                                source.reply({ translation("command.runtime.snapshot.saved", path.toString()).component() })
+                                1
+                            }
+                        }
                     }
                 }
             }
@@ -1254,7 +1298,7 @@ internal object RuntimeCommands {
             "block" -> {
                 val position = input.coordinates().getPosition(source).toCore()
                 val blockPos = net.minecraft.core.BlockPos.containing(position.toMinecraft())
-                val blockId = runCatching { RuntimeWorlds.blockId(source.level.getBlockState(blockPos)) }.getOrNull()
+                val blockId = RuntimeWorlds.blockId(source.level.getBlockState(blockPos))
                 MemberSource.One(
                     work.nekow.particledrawing.runtime.SourceElement(
                         Pos3i.containing(position).packed(), position,

@@ -26,6 +26,43 @@ class CameraOrbitPlayerTest {
     private fun rotTrack(comp: String, deg: Double, mode: AnimTrack.Mode = AnimTrack.Mode.SET): AnimTrack =
         AnimTrack(TrackPr.of("rot", comp)!!, listOf("c:cam1"), listOf(AnimKeyframe(0, deg, EasingType.LINEAR)), mode)
 
+    private fun track(pr: TrackPr, value: Double, mode: AnimTrack.Mode = AnimTrack.Mode.SET): AnimTrack =
+        AnimTrack(pr, listOf("c:cam1"), listOf(AnimKeyframe(0, value, EasingType.LINEAR)), mode)
+
+    @Test
+    fun cameraPositionAndTargetCombineSetAndOpTracks() {
+        val cam = AnimCamera(
+            "cam1", "c",
+            doubleArrayOf(1.0, 2.0, 3.0), doubleArrayOf(0.0, 0.0, 0.0), 0.0, 50.0, rotLocal = false,
+        )
+        val pose = assertNotNull(
+            player(
+                cam,
+                listOf(
+                    track(TrackPr.POS_X, 5.0),
+                    track(TrackPr.POS_Y, 2.0, AnimTrack.Mode.OP),
+                    track(TrackPr.TARGET_X, 1.0, AnimTrack.Mode.OP),
+                    track(TrackPr.TARGET_Z, -4.0),
+                ),
+            ).cameraPoseAt("cam1", 0.0),
+        )
+        assertEquals(5.0, pose.pos[0], 1e-9) // SET 覆盖基值
+        assertEquals(4.0, pose.pos[1], 1e-9) // OP 在基值上叠加
+        assertEquals(3.0, pose.pos[2], 1e-9)
+        assertEquals(1.0, pose.target[0], 1e-9) // OP 叠加
+        assertEquals(0.0, pose.target[1], 1e-9)
+        assertEquals(-4.0, pose.target[2], 1e-9) // SET 覆盖
+    }
+
+    @Test
+    fun cameraFovCombinesSetAndOpTracks() {
+        val cam = AnimCamera("cam1", "c", doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 1.0), 0.0, 50.0)
+        val pose = assertNotNull(
+            player(cam, listOf(track(TrackPr.FOV, 70.0), track(TrackPr.FOV, 5.0, AnimTrack.Mode.OP))).cameraPoseAt("cam1", 0.0),
+        )
+        assertEquals(75.0, pose.fov, 1e-9)
+    }
+
     @Test
     fun worldOrbitMatchesEditorSemantics() {
         val cam = AnimCamera("cam1", "c", doubleArrayOf(2.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0), 0.0, 50.0, rotLocal = false)

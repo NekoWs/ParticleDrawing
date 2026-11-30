@@ -79,6 +79,8 @@ class ParticleGroup(
 
     /** 程序是否已随粒子清单下发（后续走增量 append）。 */
     private var armed = false
+    /** 是否已经登记过 retire/onAnimationComplete 兜底；用于拒绝“退休后追加无限表达式”。 */
+    private var completionRegistered = false
 
     /** 是否已经绑定过可移动轴心（[updateAnchor] 的前置条件）。 */
     private var movableAnchor = false
@@ -293,6 +295,7 @@ class ParticleGroup(
             LOGGER.warn(translation("log.group.completion_missing").resolve(), id)
             return this
         }
+        completionRegistered = true
         ServerProgramCompletion.onComplete(id, manager.dimensionId, fallbackTicks(), action = { action(this) })
         return this
     }
@@ -310,6 +313,7 @@ class ParticleGroup(
             LOGGER.warn(translation("log.group.retire_missing").resolve(), id)
             return this
         }
+        completionRegistered = true
         ServerProgramCompletion.retire(id, manager.dimensionId, graceTicks, fallbackTicks())
         return this
     }
@@ -409,7 +413,12 @@ class ParticleGroup(
         // 记下账本末端（完成信号与 retire 的兜底时刻靠它）：
         // 表达式走自己的到期时刻，其它有限指令记进 timelineEndMs
         if (ins is AnimInstruction.Expression) {
-            expressionEndMs = if (ins.durationMs > 0) at.toLong() + ins.durationMs else -1L
+            val next = if (ins.durationMs > 0) at.toLong() + ins.durationMs else -1L
+            if (next != expressionEndMs) {
+                expressionEndMs = next
+                // 账本末端变化：retire/onComplete 的兜底必须重排，否则追加表达式会按旧末端提前收组。
+                ledgerChanged()
+            }
         } else {
             ins.finiteDurationMs()?.let { duration ->
                 val end = at.toLong() + duration
@@ -795,8 +804,10 @@ class ParticleGroup(
         requireLocalized(HANDLE_REGEX.matches(handle)) { translation("error.entity.handle_invalid", handle) }
         requireLocalized(handle !in RESERVED_NAMES) { translation("error.entity.handle_reserved", handle) }
         requireFreeHandle(handle)
+        // 实体注册表只随首次全量程序下发；已下发后重建会重置时间轴与变换基准，属于 API 误用，
+        // 必须显式失败而不是静默只影响新玩家。
+        requireLocalized(!armed) { translation("error.group.define_entity_delivered") }
         entityBindings.add(EntityBinding(handle, uuid))
-        armed = false // 注册表变化需重发全量
         return this
     }
 
@@ -804,6 +815,13 @@ class ParticleGroup(
     fun setVariable(name: String, value: Double): ParticleGroup {
         requireLocalized(entityBindings.none { it.handle == name }) { translation("error.group.variable_handle_conflict", name) }
         vars[name] = value
+        if (armed) {
+            // 已下发：走增量变量通道；全量重发会把程序时间轴重置成 0 并二次叠加变换。
+            val literal = numberLiteral(value)
+            for (player in manager.getPlayers()) {
+                PacketDistributor.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, literal))
+            }
+        }
         return this
     }
 
@@ -844,12 +862,18 @@ class ParticleGroup(
 
     private fun expressionInSpace(code: String, durationTicks: Int, local: Boolean): ParticleGroup {
         requireLocalized(durationTicks >= 0) { translation("error.group.expression_duration") }
+        // 无限表达式不会给账本终点；已经登记 retire/onAnimationComplete 时无法定义“什么时候完成”。
+        requireLocalized(!(completionRegistered && durationTicks == 0)) {
+            translation("error.group.expression_retire")
+        }
         work.nekow.particledrawing.animation.recipe.GroupExpressionOutputs.validate(code)
         lintGetters(code)
+        val before = instructionLedgerEndMs()
         // 表达式接管几何，完成账本改看表达式与变量缓动。
         expressionMode = true
         val at = emit(AnimInstruction.Expression(cursorMs, code, durationTicks * 50, local))
         expressionStartProgramMs = at
+        if (instructionLedgerEndMs() != before) ledgerChanged()
         return this
     }
 

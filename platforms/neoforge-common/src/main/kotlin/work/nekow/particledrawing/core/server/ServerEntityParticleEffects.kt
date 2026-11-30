@@ -100,7 +100,8 @@ internal object ServerEntityParticleEffects {
                 ServerParticleSources.start(level, burst.recipe, anchor, burst = true, mode = burst.mode)
                 started++
             } catch (error: IllegalArgumentException) {
-                logger.debug("Could not start {} particle burst for {}: {}", event, entity.uuid, error.message)
+                work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "entity_burst_errors")
+                logger.warn("Could not start {} particle burst for {}: {}", event, entity.uuid, error.message)
             }
         }
         return started

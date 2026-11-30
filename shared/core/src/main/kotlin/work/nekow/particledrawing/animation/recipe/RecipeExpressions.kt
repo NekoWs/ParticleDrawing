@@ -33,8 +33,11 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         val used = linkedSetOf<RecipeInput>()
         val names = recipe.variables.keys.toList() + recipe.state.keys.toList() + recipe.lets.keys.toList()
         requireLocalized(names.size == names.toSet().size) { translation("error.expression.name_overlap") }
-        for (name in names) requireLocalized(NAME.matches(name) && name !in INPUTS && name !in FUNCTIONS &&
-            name !in VECTOR_OUTPUTS && name !in setOf("PI", "E", "this")
+        // 1.0.28 之前的工程可以把 sample_* 当普通变量名；这些新采样输入允许被用户变量/state/let
+        // 遮蔽（变量优先、对应输入不再采样），避免升级后直接硬失败。
+        val shadowedInputs = names.filterTo(linkedSetOf()) { it in SHADOWABLE_SAMPLE_INPUTS }
+        for (name in names) requireLocalized(NAME.matches(name) && (name !in INPUTS || name in shadowedInputs) &&
+            name !in FUNCTIONS && name !in VECTOR_OUTPUTS && name !in setOf("PI", "E", "this")
         ) {
             translation("error.expression.variable_name", name)
         }
@@ -42,8 +45,13 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         val outputs = ATTRIBUTES + VECTOR_OUTPUTS.keys + recipe.state.keys
         for (name in recipe.birth.keys + recipe.motion.keys) requireLocalized(name in outputs) { translation("error.expression.read_only", name) }
         val known = (INPUTS + recipe.variables.keys + recipe.state.keys + probeKeys).toMutableSet()
-        for ((name, expr) in recipe.lets) { validate(expr, known, used); known += name }
-        for (expr in recipe.birth.values + recipe.motion.values + listOf(recipe.where, recipe.kill)) validate(expr, known, used)
+        for ((name, expr) in recipe.lets) {
+            validate(expr, known, used, shadowedInputs)
+            known += name
+        }
+        for (expr in recipe.birth.values + recipe.motion.values + listOf(recipe.where, recipe.kill)) {
+            validate(expr, known, used, shadowedInputs)
+        }
         externalInputs = used
         // 锚点偏移只认发射器级的量：u/i/age 这类样本级输入在求锚点时没有意义，写了要报错而不是静默取 0。
         recipe.orbit.takeIf(String::isNotBlank)?.let { validate(it, ANCHOR_INPUTS + recipe.variables.keys + recipe.state.keys + recipe.lets.keys) }
@@ -361,13 +369,18 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         return value as Any
     }
 
-    private fun validate(expr: String, known: Set<String>, used: MutableSet<RecipeInput>? = null) {
+    private fun validate(
+        expr: String,
+        known: Set<String>,
+        used: MutableSet<RecipeInput>? = null,
+        shadowed: Set<String> = emptySet(),
+    ) {
         fun visit(node: Node) {
             when (node) {
                 is NumNode, is BoolNode -> Unit
                 is VarNode -> {
                     requireLocalized(node.name in known) { translation("error.expression.unknown_variable", node.name) }
-                    RecipeInput.byKey[node.name]?.let { used?.add(it) }
+                    RecipeInput.byKey[node.name]?.let { input -> if (node.name !in shadowed) used?.add(input) }
                 }
                 is UnaryNode -> visit(node.operand)
                 is BinaryNode -> { visit(node.left); visit(node.right) }
@@ -427,6 +440,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         val OUTPUTS: Set<String> = ATTRIBUTES + VECTOR_OUTPUTS.keys
 
         val INPUTS = ATTRIBUTES + setOf("i", "n", "u", "t", "age", "life", "progress", "dt", "dx", "dy", "dz", "sx", "sy", "sz") + RecipeInput.byKey.keys
+
+        /** 新采样元数据输入名；允许旧工程用同名变量遮蔽（变量优先）。 */
+        val SHADOWABLE_SAMPLE_INPUTS: Set<String> = RecipeInput.byKey.keys.filterTo(linkedSetOf()) { it.startsWith("sample_") }
 
         /** 锚点偏移公式能用的输入：只有发射器级的量，没有样本。 */
         val ANCHOR_INPUTS = setOf("t", "dt")

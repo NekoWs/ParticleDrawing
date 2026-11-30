@@ -72,6 +72,7 @@ internal object ServerParticleSources {
         synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>, owner: UUID? = null,
     ): () -> UUID {
         recipe.validate()
+        requireLocalized(!(burst && owner != null)) { translation("error.recipe.burst_owner") }
         RecipeRuntime.requireCadence(recipe, burst)
         ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
         requireLocalized(entries.keys.count { it !in replacing } < MAX_SOURCES) { translation("error.recipe.active_limit") }
@@ -197,10 +198,11 @@ internal object ServerParticleSources {
     }
 
     private fun sync(id: UUID, e: Entry, player: ServerPlayer, initial: Boolean = false) {
+        // burst 只有首次投递一次；owner 可见性门控与一次性语义冲突，在 prepareStart 已显式拒绝组合。
         if (e.synced != null || (e.burst && !initial) || e.dimension != ParticleUtils.dimensionUUID(player.level()) ||
             !e.emitting) return
         // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
-        if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) return
+        if (!RuntimeServer.allowSourceSync(id, player)) return
         if (!e.sent.add(player.uuid)) return
         PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.START, e.recipe, e.anchor, e.burst, mode = e.mode))
     }
@@ -217,6 +219,15 @@ internal object ServerParticleSources {
         for ((id, e) in entries) {
             val synced = e.synced
             if (synced == null) {
+                // 无限寿命来源 stop 后必须保留 entry 供后续 remove 清理客户端粒子；
+                // 但该维度已无在线玩家时客户端状态已卸载，entry 可以安全回收，避免永久占用 1024 额度。
+                if (!e.emitting && e.maxLifetime <= 0) {
+                    val level = server.allLevels.firstOrNull { ParticleUtils.dimensionUUID(it) == e.dimension }
+                    if (level == null || level.players().isEmpty()) {
+                        expired += id
+                        continue
+                    }
+                }
                 if (++e.ticks >= e.retireAt) expired += id
                 continue
             }
@@ -224,7 +235,7 @@ internal object ServerParticleSources {
                 synced.tick(e.anchor)
                 if (synced.simulation.finished) expired += id
             } catch (error: RuntimeException) {
-                logger.error(translation("log.recipe.instance").resolve(), id, error.message)
+                logger.error(translation("log.recipe.instance").resolve(), id, error.message, error)
                 expired += id
             }
         }
@@ -243,7 +254,7 @@ internal object ServerParticleSources {
         for ((id, e) in entries) {
             if (e.synced != null || e.sent.isEmpty()) continue
             if (!e.emitting) {
-                e.sent.clear()
+                // 已停止，但仍保留 sent：后续 clear/delete 的 REMOVE 必须送达曾收到 START 的玩家。
                 continue
             }
             val level = levelsByDimension[e.dimension] ?: continue
@@ -253,6 +264,7 @@ internal object ServerParticleSources {
                 if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) {
                     PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.STOP))
                     e.sent.remove(uuid)
+                    work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "visibility_revocations")
                 }
             }
         }
