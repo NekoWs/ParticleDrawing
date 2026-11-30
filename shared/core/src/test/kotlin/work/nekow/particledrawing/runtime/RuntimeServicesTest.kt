@@ -172,8 +172,43 @@ class RuntimeServicesTest {
     }
 
     @Test
-    fun `守卫簿按事件与周期取到期项`() {
-        val book = GuardBook()
+    fun `成员存在性可作为条件输入`() {
+        val condition = CompiledCondition.compile("member_present == 0")
+        assertTrue(condition.test(mapOf(RuntimeInputs.MEMBER_PRESENT to 0.0)))
+        assertFalse(condition.test(mapOf(RuntimeInputs.MEMBER_PRESENT to 1.0)))
+    }
+
+    @Test
+    fun `消退期只允许成员级守卫`() {
+        val instance = UUID.randomUUID()
+        val condition = CompiledCondition.compile("member_present == 0")
+        assertFailsWith<IllegalArgumentException> {
+            GuardSpec(
+                UUID.randomUUID(), GuardScope.INSTANCE, GuardTarget.Instance(instance),
+                retireWhen = condition, cadenceTicks = 1, fadeTicks = 2,
+            )
+        }
+        val member = GuardSpec(
+            UUID.randomUUID(), GuardScope.MEMBER, GuardTarget.Member(instance, "*"),
+            retireWhen = condition, cadenceTicks = 1, fadeTicks = 2,
+        )
+        assertEquals(2, member.fadeTicks)
+    }
+
+    @Test
+    fun `全表面采样规格可随快照往返`() {
+        val sampling = SampleSpec(
+            mode = SampleMode.SURFACE,
+            footprint = 0.12,
+            boundary = CoverageBoundary.INCLUDE,
+            faces = SampleFaces.ALL,
+        )
+        val decoded = RuntimeJson.sampleSpecFromJson(RuntimeJson.sampleSpecToJson(sampling))
+        assertEquals(sampling, decoded)
+    }
+
+    @Test
+    fun `守卫簿按事件与周期取到期项`() {        val book = GuardBook()
         val instance = UUID.randomUUID()
         val periodic = GuardSpec(
             UUID.randomUUID(), GuardScope.MEMBER, GuardTarget.Member(instance, "block_*"),

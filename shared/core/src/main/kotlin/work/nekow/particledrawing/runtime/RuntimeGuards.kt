@@ -48,7 +48,9 @@ sealed interface GuardTarget {
  *
  * - [keepWhile] 不成立或 [retireWhen] 成立 → 退休；
  * - [cadenceTicks] > 0 时按周期巡检；[onEvents] 非空时事件到达立即求值；
- * - [graceTicks] 在决定退休后给一段缓冲，期间条件恢复即取消。
+ * - [graceTicks] 在决定退休后给一段缓冲，期间条件恢复即取消；
+ * - [fadeTicks] 仅对成员级守卫生效：正式移除前把成员来源的 `closing` 变量置 1，
+ *   让配方在最后这几刻自行收缩/淡出；条件在消退期内恢复时会把它恢复为 0。
  */
 data class GuardSpec(
     val id: UUID,
@@ -59,6 +61,7 @@ data class GuardSpec(
     val cadenceTicks: Int = 0,
     val onEvents: Set<WorldEventType> = emptySet(),
     val graceTicks: Int = 0,
+    val fadeTicks: Int = 0,
     val policy: GuardPolicy = GuardPolicy.REMOVE,
     val onError: GuardErrorPolicy = GuardErrorPolicy.IGNORE,
     val maxErrors: Int = 8,
@@ -72,6 +75,8 @@ data class GuardSpec(
         require(keepWhile != null || retireWhen != null) { "guard needs at least one condition" }
         require(cadenceTicks >= 0) { "guard cadence must not be negative" }
         require(graceTicks >= 0) { "guard grace must not be negative" }
+        require(fadeTicks >= 0) { "guard fade must not be negative" }
+        require(fadeTicks == 0 || scope == GuardScope.MEMBER) { "guard fade is member-scoped" }
         require(keepWhile == null || retireWhen == null) { "guard conditions are mutually exclusive" }
         require(cadenceTicks > 0 || onEvents.isNotEmpty()) { "guard needs a cadence or an event trigger" }
         require(WorldEventType.CUSTOM !in onEvents) { "custom events cannot drive guards" }
@@ -99,6 +104,10 @@ data class PendingRetire(
     val memberKey: String? = null,
     val policy: GuardPolicy,
     val dueTick: Long,
+    /** 成员正式移除前留出的收缩刻数；0 表示立即移除。 */
+    val fadeTicks: Int = 0,
+    /** 是否已把成员来源的 `closing` 置 1。 */
+    val fadeApplied: Boolean = false,
 )
 
 /**

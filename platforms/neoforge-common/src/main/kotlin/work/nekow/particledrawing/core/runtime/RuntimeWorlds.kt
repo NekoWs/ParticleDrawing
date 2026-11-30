@@ -317,6 +317,7 @@ internal object RuntimeWorlds {
         maxGap: Double? = null,
         boundary: work.nekow.particledrawing.runtime.CoverageBoundary =
             work.nekow.particledrawing.runtime.CoverageBoundary.NONE,
+        exposedOnly: Boolean = true,
         limit: Int = 8192,
     ): List<SamplePoint> {
         val blockPos = BlockPos(pos.x, pos.y, pos.z)
@@ -346,7 +347,7 @@ internal object RuntimeWorlds {
                 val probe = BlockPos.containing(faceCenter.add(
                     direction.stepX * 1.0E-4, direction.stepY * 1.0E-4, direction.stepZ * 1.0E-4,
                 ).toMinecraft())
-                if (probe != blockPos) {
+                if (exposedOnly && probe != blockPos) {
                     val neighbor = level.getBlockState(probe)
                     val blocked = neighbor.getCollisionShape(level, probe).toAabbs().any { other ->
                         val center = faceCenter.add(direction.stepX * 1.0E-3, direction.stepY * 1.0E-3, direction.stepZ * 1.0E-3)

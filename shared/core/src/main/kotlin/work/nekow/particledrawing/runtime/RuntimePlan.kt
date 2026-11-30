@@ -148,6 +148,18 @@ enum class SampleMode {
     }
 }
 
+/** 表面采样包含哪些面：默认只采外露面，`ALL` 连被遮挡的内侧面也保留。 */
+enum class SampleFaces {
+    EXPOSED,
+    ALL,
+    ;
+
+    companion object {
+        @JvmStatic
+        fun parse(value: String): SampleFaces? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+    }
+}
+
 /**
  * 成员采样规格。
  *
@@ -159,6 +171,7 @@ data class SampleSpec(
     val footprint: Double = 0.2,
     val maxGap: Double? = null,
     val boundary: CoverageBoundary = CoverageBoundary.NONE,
+    val faces: SampleFaces = SampleFaces.EXPOSED,
     val perMemberLimit: Int = 4096,
     val bindLimit: Int = 1024,
 ) {

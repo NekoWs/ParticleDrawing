@@ -156,6 +156,8 @@ object RuntimeInputs {
     const val MEMBER_Z = "member_z"
     const val MEMBER_SAMPLES = "member_samples"
     const val MEMBER_BOUND = "member_bound"
+    /** 方块成员的原位方块是否仍然存在；非方块成员/未知维度按 1 处理。 */
+    const val MEMBER_PRESENT = "member_present"
     const val EVENT_X = "event_x"
     const val EVENT_Y = "event_y"
     const val EVENT_Z = "event_z"
@@ -168,7 +170,7 @@ object RuntimeInputs {
 
     val NAMES: Set<String> = linkedSetOf(
         OWNER_VALID, OWNER_PRESENT, MEMBERS, AGE_TICKS, CREATED_TICKS, GAME_TIME,
-        MEMBER_X, MEMBER_Y, MEMBER_Z, MEMBER_SAMPLES, MEMBER_BOUND,
+        MEMBER_X, MEMBER_Y, MEMBER_Z, MEMBER_SAMPLES, MEMBER_BOUND, MEMBER_PRESENT,
         EVENT_X, EVENT_Y, EVENT_Z, EVENT_NX, EVENT_NY, EVENT_NZ, EVENT_VX, EVENT_VY, EVENT_VZ,
     )
 

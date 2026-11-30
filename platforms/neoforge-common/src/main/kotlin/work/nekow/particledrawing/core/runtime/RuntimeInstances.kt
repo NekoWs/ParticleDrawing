@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.core.runtime
 
+import net.minecraft.core.BlockPos
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
@@ -35,6 +36,8 @@ import kotlin.io.path.readText
  */
 internal object RuntimeInstances {
     private val logger = LogManager.getLogger("ParticleDrawing")
+    /** 成员退休过渡时写给成员来源的变量名；配方可用它做收缩/淡出。 */
+    private const val CLOSING_VARIABLE = "closing"
 
     internal class ServerInstance(
         val id: UUID,
@@ -560,7 +563,7 @@ internal object RuntimeInstances {
                 val cell = Pos3i.containing(position)
                 val points = RuntimeWorlds.surfaceSamples(
                     level, cell, instance.sampling.footprint, instance.sampling.maxGap,
-                    instance.sampling.boundary, instance.sampling.perMemberLimit,
+                    instance.sampling.boundary, instance.sampling.faces == SampleFaces.EXPOSED, instance.sampling.perMemberLimit,
                 )
                 points.mapIndexed { index, point ->
                     val local = point.position.subtract(origin)
@@ -646,6 +649,7 @@ internal object RuntimeInstances {
                 sourceOwners.remove(handle.id)
                 runCatching { handle.remove() }.onFailure { errors += RuntimeError.internal(it.message) }
             }
+            pendingRetires.entries.removeIf { it.value.instanceId == instanceId && it.value.memberKey == member.key }
         }
         if (removed.isNotEmpty()) {
             if (instance.bindMode == BindMode.MERGED) {
@@ -739,7 +743,10 @@ internal object RuntimeInstances {
         val removed = instance.guardIds.filter { id ->
             NameGlob.matches(pattern, id.toString()) || id.toString().startsWith(pattern.removeSuffix("*"))
         }
-        removed.forEach { guards.remove(it); pendingRetires.remove(it) }
+        removed.forEach { id ->
+            guards.remove(id)
+            pendingRetires.entries.removeIf { it.value.guardId == id }
+        }
         instance.guardIds.removeAll(removed.toSet())
         instance.bump()
         return removed.size
@@ -759,9 +766,20 @@ internal object RuntimeInstances {
 
     private fun tickPendingRetires() {
         if (pendingRetires.isEmpty()) return
-        val due = pendingRetires.values.filter { it.dueTick <= gameTime }
-        for (retire in due) {
-            pendingRetires.remove(retire.guardId)
+        // 成员消退期：正式移除前的最后 fadeTicks 内把 closing 置 1，
+        // 让配方自己把粒子收小/淡出；条件在消退期内恢复时会取消并复原。
+        val fading = pendingRetires.entries.filter { (_, retire) ->
+            retire.memberKey != null && retire.fadeTicks > 0 && !retire.fadeApplied &&
+                gameTime >= retire.dueTick - retire.fadeTicks
+        }
+        for ((key, retire) in fading) {
+            val instance = instances[retire.instanceId] ?: continue
+            startMemberFade(instance, retire.memberKey!!)
+            pendingRetires[key] = retire.copy(fadeApplied = true)
+        }
+        val dueKeys = pendingRetires.entries.filter { it.value.dueTick <= gameTime }.map { it.key }.toList()
+        for (key in dueKeys) {
+            val retire = pendingRetires.remove(key) ?: continue
             val instance = instances[retire.instanceId] ?: continue
             if (retire.memberKey != null) {
                 // 成员级守卫只删命中成员，守卫本身继续覆盖后续新增成员。
@@ -777,9 +795,33 @@ internal object RuntimeInstances {
         }
     }
 
+    /** 成员退休过渡：只写来源变量并进入 STOPPING，不提前删粒子。 */
+    private fun startMemberFade(instance: ServerInstance, memberKey: String) {
+        instance.memberSources[memberKey]?.let { handle ->
+            runCatching { handle.variable(CLOSING_VARIABLE, 1.0) }
+        }
+        instance.members.patch(
+            memberKey,
+            MemberPatch(state = MemberState.STOPPING, updatedAtTick = gameTime),
+        )
+    }
+
+    /** 条件恢复时撤销消退，避免已经置 1 的 closing 留在来源上。 */
+    private fun cancelMemberFade(instance: ServerInstance, memberKey: String) {
+        instance.memberSources[memberKey]?.let { handle ->
+            runCatching { handle.variable(CLOSING_VARIABLE, 0.0) }
+        }
+        instance.members.patch(
+            memberKey,
+            MemberPatch(state = MemberState.ACTIVE, updatedAtTick = gameTime),
+        )
+    }
+
     fun handleEvent(event: WorldEvent) {
         if (event.type == WorldEventType.CUSTOM) return
         for (spec in guards.matchingEvent(event)) evaluateGuard(spec, event)
+        // 事件是即时入口：同刻推进消退，保证 2 刻退休从事件发生刻开始算。
+        tickPendingRetires()
     }
 
     private fun evaluateGuard(spec: GuardSpec, event: WorldEvent?) {
@@ -828,11 +870,14 @@ internal object RuntimeInstances {
             UUID.nameUUIDFromBytes("${spec.id}:${member.key}".toByteArray())
         } else spec.id
         if (!evaluation.retire) {
-            pendingRetires.remove(retireKey)
+            pendingRetires.remove(retireKey)?.let { pending ->
+                if (pending.fadeApplied && pending.memberKey != null) cancelMemberFade(instance, pending.memberKey)
+            }
             return
         }
         if (spec.once) guards.markRetired(spec.id)
         if (pendingRetires.containsKey(retireKey)) return
+        val fadeTicks = if (member != null) spec.fadeTicks else 0
         pendingRetires[retireKey] = PendingRetire(
             guardId = spec.id,
             instanceId = instance.id,
@@ -840,7 +885,8 @@ internal object RuntimeInstances {
             memberPattern = (spec.target as? GuardTarget.Member)?.pattern,
             memberKey = member?.key,
             policy = spec.policy,
-            dueTick = gameTime + spec.graceTicks,
+            dueTick = gameTime + spec.graceTicks + fadeTicks,
+            fadeTicks = fadeTicks,
         )
         if (spec.graceTicks <= 0) tickPendingRetires()
     }
@@ -860,6 +906,7 @@ internal object RuntimeInstances {
             input[RuntimeInputs.MEMBER_Z] = member.position?.z ?: 0.0
             input[RuntimeInputs.MEMBER_SAMPLES] = member.sampleCount.toDouble()
             input[RuntimeInputs.MEMBER_BOUND] = member.sampleCountBound.toDouble()
+            input[RuntimeInputs.MEMBER_PRESENT] = memberPresent(instance, member)
             for ((name, value) in member.params) input[name] = value
         }
         if (event != null) {
@@ -867,6 +914,21 @@ internal object RuntimeInstances {
             event.payload.forEach { (name, value) -> input[name] = value }
         }
         return input
+    }
+
+    /**
+     * 方块成员的原位方块是否还存在。
+     *
+     * 成员位置不在已加载区块时返回 1（未知不当作消失），非方块成员返回 1；
+     * 区域来源会为成员写入方块 ID 标签，用标签非空区分方块成员。
+     */
+    private fun memberPresent(instance: ServerInstance, member: MemberRecord): Double {
+        if (member.tags.isEmpty()) return 1.0
+        val position = member.position ?: return 1.0
+        val level = RuntimeWorlds.level(instance.dimension) ?: return 1.0
+        val blockPos = BlockPos.containing(position.x, position.y, position.z)
+        if (!level.isLoaded(blockPos)) return 1.0
+        return if (level.getBlockState(blockPos).isAir) 0.0 else 1.0
     }
 
     // ── 对账 ────────────────────────────────────────────────────────────────

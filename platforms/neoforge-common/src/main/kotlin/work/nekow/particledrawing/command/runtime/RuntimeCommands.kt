@@ -61,6 +61,7 @@ import work.nekow.particledrawing.runtime.Pos3i
 import work.nekow.particledrawing.runtime.QueryField
 import work.nekow.particledrawing.runtime.RuntimeError
 import work.nekow.particledrawing.runtime.RuntimeJson
+import work.nekow.particledrawing.runtime.SampleFaces
 import work.nekow.particledrawing.runtime.SampleMode
 import work.nekow.particledrawing.runtime.SampleSpec
 import work.nekow.particledrawing.runtime.TickContext
@@ -533,6 +534,10 @@ internal object RuntimeCommands {
                     val value = input.choice(listOf("none", "include", "exclude"))
                     sampling = sampling.copy(boundary = CoverageBoundary.parse(value) ?: CoverageBoundary.NONE)
                 }
+                input.take("faces") -> {
+                    val value = input.choice(listOf("exposed", "all"))
+                    sampling = sampling.copy(faces = SampleFaces.parse(value) ?: SampleFaces.EXPOSED)
+                }
                 input.take("sample_limit") -> sampling = sampling.copy(perMemberLimit = input.integer("sample_limit", 1, 8192))
                 input.take("bind_limit") -> sampling = sampling.copy(bindLimit = input.integer("bind_limit", 1, 4096))
                 input.take("param") -> {
@@ -800,6 +805,7 @@ internal object RuntimeCommands {
                 var cadence = 0
                 var once = false
                 var grace = 0
+                var fade = 0
                 var policy = GuardPolicy.REMOVE
                 var onError = GuardErrorPolicy.IGNORE
                 val events = linkedSetOf<WorldEventType>()
@@ -807,6 +813,7 @@ internal object RuntimeCommands {
                     when {
                         input.take("cadence") -> cadence = input.integer("cadence", 1, 1_000_000)
                         input.take("grace") -> grace = input.integer("grace", 0, 1_000_000)
+                        input.take("fade") -> fade = input.integer("fade", 1, 1_000_000)
                         input.take("once") -> once = true
                         input.take("remove") -> policy = GuardPolicy.REMOVE
                         input.take("stop") -> policy = GuardPolicy.STOP
@@ -849,6 +856,7 @@ internal object RuntimeCommands {
                                 cadenceTicks = cadence,
                                 onEvents = events,
                                 graceTicks = grace,
+                                fadeTicks = fade,
                                 once = once,
                                 policy = policy,
                                 onError = onError,

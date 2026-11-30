@@ -127,6 +127,7 @@ Frame(origin, yaw, pitch, scale, velocity)
   footprint <r>      # 单颗粒子世界尺寸，默认 0.2
   max_gap <r>        # 覆盖目标允许的最大间隙
   boundary none|include|exclude
+  faces exposed|all  # 默认只采外露面；all 连被遮挡的内侧面一起采，方块被挖开后相邻面仍有覆盖
   sample_limit <n>   # 每个成员样本上限，默认 4096
   bind_limit <n>     # 本次实际发行的粒子来源上限，默认 1024
   param <名> <数字>    # 实例级参数，进入成员参数与配方变量
@@ -168,7 +169,7 @@ Frame(origin, yaw, pitch, scale, velocity)
 
 /pdraw runtime guard add <instance> [member <pattern>] keep while <expr> [选项]
 /pdraw runtime guard add <instance> [member <pattern>] retire when <expr> [选项]
-选项: [cadence <ticks>] [on <event>] [grace <ticks>] [once] [remove|stop] [on_error ignore|stop|remove|fail]
+选项: [cadence <ticks>] [on <event>] [grace <ticks>] [fade <ticks>] [once] [remove|stop] [on_error ignore|stop|remove|fail]
 /pdraw runtime guard list <instance>
 /pdraw runtime guard remove <instance> <guard-id|pattern>
 ```
@@ -179,11 +180,15 @@ Frame(origin, yaw, pitch, scale, velocity)
 
 ```text
 owner_valid owner_present members age_ticks created_ticks game_time
-member_x member_y member_z member_samples member_bound
+member_x member_y member_z member_samples member_bound member_present
 event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 ```
 
 实例参数名也可直接作为变量使用。条件错误按 `on_error` 处理，并且同一守卫只记录一次日志。
+
+`member_present` 只对方块成员有意义：成员位置所在方块变为空气时为 `0`，区块未加载或非方块成员按 `1`（未知不当作消失）。因此区域成员可以用 `retire when "member_present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
+
+成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。来源没有 `closing` 变量时忽略（仍按时移除）。
 
 ### 4.6 可见性、LOD、预算、指标、快照
 

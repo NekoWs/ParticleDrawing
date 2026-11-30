@@ -411,6 +411,7 @@ object RuntimeJson {
         addProperty("footprint", spec.footprint)
         addProperty("maxGap", spec.maxGap)
         addProperty("boundary", spec.boundary.name)
+        addProperty("faces", spec.faces.name)
         addProperty("perMemberLimit", spec.perMemberLimit)
         addProperty("bindLimit", spec.bindLimit)
     }
@@ -420,6 +421,7 @@ object RuntimeJson {
         footprint = source.get("footprint")?.takeUnless { it.isJsonNull }?.asDouble ?: 0.2,
         maxGap = source.get("maxGap")?.takeUnless { it.isJsonNull }?.asDouble,
         boundary = CoverageBoundary.entries.firstOrNull { it.name == source.stringOrNull("boundary") } ?: CoverageBoundary.NONE,
+        faces = SampleFaces.entries.firstOrNull { it.name == source.stringOrNull("faces") } ?: SampleFaces.EXPOSED,
         perMemberLimit = source.intOr("perMemberLimit", 4096),
         bindLimit = source.intOr("bindLimit", 1024),
     )
