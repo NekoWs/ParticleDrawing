@@ -6,7 +6,7 @@
 
 - 以 `git grep -w <symbol> HEAD -- '*.kt' '*.java'` 复核引用数：只有声明、没有调用点（且不是事件/注册/反射入口）才判定为死代码。
 - 删除后必须通过：`shared/core` 472+ 测试、平台 380+ 测试、三目标 `runGameTestServer -PpdSelfTest`（61+ 项，真实命令分发）。
-- 删除过的项：`HelpChat.divider/HelpButton/buttonsRow/HelpClick.COPY`、`ParticleCommandsV2.checkSyntax`、`RuntimeCommands.TickContext.describe`、`RuntimeJson.meshUvToJson`、`RuntimeGuards.instancesWithGuards`、`ScriptRuntime` 的 9 个零引用私有助手、`ClientAnimationPlayer` 的 `groupSets/buildOwnerSets/groupSpinLocal/groupRotLocal`、`ParticleData.hasVelocity/setLifetime/lifeProgress/toSnapshot`、`ParticleCommandOptions.provided`、`VisualMath.EDITOR_UNIT_WIDTH`、35 个旧帮助语言键。
+- 删除过的项：`HelpChat.divider/HelpButton/buttonsRow/HelpClick.COPY`、`ParticleCommandsV2.checkSyntax`、`RuntimeCommands.TickContext.describe`、`RuntimeJson.meshUvToJson`、`RuntimeGuards.instancesWithGuards`、`ScriptRuntime` 的 9 个零引用私有助手、`ClientAnimationPlayer` 的 `groupSets/buildOwnerSets/groupSpinLocal/groupRotLocal`、`ParticleData.hasVelocity/setLifetime/lifeProgress/toSnapshot`、`ParticleCommandOptions.provided`、`VisualMath.EDITOR_UNIT_WIDTH`、96 个旧语言键（旧帮助/旧 recipe/group/morph 命令文案）。
 - 通配匹配：`CommandNamePattern.matches` 已委托 `NameGlob.matches`，由 `CommandPatternTest` 对同组模式和名字做等价断言。
 - 列表命令统一空态：空列表返回 1 并明确“当前维度没有 …”，避免悬空的“已列出：”。
 

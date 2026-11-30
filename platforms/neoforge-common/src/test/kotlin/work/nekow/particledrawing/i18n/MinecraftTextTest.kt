@@ -5,7 +5,6 @@ import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.FormattedText
 import net.minecraft.network.chat.contents.TranslatableContents
 import net.minecraft.util.FormattedCharSequence
-import net.minecraft.world.phys.Vec3
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -14,9 +13,8 @@ import kotlin.test.assertIs
 class MinecraftTextTest {
     @Test
     fun repliesFollowTheReceivingLanguage() {
-        val pos = Vec3(0.0, 64.0, 0.0)
-        val group = translation("command.group.create", "cube", pos).component()
-        assertEquals(pos.toString(), assertIs<TranslatableContents>(group.contents).args[1])
+        val group = translation("command.v2.draw", "cube", 12, "").component()
+        assertEquals("cube", assertIs<TranslatableContents>(group.contents).args[0])
         val error = LocalizedArgumentException(
             translation("error.command.identifier", translation("field.variable_name"), "3x"),
         )
@@ -28,13 +26,13 @@ class MinecraftTextTest {
         val original = Language.getInstance()
         try {
             Language.inject(language("en_us"))
-            assertEquals("Created group cube at $pos", group.string)
+            assertEquals("Drew cube · 12 particles", group.string)
             assertEquals("Invalid variable name: 3x", failure.string)
             Language.inject(language("zh_cn"))
-            assertEquals("已创建组 cube，轴心 $pos", group.string)
+            assertEquals("已绘制 cube · 12 个粒子", group.string)
             assertEquals("变量名无效：3x", failure.string)
             Language.inject(language())
-            assertEquals("Created group cube at $pos", group.string)
+            assertEquals("Drew cube · 12 particles", group.string)
         } finally {
             Language.inject(original)
         }
