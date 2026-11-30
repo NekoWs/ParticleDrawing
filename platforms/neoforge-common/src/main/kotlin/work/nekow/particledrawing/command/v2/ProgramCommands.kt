@@ -232,8 +232,10 @@ internal object ProgramCommands {
     private fun action(input: CommandInput): (CommandSourceStack) -> Step {
         val name = input.choice(actions)
         fun ticks(min: Int = 0, label: String = "ticks") = input.integer(label, min, Int.MAX_VALUE / 50)
-        fun ease(default: EasingType = EasingType.LINEAR) =
-            if (input.take("ease")) ParticleCommandOptionParser.easing(input.value("easing", ParticleCommandOptionParser.easingNames)) else default
+        fun ease(default: EasingType = EasingType.LINEAR): EasingType =
+            if (input.take("ease") || input.take("easing")) {
+                ParticleCommandOptionParser.easing(input.value("easing", ParticleCommandOptionParser.easingNames))
+            } else default
         fun axis(): Vec3 = input.vector("axis").also {
             if (it.lengthSqr() == 0.0 || !it.lengthSqr().isFinite()) input.invalid("nonzero axis", it.toString())
         }

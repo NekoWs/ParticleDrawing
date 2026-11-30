@@ -79,7 +79,7 @@ internal object DrawCommands {
             val feedbackName = if (!dryrun) {
                 val group = manager.createGroup(pivot)
                 val entry = CommandParticleGroups.install(dimension, name, group)
-                spawn(group, particles)
+                spawn(entry, particles)
                 record(entry, readyDelay)
                 if (steps.isNotEmpty()) ProgramCommands.apply(dimension, entry, steps, state, false)
                 entry.name
@@ -312,7 +312,8 @@ internal object DrawCommands {
         requireLocalized(count <= capacity) { translation("error.command.v2.draw_capacity", count, capacity) }
     }
 
-    private fun spawn(group: ParticleGroup, particles: List<Particle>) {
+    private fun spawn(entry: CommandParticleGroups.Entry, particles: List<Particle>) {
+        val group = entry.group
         val manager = group.manager
         val engine = manager.getEngine()
         if (engine.getGroup(group.id) == null) engine.createGroup(group.id, group.pivot)
@@ -336,7 +337,13 @@ internal object DrawCommands {
         for (particle in particles) {
             val delay = particle.placement.delay
             if (delay == 0) place(particle)
-            else AnimationScheduler.scheduleOwned(manager.dimensionId, delay, group.id) { place(particle) }
+            else AnimationScheduler.scheduleOwned(manager.dimensionId, delay, group.id) {
+                try {
+                    place(particle)
+                } catch (error: Throwable) {
+                    CommandParticleGroups.reportError(entry, error)
+                }
+            }
         }
     }
 
@@ -359,7 +366,25 @@ internal object DrawCommands {
             }
         }
         val name = input.name(CommandParticleGroups.names(dimension))
-        return when (val op = input.choice(listOf("create", "reset", "append", "program", "morph"))) {
+        return when (val op = input.choice(listOf("status", "create", "reset", "append", "program", "morph"))) {
+            "status" -> {
+                input.finish()
+                command {
+                    val entry = entry(dimension, name)
+                    val readyIn = (entry.membersReadyTick - AnimationScheduler.currentTick()).coerceAtLeast(0L)
+                    source.reply({
+                        translation(
+                            "command.v2.group.status", name, entry.group.size(), entry.programmed, readyIn,
+                            entry.lastError ?: translation("command.v2.group.status_ok"),
+                            if (entry.lastError == null) "" else translation(
+                                "command.v2.group.status_error_age", AnimationScheduler.currentTick() - entry.lastErrorTick,
+                            ),
+                            entry.lastErrorCount,
+                        ).component()
+                    })
+                    1
+                }
+            }
             "create", "reset" -> {
                 input.expect("at")
                 val pivot = input.coordinates()
@@ -388,7 +413,7 @@ internal object DrawCommands {
                     }
                     checkCapacity(manager, particles.size)
                     if (!dryrun) {
-                        spawn(entry.group, particles)
+                        spawn(entry, particles)
                         val delay = particles.maxOf { it.placement.delay }
                         record(entry, if (delay == 0) 0 else delay + 1)
                     }

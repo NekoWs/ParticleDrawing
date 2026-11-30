@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation
 
+import work.nekow.particledrawing.diagnostics.DiagnosticLevel
+import work.nekow.particledrawing.diagnostics.Diagnostics
 import work.nekow.particledrawing.light.LightShape
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.script.AudioValue
@@ -198,19 +200,10 @@ class ClientAnimationPlayer(
     // 预构建求值索引，避免每 tick 线性扫描轨道 / 组 / 粒子
     private val trackIndex: Map<TrackPr, Map<String, AnimTrack>> = buildTrackIndex()
     private val opTrackIndex: Map<TrackPr, Map<String, List<AnimTrack>>> = buildOpTrackIndex()
-    private val groupSets: Map<String, Set<String>> = buildOwnerSets()
-    private val groupSpinLocal: Set<String> = animation.groupSpinSpace.filterValues { it }.keys
-    private val groupRotLocal: Set<String> = animation.groupRotSpace.filterValues { it }.keys
     private val particleGroupIndex: Map<String, Set<String>> = buildParticleGroupIndex()
     private val groupCentroidCache: Map<String, Vec3> = buildGroupCentroids()
 
     /** owner 键（'g:名' | 't:id'）→ 成员集合。 */
-    private fun buildOwnerSets(): Map<String, Set<String>> {
-        val map = HashMap<String, Set<String>>()
-        for ((name, members) in animation.groups) map["g:$name"] = members.toSet()
-        for (tx in animation.texts) map["t:${tx.id}"] = tx.memberIds().toSet()
-        return map
-    }
     private val camUp = Vec3(0.0, 1.0, 0.0)
 
     // UV 字段表达式：普通粒子 index=全局序号、count=粒子总数（普通 + 派生）；
@@ -237,7 +230,7 @@ class ClientAnimationPlayer(
         } catch (e: Throwable) {
             // 失败结果也要缓存：getOrPut 遇到 null 会每颗粒子每帧重新解析并刷日志。
             uvExprFailed += expr
-            println(translation("log.uv.compile", e.message).resolve())
+            Diagnostics.report(DiagnosticLevel.WARN, "script.uv", translation("log.uv.compile", e.message).resolve(), e)
             null
         }
     }
@@ -250,7 +243,7 @@ class ClientAnimationPlayer(
             val v = runner.eval(ctx)
             if (v.isFinite()) v else fallback
         } catch (e: Throwable) {
-            if (uvEvalWarned.add(expr)) println(translation("log.uv.evaluate", e.message).resolve())
+            if (uvEvalWarned.add(expr)) Diagnostics.report(DiagnosticLevel.WARN, "script.uv", translation("log.uv.evaluate", e.message).resolve(), e)
             fallback
         }
     }
@@ -511,7 +504,7 @@ class ClientAnimationPlayer(
         rt.lastPhaseMs = fx.st.toDouble()
         rt
     } catch (e: Throwable) {
-        println(translation("log.script.compile", fx.id, e.message).resolve())
+        Diagnostics.report(DiagnosticLevel.ERROR, "script.compile", translation("log.script.compile", fx.id, e.message).resolve(), e)
         null
     }
 
@@ -533,7 +526,7 @@ class ClientAnimationPlayer(
         try {
             ScriptRuntime.runSpawnSetup(rt.program, rt.objState, makeCtx(fx, rt, fx.st.toDouble()))
         } catch (e: Throwable) {
-            println(translation("log.script.setup", fx.id, e.message).resolve())
+            Diagnostics.report(DiagnosticLevel.ERROR, "script.setup", translation("log.script.setup", fx.id, e.message).resolve(), e)
         }
     }
 
@@ -554,7 +547,7 @@ class ClientAnimationPlayer(
             spawn = rt::spawn,
             deltaMs = fxDeltaMs(rt, t),
             fastMath = fx.fastMath,
-            print = { line -> println("[pdrawc:${fx.id}] $line") },
+            print = { line -> Diagnostics.report(DiagnosticLevel.INFO, "script.print", line) },
             st = fx.st.toDouble(),
             maxMs = maxMs.toDouble(),
             view = rt.view,
@@ -777,7 +770,7 @@ class ClientAnimationPlayer(
             try {
                 rt.restoreForLoopStart(target.toDouble())
             } catch (e: Throwable) {
-                println(translation("log.script.rewind", rt.fx.id, e.message).resolve())
+                Diagnostics.report(DiagnosticLevel.WARN, "script.rewind", translation("log.script.rewind", rt.fx.id, e.message).resolve(), e)
             }
         }
     }
@@ -834,7 +827,7 @@ class ClientAnimationPlayer(
             applyCameraOrbit(pos, target, rot, cam.rotLocal, cam.roll)
         }
         val roll = cam.roll
-        val fov = scalarAt(TrackPr.FOV, id, t, cam.fov) + opDeltaAt(TrackPr.FOV, id, t)
+        val fov = cameraFovAt(id, t, cam.fov)
         return CameraPose(pos, target, roll, fov)
     }
 
@@ -898,6 +891,15 @@ class ClientAnimationPlayer(
     }
 
     /** 摄像机单分量求值（pos/target；set=绝对值，op=增量叠加到基础值）。 */
+    /**
+     * FOV 与编辑器 `cameras.js` 的预览口径一致：有 SET 轨道用 SET 绝对值；没有 SET 时，
+     * 手写/旧工程导入的 OP 轨道按“绝对值”解释（编辑器预览忽略 mode）。其他相机分量统一 SET+OP。
+     */
+    private fun cameraFovAt(id: String, t: Double, base: Double): Double {
+        findTrackByPr(TrackPr.FOV, id)?.let { if (it.keyframes.isNotEmpty()) return trackValueAt(it, t, base) }
+        val op = opTrackIndex[TrackPr.FOV]?.get(id)?.firstOrNull { it.keyframes.isNotEmpty() }
+        return op?.let { trackValueAt(it, t, 0.0) } ?: base
+    }
     private fun cameraComponentAt(id: String, pr: TrackPr, base: Double, t: Double): Double {
         // 相机分量与粒子/函数对象一致：SET 轨道给绝对值，OP 轨道按增量叠加；两者都缺时用模型基值。
         val setValue = findTrackByPr(pr, id)?.let { trackValueAt(it, t, base) } ?: base
@@ -949,7 +951,7 @@ class ClientAnimationPlayer(
             try {
                 advanceFx(fx, rt, t)
             } catch (e: Throwable) {
-                println(translation("log.script.advance", fx.id, e.message).resolve())
+                Diagnostics.report(DiagnosticLevel.ERROR, "script.advance", translation("log.script.advance", fx.id, e.message).resolve(), e)
             }
         }
     }
@@ -961,7 +963,7 @@ class ClientAnimationPlayer(
             try {
                 reconcileFxStates(fx, rt, t, t - fx.st)
             } catch (e: Throwable) {
-                println(translation("log.script.reconcile", fx.id, e.message).resolve())
+                Diagnostics.report(DiagnosticLevel.ERROR, "script.reconcile", translation("log.script.reconcile", fx.id, e.message).resolve(), e)
             }
         }
     }
@@ -1060,7 +1062,7 @@ class ClientAnimationPlayer(
                         // 跑过的阶段才算「上一次」，this.delta 从它起算。
                         rt.lastPhaseMs = b
                     } catch (e: Throwable) {
-                        println(translation("log.script.tick", fx.id, e.message).resolve())
+                        Diagnostics.report(DiagnosticLevel.ERROR, "script.tick", translation("log.script.tick", fx.id, e.message).resolve(), e)
                         break
                     }
                 }
@@ -1082,7 +1084,7 @@ class ClientAnimationPlayer(
                     ScriptRuntime.runProcessFrame(rt.program, rt.objState, frameCtx)
                     rt.lastPhaseMs = t
                 } catch (e: Throwable) {
-                    println(translation("log.script.process", fx.id, e.message).resolve())
+                    Diagnostics.report(DiagnosticLevel.ERROR, "script.process", translation("log.script.process", fx.id, e.message).resolve(), e)
                 }
             }
             // 捕获 process 后快照：loop 动画首圈、恰在 t == st、process 执行后。

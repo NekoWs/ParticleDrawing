@@ -64,7 +64,6 @@ import work.nekow.particledrawing.runtime.RuntimeJson
 import work.nekow.particledrawing.runtime.SampleFaces
 import work.nekow.particledrawing.runtime.SampleMode
 import work.nekow.particledrawing.runtime.SampleSpec
-import work.nekow.particledrawing.runtime.TickContext
 import work.nekow.particledrawing.runtime.VisibilityPolicy
 import work.nekow.particledrawing.runtime.WorldEventType
 import java.nio.file.Files
@@ -139,7 +138,7 @@ internal object RuntimeCommands {
     // ── instance ────────────────────────────────────────────────────────────
 
     private fun instance(input: CommandInput, source: CommandSourceStack): () -> Int {
-        return when (val op = input.choice(listOf("list", "inspect", "rename", "stop", "remove", "members", "member"))) {
+        return when (val op = input.choice(listOf("list", "inspect", "rename", "stop", "remove", "delete", "members", "member"))) {
             "list" -> {
                 var state: InstanceState? = null
                 var tag: String? = null
@@ -243,7 +242,7 @@ internal object RuntimeCommands {
                     }
                 }
             }
-            "stop", "remove" -> {
+            "stop", "remove", "delete" -> {
                 val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
                 input.finish()
                 return {
@@ -252,7 +251,7 @@ internal object RuntimeCommands {
                         source.replyFailure(translation("command.runtime.instance.missing", name).component())
                         0
                     } else {
-                        val error = RuntimeInstances.stop(instance.id, remove = op == "remove")
+                        val error = RuntimeInstances.stop(instance.id, remove = op != "stop")
                         if (error != null) {
                             source.replyFailure(error.message().component())
                             0
@@ -265,7 +264,9 @@ internal object RuntimeCommands {
             }
             "members" -> {
                 val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
-                val pattern = if (input.hasNext()) input.namePattern(emptyList()) else null
+                val pattern = if (input.hasNext()) {
+                    input.namePattern(instancesId(source, name)?.let { RuntimeInstances.memberRecords(it) }?.map { it.key } ?: emptyList())
+                } else null
                 input.finish()
                 return {
                     val instance = lookup(source, name)
@@ -561,7 +562,7 @@ internal object RuntimeCommands {
                 input.take("sample_limit") -> sampling = sampling.copy(perMemberLimit = input.integer("sample_limit", 1, 8192))
                 input.take("bind_limit") -> sampling = sampling.copy(bindLimit = input.integer("bind_limit", 1, 4096))
                 input.take("param") -> {
-                    val field = input.name()
+                    val field = input.name(RuntimeDefinitions.get(definitionName)?.params?.params?.map { it.name } ?: emptyList())
                     val paramSpec = RuntimeDefinitions.get(definitionName)?.params?.params?.firstOrNull { it.name == field }
                     params[field] = when (paramSpec?.type ?: ParamType.NUMBER) {
                         ParamType.NUMBER -> ParamValue.Number(input.number(field))
@@ -836,7 +837,9 @@ internal object RuntimeCommands {
         return when (val op = input.choice(listOf("add", "list", "remove"))) {
             "add" -> {
                 val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
-                val memberPattern = if (input.take("member")) input.namePattern(emptyList()) else null
+                val memberPattern = if (input.take("member")) {
+                    input.namePattern(instancesId(source, name)?.let { RuntimeInstances.memberRecords(it) }?.map { it.key } ?: emptyList())
+                } else null
                 val kind = input.choice(listOf("keep", "retire"))
                 if (kind == "keep") input.expect("while") else input.expect("when")
                 val conditionText = input.formula("condition")
@@ -954,7 +957,7 @@ internal object RuntimeCommands {
             }
             "remove" -> {
                 val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
-                val pattern = input.namePattern(memberRecordsIfAny(name).map { it.key })
+                val pattern = input.namePattern(instancesId(source, name)?.let { RuntimeInstances.guardSpecs(it) }?.map { it.id.toString() } ?: emptyList())
                 input.finish()
                 return {
                     val instance = lookup(source, name)
@@ -1473,7 +1476,4 @@ internal object RuntimeCommands {
     internal fun RuntimeError.message(): work.nekow.particledrawing.i18n.LocalizedText = translation(
         "runtime.error.${code.name.lowercase()}", target ?: "-", field ?: "-", detail ?: "-",
     )
-
-    @Suppress("unused")
-    private fun TickContext.describe(): String = "$dimension@$gameTime"
 }

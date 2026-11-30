@@ -55,12 +55,16 @@ class CameraOrbitPlayerTest {
     }
 
     @Test
-    fun cameraFovCombinesSetAndOpTracks() {
+    fun cameraFovFollowsEditorPreviewSemantics() {
         val cam = AnimCamera("cam1", "c", doubleArrayOf(0.0, 0.0, 0.0), doubleArrayOf(0.0, 0.0, 1.0), 0.0, 50.0)
-        val pose = assertNotNull(
+        val set = assertNotNull(
             player(cam, listOf(track(TrackPr.FOV, 70.0), track(TrackPr.FOV, 5.0, AnimTrack.Mode.OP))).cameraPoseAt("cam1", 0.0),
         )
-        assertEquals(75.0, pose.fov, 1e-9)
+        assertEquals(70.0, set.fov, 1e-9, "有 SET 轨道时 SET 优先")
+        val opOnly = assertNotNull(
+            player(cam, listOf(track(TrackPr.FOV, 5.0, AnimTrack.Mode.OP))).cameraPoseAt("cam1", 0.0),
+        )
+        assertEquals(5.0, opOnly.fov, 1e-9, "无 SET 时 OP 与编辑器预览一样按绝对值解释")
     }
 
     @Test

@@ -150,9 +150,25 @@ internal object EmitterCommands {
         else -> null
     }
 
-    private fun CommandInput.mode(burst: Boolean): Launch =
-        Launch(burst, (listOf("standard", "instanced", "synced") + if (burst) listOf("gpu") else emptyList())
-            .firstOrNull(::take) ?: "standard")
+    private fun CommandInput.mode(burst: Boolean): Launch {
+        val valid = listOf("standard", "instanced", "synced") + if (burst) listOf("gpu") else emptyList()
+        // 两种写法都收：裸写 standard/instanced/... 与显式 mode <m>（与 bind 一致）。
+        if (take("mode")) {
+            val raw = value("mode", valid)
+            if (raw !in valid) invalid("mode (${valid.joinToString("|")})", raw)
+            return Launch(burst, raw)
+        }
+        val picked = valid.firstOrNull { peek() == it }
+        if (picked != null) {
+            take(picked)
+            return Launch(burst, picked)
+        }
+        // 明确的模式词但当前动词不支持（如 start gpu）要给出可用值，而不是落到 end-of-command。
+        if (peek() in setOf("standard", "instanced", "synced", "gpu")) {
+            invalid("mode (${valid.joinToString("|")})", peek())
+        }
+        return Launch(burst, "standard")
+    }
 
     private fun fresh(source: CommandSourceStack?) = Draft(
         source?.let { RecipeAnchor(it.position) } ?: RecipeAnchor(Vec3.ZERO),

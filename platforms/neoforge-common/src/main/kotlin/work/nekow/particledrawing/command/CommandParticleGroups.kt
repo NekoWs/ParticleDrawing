@@ -6,6 +6,7 @@ import work.nekow.particledrawing.command.v2.GroupActions
 import work.nekow.particledrawing.command.v2.ProgramCommands
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import java.util.UUID
+import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
@@ -23,6 +24,11 @@ internal object CommandParticleGroups {
         var programState: ProgramCommands.State? = null,
         var morphDraft: GroupActions.MorphConfig? = null,
         val pendingPrograms: MutableList<() -> Unit> = arrayListOf(),
+        /** 最近一次延迟/异步动作失败原因；命令返回成功后可通过 advanced group status 查看。 */
+        var lastError: String? = null,
+        var lastErrorTick: Long = 0L,
+        var lastErrorCount: Int = 0,
+        var lastErrorLoggedTick: Long = Long.MIN_VALUE,
     )
 
     /** 每维度命名组上限，避免命令无限建组把服务端内存吃满。 */
@@ -57,6 +63,8 @@ internal object CommandParticleGroups {
         val groups = dimensions[dimension] ?: return false
         val entry = groups.remove(name) ?: return false
         entry.pendingPrograms.clear()
+        // 延迟出生任务与程序 flush 都以组 id 为 owner；删组必须一并撤销，否则到点仍会生成孤儿粒子/程序。
+        AnimationScheduler.cancelOwned(entry.group.id)
         entry.group.remove()
         if (groups.isEmpty()) dimensions.remove(dimension)
         return true
@@ -101,11 +109,34 @@ internal object CommandParticleGroups {
                 }
                 val queued = entry.pendingPrograms.toList()
                 entry.pendingPrograms.clear()
-                queued.forEach { it() }
+                for (action in queued) {
+                    try {
+                        action()
+                    } catch (error: Throwable) {
+                        reportError(entry, error)
+                    }
+                }
             }
         }
     }
 
+    /** 记录延迟/异步动作失败；已回显成功的命令可以稍后用 advanced group status 查到原因。 */
+    fun reportError(entry: Entry, error: Throwable) {
+        entry.lastError = error.diagnosticSummary()
+        entry.lastErrorTick = AnimationScheduler.currentTick()
+        entry.lastErrorCount++
+        val logFull = entry.lastErrorCount == 1 || entry.lastErrorTick - entry.lastErrorLoggedTick >= 100L
+        if (logFull) {
+            entry.lastErrorLoggedTick = entry.lastErrorTick
+            org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing").error(
+                "[PD-command] 组 {} 的延迟动作失败（第 {} 次）：{}", entry.name, entry.lastErrorCount, entry.lastError, error,
+            )
+        } else {
+            org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing").warn(
+                "[PD-command] 组 {} 的延迟动作再次失败（累计 {} 次）：{}", entry.name, entry.lastErrorCount, entry.lastError,
+            )
+        }
+    }
     /** 关卡卸载时引擎已经负责销毁，这里只丢弃旧世界引用。 */
     fun discard(dimension: UUID) {
         dimensions.remove(dimension)

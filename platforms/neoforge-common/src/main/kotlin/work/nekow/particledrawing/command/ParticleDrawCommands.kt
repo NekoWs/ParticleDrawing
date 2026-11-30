@@ -205,7 +205,7 @@ object ParticleDrawCommands {
         val start = raw.indexOfLast(Char::isWhitespace) + 1
         val before = raw.substring(0, start).trim()
         val options = when {
-            before.isBlank() -> listOf("page", "cmd", "examples") + HelpBook.ids()
+            before.isBlank() -> (listOf("page", "cmd", "examples") + HelpBook.ids()).distinct()
             before == "cmd" -> HelpCommands.ids()
             before == "page" -> (1..HelpBook.pageCount()).map(Int::toString)
             else -> emptyList()
@@ -399,6 +399,10 @@ object ParticleDrawCommands {
      * /pdraw animation debug：显示所有播放中动画的调试信息，含每刻求值用时、帧数、粒子数与时间轴。
      */
     private fun debugAnimations(ctx: CommandContext<CommandSourceStack>): Int {
+        if (!PlatformCompat.isClientDist) {
+            ctx.source.replyFailure(translation("command.animation.client_only").component())
+            return 0
+        }
         val infos = ClientAnimationManager.debugInfo()
         val engine = ClientParticleEngine.instance()
         val engineParticles = engine?.activeCount() ?: 0
@@ -418,6 +422,18 @@ object ParticleDrawCommands {
             ctx.source.reply({ msg.component() })
         }
         ctx.source.reply({ translation("command.animation.debug_total", infos.size, engineParticles).component() })
+        val diagnostics = work.nekow.particledrawing.diagnostics.Diagnostics.recent(10)
+        if (diagnostics.isNotEmpty()) {
+            ctx.source.reply({ translation("command.animation.debug_diag_header", diagnostics.size).component() })
+            for (record in diagnostics) {
+                ctx.source.reply({
+                    translation(
+                        "command.animation.debug_diag",
+                        record.level.name.lowercase(), record.source, record.message, record.detail ?: "",
+                    ).component()
+                })
+            }
+        }
         return infos.size
     }
 

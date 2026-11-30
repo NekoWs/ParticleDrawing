@@ -6,7 +6,7 @@
   "particledrawing.command.animation.none_playing": "No animations playing. Particles: %1$s",
   "particledrawing.command.animation.play": "Playing %1$s.",
   "particledrawing.command.animation.stop": "Stopped animations and effects in this dimension.",
-  "particledrawing.command.animation.usage": "/pdraw animation <list|play|stop|camera|debug|var>",
+  "particledrawing.command.animation.usage": "/pdraw animation <list|play|stop|keyframes|camera|debug|var>",
   "particledrawing.command.animation.variable": "Set %1$s = %2$s",
   "particledrawing.command.camera.stop": "Exited camera view.",
   "particledrawing.command.camera.switch": "Camera: %1$s",
@@ -730,7 +730,7 @@
   "particledrawing.command.help.examples.morph_text": "Turn one text into another in place, moving the whole group.",
   "particledrawing.command.help.examples.follow_ring": "Draw and spin a named ring.",
   "particledrawing.command.help.examples.follow_step": "Start an emitter with upward motion.",
-  "particledrawing.error.command.v2.expected": "Expected %1$s, got \"%2$s\".",
+  "particledrawing.error.command.v2.expected": "Expected %1$s, got \"%2$s\"; press Tab to see available options.",
   "particledrawing.error.command.v2.failed": "Invalid particle command parameters.",
   "particledrawing.error.command.v2.live_sample": "Stop and clear all instances before changing the sampling layout.",
   "particledrawing.error.command.v2.look_conflict": "An appearance option and a birth output write the same property.",
@@ -981,5 +981,14 @@
   "particledrawing.error.recipe.burst_owner": "Burst sources are one-shot and cannot be owner visibility-gated; use a continuous source with emit_until instead.",
   "particledrawing.error.group.expression_retire": "Cannot append an infinite expression after retire/onAnimationComplete; give the expression a finite duration.",
   "particledrawing.error.group.define_entity_delivered": "The program has already been delivered; declare entities before the first delivery or create a new group.",
-  "particledrawing.error.command.v2.define_after_delivery": "The program has been delivered; appended segments cannot define entities or set static variables. Use variable live/ease, or create a new group."
+  "particledrawing.error.command.v2.define_after_delivery": "The program has been delivered; appended segments cannot define entities or set static variables. Use variable live/ease, or create a new group.",
+  "particledrawing.command.animation.debug_diag_header": "Recent %1$s runtime diagnostics:",
+  "particledrawing.command.animation.debug_diag": "[%1$s] %2$s: %3$s (%4$s)",
+  "particledrawing.command.v2.group.status": "Group %1$s: members %2$s, programmed %3$s, delayed members ready in %4$s ticks; last error: %5$s%6$s",
+  "particledrawing.command.v2.group.status_ok": "none",
+  "particledrawing.command.v2.group.status_error_age": " (%1$s ticks ago)",
+  "particledrawing.log.recipe.stopped_evicted": "Stopped source %1$s exceeded the retention cap; forced REMOVE and reclaimed.",
+  "particledrawing.error.group.members_after_delivery": "The group program has already been delivered; members cannot be added afterwards. Create a new group with all members before first delivery.",
+  "particledrawing.error.command.v2.trailing": "Cannot write \"%1$s\" here. The option order may be wrong, a value may be missing, or spaces may need double quotes; press Tab to see available options.",
+  "particledrawing.command.animation.client_only": "This command can only be run on the client."
 }

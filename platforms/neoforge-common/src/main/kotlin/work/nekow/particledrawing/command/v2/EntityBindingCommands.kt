@@ -40,7 +40,7 @@ internal object EntityBindingCommands {
 
         val name = input.name()
         val names = EmitterCommands.templateNames(ParticleUtils.dimensionUUID(source.level))
-        val emission = if (input.take("emit")) input.name(names) else null
+        val emission = if (input.take("emit") || input.take("start")) input.name(names) else null
         val emissionMode = if (emission == null) ParticleRecipeMode.STANDARD else input.mode(burst = false)
         val events = linkedMapOf<ResourceId, Event>()
         while (input.take("on")) {

@@ -256,7 +256,12 @@ internal class CommandInput(
 
     fun finish() {
         start()
-        if (reader.canRead()) invalid("end of command", reader.remaining)
+        if (reader.canRead()) {
+            // 顺序/缺值/含空格文本都会落成这里的尾随 token；只回 “end of command” 无法让用户知道怎么改。
+            throw com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+                translation("error.command.v2.trailing", reader.remaining).component(),
+            ).createWithContext(reader)
+        }
     }
 
     fun invalid(expected: String, actual: String = peek()): Nothing {

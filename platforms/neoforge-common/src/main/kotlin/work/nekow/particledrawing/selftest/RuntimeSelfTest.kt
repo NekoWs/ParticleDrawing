@@ -652,7 +652,12 @@ object RuntimeSelfTest {
                     run("pdraw runtime guard list rt_instance") == 1 &&
                     run("pdraw runtime guard remove rt_instance *") == 1
             }
-            check("原子运行时：member 输入作用域") {
+            check("命令组：状态查询") {
+                if (run("pdraw particle draw cuboid as st_status at 0 60 0 size 2 density 3 edges") <= 0) return@check false
+                run("pdraw particle advanced group st_status status") == 1 &&
+                    run("pdraw particle delete group st_status") == 1
+            }
+            check("命令：member 输入作用域") {
                 // 实例级守卫与事件过滤器不提供成员上下文，必须显式拒绝而不是编译后永不生效。
                 run("pdraw runtime event subscribe block_break where \"member_present == 0\"") == 0 &&
                     run("pdraw runtime guard add rt_instance retire when \"member_present == 0\" cadence 1") == 0

@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.server
 
 import work.nekow.particledrawing.animation.AnimationLoader
 import work.nekow.particledrawing.util.HashUtils
+import org.apache.logging.log4j.LogManager
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -13,6 +14,7 @@ import java.nio.file.Path
  * SHA-1 清单，返回客户端缺失或内容变化的差异文件，供配置阶段增量下发。
  */
 object AnimationSyncService {
+    private val LOGGER = LogManager.getLogger("ParticleDrawing")
 
     /** 需要同步的扩展名（相对 animations/ 根）；贴图内嵌于 .pdrawc，不单独同步 PNG。 */
     private val SYNC_EXTENSIONS = setOf(".pdrawc")
@@ -29,9 +31,14 @@ object AnimationSyncService {
         val result = LinkedHashMap<String, ByteArray>()
         forEachSyncFile(root) { rel, path ->
             try {
-                if (Files.size(path) > MAX_FILE_BYTES) return@forEachSyncFile
+                if (Files.size(path) > MAX_FILE_BYTES) {
+                    LOGGER.warn("[PD-sync] 动画文件超过 {} 字节，跳过同步：{}", MAX_FILE_BYTES, rel)
+                    return@forEachSyncFile
+                }
                 result[rel] = Files.readAllBytes(path)
-            } catch (_: IOException) { /* 读取失败跳过 */ }
+            } catch (error: IOException) {
+                LOGGER.warn("[PD-sync] 读取动画文件失败，跳过同步：{}（{}）", rel, error.message)
+            }
         }
         return result
     }
@@ -47,12 +54,16 @@ object AnimationSyncService {
         val diff = ArrayList<SyncFile>()
         for ((name, path) in entries) {
             try {
-                if (Files.size(path) > MAX_FILE_BYTES) continue
+                if (Files.size(path) > MAX_FILE_BYTES) {
+                    LOGGER.warn("[PD-sync] 动画文件超过 {} 字节，跳过同步：{}", MAX_FILE_BYTES, name)
+                    continue
+                }
                 val serverHash = hashFile(path) ?: continue
                 if (clientHashes[name] == serverHash) continue
                 diff.add(SyncFile(name, Files.readAllBytes(path)))
-            } catch (_: IOException) {
-                // 读取失败跳过，下次进服再同步
+            } catch (error: IOException) {
+                // 读取失败跳过，下次进服再同步；但必须留下原因，否则客户端缺文件无迹可查。
+                LOGGER.warn("[PD-sync] 读取动画文件失败，跳过同步：{}（{}）", name, error.message)
             }
         }
         return diff
@@ -70,7 +81,8 @@ object AnimationSyncService {
             }
         }
         digest.digest().joinToString("") { "%02x".format(it) }
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        LOGGER.warn("[PD-sync] 计算动画文件哈希失败：{}（{}）", path, error.message)
         null
     }
 
@@ -91,9 +103,14 @@ object AnimationSyncService {
         val result = LinkedHashMap<String, String>()
         forEachSyncFile(root) { rel, path ->
             try {
-                if (Files.size(path) > MAX_FILE_BYTES) return@forEachSyncFile
+                if (Files.size(path) > MAX_FILE_BYTES) {
+                    LOGGER.warn("[PD-sync] 本地动画文件超过 {} 字节，跳过哈希：{}", MAX_FILE_BYTES, rel)
+                    return@forEachSyncFile
+                }
                 hashFile(path)?.let { result[rel] = it }
-            } catch (_: IOException) { /* 忽略 */ }
+            } catch (error: IOException) {
+                LOGGER.warn("[PD-sync] 读取本地动画文件失败：{}（{}）", rel, error.message)
+            }
         }
         return result
     }
@@ -109,8 +126,8 @@ object AnimationSyncService {
                         action(root.relativize(path).toString().replace('\\', '/'), path)
                     }
             }
-        } catch (_: IOException) {
-            // 遍历失败返回空结果
+        } catch (error: IOException) {
+            LOGGER.warn("[PD-sync] 遍历动画目录失败：{}（{}）", root, error.message)
         }
     }
 }

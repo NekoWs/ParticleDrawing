@@ -1640,18 +1640,6 @@ object ScriptRuntime {
             }
         }
 
-        private fun colorHueSet(c: Any?, h: Double, n: Node): ColorVal {
-            val hsv = rgbToHsv(c, n)
-            return hsvToRgb(listOf(h, hsv.y, hsv.z), n)
-        }
-        private fun colorSatSet(c: Any?, s: Double, n: Node): ColorVal {
-            val hsv = rgbToHsv(c, n)
-            return hsvToRgb(listOf(hsv.x, s.coerceIn(0.0, 1.0), hsv.z), n)
-        }
-        private fun colorValSet(c: Any?, v: Double, n: Node): ColorVal {
-            val hsv = rgbToHsv(c, n)
-            return hsvToRgb(listOf(hsv.x, hsv.y, v.coerceIn(0.0, 1.0)), n)
-        }
 
     /** 槽位使用 vec2、vec3 或 vec4 的空间分量。 */
     private fun scriptSlots(value: Any?, n: Node): List<MorphSlot> {
@@ -1849,64 +1837,9 @@ object ScriptRuntime {
             }
         }
 
-        private fun scaleTriple(args: List<Any?>, n: Node): Triple<Double, Double, Double> {
-            if (args.size == 1) {
-                return when (val a = args[0]) {
-                    is Double -> Triple(a, a, a)
-                    is Vec2 -> Triple(a.x, a.y, 1.0)
-                    is Vec3 -> Triple(a.x, a.y, a.z)
-                    else -> err("scale requires num or vec", n)
-                }
-            }
-            if (args.size == 3) return Triple(num(args[0], "scale", n), num(args[1], "scale", n), num(args[2], "scale", n))
-            err("scale expects 1 or 3 args", n)
-        }
 
-        private fun rotAxisMat4(axis: Any?, angle: Double, n: Node): Mat4 {
-            val v = axis as? Vec3 ?: err("rotate requires a vec3 axis", n)
-            val l = lenVec(v, n)
-            if (l == 0.0) err("zero-length rotation axis", n)
-            val x = v.x / l; val y = v.y / l; val z = v.z / l
-            val c = cos(angle); val s = sin(angle); val C = 1 - c
-            return Mat4(listOf(
-                listOf(c + x * x * C, x * y * C - z * s, x * z * C + y * s, 0.0),
-                listOf(y * x * C + z * s, c + y * y * C, y * z * C - x * s, 0.0),
-                listOf(z * x * C - y * s, z * y * C + x * s, c + z * z * C, 0.0),
-                listOf(0.0, 0.0, 0.0, 1.0),
-            ))
-        }
 
-        private fun rotAxisMat3(axis: Any?, angle: Double, n: Node): Mat3 {
-            val v = axis as? Vec3 ?: err("rotAxis requires a vec3 axis", n)
-            val l = lenVec(v, n)
-            if (l == 0.0) err("zero-length rotation axis", n)
-            val x = v.x / l; val y = v.y / l; val z = v.z / l
-            val c = cos(angle); val s = sin(angle); val C = 1 - c
-            return Mat3(listOf(
-                listOf(c + x * x * C, x * y * C - z * s, x * z * C + y * s),
-                listOf(y * x * C + z * s, c + y * y * C, y * z * C - x * s),
-                listOf(z * x * C - y * s, z * y * C + x * s, c + z * z * C),
-            ))
-        }
 
-        private fun rotXMat3(t: Double) = Mat3(listOf(listOf(1.0, 0.0, 0.0), listOf(0.0, cos(t), -sin(t)), listOf(0.0, sin(t), cos(t))))
-        private fun rotYMat3(t: Double) = Mat3(listOf(listOf(cos(t), 0.0, sin(t)), listOf(0.0, 1.0, 0.0), listOf(-sin(t), 0.0, cos(t))))
-        private fun rotZMat3(t: Double) = Mat3(listOf(listOf(cos(t), -sin(t), 0.0), listOf(sin(t), cos(t), 0.0), listOf(0.0, 0.0, 1.0)))
-
-        private fun lookAt(eye: Any?, target: Any?, up: Any?, n: Node): Mat4 {
-            val e = eye as? Vec3 ?: err("lookAt eye must be vec3", n)
-            val t = target as? Vec3 ?: err("lookAt target must be vec3", n)
-            val u = up as? Vec3 ?: err("lookAt up must be vec3", n)
-            val f = norm3(Vec3(t.x - e.x, t.y - e.y, t.z - e.z))
-            val s = norm3(Vec3(f.y * u.z - f.z * u.y, f.z * u.x - f.x * u.z, f.x * u.y - f.y * u.x))
-            val uu = Vec3(s.y * f.z - s.z * f.y, s.z * f.x - s.x * f.z, s.x * f.y - s.y * f.x)
-            return Mat4(listOf(
-                listOf(s.x, s.y, s.z, -(s.x * e.x + s.y * e.y + s.z * e.z)),
-                listOf(uu.x, uu.y, uu.z, -(uu.x * e.x + uu.y * e.y + uu.z * e.z)),
-                listOf(-f.x, -f.y, -f.z, (f.x * e.x + f.y * e.y + f.z * e.z)),
-                listOf(0.0, 0.0, 0.0, 1.0),
-            ))
-        }
 
         private fun norm3(v: Vec3): Vec3 { val l = sqrt(v.x * v.x + v.y * v.y + v.z * v.z); return if (l == 0.0) v else Vec3(v.x / l, v.y / l, v.z / l) }
 

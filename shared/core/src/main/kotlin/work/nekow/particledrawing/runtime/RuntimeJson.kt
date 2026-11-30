@@ -5,7 +5,6 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import work.nekow.particledrawing.api.ParticleMeshUv
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
@@ -591,9 +590,4 @@ object RuntimeJson {
     private fun JsonObject.floatOr(key: String, fallback: Float): Float =
         get(key)?.takeUnless { it.isJsonNull }?.asFloat ?: fallback
 
-    @Suppress("unused")
-    private fun meshUvToJson(uv: ParticleMeshUv): JsonObject = JsonObject().apply {
-        addProperty("u", uv.u)
-        addProperty("v", uv.v)
-    }
 }

@@ -10,12 +10,12 @@ import work.nekow.particledrawing.command.CommandFailureReporter
 internal object ParticleCommandsV2 {
     private const val INPUT = "declaration"
     val usages = linkedMapOf(
-        "draw" to "draw <shape> [as <group>] ... [stagger <ticks>] [enter <style> <ticks>] [also <shape> ...] [then <action> ...] [dryrun]",
-        "emitter" to "emitter <name> ... [start|burst [mode]] [dryrun]",
-        "pointset" to "pointset define|list|inspect|delete|transform ...",
-        "program" to "program define <name> [with <param> <default> ...] then <action> ... | list|inspect|delete ...",
+        "draw" to "draw <shape> [as <group>] [group_pivot <pos>] <geometry/options> [look ...] [life <ticks>] [stagger <ticks>] [enter <style> <ticks>] [also <shape> ...] [then <action> ...] [dryrun]",
+        "emitter" to "emitter <name> <declaration> [start|burst [standard|instanced|gpu|synced]] [dryrun]",
+        "pointset" to "pointset define|copy|transform|combine|filter|sort|shuffle|list|inspect|delete ...",
+        "program" to "program define <name> [with <param> <default> ...] [then <action> ...] | program list|inspect|delete ...",
         "template" to "template <name> [from emitter <source>|...] [dryrun]",
-        "use" to "use <template> as <name> [without <path>] ... [start|burst [mode]] [dryrun]",
+        "use" to "use <template> as <name> [without <path>] ... [start|burst [standard|instanced|gpu|synced]] [dryrun]",
         "start" to "start <emitter> [standard|instanced|synced] [dryrun]",
         "burst" to "burst <emitter> [standard|instanced|gpu|synced] [dryrun]",
         "bind" to "bind <name> [emit <template> [mode <mode>]] [on <event> burst <template> [mode <mode>] [each] [stop]] ...",
@@ -23,7 +23,7 @@ internal object ParticleCommandsV2 {
         "stop" to "stop <emitter|pattern>",
         "clear" to "clear emitter|group <name|pattern>",
         "delete" to "delete emitter|group|template <name|pattern>",
-        "advanced" to "advanced emitter|group ...",
+        "advanced" to "advanced emitter|group <name> create|reset|append|program|morph|status|edit|inspect|remove|list ...",
     )
 
     fun register(root: LiteralArgumentBuilder<CommandSourceStack>): LiteralArgumentBuilder<CommandSourceStack> {
@@ -55,13 +55,6 @@ internal object ParticleCommandsV2 {
         return root
     }
 
-    internal fun checkSyntax(command: String, source: CommandSourceStack) {
-        val body = command.substringAfter("pdraw particle ")
-        val verb = body.substringBefore(' ')
-        if (verb in setOf("field", "help")) return
-        require(verb in usages) { "Unknown particle command: $verb" }
-        parse(verb, CommandInput(body.substringAfter(' ', "")), source)
-    }
 
     private fun parse(verb: String, input: CommandInput, source: CommandSourceStack): () -> Int =
         when (verb) {

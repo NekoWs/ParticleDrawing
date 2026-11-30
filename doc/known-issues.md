@@ -73,12 +73,13 @@ GPU 弹道继续使用各自的效果与执行模式。折射从光影包合成�
 - `member_present` 只对带方块 ID 的成员有效：区域来源与 `from block` 会记录方块 ID；实体/点集成员、API 直接构造的成员恒为 `1`。`block_break` 在方块移除前触发，事件驱动守卫在同一次事件里读到的仍是 `1`，要跟“变空气”请用周期守卫。
 - `member_*` 输入只对成员级守卫有效；实例级守卫与事件过滤器在编译期拒绝引用，不会静默失效。
 - `member_present` 每次读取消耗 `queries_per_tick` 预算，且只在条件真正引用该变量时才读世界；预算耗尽按未知（`1`）处理。
-- 无限寿命来源 `stop` 后条目会保留给后续 `clear/delete` 发 `REMOVE`；该维度没有在线玩家时条目会自动回收，但只要仍有玩家在线就继续占用一个来源名额（这是保留清理能力的前提）。
+- 无限寿命来源 `stop` 后条目会保留给后续 `clear/delete` 发 `REMOVE`；该维度没有在线玩家时条目会自动回收。停止条目与活跃来源分开计额（活跃 1024 + 停止待清理 256；同步来源 64 + 32），超出保留上限时最旧的停止条目会被强制 `REMOVE` 后回收，后续 `clear/delete` 对它变成 no-op。
 - standard/instanced 来源的运行时可见性撤销发送 `STOP`（现有粒子走完寿命），重新允许后重发 `START`；`burst` 一次性来源不重放、也不支持 owner 可见性门控。
 - 同维度重生不重发 standard 来源、不重复触发玩家事件；跨维度重生会补发 `player_leave`/`player_join`/`dimension_change`（NeoForge 的 `PlayerRespawnEvent` 不触发换维度事件）。
 - 运行时事件驱动守卫使用事件发生的 tick 作为 grace/fade 起点；`block_break`/`block_place` 在方块状态变更前触发。
-- 相机 FOV 的 OP 轨道按“SET 绝对值 + OP 增量”合成；编辑器旧版预览对 FOV 的 OP 轨道按绝对值处理，手改/旧工程导出的 FOV OP 轨道在编辑器与游戏内可能不一致，需要在编辑器侧同步（其他相机分量的 SET+OP 已一致）。
+- 相机 FOV 在两端都按“有 SET 时 SET 绝对值、无 SET 时 OP 按绝对值”解释（与编辑器 `cameras.js` 预览一致）；其他相机分量统一 SET+OP。
 - `ParticleSeed` 新增 5 个采样字段属于 alpha 阶段 ABI 变化：Java 构造器经 `@JvmOverloads` 保持兼容，但 Kotlin `copy`/默认参数调用需要重新编译；后续新采样元数据应改为嵌套对象以避免再次破坏签名。
-- 命令补全仍会吞掉“不完整参数”的解析异常（按设计）；执行期错误统一带本地化原因 + 服务端日志 ID。
+- 命令补全仍会吞掉“不完整参数”的解析异常（按设计）；执行期错误统一带本地化原因 + 服务端日志 ID。尾随 token 会提示“不能在此处继续写 …”，并建议按 Tab 查看可用项；`emitter`/`use` 同时接受 `mode <模式>` 与裸模式，`bind` 的持续发射同时接受 `emit`/`start`。
+- 客户端动画脚本/UV/音频错误不再 `println`，进入有界诊断环（`Diagnostics`），由客户端日志限频落地，并可在 `/pdraw animation debug` 查看最近 10 条；该命令在专用服务端会明确回“只能在客户端执行”。
 - 延迟出生/`ParticleBatch.clear`/`ParticleGroup` 移除已会撤销排程或走 `cancelPending`；`ParticleGroup` 的延迟成员与程序已下发后的实体/静态变量变更有 API 级限制（见下）。
-- `ParticleGroup` 程序首次下发后再调用 `defineEntity` 会抛本地化误用异常；`setVariable` 已下发后走增量变量载荷，不再全量重发。`retire`/`onAnimationComplete` 之后追加无限时长表达式会被拒绝。
+- `ParticleGroup` 程序首次下发后再调用 `defineEntity` 会抛本地化误用异常；`setVariable` 已下发后走增量变量载荷，不再全量重发；`add` 新增成员同样会抛 `error.group.members_after_delivery`（当前协议没有“运行中加入成员”通道，全量 re-arm 会导致双重变换）。`retire`/`onAnimationComplete` 之后追加无限时长表达式会被拒绝。

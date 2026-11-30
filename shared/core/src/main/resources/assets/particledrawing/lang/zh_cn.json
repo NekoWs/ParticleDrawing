@@ -6,7 +6,7 @@
   "particledrawing.command.animation.none_playing": "没有在播动画。粒子 %1$s 颗。",
   "particledrawing.command.animation.play": "正在播放 %1$s。",
   "particledrawing.command.animation.stop": "已停止当前维度的动画和特效。",
-  "particledrawing.command.animation.usage": "/pdraw animation <list|play|stop|camera|debug|var>",
+  "particledrawing.command.animation.usage": "/pdraw animation <list|play|stop|keyframes|camera|debug|var>",
   "particledrawing.command.animation.variable": "已设置 %1$s = %2$s",
   "particledrawing.command.camera.stop": "已退出摄像机。",
   "particledrawing.command.camera.switch": "已切换到摄像机 %1$s。",
@@ -730,7 +730,7 @@
   "particledrawing.command.help.examples.morph_text": "文字在原地变成另一段文字，整组一起过渡。",
   "particledrawing.command.help.examples.follow_ring": "绘制有名字的圆环并持续旋转。",
   "particledrawing.command.help.examples.follow_step": "启动一个向上发射粒子的发射器。",
-  "particledrawing.error.command.v2.expected": "需要 %1$s，实际为 \"%2$s\"。",
+  "particledrawing.error.command.v2.expected": "需要 %1$s，实际为 \"%2$s\"；可在该位置按 Tab 查看可用项。",
   "particledrawing.error.command.v2.failed": "粒子命令参数无效。",
   "particledrawing.error.command.v2.live_sample": "变更采样布局前须停止并清理全部实例。",
   "particledrawing.error.command.v2.look_conflict": "外观与出生公式写入了同一属性。",
@@ -981,5 +981,14 @@
   "particledrawing.error.recipe.burst_owner": "burst 是一次性来源，不支持 owner 可见性门控；需要门控请改用持续来源 + emit_until。",
   "particledrawing.error.group.expression_retire": "已经登记 retire/onAnimationComplete 后不能再追加无限时长表达式；请给表达式有限时长。",
   "particledrawing.error.group.define_entity_delivered": "程序已经下发，不能再 defineEntity；请在首次下发前声明实体，或新建组。",
-  "particledrawing.error.command.v2.define_after_delivery": "程序已下发，追加段不能再定义实体或设置静态变量；请使用 variable live/ease，或新建组重发。"
+  "particledrawing.error.command.v2.define_after_delivery": "程序已下发，追加段不能再定义实体或设置静态变量；请使用 variable live/ease，或新建组重发。",
+  "particledrawing.command.animation.debug_diag_header": "最近 %1$s 条运行诊断：",
+  "particledrawing.command.animation.debug_diag": "[%1$s] %2$s：%3$s（%4$s）",
+  "particledrawing.command.v2.group.status": "组 %1$s：成员 %2$s，已编程 %3$s，延迟成员就绪还需 %4$s tick；最近错误：%5$s%6$s",
+  "particledrawing.command.v2.group.status_ok": "无",
+  "particledrawing.command.v2.group.status_error_age": "（%1$s tick 前）",
+  "particledrawing.log.recipe.stopped_evicted": "已停止来源 %1$s 超出保留上限，已强制发送 REMOVE 并回收。",
+  "particledrawing.error.group.members_after_delivery": "程序已经下发，不能再向该组添加成员；请新建组并在首次下发前加入全部成员。",
+  "particledrawing.error.command.v2.trailing": "不能在此处继续写 \"%1$s\"。可能是选项顺序不对、缺少选项值，或含空格的文本/公式需要双引号括起；可在该位置按 Tab 查看可用项。",
+  "particledrawing.command.animation.client_only": "该命令只能在客户端执行。"
 }

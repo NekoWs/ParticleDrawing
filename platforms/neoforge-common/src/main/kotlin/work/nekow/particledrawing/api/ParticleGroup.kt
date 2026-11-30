@@ -170,6 +170,9 @@ class ParticleGroup(
      */
     fun add(handle: ParticleHandle?) {
         if (handle == null) return
+        // 已下发程序后新增成员需要协议级“加入成员”通道；当前只能全量 re-arm，会重置时间轴/双重变换，
+        // 因此显式拒绝，避免产生看似成功但动画错乱的组。
+        requireLocalized(!armed) { translation("error.group.members_after_delivery") }
         val engine = manager.getEngine()
         if (handle.data() != null) {
             // 既有粒子：同步服务端 groupId 与玩家组计数，后续可见性/销毁才会按新组处理。
@@ -194,15 +197,12 @@ class ParticleGroup(
             return
         }
         val members = engine.getGroup(id)?.memberIds()?.toList().orEmpty()
-        if (members.isEmpty()) {
-            armed = false
-            return
-        }
         requireLocalized(members.size <= MAX_MEMBERS_PER_PROGRAM) {
             translation("error.group.size_limit", id, members.size, MAX_MEMBERS_PER_PROGRAM)
         }
         deliveryMembers = members
-        ServerProgramDelivery.register(id, manager.dimensionId, members) { player -> sendFullProgram(player) }
+        // 成员减少只需更新投递清单；已收到程序的玩家继续用现有时间轴，不能 re-arm（会二次叠加变换）。
+        ServerProgramDelivery.update(id, manager.dimensionId, members) { player -> sendFullProgram(player) }
         val candidates = engine.playersTrackingAny(members)
         ServerProgramDelivery.sendToAny(id, manager.getPlayers(), candidates)
         armed = true

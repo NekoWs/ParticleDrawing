@@ -83,7 +83,10 @@ class AudioStreamPlayer internal constructor(
             chunkFrames = maxOf(256, sampleRate * chunkMs / 1000)
             d
         } catch (e: Exception) {
-            println(translation("log.audio.decode", asset.name, e.message).resolve())
+            work.nekow.particledrawing.diagnostics.Diagnostics.report(
+                work.nekow.particledrawing.diagnostics.DiagnosticLevel.ERROR,
+                "audio.decode", translation("log.audio.decode", asset.name, e.message).resolve(), e,
+            )
             null
         }
     }

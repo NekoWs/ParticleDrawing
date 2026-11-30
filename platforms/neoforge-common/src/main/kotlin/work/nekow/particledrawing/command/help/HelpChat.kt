@@ -14,8 +14,8 @@ import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.translation
 import java.lang.reflect.Constructor
 
-/** 点击行为：执行命令、把命令填进聊天框、复制到剪贴板。 */
-internal enum class HelpClick { RUN, SUGGEST, COPY }
+/** 点击行为：执行命令或把命令填进聊天框。 */
+internal enum class HelpClick { RUN, SUGGEST }
 
 /**
  * 聊天帮助的组件构造层。
@@ -38,7 +38,6 @@ internal object HelpChat {
             mapOf(
                 HelpClick.RUN to classOf("net.minecraft.network.chat.ClickEvent\$RunCommand").getConstructor(String::class.java),
                 HelpClick.SUGGEST to classOf("net.minecraft.network.chat.ClickEvent\$SuggestCommand").getConstructor(String::class.java),
-                HelpClick.COPY to classOf("net.minecraft.network.chat.ClickEvent\$CopyToClipboard").getConstructor(String::class.java),
             )
         } else {
             val actionClass = classOf("net.minecraft.network.chat.ClickEvent\$Action")
@@ -46,7 +45,6 @@ internal object HelpChat {
             mapOf(
                 HelpClick.RUN to constructor,
                 HelpClick.SUGGEST to constructor,
-                HelpClick.COPY to constructor,
             )
         }
     }
@@ -59,7 +57,6 @@ internal object HelpChat {
             val names = mapOf(
                 HelpClick.RUN to "RUN_COMMAND",
                 HelpClick.SUGGEST to "SUGGEST_COMMAND",
-                HelpClick.COPY to "COPY_TO_CLIPBOARD",
             )
             names.mapValues { (_, name) -> constants.first { (it as Enum<*>).name == name } }
         }
@@ -185,9 +182,6 @@ internal object HelpChat {
     /** 页脚分割线，宽度与页眉一致。 */
     fun bottom(): Component = text("-".repeat(PAGE_WIDTH / 6), color = ChatFormatting.GRAY)
 
-    /** 旧调用点仍用这个名字。 */
-    fun divider(): Component = bottom()
-
     /** 一行按钮，按钮之间用四格空格隔开。 */
     fun nav(parts: List<Component>): Component {
         val out = Component.empty()
@@ -293,31 +287,4 @@ internal object HelpChat {
             .append(translation(key).component())
             .append(translation("command.help.ui.separator").component())
             .styled(ChatFormatting.YELLOW)
-}
-
-/** 一行帮助里的按钮：显示文本、点击执行的命令、悬停说明。 */
-internal data class HelpButton(
-    val label: LocalizedText,
-    val command: String,
-    val click: HelpClick = HelpClick.RUN,
-    val hover: LocalizedText? = null,
-    val color: ChatFormatting = ChatFormatting.AQUA,
-)
-
-internal fun HelpButton.render(): Component = HelpChat.text(
-    "[" + label.resolve() + "]",
-    color = color,
-    clickKind = click,
-    command = command,
-    hover = hover?.component(),
-)
-
-/** 用 ` · ` 连接一行里的多个按钮。 */
-internal fun buttonsRow(buttons: List<HelpButton>): Component {
-    val out = Component.empty()
-    buttons.forEachIndexed { index, button ->
-        if (index > 0) out.append(HelpChat.text(" · ", color = ChatFormatting.DARK_GRAY))
-        out.append(button.render())
-    }
-    return out
 }

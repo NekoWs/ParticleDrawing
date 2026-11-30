@@ -21,6 +21,35 @@ import work.nekow.particledrawing.lighting.DynamicLightManager
 @EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 @Suppress("unused")
 object ParticleRenderHandler {
+    private val diagnosticLogTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val DIAGNOSTIC_LOG_INTERVAL_NANOS = 5_000_000_000L
+
+    init {
+        // 把 core 的动画/脚本/音频诊断接到客户端日志；同一错误 5 秒内只落一行，环形缓冲供 debug 命令读取。
+        work.nekow.particledrawing.diagnostics.Diagnostics.sink = sink@{ record ->
+            val key = "${record.level}:${record.source}:${record.message}"
+            val now = System.nanoTime()
+            var shouldLog = false
+            diagnosticLogTimes.compute(key) { _, previous ->
+                if (previous == null || now - previous >= DIAGNOSTIC_LOG_INTERVAL_NANOS) {
+                    shouldLog = true
+                    now
+                } else previous
+            }
+            if (diagnosticLogTimes.size > 512) {
+                diagnosticLogTimes.entries.removeIf { now - it.value >= DIAGNOSTIC_LOG_INTERVAL_NANOS }
+            }
+            if (!shouldLog) return@sink
+            when (record.level) {
+                work.nekow.particledrawing.diagnostics.DiagnosticLevel.ERROR ->
+                    LOGGER.error("[PD-diag:{}] {} ({})", record.source, record.message, record.detail ?: "")
+                work.nekow.particledrawing.diagnostics.DiagnosticLevel.WARN ->
+                    LOGGER.warn("[PD-diag:{}] {} ({})", record.source, record.message, record.detail ?: "")
+                work.nekow.particledrawing.diagnostics.DiagnosticLevel.INFO ->
+                    LOGGER.info("[PD-diag:{}] {} ({})", record.source, record.message, record.detail ?: "")
+            }
+        }
+    }
 
     private val LOGGER = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
 

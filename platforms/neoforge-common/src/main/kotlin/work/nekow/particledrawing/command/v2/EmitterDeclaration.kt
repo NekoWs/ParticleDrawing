@@ -252,7 +252,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     val text = input.value("text")
                     if (text.isBlank()) input.invalid("nonempty text")
                     val count = if (input.take("count")) input.integer("count", 1, ParticleRecipe.MAX_SEEDS) else 1024
-                    val height = if (input.take("height")) input.number("height") else 2.0
+                    val height = if (input.take("height") || input.take("size")) input.number("height") else 2.0
                     if (height !in MIN_TEXT_HEIGHT..MAX_TEXT_HEIGHT) input.invalid("height ($MIN_TEXT_HEIGHT..$MAX_TEXT_HEIGHT)", height.toString())
                     sampleChange { this.text = text; textCount = count; textHeight = height; sampling = Sampling.TEXT }
                 }

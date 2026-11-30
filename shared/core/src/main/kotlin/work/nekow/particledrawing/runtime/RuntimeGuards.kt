@@ -229,8 +229,6 @@ class GuardBook(private val maxGuards: Int = MAX_GUARDS) {
 
     fun clear() = entries.clear()
 
-    private fun instancesWithGuards(): Set<UUID> = entries.values.map { it.spec.instanceId }.toHashSet()
-
     companion object {
         const val MAX_GUARDS = 4096
     }

@@ -15,6 +15,9 @@ import work.nekow.particledrawing.i18n.translation
  * [localIndex] / [face] / [boundary] / [area] / [member] 是采样元数据（CP-17）：
  * 它们随过滤、变换和形变跟着样本走，公式里以 `sample_*` 输入读取。
  * 没有几何来源时保持 -1/0，不产生 NaN，消费方用 `sample_has_*` 判断。
+ *
+ * ABI 说明：这些字段是在 1.0.29-ALPHA 追加到主构造器的，会改变 `copy`/默认参数合成签名，
+ * 使用方需重新编译；后续新增采样元数据不要再加主构造器参数，改为嵌套对象/新 API，避免再次破坏 ABI。
  */
 data class ParticleSeed @JvmOverloads constructor(
     val position: Vec3,
