@@ -10,7 +10,7 @@ object ParticleSampling {
     @JvmStatic
     fun count(count: Int): List<ParticleSeed> {
         requireLocalized(count in 1..ParticleRecipe.MAX_SEEDS) { translation("error.sampling.count", ParticleRecipe.MAX_SEEDS) }
-        return List(count) { ParticleSeed(Vec3.ZERO, u = if (count == 1) 0.0 else it.toDouble() / (count - 1)) }
+        return List(count) { ParticleSeed(Vec3.ZERO, u = if (count == 1) 0.0 else it.toDouble() / (count - 1), localIndex = it) }
     }
 
     @JvmStatic
@@ -18,7 +18,7 @@ object ParticleSampling {
         requireLocalized(listOf(begin, end, step).all(Double::isFinite) && step > 0.0 && end >= begin) { translation("error.sampling.range") }
         val count = floor((end - begin) / step + 1e-9) + 1.0
         requireLocalized(count in 1.0..ParticleRecipe.MAX_SEEDS.toDouble()) { translation("error.sampling.step_limit") }
-        return List(count.toInt()) { ParticleSeed(Vec3.ZERO, u = begin + it * step) }
+        return List(count.toInt()) { ParticleSeed(Vec3.ZERO, u = begin + it * step, localIndex = it) }
     }
 
     @JvmStatic
@@ -34,8 +34,11 @@ object ParticleSampling {
         val total = nx.toLong() * ny * nz
         requireLocalized(total <= ParticleRecipe.MAX_SEEDS) { translation("error.sampling.grid_limit", total, ParticleRecipe.MAX_SEEDS) }
         return List(total.toInt()) { i ->
-            ParticleSeed(Vec3(min.x + (i % nx) * step, min.y + ((i / nx) % ny) * step, min.z + (i / (nx * ny)) * step),
-                u = if (total == 1L) 0.0 else i.toDouble() / (total - 1))
+            ParticleSeed(
+                Vec3(min.x + (i % nx) * step, min.y + ((i / nx) % ny) * step, min.z + (i / (nx * ny)) * step),
+                u = if (total == 1L) 0.0 else i.toDouble() / (total - 1),
+                localIndex = i.toInt(),
+            )
         }
     }
 }

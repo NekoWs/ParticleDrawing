@@ -48,6 +48,13 @@ internal enum class RecipeInput(val key: String, val worldField: ParticleWorldFi
     SURFACE_HAS_UV("sample_has_uv"),
     SURFACE_TEX_U("sample_tex_u"),
     SURFACE_TEX_V("sample_tex_v"),
+    SAMPLE_INDEX("sample_index"),
+    SAMPLE_FACE("sample_face"),
+    SAMPLE_EDGE("sample_edge"),
+    SAMPLE_CORNER("sample_corner"),
+    SAMPLE_AREA("sample_area"),
+    SAMPLE_MEMBER("sample_member"),
+    SAMPLE_HAS_NORMAL("sample_has_normal"),
     EVENT_X("event_x"),
     EVENT_Y("event_y"),
     EVENT_Z("event_z"),
@@ -98,6 +105,13 @@ internal enum class RecipeInput(val key: String, val worldField: ParticleWorldFi
         SURFACE_HAS_UV -> (seed.meshUv != null).numeric()
         SURFACE_TEX_U -> seed.meshUv?.u ?: 0.0
         SURFACE_TEX_V -> seed.meshUv?.v ?: 0.0
+        SAMPLE_INDEX -> seed.localIndex.toDouble()
+        SAMPLE_FACE -> seed.face.toDouble()
+        SAMPLE_EDGE -> (seed.boundary and 1 != 0).numeric()
+        SAMPLE_CORNER -> (seed.boundary and 2 != 0).numeric()
+        SAMPLE_AREA -> seed.area
+        SAMPLE_MEMBER -> seed.member.toDouble()
+        SAMPLE_HAS_NORMAL -> (seed.normal != null).numeric()
         EVENT_X -> event?.position?.x ?: 0.0
         EVENT_Y -> event?.position?.y ?: 0.0
         EVENT_Z -> event?.position?.z ?: 0.0

@@ -1,0 +1,312 @@
+# 原子运行时（`/pdraw runtime`）
+
+> 面向能力设计而不是某个具体场景：实例身份、所有者、锚点、keyed 成员、世界查询、事件、条件守卫、定义仓库、快照、每维度调度、事务、预算、LOD、指标、采样元数据与覆盖采样。
+>
+> 代码入口：核心 `shared/core/.../runtime/`，平台 `platforms/neoforge-common/.../core/runtime/`，命令 `command/runtime/RuntimeCommands.kt`，API `api/ParticleRuntime.kt`。
+
+## 1. 定位
+
+`/pdraw particle` 的发射器/配方负责“一次声明生成并驱动一组粒子”。原子运行时补的是它上面的**场景无关组合层**：
+
+```text
+定义(Definition) + 来源集合(MemberSource) -> 实例(Instance)
+    -> keyed 成员(Member) -> 样本(Sample) -> 既有配方来源(ParticleSources)
+所有者(OwnerRef) -> 锚点(AnchorSpec) -> 世界坐标帧(Frame)
+世界查询 / 事件 / 条件守卫 -> 实例或成员退休
+定义仓库 / 快照 / 对账 -> 单服重启与区块/维度生命周期恢复
+每维度调度 / 预算 / LOD / 指标 / 可见性 -> 规模与运维
+```
+
+五条不变量：
+
+1. 定义不可变：修改产生新 revision，运行中的实例持有自己的绑定快照。
+2. 实例身份稳定：`UUID` 永不复用，名字只是维度内别名。
+3. 成员身份稳定：成员 key 不依赖列表下标；增删成员不影响其它成员的粒子。
+4. 成员 ≠ 样本：成员是身份/生命周期单位，样本是成员内部的几何点；删除成员会连带删除其全部粒子。
+5. 世界输入只读：查询/事件/守卫不修改世界，也不自动触发世界写入。
+
+## 2. 能力与实现位置
+
+| 能力 | 实现 | 命令/API |
+| --- | --- | --- |
+| CP-01 实例注册表 | `runtime/InstanceRegistry`、`core/runtime/RuntimeInstances` | `instance list/inspect/rename/stop/remove`、`ParticleRuntime.instances/instance` |
+| CP-02 所有者绑定 | `runtime/OwnerRef`、`BlockMatcher`、`OwnerPolicy` | `owner entity/block/region/custom`、`guard`/`policy` |
+| CP-03 锚点提供者 | `runtime/AnchorSpec`、`Frame`、`RuntimeWorlds.resolveAnchor` | `at <坐标>`、`owner`、`instance.inspect` |
+| CP-04 keyed 成员集 | `runtime/KeyedMemberSet`、`MemberRecord` | `instance members/member add/member remove` |
+| CP-05 定义绑定器 | `runtime/InstantiateSpec`、`MemberSource`、`RuntimeSourceSets` | `instantiate ... from ...` |
+| CP-06 世界查询 | `runtime/WorldQueryBackend`、`WorldQueryCache`、`RuntimeWorlds` | `world point/region`、`ParticleRuntime.queryPoint/queryRegion` |
+| CP-07 事件通道 | `runtime/EventChannel`、`RuntimeEvents`、`RuntimeEventHooks` | `event subscribe/unsubscribe/list/emit`、`ParticleRuntime.onEvent/emit` |
+| CP-08 条件守卫 | `runtime/GuardSpec`、`GuardEvaluator`、`GuardBook` | `guard add/list/remove`、`ParticleRuntime`/`RuntimeGuards` |
+| CP-09 定义仓库 | `runtime/DefinitionStore`、`RuntimeDefinitions` | `definition save/list/inspect/delete/reload`、`ParticleRuntime.define*` |
+| CP-10 快照与重放 | `runtime/InstanceSnapshot`、`RuntimeJson`、`RuntimeInstances` | `snapshot save/list/restore`、`ParticleRuntime.snapshots/restoreSnapshots` |
+| CP-11 对账器 | `runtime/Reconciler`、`RuntimeInstances.reconcile` | 自动：服务器启动、关卡/区块加载卸载、`definition reload` |
+| CP-12 每维度调度 | `runtime/DimensionScheduler`、`RuntimeServer.tick` | 自动；不依赖主世界 |
+| CP-13 事务与结果 | `runtime/TransactionBuilder`、`TransactionResult`、`RuntimeError` | 所有写命令返回结构化结果/错误码 |
+| CP-14 预算与优先级 | `runtime/BudgetLedger` | `budget set/list/remove`、`ParticleRuntime.configureBudget` |
+| CP-15 LOD 策略 | `runtime/LodPolicy`、`LodTracker` | `lod <实例> full/reduced/frozen`、`lod off` |
+| CP-16 指标 | `runtime/MetricsRegistry` | `metrics [global/dimension/instance]`、`ParticleRuntime.metrics` |
+| CP-17 采样元数据 | `runtime/SampleMetadata`、`ParticleSeed.localIndex/face/boundary/area/member` | 公式输入 `sample_*`；`instance members` 显示样本数 |
+| CP-18 覆盖采样器 | `runtime/CoverageSampler` | `sample coverage ...` |
+| CP-19 作用域与可见性 | `runtime/RuntimeScope`、`VisibilityPolicy` | `visibility ...`；服务端同步前过滤 |
+| CP-20 参数模式 | `runtime/ParamSchema`、`ParamSpec`/`ParamValue` | `instantiate ... param <名> <值>`、`definition inspect` |
+
+## 3. 对象模型
+
+```kotlin
+InstanceRecord(id, name?, definition?, owner?, anchor, dimension, state, mode,
+               createdTick, createdGameTime, members, tags, priority, policy, lastError, generation)
+MemberRecord(key, params, tags, seed, state, generation, position?, frame?,
+             sampleCount, sampleCountBound, binding?, lastError?)
+OwnerRef = Entity(uuid, epoch) | Block(dimension, pos, matcher) | Region(dimension, low, high, matcher)
+AnchorSpec = Fixed(pos) | Entity(uuid, offset, local) | OwnerAnchor(owner, offset, local) |
+             PointSetAnchor(name, index) | MemberAnchor(offset, local)
+Frame(origin, yaw, pitch, scale, velocity)
+```
+
+- **状态**：`starting → running → (stopping) → finished/failed`。进入 `finished/failed` 的实例从注册表移除，控制命令返回 `not_found`。
+- **generation**：实例元数据每次更新递增；成员集合同理。异步任务可用 `KeyedMemberSet.isCurrent(key, generation)` 拒绝过期回调。
+- **名字**：维度内别名。`instance rename` 后旧别名立即失效，ID 不受影响。
+
+## 4. 命令参考
+
+根命令要求游戏管理员权限。所有坐标参数接受原版 `~`/`^` 相对坐标。
+
+### 4.1 实例与成员
+
+```text
+/pdraw runtime instance list [state <state>] [tag <tag>] [owner <owner 语法>] [limit <n>]
+/pdraw runtime instance inspect <name|uuid>
+/pdraw runtime instance rename <name|uuid> <new-name>
+/pdraw runtime instance stop <name|uuid>          # 停止出生，现存成员走完寿命
+/pdraw runtime instance remove <name|uuid>        # 立即移除全部成员与粒子
+/pdraw runtime instance members <name> [pattern]
+/pdraw runtime instance member add <name> <key> at <x> <y> <z> [param <k> <v>]...
+/pdraw runtime instance member remove <name> <pattern>
+```
+
+### 4.2 定义
+
+```text
+/pdraw runtime definition save <id> [param <名> <类型> [default <值>] [min <n>] [max <n>]
+                                            [required] [values <a,b,...>]]...
+                                   [depends <定义 id>]...
+                                   from emitter <命名发射器>
+/pdraw runtime definition save <id> [param ...] [depends ...] command <一条创建命令>
+/pdraw runtime definition list
+/pdraw runtime definition inspect <id>
+/pdraw runtime definition delete <id>
+/pdraw runtime definition reload
+```
+
+- `<id>` 不带冒号时落在 `particledrawing` 命名空间。
+- `from emitter`：定义引用当前维度的命名发射器配置，实例化时复制其配方。
+- `param` 声明的参数模式（CP-20）在实例化时校验覆盖值并补默认值；非法覆盖让实例化整体失败并指出参数名。`depends` 声明定义依赖，删除仍被引用的定义会失败。
+- `command`：保存创建命令文本；服务器启动/重载时按依赖顺序回放，把现有命令资产纳入定义身份。
+- 定义落盘到 `<存档>/data/particledrawing/definitions.json`；依赖缺失或成环整组拒绝加载。
+
+### 4.3 实例化
+
+```text
+/pdraw runtime instantiate <definition> as <name> [选项...]
+
+定义来源:
+  from block <x> <y> <z>
+  from region <from> to <to> [where <matcher>] [limit <n>] [key <pattern>]
+  from pointset <名称> [key <pattern>]
+  from entities [radius <n>] [type <id>] [limit <n>] [key <pattern>]
+  （省略 from 时在命令源位置生成一个成员）
+
+其他选项:
+  at <x> <y> <z>                  # 实例锚点
+  owner entity <选择器> | owner block <pos> [where ...] |
+  owner region <from> to <to> [where ...] [limit <n>] | owner custom <id> <key>
+  unit element|group|owner
+  bind none|per_member|merged
+  mode standard|instanced|synced
+  sample recipe|point|surface
+  footprint <r>      # 单颗粒子世界尺寸，默认 0.2
+  max_gap <r>        # 覆盖目标允许的最大间隙
+  boundary none|include|exclude
+  sample_limit <n>   # 每个成员样本上限，默认 4096
+  bind_limit <n>     # 本次实际发行的粒子来源上限，默认 1024
+  param <名> <数字>    # 实例级参数，进入成员参数与配方变量
+  tag <tag>          # 可重复
+  priority <n>
+  policy retain|stop|remove|restart
+  visibility all|dimension|range <距离>|team <队伍>
+  lod full <d0> reduced <d1> frozen <d2>
+  dryrun
+```
+
+- `bind per_member`：每个成员一份独立配方来源，删除成员只影响该成员。
+- `bind merged`：全部成员样本合并进一个实例级来源；要求 `sample point|surface`。成员增删时整份来源重建，成员身份与参数保留。
+- `sample recipe`：直接复用配方自带样本；`point`：每个成员一颗；`surface`：按方块碰撞面采样并写入法线/面/边界/面积元数据。
+- 来源总量受全服 1024 个活跃来源约束；超出部分成员保持未绑定并记录 `limit` 错误，其余成员照常工作。
+
+### 4.4 世界查询与覆盖采样
+
+```text
+/pdraw runtime world point <x> <y> <z>
+/pdraw runtime world region <from> to <to> [where <matcher>] [limit <n>] [nearest]
+/pdraw runtime sample coverage line <from> to <to> [选项]
+/pdraw runtime sample coverage box <from> to <to> [选项]
+/pdraw runtime sample coverage sphere <center> radius <r> [选项]
+/pdraw runtime sample coverage disc <center> radius <r> [选项]
+选项: footprint <r> [max_gap <r>] [boundary none|include|exclude] [limit <n>]
+```
+
+方块谓词 `<matcher>` 是封闭组合：`[not] id <a,b,...> [tag <t1,t2>] [property <k=v,...>]`。身份集合（ID 或标签，任一命中）与属性约束（全部满足）同时生效。
+
+### 4.5 事件与守卫
+
+```text
+/pdraw runtime event subscribe <type> [where <expr>] [once] [priority <n>] [label <name>]
+/pdraw runtime event subscribe custom key <namespace:event> [where <expr>] [once] [priority <n>] [label <name>]
+/pdraw runtime event unsubscribe <label|uuid|pattern>
+/pdraw runtime event list
+/pdraw runtime event emit <namespace:event> [at <x> <y> <z>] [payload <k> <v>]...
+
+/pdraw runtime guard add <instance> [member <pattern>] keep while <expr> [选项]
+/pdraw runtime guard add <instance> [member <pattern>] retire when <expr> [选项]
+选项: [cadence <ticks>] [on <event>] [grace <ticks>] [once] [remove|stop] [on_error ignore|stop|remove|fail]
+/pdraw runtime guard list <instance>
+/pdraw runtime guard remove <instance> <guard-id|pattern>
+```
+
+事件类型：`block_break` / `block_place` / `chunk_load` / `chunk_unload` / `level_load` / `level_unload` / `entity_death` / `player_join` / `player_leave`；`custom` 必须带 key，只能由 API/命令 `event emit` 发出。
+
+条件表达式复用脚本前端，只允许纯标量与内建数学函数，输入是封闭集合：
+
+```text
+owner_valid owner_present members age_ticks created_ticks game_time
+member_x member_y member_z member_samples member_bound
+event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
+```
+
+实例参数名也可直接作为变量使用。条件错误按 `on_error` 处理，并且同一守卫只记录一次日志。
+
+### 4.6 可见性、LOD、预算、指标、快照
+
+```text
+/pdraw runtime visibility <instance> all|dimension|range <距离>|team <队伍>
+/pdraw runtime lod <instance> full <d0> reduced <d1> frozen <d2> [hysteresis <r>]
+/pdraw runtime lod <instance> off
+/pdraw runtime budget set <global|dimension|owner|instance> <id> <resource> <amount> [priority <n>] [weight <r>]
+/pdraw runtime budget list
+/pdraw runtime budget remove <scope> <id>
+/pdraw runtime metrics [global|dimension|instance <name>]
+/pdraw runtime snapshot save [名字]
+/pdraw runtime snapshot list
+/pdraw runtime snapshot restore <名字>
+```
+
+- 资源类型：`particles` / `births_per_tick` / `queries_per_tick` / `network_bytes` / `draw_calls`。逐刻资源在 `beginTick` 清零；同优先级按权重分配配额，超限只返回剩余额度并标记降级。
+
+预算执行点：`queries_per_tick` 在每个世界查询（点/区域）前扣减；`births_per_tick` 在每次绑定/重建成员来源时按样本数一次性扣减（standard 模式的逐颗出生在客户端完成，服务端不逐颗扣减，因此它是“绑定预算”）。配置在下一 tick 生效，同一 tick 内的变更会立即重算配额。
+- LOD 带滞回；`frozen` 时暂停成员来源并在恢复时重新绑定（成员身份与参数保留）。超过 `frozen` 距离后实例标记为剔除（`culled`），连来源同步也停止，玩家靠近后自动恢复。
+- 可见性在服务端向玩家同步来源前过滤（standard 与 synced 都生效）。`range` 要求同维度且位置已知（未知位置按不可见处理）。
+
+## 5. 公式里的采样元数据（CP-17）
+
+`ParticleSeed` 新增五个可选字段，随过滤/变换/形变保留，并作为配方公式输入：
+
+| 字段 | 含义 |
+| --- | --- |
+| `localIndex` | 成员内局部序号，不随过滤重编号 |
+| `face` | 方块六面（0..5）或网格三角面编号 |
+| `boundary` | 1 = 边，2 = 角，可叠加 |
+| `area` | 采样元面积 |
+| `member` | 所属运行时成员编号 |
+
+公式里可读：`sample_index`、`sample_face`、`sample_edge`、`sample_corner`、`sample_area`、`sample_member`、`sample_has_normal`，以及原有的 `sample_nx/ny/nz`、`sample_has_uv`、`sample_tex_u/v`。
+
+没有几何来源时字段为 `-1`/`0`，公式不会得到 NaN。该字段随 `ParticleRecipePayload` 传输，registrar 版本从 `46` 升到 `47`。
+
+## 6. 持久化
+
+| 文件 | 内容 | 时机 |
+| --- | --- | --- |
+| `<存档>/data/particledrawing/definitions.json` | 定义（含参数 schema、依赖、来源） | 定义变更后延迟写、停服写 |
+| `<存档>/data/particledrawing/instances.json` | 运行实例快照（成员、参数、owner、锚点、绑定规格） | 每 600 tick 变更写、停服写 |
+| `<存档>/data/particledrawing/snapshots/<名字>.json` | 命令手动保存的快照 | `snapshot save` |
+
+- 两个文件都带格式版本；更高版本显式失败，不静默丢实例。
+- 启动顺序：读定义 → 按依赖拓扑序回放 `COMMAND` 定义 → 读实例快照（未激活）→ 触发 `SERVER_START` 对账按 owner 有效性恢复。
+- 快照不保存指向实体/粒子表的指针；恢复后成员重新绑定。
+
+## 7. 调度与生命周期
+
+- 服务端每 tick 按维度派发：`DimensionScheduler` → 该维度实例推进 → 周期守卫；周期守卫按维度独立到期，不会互相抢占。非主世界与主世界同路径，维度未加载时暂停，加载后对账恢复。
+- 区块加载/卸载事件只入队，在下一 tick 处理：`ChunkEvent.Load` 可能早于区块达到 FULL，在事件里读世界会造成死锁。owner 状态未知（区块未加载）时对账保持实例现状，等后续区块加载再恢复，不会按“owner 失效”删除实例。
+- 进入 `finished/failed` 的实例会立即从注册表/内存移除并释放来源，不再出现在 `instance list`，也不会被快照复活。
+- 关卡卸载：该维度实例 `PAUSE`（保留内存，停出生），重载时 `RESUME`。
+- 区块卸载/加载：只处理 owner 落在该区块的实例；`RETAIN` 政策不参与区块暂停。
+- `stop` 与 `remove` 是不同语义：前者让现有粒子自然结束，后者立即清理。
+- 守卫退休支持 grace；成员级守卫命中后按成员单独进入 grace，守卫本身保留以覆盖后续新增成员。守卫必须至少有 `cadence` 或 `on <事件>`，`custom` 事件不能驱动守卫。事件派发过程中新事件排队，处理器异常只记录到派发报告。
+
+## 8. API
+
+```kotlin
+// 定义与实例
+val definition = ParticleRuntime.defineEmitterRecipe(ResourceId("mymod", "aura"), "aura")
+val source = ParticleRuntime.regionSource(
+    dimensionId,
+    Pos3i(-8, 60, -8), Pos3i(8, 70, 8),
+    BlockMatcher.id(ResourceId.parse("minecraft:stone")),
+)
+val handle = ParticleRuntime.instantiate(level, runtimeInstantiateSpec(definition.id, source), "aura_1")
+
+// 成员增量
+handle.addMember("pillar", Vec3(1.0, 64.0, 1.0), mapOf("brightness" to 1.2))
+handle.removeMembers("pillar*")
+
+// 事件与守卫
+val subscription = ParticleRuntime.onEvent(level, setOf(WorldEventType.BLOCK_BREAK)) { event -> /* ... */ }
+handle.guard(RuntimeGuards.retireWhen(handle.id, "member_bound == 0", memberPattern = "block_*", graceTicks = 20))
+
+// 查询/指标/快照
+val state = ParticleRuntime.queryPoint(level, Vec3(0.0, 64.0, 0.0))
+val metrics = ParticleRuntime.instanceMetrics(handle.id)
+ParticleRuntime.save()
+```
+
+Java 可直接调用 `ParticleRuntime` 的 `@JvmStatic` 方法；`RuntimeInstanceHandle` / `RuntimeEventHandle` 是稳定句柄。
+
+## 9. 组合验收：用原子能力重建“方块包裹”
+
+```text
+/pdraw particle emitter aura_recipe at 0 64 0 sample count 1 look style soft_dot life 20 rate 2
+/pdraw runtime definition save my:aura from emitter aura_recipe
+/pdraw runtime instantiate my:aura as aura at 0 64 0 \
+    owner region 0 60 0 to 15 66 15 where tag minecraft:logs \
+    from region 0 60 0 to 15 66 15 where tag minecraft:logs \
+    bind per_member sample surface footprint 0.35 boundary include
+/pdraw runtime guard add aura keep while "owner_valid == 1" cadence 20 stop
+/pdraw runtime guard add aura member "0.5,60.5,0.5" retire when "member_bound == 0"
+```
+
+这里没有任何“方块壳”专用入口：owner 是区域、成员是方块、成员内是表面样本、破坏/放置事件驱动守卫、重启由定义+快照恢复。换成实体拖尾只需把 `owner` 与 `from` 换成实体来源；实体 owner 的实例锚点每 tick 跟随实体，使 `bind merged` 来源随实体移动（`from entities` 生成的成员位置本身是快照）。
+
+## 10. 限制与非目标
+
+- `MERGED` 绑定在成员增删时会重建实例级来源；`PER_MEMBER` 才是增量绑定。合并模式的样本总数受单个配方 8192 样本上限约束。
+- 区块级对账只对 `BLOCK`/`REGION` owner 生效；`RETAIN` 政策不因区块卸载暂停。
+- LOD 目前以“停止/恢复成员来源”实现冻结；恢复会重新出生粒子，不承诺逐粒子位置连续。
+- 指标是服务端计数的近似值（standard 来源的客户端粒子不计入逐粒子统计）。
+- 覆盖采样的 `coverage` 是按样本面积密度估算的值；`actualGap` 取生成间距（不逐点测量最近邻），截断时以 `truncated=true` 为准。
+- JSON 编解码严格执行：未知枚举、非法数字类型、非正快照版本都拒绝加载；数字参数只接受 JSON 数字。
+- `Item` owner 与 `GPU` 实例模式在运行时层显式返回 `unsupported`。定义引用支持命名发射器与命令回放，不解析锚点的发射器模板暂未接入。
+- 没有显式 `at` 时实例跟随 owner：实体 owner 每 tick 更新位置/朝向（`bind merged` 的来源锚点同步移动）；`from entities` 的成员位置是实例化时的快照，实体移动后需要重建实例才能刷新。
+- `bind merged` 失败（样本超过 8192、来源容量不足）会让实例化整体失败；`bind per_member` 允许部分成员未绑定，但会记录每个成员的 `limit` 错误，全部失败则实例化失败。
+- 区域来源超过 `limit` 时显式失败（`error.runtime.region_truncated`），不静默少成员。
+- 定义引用目前支持命名发射器（`from emitter`）与命令回放；模板引用需要命令源解析锚点，暂未接入。
+- 单服务器存档范围；不做跨服分布式持久化。
+
+## 11. 验收
+
+- 核心纯逻辑：`RuntimeCoreTest`、`RuntimeServicesTest`、`RuntimePersistenceTest`（`gradlew -p shared/core test`）。
+- 服务端集成：`RuntimeSelfTest` 中的“原子运行时”用例组（57 项），三个目标都用 `-PpdSelfTest` 跑过：
+  `gradlew runGameTestServer -PpdSelfTest`（26.3 默认）、
+  `gradlew -p platforms/neoforge-1.21.1 runGameTestServer -PpdSelfTest`、
+  `gradlew -p platforms/neoforge-26.2 runGameTestServer -PpdSelfTest`。
+- 覆盖：世界点/区域查询、覆盖采样、定义+实例+成员、表面采样、可见性、LOD、条件守卫、事件订阅/派发/取消、预算扣减、指标、快照 save→restore 往返、自定义事件。

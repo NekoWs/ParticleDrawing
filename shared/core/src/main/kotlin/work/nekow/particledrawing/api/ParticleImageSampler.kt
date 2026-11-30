@@ -39,8 +39,12 @@ object ParticleImageSampler {
                     val x = (col - (width - 1) * 0.5) * options.spacing
                     val y = ((height - 1) * 0.5 - row) * options.spacing
                     val pos = when (options.plane) { Plane.XY -> Vec3(x, y, 0.0); Plane.XZ -> Vec3(x, 0.0, y); Plane.YZ -> Vec3(0.0, x, y) }
-                    seeds += ParticleSeed(pos, Color.ofInt((pixel ushr 16) and 255, (pixel ushr 8) and 255, pixel and 255, (pixel ushr 24) and 255),
-                        if (width == 1) 0.0 else col.toDouble() / (width - 1))
+                    seeds += ParticleSeed(
+                        pos,
+                        Color.ofInt((pixel ushr 16) and 255, (pixel ushr 8) and 255, pixel and 255, (pixel ushr 24) and 255),
+                        if (width == 1) 0.0 else col.toDouble() / (width - 1),
+                        localIndex = seeds.size,
+                    )
                 }
                 requireLocalized(seeds.isNotEmpty()) { translation("error.image.no_samples") }
                 return seeds

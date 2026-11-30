@@ -29,6 +29,7 @@ import work.nekow.particledrawing.core.network.CameraPosePayload
 import work.nekow.particledrawing.core.client.ClientAnimationManager
 import work.nekow.particledrawing.core.client.ClientParticleEngine
 import work.nekow.particledrawing.command.help.HelpBook
+import work.nekow.particledrawing.command.runtime.RuntimeCommands
 import work.nekow.particledrawing.command.help.HelpCommands
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.Locale
@@ -109,6 +110,7 @@ object ParticleDrawCommands {
             Commands.literal("pdraw")
                 .executes { HelpBook.open(it.source, 1) }
                 .then(ParticleDrawParticleCommands.tree())
+                .then(RuntimeCommands.tree())
                 .then(Commands.literal("help")
                     .executes { HelpBook.open(it.source, 1) }
                     .then(Commands.argument("args", StringArgumentType.greedyString())

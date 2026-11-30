@@ -572,6 +572,87 @@ object RuntimeSelfTest {
                     run("pdraw particle field attract \"pdself:glob_b\" 4 0.5") == 1 &&
                     run("pdraw particle field remove pdself:glob_*") == 2
             }
+            check("原子运行时：世界点查询") { run("pdraw runtime world point 0 64 0") == 1 }
+            check("原子运行时：世界区域查询") { run("pdraw runtime world region 0 63 0 to 2 64 2 limit 8") >= 1 }
+            check("原子运行时：覆盖采样") { run("pdraw runtime sample coverage line 0 64 0 to 4 64 0 footprint 0.5 boundary include") == 9 }
+            check("原子运行时：定义与实例") {
+                if (run("pdraw particle emitter rt_source at 0 64 0 sample count 2 look style soft_dot life 20 rate 2") != 1 ||
+                    run("pdraw runtime definition save rt_recipe param brightness number default 1.0 min 0 max 2 param style enum default soft values soft,hard from emitter rt_source") != 1
+                ) return@check false
+                run("pdraw runtime instantiate rt_recipe as rt_inst at 0 64 0 from block 0 64 0 bind per_member sample point param brightness 1.5") == 1 &&
+                    run("pdraw runtime instance inspect rt_inst") == 1 &&
+                    run("pdraw runtime instance members rt_inst") == 1 &&
+                    run("pdraw runtime instance rename rt_inst rt_instance") == 1
+            }
+            check("原子运行时：定义参数 schema 校验") {
+                if (run("pdraw runtime definition save rt_bad param hue number max 1 from emitter rt_source") != 1) return@check false
+                val rejected = run("pdraw runtime instantiate rt_bad as rt_bad_inst at 0 64 0 dryrun param hue 5") == 0
+                val accepted = run("pdraw runtime instantiate rt_bad as rt_bad_ok at 0 64 0 dryrun param hue 0.5") == 1
+                run("pdraw runtime definition delete rt_bad") == 1 && rejected && accepted
+            }
+            check("原子运行时：方块表面采样") {
+                if (run("setblock 0 60 0 minecraft:stone") != 1 ||
+                    run("pdraw runtime instantiate rt_recipe as rt_surface at 0 60 0 from block 0 60 0 bind per_member sample surface footprint 0.5") != 1
+                ) return@check false
+                val surface = work.nekow.particledrawing.core.runtime.RuntimeInstances.find(level, "rt_surface")
+                val samples = surface?.let { work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(it.id).sumOf { member -> member.sampleCount } } ?: 0
+                val bound = surface?.let { work.nekow.particledrawing.core.runtime.RuntimeInstances.find(it.id)?.memberSources?.size } ?: 0
+                run("pdraw runtime instance stop rt_surface") == 1 &&
+                    run("setblock 0 60 0 minecraft:air") == 1 &&
+                    samples >= 6 && bound == 1
+            }
+            check("原子运行时：可见性与 LOD") {
+                run("pdraw runtime visibility rt_instance dimension") == 1 &&
+                    run("pdraw runtime lod rt_instance full 8 reduced 16 frozen 32") == 1 &&
+                    run("pdraw runtime lod rt_instance off") == 1
+            }
+            check("原子运行时：实例守卫") {
+                run("pdraw runtime guard add rt_instance keep while \"members > 0\" cadence 20 stop") == 1 &&
+                    run("pdraw runtime guard list rt_instance") == 1 &&
+                    run("pdraw runtime guard remove rt_instance *") == 1
+            }
+            check("原子运行时：事件订阅与派发") {
+                run("pdraw runtime event subscribe block_break where \"event_x >= 0\" priority 1 label st_break") == 1 &&
+                    run("pdraw runtime event list") >= 1 &&
+                    run("pdraw runtime event emit selftest:signal at 0 64 0 payload power 2") == 1 &&
+                    run("pdraw runtime event unsubscribe st_break") == 1
+            }
+            check("原子运行时：预算、指标与快照") {
+                run("pdraw runtime budget set global * births_per_tick 1000 priority 1") == 1 &&
+                    run("pdraw runtime budget list") >= 1 &&
+                    run("pdraw runtime metrics instance rt_instance") >= 1 &&
+                    run("pdraw runtime snapshot save selftest") == 1 &&
+                    run("pdraw runtime instance stop rt_instance") == 1
+            }
+            check("原子运行时：预算实际扣减") {
+                if (run("pdraw runtime budget set global * births_per_tick 1000 priority 1") != 1) return@check false
+                work.nekow.particledrawing.core.runtime.RuntimeServer.budget.beginTick()
+                work.nekow.particledrawing.core.runtime.RuntimeServer.budget.request(
+                    work.nekow.particledrawing.runtime.BudgetScope.GLOBAL,
+                    work.nekow.particledrawing.runtime.BudgetLedger.GLOBAL_OWNER,
+                    work.nekow.particledrawing.runtime.RuntimeResource.BIRTHS_PER_TICK,
+                    1000,
+                ) == 1000L &&
+                    work.nekow.particledrawing.core.runtime.RuntimeServer.budget.request(
+                        work.nekow.particledrawing.runtime.BudgetScope.GLOBAL,
+                        work.nekow.particledrawing.runtime.BudgetLedger.GLOBAL_OWNER,
+                        work.nekow.particledrawing.runtime.RuntimeResource.BIRTHS_PER_TICK,
+                        10,
+                    ) == 0L
+            }
+            check("原子运行时：快照恢复往返") {
+                if (run("pdraw runtime snapshot list") < 1) return@check false
+                val added = run("pdraw runtime snapshot restore selftest")
+                val restored = work.nekow.particledrawing.core.runtime.RuntimeInstances.records().any { it.name == "rt_instance" }
+                added >= 1 && restored && run("pdraw runtime instance stop rt_instance") == 1 &&
+                    run("pdraw runtime definition delete rt_recipe") == 1 &&
+                    run("pdraw runtime budget remove global *") >= 0
+            }
+            check("原子运行时：自定义事件") {
+                run("pdraw runtime event subscribe custom selftest:signal label st_custom") == 1 &&
+                    run("pdraw runtime event emit selftest:signal at 0 64 0") == 1 &&
+                    run("pdraw runtime event unsubscribe st_custom") == 1
+            }
             CommandParticleGroups.clearPrepared(dimension)
             CommandParticleRecipes.discard(dimension)
             ServerParticleSources.discard(dimension)

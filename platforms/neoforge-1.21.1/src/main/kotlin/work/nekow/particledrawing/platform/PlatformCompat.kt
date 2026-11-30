@@ -81,6 +81,10 @@ object PlatformCompat {
         image.close()
     }
 
+    /** 群系 ID；1.21.1 的资源键取 `location()`。 */
+    fun biomeId(level: Level, pos: net.minecraft.core.BlockPos): Identifier? =
+        level.getBiome(pos).unwrapKey().map { it.location() }.orElse(null)
+
     /** 命令权限：只允许游戏管理员（等级 2）。 */
     fun gamemastersOnly(): Predicate<CommandSourceStack> = Predicate { it.hasPermission(2) }
 }

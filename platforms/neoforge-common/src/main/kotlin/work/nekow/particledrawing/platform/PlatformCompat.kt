@@ -81,6 +81,10 @@ object PlatformCompat {
     /** 登记失败时释放。26.x 由 `DynamicTexture.close()` 连带释放底图。 */
     fun closeTexture(texture: DynamicTexture, image: NativeImage) = texture.close()
 
+    /** 群系 ID；方块查询用。26.x 的资源键取 `identifier()`。 */
+    fun biomeId(level: Level, pos: net.minecraft.core.BlockPos): Identifier? =
+        level.getBiome(pos).unwrapKey().map { it.identifier() }.orElse(null)
+
     /** 命令权限：只允许游戏管理员。 */
     fun gamemastersOnly(): Predicate<CommandSourceStack> = Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)
 }

@@ -14,6 +14,7 @@ import work.nekow.particledrawing.animation.ServerAnimationManager
 import work.nekow.particledrawing.animation.ServerEffectManager
 import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.util.ParticleUtils
+import work.nekow.particledrawing.core.runtime.RuntimeServer
 
 /**
  * 服务端 tick 事件处理器：驱动粒子引擎与动画播放器每 tick 更新。
@@ -26,6 +27,8 @@ object ServerParticleHandler {
     @JvmStatic
     fun onServerTick(event: ServerTickEvent.Post) {
         val server = event.server
+        // 原子运行时：每维度调度、实例守卫、LOD、指标（先于普通粒子上限回收推进）
+        RuntimeServer.tick(server)
         // 先推进编排式动画调度，任务可能在同一 tick 内生成粒子
         AnimationScheduler.tick()
         // 特效 API：推进参考时钟并批量下发本 tick 累积的可移动锚点更新
@@ -48,7 +51,9 @@ object ServerParticleHandler {
     @JvmStatic
     fun onLevelUnload(event: LevelEvent.Unload) {
         if (event.level is ServerLevel) {
-            val dim = ParticleUtils.dimensionUUID(event.level as ServerLevel)
+            val level = event.level as ServerLevel
+            RuntimeServer.onLevelUnload(level)
+            val dim = ParticleUtils.dimensionUUID(level)
             ServerAnimationManager.stopAll(dim, (event.level as ServerLevel).players())
             ServerEffectManager.stopAll(dim, (event.level as ServerLevel).players())
             ServerEmitterManager.clearDimension(dim, (event.level as ServerLevel).players())
@@ -74,6 +79,7 @@ object ServerParticleHandler {
     @SubscribeEvent
     @JvmStatic
     fun onServerStopping(event: ServerStoppingEvent) {
+        // 运行时的停服清理由 RuntimeEventHooks 统一负责，这里不重复调用。
         ServerExitCompletion.clearAll()
         ServerProgramDelivery.clearAll()
         AnimationScheduler.clearAll()
@@ -92,12 +98,19 @@ object ServerParticleHandler {
     @SubscribeEvent
     @JvmStatic
     fun onPlayerChangedDimension(event: PlayerEvent.PlayerChangedDimensionEvent) {
-        (event.entity as? ServerPlayer)?.let {
-            ServerParticleSources.forgetSynced(it.uuid)
-            ServerAnimationManager.syncPlaybacksToPlayer(it)
-            ServerEffectManager.syncPlaybacksToPlayer(it)
-            ParticleForceFields.sync(it)
-            ServerEmitterManager.syncToPlayer(it)
+        (event.entity as? ServerPlayer)?.let { player ->
+            // NeoForge 的 from/to 是 ResourceKey<Level>，必须经服务器解析成真正的关卡。
+            val server = (player.level() as? ServerLevel)?.server
+            server?.getLevel(event.from)?.let { level -> RuntimeServer.onPlayerLeave(level, player) }
+            server?.getLevel(event.to)?.let { level ->
+                RuntimeServer.onPlayerJoin(level, player)
+                RuntimeServer.onPlayerDimensionChange(level, player)
+            }
+            ServerParticleSources.forget(player.uuid)
+            ServerAnimationManager.syncPlaybacksToPlayer(player)
+            ServerEffectManager.syncPlaybacksToPlayer(player)
+            ParticleForceFields.sync(player)
+            ServerEmitterManager.syncToPlayer(player)
         }
     }
 
@@ -105,7 +118,7 @@ object ServerParticleHandler {
     @JvmStatic
     fun onPlayerRespawn(event: PlayerEvent.PlayerRespawnEvent) {
         (event.entity as? ServerPlayer)?.let {
-            ServerParticleSources.forgetSynced(it.uuid)
+            ServerParticleSources.forget(it.uuid)
             ParticleForceFields.sync(it)
             ServerAnimationManager.syncPlaybacksToPlayer(it)
             ServerEffectManager.syncPlaybacksToPlayer(it)
@@ -117,6 +130,8 @@ object ServerParticleHandler {
     @JvmStatic
     fun onPlayerLoggedIn(event: PlayerEvent.PlayerLoggedInEvent) {
         (event.entity as? ServerPlayer)?.let {
+            ServerParticleSources.forget(it.uuid)
+            (it.level() as? ServerLevel)?.let { level -> RuntimeServer.onPlayerJoin(level, it) }
             ParticleForceFields.sync(it)
             ServerAnimationManager.syncPlaybacksToPlayer(it)
             ServerEffectManager.syncPlaybacksToPlayer(it)
@@ -129,6 +144,9 @@ object ServerParticleHandler {
     @SubscribeEvent
     @JvmStatic
     fun onPlayerLoggedOut(event: PlayerEvent.PlayerLoggedOutEvent) {
+        (event.entity as? ServerPlayer)?.let { player ->
+            (player.level() as? ServerLevel)?.let { level -> RuntimeServer.onPlayerLeave(level, player) }
+        }
         ServerEmitterManager.forgetPlayer(event.entity.uuid)
         ServerParticleSources.forget(event.entity.uuid)
         ServerEffectManager.forgetPlayer(event.entity.uuid)

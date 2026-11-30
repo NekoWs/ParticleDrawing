@@ -43,7 +43,7 @@ internal class CommandNamePattern private constructor(val text: String) {
     }
 
     companion object {
-        private val SYNTAX = Regex("[A-Za-z0-9_./:*?-]{1,128}")
+        private val SYNTAX = Regex("[A-Za-z0-9_./:,*?-]{1,128}")
 
         fun parse(text: String): CommandNamePattern? =
             text.takeIf(SYNTAX::matches)?.let(::CommandNamePattern)

@@ -79,6 +79,15 @@ internal class CommandInput(
     fun suggestions(builder: SuggestionsBuilder): SuggestionsBuilder =
         builder.createOffset(builder.start + suggestionStart).also { result -> candidates.forEach { result.suggest(it) } }
 
+    /** 只给静态候选的补全入口；实体选择器补全仍走带上下文的重载。 */
+    fun buildSuggestions(builder: SuggestionsBuilder): CompletableFuture<Suggestions> {
+        val base = suggestions(builder).build()
+        val kind = catalog
+        val regular = if (kind != null && catalogStart >= suggestionStart) {
+            Suggestions.create(builder.input, base.list + kind.marker(builder.input, builder.start + catalogStart))
+        } else base
+        return CompletableFuture.completedFuture(regular)
+    }
     fun buildSuggestions(
         builder: SuggestionsBuilder, context: CommandContext<CommandSourceStack>,
     ): CompletableFuture<Suggestions> {
@@ -91,6 +100,9 @@ internal class CommandInput(
         return EntityArgument.entity().listSuggestions(context, builder.createOffset(builder.start + selectorStart))
             .thenApply { Suggestions.merge(builder.input, listOf(regular, it)) }
     }
+
+    /** 是否还有未消费的 token（引号名称也算）。 */
+    fun hasNext(): Boolean = start() < reader.totalLength
 
     fun peek(): String {
         val from = start()

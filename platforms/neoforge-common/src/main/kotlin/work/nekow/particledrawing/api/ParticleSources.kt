@@ -8,19 +8,28 @@ import java.util.UUID
 object ParticleSources {
     @JvmStatic
     @JvmOverloads
-    fun start(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst), level)
+    fun start(
+        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false,
+        owner: java.util.UUID? = null,
+    ): ParticleSourceHandle =
+        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, owner = owner), level)
 
     /** 服务端计算碰撞和事件，玩家进入视距时接收已运行的状态和尾迹。 */
     @JvmStatic
     @JvmOverloads
-    fun startSynced(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, synced = true), level)
+    fun startSynced(
+        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false,
+        owner: java.util.UUID? = null,
+    ): ParticleSourceHandle =
+        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, synced = true, owner = owner), level)
 
     @JvmStatic
     @JvmOverloads
-    fun startInstanced(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, mode = ParticleRecipeMode.INSTANCED), level)
+    fun startInstanced(
+        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false,
+        owner: java.util.UUID? = null,
+    ): ParticleSourceHandle =
+        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, mode = ParticleRecipeMode.INSTANCED, owner = owner), level)
 
     @JvmStatic
     fun burstGpu(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor): ParticleSourceHandle =

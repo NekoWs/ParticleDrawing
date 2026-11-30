@@ -9,14 +9,34 @@ import java.util.UUID
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
-/** 一颗出生样本；位置是锚点相对坐标，颜色可来自图片像素。 */
+/**
+ * 一颗出生样本；位置是锚点相对坐标，颜色可来自图片像素。
+ *
+ * [localIndex] / [face] / [boundary] / [area] / [member] 是采样元数据（CP-17）：
+ * 它们随过滤、变换和形变跟着样本走，公式里以 `sample_*` 输入读取。
+ * 没有几何来源时保持 -1/0，不产生 NaN，消费方用 `sample_has_*` 判断。
+ */
 data class ParticleSeed @JvmOverloads constructor(
     val position: Vec3,
     val color: Color = Color.WHITE,
     val u: Double = 0.0,
     val normal: Vec3? = null,
     val meshUv: ParticleMeshUv? = null,
-)
+    /** 成员内局部序号；-1 表示采样源没有提供。 */
+    val localIndex: Int = -1,
+    /** 面编号（方块六面 / 网格三角面）；-1 表示没有。 */
+    val face: Int = -1,
+    /** 边界标记：1 = 边，2 = 角，可叠加；0 = 内部。 */
+    val boundary: Int = 0,
+    /** 采样元面积；0 表示未知。 */
+    val area: Double = 0.0,
+    /** 所属运行时成员编号；-1 表示不属于任何成员。 */
+    val member: Int = -1,
+) {
+    val hasNormal: Boolean get() = normal != null
+    val onEdge: Boolean get() = boundary and 1 != 0
+    val onCorner: Boolean get() = boundary and 2 != 0
+}
 
 /**
  * 子发射：粒子正常死亡时在原地炸出一批短寿命粒子。
@@ -54,6 +74,8 @@ data class SubEmit(
     }
 
     companion object {
+        const val MAX_FACE_INDEX = 1_000_000
+        const val MAX_MEMBERS = 100_000
         const val MAX_COUNT = 1024
         const val MAX_SPEED = 64.0
         const val MIN_SCALE = 0.001
@@ -166,6 +188,11 @@ data class ParticleRecipe(
                 requireLocalized(uv.u.isFinite() && uv.v.isFinite()) { translation("error.mesh.finite") }
             }
             requireLocalized(listOf(s.color.r, s.color.g, s.color.b, s.color.a).all { it.isFinite() && it in 0f..1f }) { translation("error.recipe.seed_color") }
+            requireLocalized(s.localIndex >= -1 && s.localIndex <= MAX_SEEDS) { translation("error.recipe.seed_metadata") }
+            requireLocalized(s.face >= -1 && s.face <= MAX_FACE_INDEX) { translation("error.recipe.seed_metadata") }
+            requireLocalized(s.boundary in 0..3) { translation("error.recipe.seed_metadata") }
+            requireLocalized(s.area.isFinite() && s.area >= 0.0) { translation("error.recipe.seed_metadata") }
+            requireLocalized(s.member >= -1 && s.member <= MAX_MEMBERS) { translation("error.recipe.seed_metadata") }
         }
         requireLocalized(probes.size <= MAX_PROBES) { translation("error.recipe.probe_count", MAX_PROBES) }
         subEmit?.validate()
@@ -175,6 +202,8 @@ data class ParticleRecipe(
     }
 
     companion object {
+        const val MAX_FACE_INDEX = 1_000_000
+        const val MAX_MEMBERS = 100_000
         const val MAX_PROBES = 16
         /** 出生样本表随声明整体下发，受单个自定义包大小约束，不能无限放大。 */
         const val MAX_SEEDS = 8192

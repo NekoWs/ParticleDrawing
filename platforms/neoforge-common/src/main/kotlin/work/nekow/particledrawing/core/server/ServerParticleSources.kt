@@ -12,6 +12,7 @@ import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.SyncedRecipe
 import work.nekow.particledrawing.core.network.ParticleRecipePayload
+import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.network.RecipeOperation
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
@@ -62,13 +63,13 @@ internal object ServerParticleSources {
     private const val MAX_SOURCES = 1024
 
     fun start(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, synced: Boolean = false,
-              mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD): UUID {
-        return prepareStart(level, recipe, anchor, burst, synced, mode, emptySet())()
+              mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD, owner: UUID? = null): UUID {
+        return prepareStart(level, recipe, anchor, burst, synced, mode, emptySet(), owner)()
     }
 
     internal fun prepareStart(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,
-        synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>,
+        synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>, owner: UUID? = null,
     ): () -> UUID {
         recipe.validate()
         RecipeRuntime.requireCadence(recipe, burst)
@@ -86,6 +87,8 @@ internal object ServerParticleSources {
             val serverRecipe = if (synced) ServerSyncedRecipe(id, level, frozen, burst) else null
             val entry = Entry(ParticleUtils.dimensionUUID(level), frozen, anchor, burst, serverRecipe, mode)
             entries[id] = entry
+            // owner 必须在首次 sync 之前登记，否则可见性过滤在首次下发时会被绕过。
+            owner?.let { RuntimeServer.claimSourceOwner(id, it) }
             for (player in level.players()) sync(id, entry, player, true)
             id
         }
@@ -186,13 +189,19 @@ internal object ServerParticleSources {
 
     fun active(id: UUID) = id in entries
 
+    /** 剩余可登记来源数；原子运行时按这个额度决定成员绑定多少。 */
+    internal fun availableSlots(): Int = (MAX_SOURCES - entries.size).coerceAtLeast(0)
+
     private fun send(e: Entry, level: ServerLevel, payload: ParticleRecipePayload) {
         for (player in level.players()) if (player.uuid in e.sent) PacketDistributor.sendToPlayer(player, payload)
     }
 
     private fun sync(id: UUID, e: Entry, player: ServerPlayer, initial: Boolean = false) {
         if (e.synced != null || (e.burst && !initial) || e.dimension != ParticleUtils.dimensionUUID(player.level()) ||
-            !e.emitting || !e.sent.add(player.uuid)) return
+            !e.emitting) return
+        // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
+        if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) return
+        if (!e.sent.add(player.uuid)) return
         PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.START, e.recipe, e.anchor, e.burst, mode = e.mode))
     }
 

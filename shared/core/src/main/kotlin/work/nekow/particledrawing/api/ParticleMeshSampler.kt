@@ -15,7 +15,15 @@ data class ParticleTriangle @JvmOverloads constructor(
 )
 
 data class ParticleMeshUv(val u: Double, val v: Double)
-data class ParticleMeshPoint(val position: Vec3, val normal: Vec3, val uv: ParticleMeshUv?)
+data class ParticleMeshPoint(
+    val position: Vec3,
+    val normal: Vec3,
+    val uv: ParticleMeshUv?,
+    /** 采到的原始三角面下标；没有时为 -1。 */
+    val face: Int = -1,
+    /** 采样元面积（三角面面积 / 该面样本数）。 */
+    val area: Double = 0.0,
+)
 
 /** 每次取样读取一份三角形快照，调用方可以返回当前模型姿势。 */
 fun interface ParticleTriangleProvider {
@@ -25,6 +33,7 @@ fun interface ParticleTriangleProvider {
 object ParticleMeshSampler {
     private data class Face(
         val triangle: ParticleTriangle, val ab: Vec3, val ac: Vec3, val normal: Vec3, val end: Double,
+        val area: Double, val originalIndex: Int,
     )
 
     /** 按三角面面积加权取样；相同的模型、数量和种子产生相同的点。 */
@@ -38,7 +47,10 @@ object ParticleMeshSampler {
     fun surface(provider: ParticleTriangleProvider, count: Int, seed: Int = 0): List<ParticleSeed> =
         points(provider, count, seed).mapIndexed { index, point ->
             val u = if (count == 1) 0.0 else index.toDouble() / (count - 1)
-            ParticleSeed(point.position, u = u, normal = point.normal, meshUv = point.uv)
+            ParticleSeed(
+                point.position, u = u, normal = point.normal, meshUv = point.uv,
+                localIndex = index, face = point.face, area = point.area,
+            )
         }
 
     /** 按实际三角面面积抽样，使用同一组重心权重插值位置、法线和 UV。 */
@@ -50,7 +62,7 @@ object ParticleMeshSampler {
         requireLocalized(triangles.size <= MAX_ELEMENTS) { translation("error.mesh.elements", MAX_ELEMENTS) }
         var total = 0.0
         val faces = ArrayList<Face>(triangles.size)
-        for (triangle in triangles) {
+        for ((originalIndex, triangle) in triangles.withIndex()) {
             val (a, b, c, normals, coordinates) = triangle
             requireFinite(a); requireFinite(b); requireFinite(c)
             normals?.let { (na, nb, nc) -> requireFinite(na); requireFinite(nb); requireFinite(nc) }
@@ -65,7 +77,7 @@ object ParticleMeshSampler {
             if (magnitude <= 0.0) continue
             total += magnitude
             requireLocalized(total.isFinite()) { translation("error.mesh.finite") }
-            faces += Face(triangle, ab, ac, cross.scale(1.0 / magnitude), total)
+            faces += Face(triangle, ab, ac, cross.scale(1.0 / magnitude), total, magnitude / 2.0, originalIndex)
         }
         requireLocalized(total > 0.0) { translation("error.mesh.empty") }
 
@@ -86,7 +98,7 @@ object ParticleMeshSampler {
             val uv = face.triangle.uv?.let { (ta, tb, tc) ->
                 ParticleMeshUv(ta.u * a + tb.u * b + tc.u * c, ta.v * a + tb.v * b + tc.v * c)
             }
-            ParticleMeshPoint(position, normal, uv)
+            ParticleMeshPoint(position, normal, uv, face.originalIndex, face.area / count)
         }
     }
 

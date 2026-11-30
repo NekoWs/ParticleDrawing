@@ -89,6 +89,16 @@ internal object RecipeCodec {
             seed.normal?.let { StreamCodecs.writeVec(buf, it) }
             buf.writeBoolean(seed.meshUv != null)
             seed.meshUv?.let { uv -> buf.writeDouble(uv.u); buf.writeDouble(uv.v) }
+            // 采样元数据按需写入：没有几何来源的样本只多一个 0 字节标志。
+            val metadata = (if (seed.localIndex >= 0) 1 else 0) or (if (seed.face >= 0) 2 else 0) or
+                (if (seed.boundary != 0) 4 else 0) or (if (seed.area != 0.0) 8 else 0) or
+                (if (seed.member >= 0) 16 else 0)
+            buf.writeByte(metadata)
+            if (metadata and 1 != 0) buf.writeVarInt(seed.localIndex)
+            if (metadata and 2 != 0) buf.writeVarInt(seed.face)
+            if (metadata and 4 != 0) buf.writeByte(seed.boundary)
+            if (metadata and 8 != 0) buf.writeDouble(seed.area)
+            if (metadata and 16 != 0) buf.writeVarInt(seed.member)
         }
         buf.writeVarInt(r.rate); buf.writeVarInt(r.interval); buf.writeVarInt(r.lifetime); buf.writeVarInt(r.maxAlive)
         buf.writeVarInt(r.emitFromTick); buf.writeVarInt(r.emitUntilTick)
@@ -146,9 +156,18 @@ internal object RecipeCodec {
 
     private fun readLevel(buf: FriendlyByteBuf, allowChildren: Boolean): ParticleRecipe {
         val seeds = List(count(buf, if (allowChildren) ParticleRecipe.MAX_SEEDS else RecipeEmission.MAX_CHILD_SEEDS)) {
-            ParticleSeed(StreamCodecs.readVec(buf).toCore(), Color.of(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat()), buf.readDouble(),
-                if (buf.readBoolean()) StreamCodecs.readVec(buf).toCore() else null,
-                if (buf.readBoolean()) ParticleMeshUv(buf.readDouble(), buf.readDouble()) else null)
+            val position = StreamCodecs.readVec(buf).toCore()
+            val color = Color.of(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat())
+            val u = buf.readDouble()
+            val normal = if (buf.readBoolean()) StreamCodecs.readVec(buf).toCore() else null
+            val uv = if (buf.readBoolean()) ParticleMeshUv(buf.readDouble(), buf.readDouble()) else null
+            val metadata = buf.readUnsignedByte().toInt()
+            val localIndex = if (metadata and 1 != 0) buf.readVarInt() else -1
+            val face = if (metadata and 2 != 0) buf.readVarInt() else -1
+            val boundary = if (metadata and 4 != 0) buf.readByte().toInt() else 0
+            val area = if (metadata and 8 != 0) buf.readDouble() else 0.0
+            val member = if (metadata and 16 != 0) buf.readVarInt() else -1
+            ParticleSeed(position, color, u, normal, uv, localIndex, face, boundary, area, member)
         }
         val rate = buf.readVarInt()
         val interval = buf.readVarInt()

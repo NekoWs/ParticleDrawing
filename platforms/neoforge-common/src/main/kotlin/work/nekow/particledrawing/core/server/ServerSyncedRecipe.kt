@@ -4,6 +4,7 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.PacketDistributor
 import work.nekow.particledrawing.animation.recipe.RecipeLook
+import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.animation.recipe.SyncedRecipe
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.RecipeAnchor
@@ -46,6 +47,12 @@ internal class ServerSyncedRecipe(
         val trails by lazy(simulation::activeTrails)
         val histories by lazy { hashMapOf<Long, List<Vec3>>() }
         for (player in players) {
+            if (!RuntimeServer.allowSourceSync(id, player)) {
+                if (visible.remove(player.uuid) != null) {
+                    PacketDistributor.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, emptyList())))
+                }
+                continue
+            }
             val previous = visible[player.uuid]
             val samples = frame.particles.filter { particle ->
                 val pos = particle.position

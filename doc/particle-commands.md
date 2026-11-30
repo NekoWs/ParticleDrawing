@@ -168,7 +168,7 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 ### 服务端同步
 
-`start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，服务端最多同时保留 8 个同步源。
+`start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，服务端最多同时保留 64 个同步源。
 
 ### 读取场景的粒子外观
 
@@ -247,3 +247,7 @@ execute as @p run pdraw camera stop
 
 `pos`/`look` 的末尾两个可选参数是 FOV（1..179，默认 70）与平滑速率（0..60，默认 12，0 表示直接跳到目标）。
 客户端同时覆盖镜头的位置、朝向和 FOV。
+
+## 通用运行时
+
+需要实例身份、成员增删、所有者、世界查询、事件、条件守卫、快照恢复等通用能力时见[原子运行时](atomic-runtime.md)。
