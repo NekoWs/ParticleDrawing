@@ -149,6 +149,7 @@ update variables, or stop playback. [Animation playback](https://github.com/Neko
 - [Animation playback](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)
 - [Multi-version layout](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/multiversion.md)
 - [Known issues](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/known-issues.md)
+- [Code health and redundancy audit](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/code-health.md)
 
 ## Building from source
 

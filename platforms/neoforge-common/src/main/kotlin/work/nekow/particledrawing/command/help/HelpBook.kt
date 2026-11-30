@@ -16,9 +16,10 @@ internal object HelpBook {
     private const val PAGE_SIZE = 6
 
     /** 目录页的主题顺序；`examples` 是单独的示例页。 */
-    private val topics = listOf("particle", "emitter", "animation", "camera", "texture", "light", "examples")
+    private val topics = listOf("particle", "emitter", "animation", "camera", "texture", "light", "runtime", "field", "examples")
 
     fun ids(): List<String> = topics
+    internal fun topicIds(): List<String> = topics
 
     fun open(source: CommandSourceStack, page: Int): Int = index(source, page)
 

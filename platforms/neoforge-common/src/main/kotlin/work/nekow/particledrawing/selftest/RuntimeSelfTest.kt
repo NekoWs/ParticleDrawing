@@ -657,6 +657,15 @@ object RuntimeSelfTest {
                 run("pdraw particle advanced group st_status status") == 1 &&
                     run("pdraw particle delete group st_status") == 1
             }
+            check("命令组：延迟失败可查询") {
+                val dim = work.nekow.particledrawing.util.ParticleUtils.dimensionUUID(level)
+                val group = ParticleManager.of(level).createGroup(0.5, 64.0, 0.5)
+                val entry = CommandParticleGroups.install(dim, "st_error", group)
+                CommandParticleGroups.reportError(entry, IllegalStateException("delayed boom"))
+                val visible = entry.lastError?.contains("delayed boom") == true
+                visible && run("pdraw particle advanced group st_error status") == 1 &&
+                    run("pdraw particle delete group st_error") == 1
+            }
             check("命令：member 输入作用域") {
                 // 实例级守卫与事件过滤器不提供成员上下文，必须显式拒绝而不是编译后永不生效。
                 run("pdraw runtime event subscribe block_break where \"member_present == 0\"") == 0 &&

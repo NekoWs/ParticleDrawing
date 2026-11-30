@@ -7,6 +7,7 @@ import work.nekow.particledrawing.command.v2.ProgramCommands
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import java.util.UUID
 import work.nekow.particledrawing.i18n.diagnosticSummary
+import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
@@ -29,6 +30,8 @@ internal object CommandParticleGroups {
         var lastErrorTick: Long = 0L,
         var lastErrorCount: Int = 0,
         var lastErrorLoggedTick: Long = Long.MIN_VALUE,
+        /** 最近操作该组的玩家；延迟失败时若仍在线就主动回显一次。 */
+        var lastPlayerUuid: java.util.UUID? = null,
     )
 
     /** 每维度命名组上限，避免命令无限建组把服务端内存吃满。 */
@@ -135,6 +138,10 @@ internal object CommandParticleGroups {
             org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing").warn(
                 "[PD-command] 组 {} 的延迟动作再次失败（累计 {} 次）：{}", entry.name, entry.lastErrorCount, entry.lastError,
             )
+        }
+        if (logFull && entry.lastPlayerUuid != null) {
+            val player = entry.group.manager.level.server?.playerList?.getPlayer(entry.lastPlayerUuid!!)
+            player?.sendSystemMessage(translation("command.v2.group.deferred_failed", entry.name, entry.lastError).component())
         }
     }
     /** 关卡卸载时引擎已经负责销毁，这里只丢弃旧世界引用。 */

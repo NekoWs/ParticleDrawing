@@ -370,7 +370,7 @@ internal object DrawCommands {
             "status" -> {
                 input.finish()
                 command {
-                    val entry = entry(dimension, name)
+                    val entry = entry(dimension, name, source)
                     val readyIn = (entry.membersReadyTick - AnimationScheduler.currentTick()).coerceAtLeast(0L)
                     source.reply({
                         translation(
@@ -403,7 +403,7 @@ internal object DrawCommands {
                 val figures = figures(input, figure(input, input.choice(shapes)))
                 val dryrun = input.end()
                 command {
-                    val entry = entry(dimension, name)
+                    val entry = entry(dimension, name, source)
                     requireLocalized(!entry.programmed) { translation("error.command.v2.group_programmed", name) }
                     val manager = entry.group.manager
                     val particles = prepare(figures, source, entry.group.pivot)
@@ -438,7 +438,7 @@ internal object DrawCommands {
                 val morph = ProgramCommands.morph(input)
                 val dryrun = input.end()
                 command {
-                    val entry = entry(dimension, name)
+                    val entry = entry(dimension, name, source)
                     ProgramCommands.validateMorph(morph)
                     if (!dryrun) entry.morphDraft = morph
                     EmitterCommands.success(source, name, if (dryrun) "dryrun" else op)
@@ -447,7 +447,7 @@ internal object DrawCommands {
             "start" -> {
                 val dryrun = input.end()
                 command {
-                    val entry = entry(dimension, name)
+                    val entry = entry(dimension, name, source)
                     val draft = requireNotNullLocalized(entry.morphDraft) {
                         translation("error.morph.slots_command")
                     }
@@ -464,7 +464,7 @@ internal object DrawCommands {
             else -> {
                 input.finish()
                 command {
-                    val entry = entry(dimension, name)
+                    val entry = entry(dimension, name, source)
                     if (op == "reset") entry.morphDraft = null
                     val draft = entry.morphDraft
                     if (draft == null) EmitterCommands.success(source, name, op)
@@ -487,7 +487,7 @@ internal object DrawCommands {
         source: CommandSourceStack, dimension: UUID, name: String, nodes: List<ProgramCommands.Node>,
         replace: Boolean, dryrun: Boolean,
     ): Int {
-        val entry = entry(dimension, name)
+        val entry = entry(dimension, name, source)
         requireLocalized(entry.group.size() > 0 || CommandParticleGroups.hasPendingMembers(entry)) {
             translation("error.group.no_members", name)
         }
@@ -514,7 +514,7 @@ internal object DrawCommands {
         return {
             val names = pattern.select(CommandParticleGroups.names(dimension))
             for (name in names) {
-                val entry = entry(dimension, name)
+                val entry = entry(dimension, name, source)
                 if (op == "delete" || entry.anonymous) CommandParticleGroups.delete(dimension, name)
                 else CommandParticleGroups.install(dimension, name, entry.group.manager.createGroup(entry.initialPivot))
             }
@@ -522,9 +522,10 @@ internal object DrawCommands {
         }
     }
 
-    private fun entry(dimension: UUID, name: String) = requireNotNullLocalized(CommandParticleGroups.get(dimension, name)) {
-        translation("error.group.not_found", name)
-    }
+    private fun entry(dimension: UUID, name: String, source: CommandSourceStack) =
+        requireNotNullLocalized(CommandParticleGroups.get(dimension, name)) {
+            translation("error.group.not_found", name)
+        }.also { it.lastPlayerUuid = source.player?.uuid }
 
     private fun command(action: () -> Int) = action
 

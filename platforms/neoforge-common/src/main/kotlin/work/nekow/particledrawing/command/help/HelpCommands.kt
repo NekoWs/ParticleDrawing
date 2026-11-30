@@ -135,6 +135,37 @@ internal object HelpCommands {
             "light.probe", "light",
             "/pdraw light",
         ),
+        command(
+            "animation.keyframes.play", "animation",
+            "/pdraw animation keyframes play <asset>",
+            HelpParam("<asset>", "command.help.cmd.animation.keyframes.play.p1"),
+        ),
+        command(
+            "animation.keyframes.stop", "animation",
+            "/pdraw animation keyframes stop",
+        ),
+        command(
+            "animation.camera", "animation",
+            "/pdraw animation camera <name> | /pdraw animation camera stop",
+            HelpParam("<name>", "command.help.cmd.animation.camera.p1"),
+        ),
+        command(
+            "animation.debug", "animation",
+            "/pdraw animation debug",
+        ),
+        command(
+            "animation.var", "animation",
+            "/pdraw animation var <name> <value>",
+            HelpParam("<name> <value>", "command.help.cmd.animation.var.p1"),
+        ),
+        command(
+            "runtime", "runtime",
+            "/pdraw runtime <instance|definition|instantiate|query|sample|event|guard|visibility|lod|budget|metrics|snapshot> ...",
+        ),
+        command(
+            "field", "field",
+            "/pdraw particle field ...",
+        ),
     )
 
     val commands: List<HelpCommand> = entries

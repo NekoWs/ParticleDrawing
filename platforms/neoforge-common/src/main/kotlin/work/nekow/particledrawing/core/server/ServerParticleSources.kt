@@ -183,11 +183,13 @@ internal object ServerParticleSources {
         if (remove) {
             send(e, level, ParticleRecipePayload(id, RecipeOperation.REMOVE))
             entries.remove(id)
+            refreshSourceGauges()
             return
         }
         send(e, level, ParticleRecipePayload(id, RecipeOperation.STOP))
         // 无限寿命来源无法自然结束，停止后必须限制“等清理”条目数量；超出时最旧的条目强制 REMOVE。
         if (isStoppedOnly(e)) enforceStoppedCapacity(level)
+        refreshSourceGauges()
     }
 
     /** 停止来源超出保留上限时，淘汰最旧的停止来源并尽力向已授予玩家发 REMOVE。 */
@@ -206,6 +208,7 @@ internal object ServerParticleSources {
             entry.synced?.close()
             entries.remove(id)
             RuntimeServer.metrics.increment("global", "stopped_sources_evicted")
+            refreshSourceGauges()
             logger.warn("{}", translation("log.recipe.stopped_evicted", id).resolve())
         }
     }
@@ -221,6 +224,7 @@ internal object ServerParticleSources {
         send(e, level, ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = predicate, changes = changes, deleteSelected = remove))
     }
 
+    /** 对外 `ParticleSourceHandle.isActive` 表示“来源条目仍登记”，停止但保留清理能力的条目也为 true。 */
     fun active(id: UUID) = id in entries
 
     /** 已停止、仅在等待后续 clear/delete 发 REMOVE 的无限寿命来源。 */
@@ -228,6 +232,12 @@ internal object ServerParticleSources {
 
     /** 活跃来源数（不含仅等清理的停止来源）。 */
     internal fun activeCount(): Int = entries.values.count { !isStoppedOnly(it) }
+
+    /** 把活跃/待清理条目数写进 metrics，`/pdraw runtime metrics` 可看。 */
+    private fun refreshSourceGauges() {
+        RuntimeServer.metrics.gauge("global", "sources_active", activeCount().toLong())
+        RuntimeServer.metrics.gauge("global", "sources_stopped", entries.values.count(::isStoppedOnly).toLong())
+    }
 
     /** 剩余可登记来源数；原子运行时按这个额度决定成员绑定多少。 */
     internal fun availableSlots(): Int = (MAX_SOURCES - activeCount()).coerceAtLeast(0)
