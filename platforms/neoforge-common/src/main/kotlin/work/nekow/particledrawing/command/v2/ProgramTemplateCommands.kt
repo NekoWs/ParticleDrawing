@@ -80,5 +80,5 @@ internal object ProgramTemplateCommands {
     }
 
     private fun list(source: CommandSourceStack, dimension: UUID): () -> Int =
-        { EmitterCommands.success(source, ProgramTemplates.names(dimension).joinToString(", "), "list") }
+        { EmitterCommands.list(source, ProgramTemplates.names(dimension), "command.v2.list_empty.program") }
 }

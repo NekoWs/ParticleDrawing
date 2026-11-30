@@ -18,9 +18,6 @@ object VisualMath {
      */
     const val EDITOR_TO_MC_SCALE: Float = 0.1f
 
-    /** 编辑器尺寸 → 世界整宽（格）：仅用于文档与断言，渲染路径不读。 */
-    const val EDITOR_UNIT_WIDTH: Float = 0.2f
-
     /**
      * 世界格整宽 → 编辑器单位尺寸：给定贴图尺寸系数 [texScale]（贴图最长边 / 16，无贴图 1），
      * 使渲染整宽等于 [worldBlocks]。

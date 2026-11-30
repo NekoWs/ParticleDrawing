@@ -196,6 +196,6 @@ internal object PointSetCommands {
     }
 
     private fun list(source: CommandSourceStack, dimension: UUID): () -> Int {
-        return { EmitterCommands.success(source, PointSets.names(dimension).joinToString(", "), "list") }
+        return { EmitterCommands.list(source, PointSets.names(dimension), "command.v2.list_empty.pointset") }
     }
 }

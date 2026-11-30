@@ -16,31 +16,7 @@ internal class CommandNamePattern private constructor(val text: String) {
         return count
     }
 
-    fun matches(name: String): Boolean {
-        var input = 0
-        var pattern = 0
-        var star = -1
-        var retry = 0
-        while (input < name.length) {
-            when {
-                pattern < text.length && text[pattern] == '*' -> {
-                    star = pattern++
-                    retry = input
-                }
-                pattern < text.length && (text[pattern] == '?' || text[pattern] == name[input]) -> {
-                    input++
-                    pattern++
-                }
-                star >= 0 -> {
-                    pattern = star + 1
-                    input = ++retry
-                }
-                else -> return false
-            }
-        }
-        while (pattern < text.length && text[pattern] == '*') pattern++
-        return pattern == text.length
-    }
+    fun matches(name: String): Boolean = work.nekow.particledrawing.runtime.NameGlob.matches(text, name)
 
     companion object {
         private val SYNTAX = Regex("[A-Za-z0-9_./:,*?-]{1,128}")

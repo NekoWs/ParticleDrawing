@@ -217,7 +217,7 @@ internal object EmitterCommands {
     ): () -> Int {
         if (input.take("list")) {
             input.finish()
-            return { success(source, names.joinToString(", "), "list") }
+            return { list(source, names, "command.v2.list_empty.emitter") }
         }
         val name = input.name(names)
         return when (val op = input.choice(listOf("inspect", "edit", "apply", "remove_selected"))) {
@@ -320,6 +320,15 @@ internal object EmitterCommands {
                 if (dryrun) translation("command.v2.dryrun") else "").component()
         })
         return 1
+    }
+
+    /** 列表命令统一空态：返回 1（命令成功）并明确说“没有”，避免悬空的“已列出：”。 */
+    internal fun list(source: CommandSourceStack, names: Collection<String>, emptyKey: String): Int {
+        if (names.isEmpty()) {
+            source.reply({ translation(emptyKey).component() })
+            return 1
+        }
+        return success(source, names.joinToString(", "), "list")
     }
 
     internal fun success(source: CommandSourceStack, name: String, op: String): Int {

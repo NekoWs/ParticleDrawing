@@ -70,7 +70,6 @@ class ParticleData(
     /** 生成时定死的寿命曲线（颜色/尺寸随寿命的乘数）；null = 恒定外观。 */
     fun lifeCurve(): ParticleLifeCurve? = lifeCurve
     fun velocity(): Vec3 = velocity
-    fun hasVelocity(): Boolean = velocity.x != 0.0 || velocity.y != 0.0 || velocity.z != 0.0
     fun hasActiveForce(): Boolean = accelTicks != 0
     fun attachedEntityId(): Int = attachEntityId
     fun attachedUuid(): UUID? = attachUuid
@@ -80,7 +79,6 @@ class ParticleData(
     fun setPosition(position: Vec3) { this.position = position }
     fun setColor(color: Color) { this.color = color }
     fun setScale(scale: Float) { this.scale = scale }
-    fun setLifetime(lifetime: Int) { this.lifetime = lifetime }
     fun setGlowing(glowing: Boolean) { this.glowing = glowing }
     fun setLightLevel(lightLevel: Int) {
         this.lightLevel = lightLevel.coerceIn(0, 15)
@@ -164,11 +162,6 @@ class ParticleData(
             lifetime--
         }
         return lifetime
-    }
-
-    fun lifeProgress(): Float {
-        if (maxLifetime < 0) return 0f
-        return 1f - lifetime.toFloat() / maxLifetime
     }
 
     fun toSnapshot(): ParticleSnapshot {

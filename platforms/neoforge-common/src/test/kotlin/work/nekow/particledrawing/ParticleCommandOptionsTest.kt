@@ -71,7 +71,7 @@ class ParticleCommandOptionsTest {
     fun `引号允许贴图名和值包含空格`() {
         val options = ParticleCommandOptionParser.parse("texture=\"magic ring/main\" color=#abcdef")
         assertEquals("magic ring/main", options.visual.texture)
-        assertEquals(setOf("texture", "color"), options.provided)
+        assertEquals("magic ring/main", options.visual.texture)
     }
 
     @Test

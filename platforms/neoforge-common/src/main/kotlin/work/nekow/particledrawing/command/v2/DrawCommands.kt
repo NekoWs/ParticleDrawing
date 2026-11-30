@@ -356,7 +356,7 @@ internal object DrawCommands {
         val dimension = ParticleUtils.dimensionUUID(source.level)
         if (input.take("list")) {
             input.finish()
-            return { EmitterCommands.success(source, CommandParticleGroups.names(dimension).joinToString(", "), "list") }
+            return { EmitterCommands.list(source, CommandParticleGroups.names(dimension), "command.v2.list_empty.group") }
         }
         if (input.take("clear_all")) {
             input.finish()

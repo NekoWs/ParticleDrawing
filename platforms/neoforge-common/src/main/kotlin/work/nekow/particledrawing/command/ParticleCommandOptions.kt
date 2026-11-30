@@ -20,7 +20,6 @@ import work.nekow.particledrawing.i18n.translation
 
 /** `/pdraw particle add` 各图元共用的外观参数。 */
 internal data class ParticleCommandOptions(
-    val provided: Set<String> = emptySet(),
     val color: ColorSource = ColorSource.of(Color.WHITE),
     val scale: Float = 1f,
     val stagger: Int = 0,
@@ -194,8 +193,7 @@ internal object ParticleCommandOptionParser {
         requireLocalized(thickness > 0f) { translation("error.command.thickness") }
 
         return ParticleCommandOptions(
-            provided = values.keys,
-            color = color,
+                    color = color,
             scale = values["scale"]?.let { float(it, "scale") } ?: 1f,
             stagger = stagger,
             visual = visual,
