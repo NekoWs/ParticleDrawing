@@ -1,0 +1,48 @@
+package work.nekow.particledrawing.core.client
+
+import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL33C.*
+import java.nio.ByteBuffer
+
+internal fun bindGlParticleTexture(unit: Int, texture: Int) {
+    glActiveTexture(GL_TEXTURE0 + unit)
+    glBindTexture(GL_TEXTURE_2D, texture)
+    if (glParticleSamplerObjects()) glBindSampler(unit, 0)
+}
+
+internal fun glParticleSamplerObjects(): Boolean = GL.getCapabilities().let { it.OpenGL33 || it.GL_ARB_sampler_objects }
+
+internal class GlParticleTexture(width: Int, height: Int, internalFormat: Int, format: Int, type: Int) : AutoCloseable {
+    val id = glGenTextures()
+
+    init {
+        bindGlParticleTexture(0, id)
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
+        glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, null as ByteBuffer?)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    }
+
+    override fun close() = glDeleteTextures(id)
+}
+
+internal class GlParticleFramebuffer : AutoCloseable {
+    private val id = glGenFramebuffers()
+    private var color = -1
+    private var depth = -1
+
+    fun bind(target: Int, colorTexture: Int, depthTexture: Int) {
+        glBindFramebuffer(target, id)
+        if (colorTexture == color && depthTexture == depth) return
+        glFramebufferTexture2D(target, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTexture, 0)
+        glFramebufferTexture2D(target, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTexture, 0)
+        val status = glCheckFramebufferStatus(target)
+        check(status == GL_FRAMEBUFFER_COMPLETE) { "Particle framebuffer is incomplete (0x${status.toString(16)})" }
+        color = colorTexture
+        depth = depthTexture
+    }
+
+    override fun close() = glDeleteFramebuffers(id)
+}
