@@ -7,7 +7,7 @@ import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
-import work.nekow.particledrawing.i18n.replyFailure
+import work.nekow.particledrawing.i18n.localizedError
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -29,8 +29,7 @@ internal object EntityBindingCommands {
                 if (pattern.isWildcard) {
                     pattern.report(source, removed.size)
                 } else if (removed.isEmpty()) {
-                    source.replyFailure(translation("error.binding.missing", pattern.text).component())
-                    0
+                    localizedError(translation("error.binding.missing", pattern.text))
                 } else {
                     source.reply({ translation("command.v2.unbind", removed.first()).component() })
                     1
@@ -71,8 +70,7 @@ internal object EntityBindingCommands {
             )
             if (!bound) {
                 // 同名重复绑定不会替换参数；必须明确告诉调用方，而不是假装成功。
-                source.replyFailure(translation("error.binding.exists", name).component())
-                0
+                localizedError(translation("error.binding.exists", name))
             } else {
                 source.reply({ translation("command.v2.bind", name).component() })
                 1

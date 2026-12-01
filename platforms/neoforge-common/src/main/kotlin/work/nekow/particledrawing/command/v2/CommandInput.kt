@@ -26,6 +26,7 @@ internal class CommandInput(
     val suggestionSource: CommandSourceStack? = null,
 ) {
     private val reader = StringReader(raw)
+    val raw: String get() = reader.string
     private var suggestionStart = 0
     private val candidates = linkedSetOf<String>()
     private var catalog: CommandSuggestionCatalog? = null

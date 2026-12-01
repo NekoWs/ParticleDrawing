@@ -293,6 +293,8 @@ orbit <vec3 公式>
 
 常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))` 沿圆周采样，`move set vy "0.03 + 0.01*sin(t/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
 
+声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。名称也要避开保留属性（如 `age`、`t`）、函数名和已配置的探测输入（如 `probe_hit`）。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
+
 ### 4.4 运行参数与动作
 
 | 段 | 值域与默认 |

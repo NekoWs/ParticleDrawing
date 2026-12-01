@@ -1,11 +1,16 @@
 package work.nekow.particledrawing.core.runtime
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException
+import net.minecraft.commands.CommandResultCallback
+import net.minecraft.commands.CommandSourceStack
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.storage.LevelResource
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.command.CommandFailureReporter
 import work.nekow.particledrawing.command.CommandParticleRecipes
+import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
@@ -48,6 +53,8 @@ internal object RuntimeDefinitions {
         dirty = true
         return null
     }
+
+    fun validateSave(definition: Definition): RuntimeError? = store.validatePut(definition)
 
     fun remove(id: ResourceId): RuntimeError? {
         store.remove(id)?.let { return it }
@@ -102,6 +109,7 @@ internal object RuntimeDefinitions {
         val path = file(server)
         if (!path.exists()) {
             store.clear()
+            lastReplayFailures = 0
             return null
         }
         val definitions = try {
@@ -144,23 +152,28 @@ internal object RuntimeDefinitions {
         var failures = 0
         for (definition in store.loadOrder()) {
             val command = (definition.source as? DefinitionSource.Command)?.command ?: continue
-            try {
-                server.commands.dispatcher.execute(command, source)
-            } catch (error: Exception) {
-                // CommandSyntaxException 不是 RuntimeException，必须一起捕获，否则会中断整个加载。
-                failures++
-                logger.error(
-                    "{}",
-                    translation(
-                        "log.runtime.definition_replay",
-                        definition.id,
-                        error.diagnosticSummary(),
-                    ).resolve(),
-                    error,
-                )
-            }
+            if (!executeCommand(definition.id, source, command)) failures++
         }
         return failures
+    }
+
+    fun executeCommand(id: ResourceId, source: CommandSourceStack, command: String): Boolean {
+        val operation = "runtime definition $id"
+        val result = try {
+            // 内部命令不能提前回调外层的 return run 或 execute store。
+            val isolated = source.withCallback(CommandResultCallback.EMPTY)
+            source.server.commands.dispatcher.execute(command, isolated)
+        } catch (error: CommandSyntaxException) {
+            CommandFailureReporter.report(source, operation, command, error)
+            return false
+        } catch (error: RuntimeException) {
+            CommandFailureReporter.report(source, operation, command, error)
+            return false
+        }
+        if (result != 0) return true
+        CommandFailureReporter.report(source, operation, command,
+            LocalizedArgumentException(translation("error.runtime.definition_command_zero", id)))
+        return false
     }
 
     private fun file(server: MinecraftServer): Path =

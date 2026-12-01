@@ -28,7 +28,13 @@ internal object ParticleCommandsV2 {
 
     fun register(root: LiteralArgumentBuilder<CommandSourceStack>): LiteralArgumentBuilder<CommandSourceStack> {
         for (verb in usages.keys) {
-            root.then(Commands.literal(verb).then(Commands.argument(INPUT, StringArgumentType.greedyString())
+            root.then(Commands.literal(verb)
+                .executes { ctx ->
+                    CommandFailureReporter.execute(ctx, "particle $verb") {
+                        parse(verb, CommandInput(""), ctx.source)()
+                    }
+                }
+                .then(Commands.argument(INPUT, StringArgumentType.greedyString())
                 .suggests { ctx, builder ->
                     val input = CommandInput(builder.remaining, suggesting = true, suggestionSource = ctx.source)
                     try {
@@ -41,14 +47,8 @@ internal object ParticleCommandsV2 {
                     input.buildSuggestions(builder, ctx)
                 }
                 .executes { ctx ->
-                    try {
+                    CommandFailureReporter.execute(ctx, "particle $verb") {
                         parse(verb, CommandInput(StringArgumentType.getString(ctx, INPUT)), ctx.source)()
-                    } catch (error: CommandSyntaxException) {
-                        CommandFailureReporter.log("particle $verb", error)
-                        throw error
-                    } catch (error: RuntimeException) {
-                        // 统一回显：本地化参数错误给原因，非预期异常给类型+消息链与错误 ID。
-                        CommandFailureReporter.report(ctx.source, "particle $verb", error)
                     }
                 }))
         }

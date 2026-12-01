@@ -9,15 +9,17 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.storage.LevelResource
+import work.nekow.particledrawing.command.CommandFailureReporter
 import work.nekow.particledrawing.command.v2.CommandInput
 import work.nekow.particledrawing.core.runtime.RuntimeDefinitions
 import work.nekow.particledrawing.core.runtime.RuntimeEvents
 import work.nekow.particledrawing.core.runtime.RuntimeInstances
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.runtime.RuntimeWorlds
+import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.component
+import work.nekow.particledrawing.i18n.localizedError
 import work.nekow.particledrawing.i18n.reply
-import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.math.Vec3
@@ -84,13 +86,8 @@ internal object RuntimeCommands {
                 Commands.argument("args", StringArgumentType.greedyString())
                     .suggests { ctx, builder -> suggest(ctx.source, builder, ctx) }
                     .executes { ctx ->
-                        try {
+                        CommandFailureReporter.execute(ctx, "runtime") {
                             parse(CommandInput(StringArgumentType.getString(ctx, "args"), suggestionSource = ctx.source), ctx.source)()
-                        } catch (error: CommandSyntaxException) {
-                            work.nekow.particledrawing.command.CommandFailureReporter.log("runtime", error)
-                            throw error
-                        } catch (error: RuntimeException) {
-                            work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "runtime", error)
                         }
                     },
             )
@@ -194,8 +191,7 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else {
                         val record = requireNotNull(RuntimeInstances.recordOf(instance.id))
                         val tier = instance.lodTracker?.tier?.name ?: "off"
@@ -228,13 +224,11 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else {
                         val error = RuntimeInstances.rename(instance.id, next)
                         if (error != null) {
-                            source.replyFailure(error.message().component())
-                            0
+                            localizedError(error.message())
                         } else {
                             source.reply({ translation("command.runtime.instance.renamed", next).component() })
                             1
@@ -248,13 +242,11 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else {
                         val error = RuntimeInstances.stop(instance.id, remove = op != "stop")
                         if (error != null) {
-                            source.replyFailure(error.message().component())
-                            0
+                            localizedError(error.message())
                         } else {
                             source.reply({ translation("command.runtime.instance.stopped", name, op).component() })
                             1
@@ -271,8 +263,7 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else {
                         val members = RuntimeInstances.memberRecords(instance.id)
                             .filter { pattern == null || NameGlob.matches(pattern.text, it.key) }
@@ -311,8 +302,7 @@ internal object RuntimeCommands {
                     return {
                         val instance = lookup(source, name)
                         if (instance == null) {
-                            source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                            0
+                            localizedError(translation("command.runtime.instance.missing", name))
                         } else {
                             val result = RuntimeInstances.addMember(
                                 source.level,
@@ -321,8 +311,7 @@ internal object RuntimeCommands {
                             )
                             val error = result.error
                             if (error != null) {
-                                source.replyFailure(error.message().component())
-                                0
+                                localizedError(error.message())
                             } else {
                                 source.reply({ translation("command.runtime.member.added", key).component() })
                                 1
@@ -335,13 +324,11 @@ internal object RuntimeCommands {
                     return {
                         val instance = lookup(source, name)
                         if (instance == null) {
-                            source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                            0
+                            localizedError(translation("command.runtime.instance.missing", name))
                         } else {
                             val (removed, errors) = RuntimeInstances.removeMembers(instance.id, pattern.text)
                             if (errors.isNotEmpty()) {
-                                source.replyFailure(errors.first().message().component())
-                                0
+                                localizedError(errors.first().message())
                             } else {
                                 source.reply({ translation("command.runtime.member.removed", removed).component() })
                                 removed
@@ -393,24 +380,15 @@ internal object RuntimeCommands {
                             params = schema, dependencies = dependencies, tags = setOf("command"),
                         )
                     }
-                    val error = RuntimeDefinitions.save(definition)
-                    if (error != null) {
-                        source.replyFailure(error.message().component())
+                    if (command != null) {
+                        RuntimeDefinitions.validateSave(definition)?.let { localizedError(it.message()) }
+                    }
+                    if (command != null && !RuntimeDefinitions.executeCommand(name, source, command)) {
                         0
                     } else {
-                        val replayError = if (fromEmitter == null && command != null) {
-                            runCatching { source.server.commands.dispatcher.execute(command, source) }.exceptionOrNull()
-                        } else null
-                        if (replayError != null) {
-                            // 定义已经写入，但回放命令失败：必须把原因报给执行者，不能只回“已保存”。
-                            work.nekow.particledrawing.command.CommandFailureReporter.report(
-                                source, "runtime definition replay", replayError,
-                            )
-                            0
-                        } else {
-                            source.reply({ translation("command.runtime.definition.saved", name.toString()).component() })
-                            1
-                        }
+                        RuntimeDefinitions.save(definition)?.let { localizedError(it.message()) }
+                        source.reply({ translation("command.runtime.definition.saved", name.toString()).component() })
+                        1
                     }
                 }
             }
@@ -444,8 +422,7 @@ internal object RuntimeCommands {
                 return {
                     val record = RuntimeDefinitions.get(name)
                     if (record == null) {
-                        source.replyFailure(translation("command.runtime.definition.missing", name.toString()).component())
-                        0
+                        localizedError(translation("command.runtime.definition.missing", name.toString()))
                     } else {
                         source.reply({
                             translation(
@@ -466,8 +443,7 @@ internal object RuntimeCommands {
                 return {
                     val error = RuntimeDefinitions.remove(name)
                     if (error != null) {
-                        source.replyFailure(error.message().component())
-                        0
+                        localizedError(error.message())
                     } else {
                         source.reply({ translation("command.runtime.definition.deleted", name.toString()).component() })
                         1
@@ -479,18 +455,16 @@ internal object RuntimeCommands {
                 return {
                     val error = RuntimeDefinitions.reload(source.server)
                     if (error != null) {
-                        source.replyFailure(error.message().component())
-                        0
+                        localizedError(error.message())
                     } else {
                         for (level in source.server.allLevels) {
                             RuntimeInstances.reconcile(level, work.nekow.particledrawing.runtime.ReconcileTrigger.RELOAD)
                         }
                         val replayFailures = RuntimeDefinitions.replayFailureCount()
                         if (replayFailures > 0) {
-                            source.replyFailure(
-                                translation("command.runtime.definition.replay_failed", replayFailures).component(),
+                            localizedError(
+                                translation("command.runtime.definition.replay_failed", replayFailures),
                             )
-                            0
                         } else {
                             source.reply({ translation("command.runtime.definition.reloaded").component() })
                             1
@@ -616,7 +590,10 @@ internal object RuntimeCommands {
         return {
             val outcome = RuntimeInstances.instantiate(source.level, spec, name, dryRun)
             if (!outcome.result.ok) {
-                for (error in outcome.result.errors.take(4)) source.replyFailure(error.message().component())
+                for (error in outcome.result.errors.take(4)) {
+                    CommandFailureReporter.report(source, "runtime instantiate", "pdraw runtime " + input.raw,
+                        LocalizedArgumentException(error.message()))
+                }
                 0
             } else if (dryRun) {
                 source.reply({ translation("command.runtime.instantiate.dryrun", outcome.members).component() })
@@ -741,8 +718,7 @@ internal object RuntimeCommands {
                         })
                     }
                     if (id == null) {
-                        source.replyFailure(translation("command.runtime.event.limit").component())
-                        0
+                        localizedError(translation("command.runtime.event.limit"))
                     } else {
                         source.reply({ translation("command.runtime.event.subscribed", id.toString(), label).component() })
                         1
@@ -762,8 +738,7 @@ internal object RuntimeCommands {
                         }
                     }
                     if (removed == 0) {
-                        source.replyFailure(translation("command.runtime.event.missing", pattern.text).component())
-                        0
+                        localizedError(translation("command.runtime.event.missing", pattern.text))
                     } else {
                         source.reply({ translation("command.runtime.event.unsubscribed", removed).component() })
                         removed
@@ -813,12 +788,11 @@ internal object RuntimeCommands {
                     val report = RuntimeEvents.emitCustom(key, RuntimeWorlds.dimension(source.level), position, payload = payload)
                     if (report.errors.isNotEmpty()) {
                         val first = report.errors.first()
-                        source.replyFailure(
+                        localizedError(
                             translation(
                                 "command.runtime.event.errors", report.errors.size, first.label, first.message,
-                            ).component(),
+                            ),
                         )
-                        0
                     } else {
                         source.reply({
                             translation("command.runtime.event.emitted", report.delivered, report.matched).component()
@@ -873,22 +847,18 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else if (cadence == 0 && events.isEmpty()) {
-                        source.replyFailure(translation("command.runtime.guard.trigger").component())
-                        0
+                        localizedError(translation("command.runtime.guard.trigger"))
                     } else if (fade > 0 && memberPattern == null) {
-                        source.replyFailure(translation("command.runtime.guard.fade_scope").component())
-                        0
+                        localizedError(translation("command.runtime.guard.fade_scope"))
                     } else {
                         // 条件里可以直接引用实例参数，编译时把参数名加入闭合输入。
                         val compiled = runCatching { CompiledCondition.compile(conditionText, instance.params.keys) }
                         if (compiled.isFailure) {
-                            source.replyFailure(
-                                translation("command.runtime.guard.condition", compiled.exceptionOrNull()?.message ?: "").component(),
+                            localizedError(
+                                translation("command.runtime.guard.condition", compiled.exceptionOrNull()?.message ?: ""),
                             )
-                            0
                         } else {
                             val condition = compiled.getOrThrow()
                             if (memberPattern == null && condition.usedInputs.any { it in RuntimeInputs.MEMBER_INPUTS }) {
@@ -913,8 +883,7 @@ internal object RuntimeCommands {
                             )
                             val error = RuntimeInstances.addGuard(spec)
                             if (error != null) {
-                                source.replyFailure(error.message().component())
-                                0
+                                localizedError(error.message())
                             } else {
                                 source.reply({ translation("command.runtime.guard.added", spec.id.toString().take(8)).component() })
                                 1
@@ -929,8 +898,7 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else {
                         val specs = RuntimeInstances.guardSpecs(instance.id)
                         if (specs.isEmpty()) {
@@ -962,13 +930,11 @@ internal object RuntimeCommands {
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
-                        source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.instance.missing", name))
                     } else {
                         val removed = RuntimeInstances.removeGuard(instance.id, pattern.text)
                         if (removed == 0) {
-                            source.replyFailure(translation("command.runtime.guard.missing", pattern.text).component())
-                            0
+                            localizedError(translation("command.runtime.guard.missing", pattern.text))
                         } else {
                             source.reply({ translation("command.runtime.guard.removed", removed).component() })
                             removed
@@ -992,13 +958,11 @@ internal object RuntimeCommands {
         return {
             val instance = lookup(source, name)
             if (instance == null) {
-                source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                0
+                localizedError(translation("command.runtime.instance.missing", name))
             } else {
                 val error = RuntimeInstances.setVisibility(instance.id, policy)
                 if (error != null) {
-                    source.replyFailure(error.message().component())
-                    0
+                    localizedError(error.message())
                 } else {
                     source.reply({ translation("command.runtime.visibility.set", describeVisibility(policy)).component() })
                     1
@@ -1014,8 +978,7 @@ internal object RuntimeCommands {
             return {
                 val instance = lookup(source, name)
                 if (instance == null) {
-                    source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                    0
+                    localizedError(translation("command.runtime.instance.missing", name))
                 } else {
                     RuntimeInstances.setLodPolicy(instance.id, null)
                     source.reply({ translation("command.runtime.lod.off").component() })
@@ -1034,8 +997,7 @@ internal object RuntimeCommands {
         return {
             val instance = lookup(source, name)
             if (instance == null) {
-                source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                0
+                localizedError(translation("command.runtime.instance.missing", name))
             } else {
                 RuntimeInstances.setLodPolicy(instance.id, LodPolicy(full, reduced, frozen, hysteresis = hysteresis))
                 source.reply({ translation("command.runtime.lod.set", full, reduced, frozen).component() })
@@ -1111,8 +1073,7 @@ internal object RuntimeCommands {
             val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
             val instance = lookup(source, name)
             if (instance == null) return {
-                source.replyFailure(translation("command.runtime.instance.missing", name).component())
-                0
+                localizedError(translation("command.runtime.instance.missing", name))
             }
             "instance:${instance.id}"
         } else {
@@ -1150,28 +1111,24 @@ internal object RuntimeCommands {
                 return {
                     val path = RuntimeServer.snapshotFile(name)
                     if (path == null) {
-                        source.replyFailure(translation("command.runtime.snapshot.disabled").component())
-                        0
+                        localizedError(translation("command.runtime.snapshot.disabled"))
                     } else {
                         val fileError = runCatching {
                             Files.createDirectories(path.parent)
                             Files.writeString(path, RuntimeJson.encodeSnapshots(RuntimeInstances.snapshots()))
                         }.exceptionOrNull()
                         if (fileError != null) {
-                            work.nekow.particledrawing.command.CommandFailureReporter.report(
-                                source, "runtime snapshot save", fileError,
-                            )
+                            CommandFailureReporter.report(source, "runtime snapshot save", "pdraw runtime " + input.raw, fileError)
                         } else {
                             val definitionError = RuntimeDefinitions.saveToDisk(source.server)
                             if (definitionError != null) {
-                                source.replyFailure(
+                                localizedError(
                                     translation(
                                         "command.runtime.snapshot.definitions_failed",
                                         path.toString(),
                                         definitionError.detail ?: definitionError.code.name,
-                                    ).component(),
+                                    ),
                                 )
-                                0
                             } else {
                                 source.reply({ translation("command.runtime.snapshot.saved", path.toString()).component() })
                                 1
@@ -1199,8 +1156,7 @@ internal object RuntimeCommands {
                 return {
                     val path = RuntimeServer.snapshotFile(name)
                     if (path == null || !path.exists()) {
-                        source.replyFailure(translation("command.runtime.snapshot.missing", name).component())
-                        0
+                        localizedError(translation("command.runtime.snapshot.missing", name))
                     } else {
                         val restored = runCatching {
                             RuntimeInstances.restoreFromSnapshots(RuntimeJson.decodeSnapshots(path.readText()))
@@ -1212,8 +1168,7 @@ internal object RuntimeCommands {
                                 count
                             },
                             onFailure = { error ->
-                                source.replyFailure(translation("command.runtime.snapshot.failed", error.message ?: "").component())
-                                0
+                                localizedError(translation("command.runtime.snapshot.failed", error.message ?: ""))
                             },
                         )
                     }

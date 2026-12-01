@@ -134,10 +134,6 @@ internal object CommandParticleGroups {
             org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing").error(
                 "[PD-command] 组 {} 的延迟动作失败（第 {} 次）：{}", entry.name, entry.lastErrorCount, entry.lastError, error,
             )
-        } else {
-            org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing").warn(
-                "[PD-command] 组 {} 的延迟动作再次失败（累计 {} 次）：{}", entry.name, entry.lastErrorCount, entry.lastError,
-            )
         }
         if (logFull && entry.lastPlayerUuid != null) {
             val player = entry.group.manager.level.server?.playerList?.getPlayer(entry.lastPlayerUuid!!)

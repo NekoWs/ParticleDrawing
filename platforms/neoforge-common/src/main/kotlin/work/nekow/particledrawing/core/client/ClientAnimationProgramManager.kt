@@ -34,6 +34,8 @@ import work.nekow.particledrawing.util.rotateAround
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.floor
+import work.nekow.particledrawing.diagnostics.DiagnosticLevel
+import work.nekow.particledrawing.diagnostics.Diagnostics
 import work.nekow.particledrawing.i18n.translation
 
 // 客户端动画程序运行时：解释 AnimInstruction 指令流并直写渲染。
@@ -320,7 +322,7 @@ internal object ClientAnimationProgramManager {
             )
             return
         }
-        val v = evaluateVar(p, expr) ?: return
+        val v = evaluateVar(p, name, expr) ?: return
         val hadCode = p.expressionCode != null
         // 立即赋值取消同名的渐变（后到的指令说了算）
         p.varEases.remove(name)
@@ -329,26 +331,18 @@ internal object ClientAnimationProgramManager {
         if (hadCode) recompileExpression(p) else prepareExpressionBuffers(p)
     }
 
-    /**
-     * 求一条变量公式的值：get_* 先重写为合成变量，环境 = 其余变量 + 被动输入当前值。
-     * getter 解析失败时记日志；两种情况都以 null 表示放弃热更。
-     */
-    private fun evaluateVar(p: Program, expr: String): Double? {
-        val rw = try {
-            GetterRewriter.rewrite(expr, p.handleIndexByName, p.entityBindings.size)
-        } catch (e: IllegalArgumentException) {
-            LOGGER.warn(
-                translation("log.program.variable_getter").resolve(), e.message,
-            )
-            return null
-        }
+    /** 变量公式使用当前变量和被动输入。失败时保留原值，并记录组和变量名。 */
+    private fun evaluateVar(p: Program, name: String, expr: String): Double? = try {
+        val rewritten = GetterRewriter.rewrite(expr, p.handleIndexByName, p.entityBindings.size)
         val scope = HashMap<String, Any>(p.vars)
         scope.putAll(p.latestInputs)
-        return try {
-            evaluate(rw.code, scope)
-        } catch (_: Exception) {
-            null
-        }
+        val value = evaluate(rewritten.code, scope)
+        require(value.isFinite()) { translation("error.expression.nonfinite").resolve() }
+        value
+    } catch (error: RuntimeException) {
+        Diagnostics.report(DiagnosticLevel.WARN, "program.variable",
+            "Group ${p.animationId}, variable $name: ${expr.take(512)}", error)
+        null
     }
 
     /** 每 tick 推进渐变中的变量（到点即从表里摘掉，值停在目标上）。 */
@@ -506,7 +500,7 @@ internal object ClientAnimationProgramManager {
      */
     fun setVariableEased(programId: UUID, name: String, expr: String, durationMs: Int, easing: EasingType) {
         val p = programs[programId] ?: return
-        val target = evaluateVar(p, expr) ?: return
+        val target = evaluateVar(p, name, expr) ?: return
         if (durationMs <= 0) {
             p.varEases.remove(name)
             p.vars[name] = target
@@ -724,7 +718,14 @@ internal object ClientAnimationProgramManager {
 
         for ((index, uuid) in p.particleIds.withIndex()) {
             val st = p.states[uuid] ?: continue
-            cf.eval(index.toDouble(), n, local, p.regs, p.stack, p.extVals)
+            try {
+                cf.eval(index.toDouble(), n, local, p.regs, p.stack, p.extVals)
+            } catch (error: RuntimeException) {
+                p.compiled = null
+                Diagnostics.report(DiagnosticLevel.ERROR, "program.expression",
+                    "Group ${p.animationId}, member $index: ${p.expressionCode.orEmpty().take(512)}", error)
+                return
+            }
             val o = p.out
             readAttrs(p.regs, o)
             val alpha = (o[3].toFloat() * fadeIn * (1f - fadeOut)).coerceIn(0f, 1f)

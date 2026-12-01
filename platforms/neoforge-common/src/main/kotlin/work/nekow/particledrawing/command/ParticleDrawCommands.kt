@@ -5,7 +5,6 @@ import com.mojang.brigadier.arguments.FloatArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.context.CommandContext
-import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
@@ -38,7 +37,7 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
-import work.nekow.particledrawing.i18n.replyFailure
+import work.nekow.particledrawing.i18n.localizedError
 import work.nekow.particledrawing.i18n.translation
 
 /**
@@ -48,25 +47,10 @@ import work.nekow.particledrawing.i18n.translation
 @Suppress("unused")
 object ParticleDrawCommands {
 
-    /**
-     * 注册 /pdraw。
-     *
-     * @param event 命令注册事件
-     */
-    /** 命令执行统一出口：任何未处理异常都带错误 ID 回显；语法异常保留位置信息交给原版渲染。 */
-    private fun safeCommand(source: CommandSourceStack, context: String, action: () -> Int): Int = try {
-        action()
-    } catch (error: CommandSyntaxException) {
-        work.nekow.particledrawing.command.CommandFailureReporter.log(context, error)
-        throw error
-    } catch (error: RuntimeException) {
-        work.nekow.particledrawing.command.CommandFailureReporter.report(source, context, error)
-    }
-
     private fun <T : com.mojang.brigadier.builder.ArgumentBuilder<CommandSourceStack, T>> T.safeExecutes(
         context: String,
         action: (CommandContext<CommandSourceStack>) -> Int,
-    ): T = executes { ctx -> safeCommand(ctx.source, context) { action(ctx) } }
+    ): T = executes { ctx -> CommandFailureReporter.execute(ctx, context) { action(ctx) } }
     @SubscribeEvent
     @JvmStatic
     fun onRegisterCommands(event: RegisterCommandsEvent) {
@@ -90,8 +74,7 @@ object ParticleDrawCommands {
                                 val name = StringArgumentType.getString(ctx, "asset")
                                 val asset = Identifier.tryParse(name)
                                 if (asset == null || name.length > 240 || asset.path.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
-                                    ctx.source.replyFailure(translation("error.resource.invalid", "particle_keyframes", name).component())
-                                    0
+                                    localizedError(translation("error.resource.invalid", "particle_keyframes", name))
                                 } else {
                                     val pos = ctx.source.position
                                     val payload = ParticleKeyframesPayload(
@@ -221,8 +204,7 @@ object ParticleDrawCommands {
      */
     private fun lightProbe(ctx: CommandContext<CommandSourceStack>): Int {
         if (ctx.source.server.isDedicatedServer) {
-            ctx.source.replyFailure(translation("error.light.singleplayer").component())
-            return 0
+            localizedError(translation("error.light.singleplayer"))
         }
         // 定时函数是以服务端身份跑的，这里不能用 playerOrException；按命令源坐标取样即可。
         val enabled = DynamicLightManager.isEnabled()
@@ -268,7 +250,7 @@ object ParticleDrawCommands {
         ctx.source.reply({ msg.component() })
         names.size
     } catch (error: RuntimeException) {
-        work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "animation list", error)
+        CommandFailureReporter.report(ctx.source, "animation list", ctx.input, error)
     }
 
     /** /pdraw animation play <name> 的参数补全：animations/ 下可播放的 .pdrawc 名称。 */
@@ -288,12 +270,11 @@ object ParticleDrawCommands {
         val data = try {
             AnimationLoader.load(name)
         } catch (error: Exception) {
-            return work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "animation play", error)
+            return CommandFailureReporter.report(ctx.source, "animation play", ctx.input, error)
         } ?: run {
             val reason = if (AnimationLoader.has(name)) translation("error.animation.signature", name)
                 else translation("error.animation.not_found", name)
-            ctx.source.replyFailure(reason.component())
-            return 0
+            localizedError(reason)
         }
 
         val level = ctx.source.level
@@ -304,8 +285,7 @@ object ParticleDrawCommands {
             // 命令方块、告示牌一类非玩家执行者拿不到朝向，回退不了就明确报错，别抛原始异常
             val player = ctx.source.player
             if (player == null) {
-                ctx.source.replyFailure(translation("error.animation.position").component())
-                return 0
+                localizedError(translation("error.animation.position"))
             }
             player.position().add(player.lookAngle.scale(3.0))
         }
@@ -313,7 +293,7 @@ object ParticleDrawCommands {
         try {
             ServerAnimationManager.play(dim, level.players(), data, origin)
         } catch (error: RuntimeException) {
-            return work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "animation play", error)
+            return CommandFailureReporter.report(ctx.source, "animation play", ctx.input, error)
         }
         ctx.source.reply({ translation("command.animation.play", name).component() })
         return 1
@@ -338,8 +318,7 @@ object ParticleDrawCommands {
      */
     private fun reloadTextures(ctx: CommandContext<CommandSourceStack>): Int {
         if (!PlatformCompat.isClientDist) {
-            ctx.source.replyFailure(translation("error.texture.client_only").component())
-            return 0
+            localizedError(translation("error.texture.client_only"))
         }
         ClientAnimationManager.reloadTextures()
         ctx.source.reply({ translation("command.texture.reload").component() })
@@ -360,18 +339,15 @@ object ParticleDrawCommands {
      */
     private fun switchCamera(ctx: CommandContext<CommandSourceStack>): Int {
         if (!PlatformCompat.isClientDist) {
-            ctx.source.replyFailure(translation("error.camera.client_only").component())
-            return 0
+            localizedError(translation("error.camera.client_only"))
         }
         if (!PlatformCompat.supportsCameraOverride) {
-            ctx.source.replyFailure(translation("error.camera.unsupported").component())
-            return 0
+            localizedError(translation("error.camera.unsupported"))
         }
         val name = StringArgumentType.getString(ctx, "name")
         val target = ClientAnimationManager.findCamera(name)
         if (target == null) {
-            ctx.source.replyFailure(translation("error.camera.not_found", name).component())
-            return 0
+            localizedError(translation("error.camera.not_found", name))
         }
         CameraController.attach(target.animationId, target.cameraId, target.origin)
         CameraController.updatePose(target.pose)
@@ -384,8 +360,7 @@ object ParticleDrawCommands {
      */
     private fun stopCamera(ctx: CommandContext<CommandSourceStack>): Int {
         if (!PlatformCompat.isClientDist) {
-            ctx.source.replyFailure(translation("error.camera.client_only").component())
-            return 0
+            localizedError(translation("error.camera.client_only"))
         }
         CameraController.detach()
         ctx.source.reply({ translation("command.camera.stop").component() })
@@ -400,8 +375,7 @@ object ParticleDrawCommands {
      */
     private fun debugAnimations(ctx: CommandContext<CommandSourceStack>): Int {
         if (!PlatformCompat.isClientDist) {
-            ctx.source.replyFailure(translation("command.animation.client_only").component())
-            return 0
+            localizedError(translation("command.animation.client_only"))
         }
         val infos = ClientAnimationManager.debugInfo()
         val engine = ClientParticleEngine.instance()
@@ -450,17 +424,14 @@ object ParticleDrawCommands {
         val dim = ParticleUtils.dimensionUUID(level)
         val numeric = value.toDoubleOrNull()
         if (numeric == null || !numeric.isFinite()) {
-            ctx.source.replyFailure(translation("error.animation.variable_value", value).component())
-            return 0
+            localizedError(translation("error.animation.variable_value", value))
         }
         val playbacks = ServerAnimationManager.activePlaybacks(dim)
         if (playbacks.isEmpty()) {
-            ctx.source.replyFailure(translation("error.animation.variable_no_playback").component())
-            return 0
+            localizedError(translation("error.animation.variable_no_playback"))
         }
         if (name !in ServerAnimationManager.variableNames(dim)) {
-            ctx.source.replyFailure(translation("error.animation.variable_missing", name).component())
-            return 0
+            localizedError(translation("error.animation.variable_missing", name))
         }
         ServerAnimationManager.updateVariableForDimension(dim, name, value, level.players())
         ctx.source.reply({ translation("command.animation.variable", name, value).component() })
@@ -475,7 +446,7 @@ object ParticleDrawCommands {
 
     /** /pdraw camera stop：恢复玩家视角。 */
     private fun stopFreeCamera(ctx: CommandContext<CommandSourceStack>): Int {
-        val player = ctx.source.player ?: return freeCameraFailure(ctx)
+        val player = ctx.source.player ?: freeCameraFailure()
         PacketDistributor.sendToPlayer(player, CameraPosePayload.stop())
         ctx.source.reply({ translation("command.free_camera.stop").component() })
         return 1
@@ -483,7 +454,7 @@ object ParticleDrawCommands {
 
     /** /pdraw camera pos：绝对位置 + 偏航/俯仰角（MC 玩家视角口径）。 */
     private fun applyFreeCameraPos(ctx: CommandContext<CommandSourceStack>, fov: Float, smooth: Float): Int {
-        val player = ctx.source.player ?: return freeCameraFailure(ctx)
+        val player = ctx.source.player ?: freeCameraFailure()
         val pos = Vec3Argument.getVec3(ctx, "pos")
         val yaw = FloatArgumentType.getFloat(ctx, "yaw")
         val pitch = FloatArgumentType.getFloat(ctx, "pitch")
@@ -493,7 +464,7 @@ object ParticleDrawCommands {
 
     /** /pdraw camera look：位置 + 目标点，反算偏航/俯仰角。 */
     private fun applyFreeCameraLook(ctx: CommandContext<CommandSourceStack>, fov: Float, smooth: Float): Int {
-        val player = ctx.source.player ?: return freeCameraFailure(ctx)
+        val player = ctx.source.player ?: freeCameraFailure()
         val pos = Vec3Argument.getVec3(ctx, "pos")
         val target = Vec3Argument.getVec3(ctx, "target")
         val dx = target.x - pos.x
@@ -501,8 +472,7 @@ object ParticleDrawCommands {
         val dz = target.z - pos.z
         val length = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
         if (length < 1.0E-4) {
-            ctx.source.replyFailure(translation("error.free_camera.direction").component())
-            return 0
+            localizedError(translation("error.free_camera.direction"))
         }
         val yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
         val pitch = Math.toDegrees(-kotlin.math.asin((dy / length).coerceIn(-1.0, 1.0))).toFloat()
@@ -520,8 +490,5 @@ object ParticleDrawCommands {
         ctx.source.reply({ translation("command.free_camera.set").component() })
     }
 
-    private fun freeCameraFailure(ctx: CommandContext<CommandSourceStack>): Int {
-        ctx.source.replyFailure(translation("error.free_camera.player").component())
-        return 0
-    }
+    private fun freeCameraFailure(): Nothing = localizedError(translation("error.free_camera.player"))
 }

@@ -75,6 +75,20 @@ return run pdraw particle delete group pd_demo:ring
 /scoreboard players get #ring pd_demo_test
 ```
 
+## 排查函数失败
+
+1. `/reload` 后找不到函数时，先查服务端 `logs/latest.log`。Minecraft 会记录加载失败的函数 ID、行号和解析错误。
+2. 函数可运行但结果为 `0` 时，按执行时间在同一份日志搜索 `[PD-command]`，或用回显里的错误 ID 查找。日志会给出拒绝原因和实际执行的命令文本。相同命令和原因在 5 秒内重复时，共用一条日志和同一个 ID。
+3. 从日志复制出错的 `pdraw` 行，在原来的维度和执行位置单独重跑。适用时在末尾加 `dryrun`，先校验配置。函数已运行但没有效果时，命名组可用 `/pdraw particle group <组名> status` 查延迟动作错误。客户端实时公式出错时，在客户端日志查 `[PD-diag:program.`。
+
+例如，用下面这行复现配方命名冲突。错误会指出 `gain` 同时由 `variable` 和 `state` 声明。把其中一项改名，并同步改掉引用它的公式。
+
+```text
+/pdraw particle emitter debug_example with variable gain 1 with state gain 0 dryrun
+```
+
+从聊天栏可用 `/execute store result score #effect <目标> run function <函数 ID>` 读取结果。函数内用 `return run` 传递底层结果。通配操作零匹配也会返回 `0`，有无错误可结合日志和命令回显区分。
+
 ## 执行上下文
 
 | 目标 | 调用方式 |

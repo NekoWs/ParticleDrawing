@@ -105,6 +105,6 @@ internal object ParticleFieldCommands {
         ctx.source.reply({ translation(successKey, ResourceId.parse(rawId)).component() })
         1
     } catch (error: Exception) {
-        work.nekow.particledrawing.command.CommandFailureReporter.report(ctx.source, "field $successKey", error)
+        CommandFailureReporter.report(ctx.source, "particle field", ctx.input, error)
     }
 }

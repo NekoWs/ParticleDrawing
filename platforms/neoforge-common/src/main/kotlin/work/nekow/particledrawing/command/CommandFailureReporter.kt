@@ -1,67 +1,85 @@
 package work.nekow.particledrawing.command
 
+import com.mojang.brigadier.context.CommandContext
 import com.mojang.brigadier.exceptions.CommandSyntaxException
 import net.minecraft.commands.CommandSourceStack
+import net.minecraft.network.chat.Component
+import net.minecraft.network.chat.ComponentUtils
 import org.apache.logging.log4j.LogManager
+import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.i18n.LocalizedFailure
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.translation
-import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 
-/**
- * 命令失败统一上报。
- *
- * 目标：任何失败都必须给执行者一条带原因的回显，同时把非预期异常连堆栈写进服务端日志，
- * 便于用回显里的短错误 ID 对照日志。用户输入错误（[LocalizedFailure] / 语法错误）只回显
- * 已本地化的原因，不刷堆栈；非预期异常回显异常类型 + 消息链并记录完整堆栈。
- */
+/** 函数的回显可能被原版抑制，因此执行期错误也记录到服务端日志。 */
 internal object CommandFailureReporter {
-    private val LOGGER = LogManager.getLogger("ParticleDrawing")
+    private val logger = LogManager.getLogger("ParticleDrawing")
     private const val LOG_INTERVAL_NANOS = 5_000_000_000L
-    private val localRejectLogTimes = ConcurrentHashMap<String, Long>()
+    private const val MAX_REJECTIONS = 1024
+    private const val MAX_LOG_TEXT = 4096
 
-    /** 记录并回显一次命令失败；返回 0 便于直接作为命令结果。 */
-    fun report(source: CommandSourceStack, context: String, error: Throwable): Int {
-        val id = errorId()
-        val summary = error.diagnosticSummary()
-        logWithId(id, context, error, summary)
-        source.replyFailure(translation("error.command.failed_detail", context, summary, id).component())
+    private data class RejectionKey(val operation: String, val command: String, val detail: String)
+    private data class LoggedRejection(val id: String, val loggedAt: Long)
+    private val rejections = linkedMapOf<RejectionKey, LoggedRejection>()
+
+    fun execute(ctx: CommandContext<CommandSourceStack>, operation: String, action: () -> Int): Int = try {
+        action()
+    } catch (error: CommandSyntaxException) {
+        val tail = error.input
+        val located = if (tail != null && error.cursor >= 0 && ctx.input.endsWith(tail)) {
+            CommandSyntaxException(error.type, error.rawMessage, ctx.input, ctx.input.length - tail.length + error.cursor)
+        } else error
+        val message = feedback(operation, ctx.input, located)
+        throw CommandSyntaxException(located.type, message, located.input, located.cursor)
+    } catch (error: RuntimeException) {
+        report(ctx.source, operation, ctx.input, error)
+    }
+
+    fun report(source: CommandSourceStack, operation: String, command: String, error: Throwable): Int {
+        source.replyFailure(feedback(operation, command, error))
         return 0
     }
 
-    /** 只记录，不回显；供已经自行回显的路径复用（例如 RuntimeCommands 的语法错误）。 */
-    fun log(context: String, error: Throwable) {
-        logWithId(errorId(), context, error, error.diagnosticSummary())
-    }
-
-    private fun logWithId(id: String, context: String, error: Throwable, summary: String) {
-        if (error is LocalizedFailure || error is CommandSyntaxException) {
-            // 用户输入错误：限频写一行日志，避免命令方块刷屏；回显本身已带原因。
-            if (shouldLog("$context:$summary")) {
-                LOGGER.warn("[PD-command][{}] {} 被拒绝：{}", id, context, summary)
-            }
+    private fun feedback(operation: String, input: String, error: Throwable): Component {
+        val command = logText(input)
+        val summary = logText(error.diagnosticSummary())
+        val id = if (error is LocalizedFailure || error is CommandSyntaxException || error is ScriptException) {
+            logRejection(RejectionKey(operation, command, summary))
         } else {
-            // 非预期异常：完整堆栈，必须能被定位。
-            LOGGER.error("[PD-command][{}] {} 执行失败：{}", id, context, summary, error)
+            newId().also {
+                logger.error("[PD-command][{}] {} failed: {} | command: {}", it, operation, summary, command, error)
+            }
         }
+        val reason = when (error) {
+            is LocalizedFailure -> error.text.component()
+            is CommandSyntaxException -> ComponentUtils.fromMessage(error.rawMessage)
+            else -> Component.literal(summary)
+        }
+        return translation("error.command.failed_detail", operation, reason, id).component()
     }
 
-    private fun shouldLog(key: String): Boolean {
+    @Synchronized
+    private fun logRejection(key: RejectionKey): String {
         val now = System.nanoTime()
-        var log = false
-        localRejectLogTimes.compute(key) { _, previous ->
-            if (previous == null || now - previous >= LOG_INTERVAL_NANOS) {
-                log = true
-                now
-            } else previous
-        }
-        if (localRejectLogTimes.size > 1024) {
-            localRejectLogTimes.entries.removeIf { now - it.value >= LOG_INTERVAL_NANOS }
-        }
-        return log
+        val previous = rejections[key]
+        if (previous != null && now - previous.loggedAt < LOG_INTERVAL_NANOS) return previous.id
+
+        val id = newId()
+        rejections.remove(key)
+        if (rejections.size >= MAX_REJECTIONS) rejections.remove(rejections.keys.first())
+        rejections[key] = LoggedRejection(id, now)
+        logger.warn("[PD-command][{}] {} rejected: {} | command: {}", id, key.operation, key.detail, key.command)
+        return id
     }
 
-    private fun errorId(): String = java.util.UUID.randomUUID().toString().take(8)
+    private fun logText(text: String): String {
+        val singleLine = text.replace("\r", "\\r").replace("\n", "\\n").replace("\t", "\\t")
+        return if (singleLine.length <= MAX_LOG_TEXT) singleLine
+        else singleLine.take(MAX_LOG_TEXT - 1024) + " … " + singleLine.takeLast(1024)
+    }
+
+    private fun newId(): String = UUID.randomUUID().toString().take(8)
 }

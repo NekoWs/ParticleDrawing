@@ -13,48 +13,66 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     // 逐粒子逐 tick 复用：只做按名查，不需要保持插入顺序，用 HashMap 省掉链表开销。
     private val values = HashMap<String, Any?>(64)
     private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values)
-    private val lets = recipe.lets.map { (name, expr) -> name to compile(expr, false) }
-    val birth = compileOutputs(recipe.birth, "birth")
-    val motion = compileOutputs(recipe.motion, "motion")
-    private val where = compile(recipe.where, true)
-    private val kill = compile(recipe.kill, true)
+    private val lets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    val birth: List<OutputGroup>
+    val motion: List<OutputGroup>
+    private val where: ScriptRuntime.ExpressionRunner
+    private val kill: ScriptRuntime.ExpressionRunner
 
-    /** 锚点偏移公式；空串表示没有偏移。每 tick 求一次，不参与逐粒子热路径。 */
-    private val orbit = recipe.orbit.takeIf(String::isNotBlank)?.let { compile(it, false) }
+    /** 锚点偏移公式每 tick 求一次，不参与逐粒子求值。 */
+    private val orbit: ScriptRuntime.ExpressionRunner?
     private val orbitVariables = recipe.variables
     private val orbitState = recipe.state
-
     internal val externalInputs: Set<RecipeInput>
 
-    /** 探测结果输入键，按探测组顺序展开；第 0 组用不带序号的旧名。 */
+    /** 第 0 组探测字段不带序号。 */
     internal val probeKeys: List<String> = buildProbeKeys(recipe.probes.size)
 
     init {
-        val used = linkedSetOf<RecipeInput>()
-        val names = recipe.variables.keys.toList() + recipe.state.keys.toList() + recipe.lets.keys.toList()
-        requireLocalized(names.size == names.toSet().size) { translation("error.expression.name_overlap") }
-        // 1.0.28 之前的工程可以把 sample_* 当普通变量名；这些新采样输入允许被用户变量/state/let
-        // 遮蔽（变量优先、对应输入不再采样），避免升级后直接硬失败。
-        val shadowedInputs = names.filterTo(linkedSetOf()) { it in SHADOWABLE_SAMPLE_INPUTS }
-        for (name in names) requireLocalized(NAME.matches(name) && (name !in INPUTS || name in shadowedInputs) &&
-            name !in FUNCTIONS && name !in VECTOR_OUTPUTS && name !in setOf("PI", "E", "this")
-        ) {
-            translation("error.expression.variable_name", name)
+        val shadowedInputs = validateNames(recipe)
+        requireLocalized((recipe.variables.values + recipe.state.values).all(Double::isFinite)) {
+            translation("error.expression.variable_value")
         }
-        requireLocalized((recipe.variables.values + recipe.state.values).all(Double::isFinite)) { translation("error.expression.variable_value") }
         val outputs = ATTRIBUTES + VECTOR_OUTPUTS.keys + recipe.state.keys
-        for (name in recipe.birth.keys + recipe.motion.keys) requireLocalized(name in outputs) { translation("error.expression.read_only", name) }
+        for (name in recipe.birth.keys + recipe.motion.keys) {
+            requireLocalized(name in outputs) { translation("error.expression.read_only", name) }
+        }
+
+        val used = linkedSetOf<RecipeInput>()
         val known = (INPUTS + recipe.variables.keys + recipe.state.keys + probeKeys).toMutableSet()
-        for ((name, expr) in recipe.lets) {
-            validate(expr, known, used, shadowedInputs)
+        fun validateFormula(node: Node) = validate(node, known, used, shadowedInputs)
+        lets = recipe.lets.map { (name, expr) ->
+            val runner = formulaAt("let $name") { compile(expr, false).also { validateFormula(it.node) } }
             known += name
+            name to runner
         }
-        for (expr in recipe.birth.values + recipe.motion.values + listOf(recipe.where, recipe.kill)) {
-            validate(expr, known, used, shadowedInputs)
-        }
+        birth = compileOutputs(recipe.birth, "spawn", ::validateFormula)
+        motion = compileOutputs(recipe.motion, "move", ::validateFormula)
+        where = formulaAt("filter") { compile(recipe.where, true).also { validateFormula(it.node) } }
+        kill = formulaAt("kill") { compile(recipe.kill, true).also { validateFormula(it.node) } }
         externalInputs = used
-        // 锚点偏移只认发射器级的量：u/i/age 这类样本级输入在求锚点时没有意义，写了要报错而不是静默取 0。
-        recipe.orbit.takeIf(String::isNotBlank)?.let { validate(it, ANCHOR_INPUTS + recipe.variables.keys + recipe.state.keys + recipe.lets.keys) }
+        orbit = recipe.orbit.takeIf(String::isNotBlank)?.let { expr ->
+            formulaAt("orbit") {
+                compile(expr, false).also { validate(it.node, ANCHOR_INPUTS + recipe.variables.keys + recipe.state.keys + recipe.lets.keys) }
+            }
+        }
+    }
+
+    private fun validateNames(recipe: ParticleRecipe): Set<String> {
+        val declarations = mapOf("variable" to recipe.variables.keys, "state" to recipe.state.keys, "let" to recipe.lets.keys)
+        val declared = hashMapOf<String, String>()
+        for ((kind, names) in declarations) for (name in names) {
+            val previous = declared.putIfAbsent(name, kind)
+            requireLocalized(previous == null) { translation("error.expression.name_overlap", name, previous, kind) }
+            requireLocalized(NAME.matches(name)) { translation("error.expression.variable_name", kind, name) }
+            requireLocalized(name !in probeKeys) { translation("error.expression.probe_name", kind, name) }
+            // 旧工程可以声明 sample_*，此时用户变量优先。
+            requireLocalized((name !in INPUTS || name in SHADOWABLE_SAMPLE_INPUTS) &&
+                name !in FUNCTIONS && name !in VECTOR_OUTPUTS && name !in CONSTANTS) {
+                translation("error.expression.reserved_name", kind, name)
+            }
+        }
+        return declared.keys.intersect(SHADOWABLE_SAMPLE_INPUTS)
     }
 
     /**
@@ -108,8 +126,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     internal fun drawVector(formula: String): (Int, Int, Double) -> Vec3 {
-        validate(formula, setOf("i", "n", "u"))
-        val runner = compile(formula, false)
+        val runner = formulaAt("draw expr") {
+            compile(formula, false).also { validate(it.node, setOf("i", "n", "u")) }
+        }
         return { i, n, u ->
             values.clear()
             values["i"] = i.toDouble()
@@ -286,22 +305,23 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     class OutputGroup(val names: Array<String>, val components: IntArray, val runner: ScriptRuntime.ExpressionRunner)
 
     /** 标量直接一组一名；向量写法整段编一个执行器，分量在求值后再取。 */
-    private fun compileOutputs(entries: Map<String, String>, stage: String): List<OutputGroup> {
+    private fun compileOutputs(
+        entries: Map<String, String>, stage: String, validateInput: (Node) -> Unit,
+    ): List<OutputGroup> {
         val out = ArrayList<OutputGroup>(entries.size)
         for ((name, expr) in entries) {
             val components = VECTOR_OUTPUTS[name]
-            if (components == null) {
-                out += OutputGroup(arrayOf(name), intArrayOf(0), compile(expr, name == "glow"))
-            } else {
-                for ((component, _) in components) {
-                    requireLocalized(component !in entries) { translation("error.expression.output_conflict", stage, name, component) }
-                }
-                out += OutputGroup(
-                    components.map { it.first }.toTypedArray(),
-                    components.map { it.second }.toIntArray(),
-                    compile(expr, false).also { runner -> if (name == "color") validateColorSyntax(runner.node) },
-                )
+            for ((component, _) in components.orEmpty()) {
+                requireLocalized(component !in entries) { translation("error.expression.output_conflict", stage, name, component) }
             }
+            val runner = formulaAt("$stage set $name") {
+                compile(expr, name == "glow").also {
+                    validateInput(it.node)
+                    if (name == "color") validateColorSyntax(it.node)
+                }
+            }
+            if (components == null) out += OutputGroup(arrayOf(name), intArrayOf(0), runner)
+            else out += OutputGroup(components.map { it.first }.toTypedArray(), components.map { it.second }.toIntArray(), runner)
         }
         return out
     }
@@ -335,17 +355,22 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     private fun compile(expr: String, condition: Boolean): ScriptRuntime.ExpressionRunner {
-        requireLocalized(expr.isNotBlank() && expr.length <= ParticleRecipe.MAX_EXPRESSION) { translation("error.expression.formula_length", ParticleRecipe.MAX_EXPRESSION) }
-        return try {
-            ScriptRuntime.ExpressionRunner(if (condition) "($expr) ? 1 : 0" else expr)
-        } catch (error: ScriptException) {
-            val text = if (error.line != null && error.col != null) {
-                translation("error.expression.syntax_at", error.line, error.col)
-            } else {
-                translation("error.expression.syntax")
-            }
-            throw LocalizedArgumentException(text, error)
+        requireLocalized(expr.isNotBlank() && expr.length <= ParticleRecipe.MAX_EXPRESSION) {
+            translation("error.expression.formula_length", ParticleRecipe.MAX_EXPRESSION)
         }
+        val node = parseExpression(expr)
+        if (!condition) return ScriptRuntime.ExpressionRunner(node)
+        val yes = NumNode(1.0, node.line, node.col)
+        val no = NumNode(0.0, node.line, node.col)
+        return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col))
+    }
+
+    private inline fun <T> formulaAt(field: String, action: () -> T): T = try {
+        action()
+    } catch (error: ScriptException) {
+        throw LocalizedArgumentException(translation("error.expression.formula_field", field, error.message), error)
+    } catch (error: LocalizedArgumentException) {
+        throw LocalizedArgumentException(translation("error.expression.formula_field", field, error.text), error)
     }
 
     private fun finite(value: Double): Double {
@@ -370,7 +395,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     private fun validate(
-        expr: String,
+        root: Node,
         known: Set<String>,
         used: MutableSet<RecipeInput>? = null,
         shadowed: Set<String> = emptySet(),
@@ -391,14 +416,15 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 is ArrayNode -> node.items.forEach(::visit)
                 is CallNode -> {
                     val callee = node.callee as? VarNode
-                    requireLocalized(callee != null && callee.name in FUNCTIONS) { translation("error.expression.math_call") }
+                    requireLocalized(callee != null) { translation("error.expression.math_call") }
+                    requireLocalized(callee.name in FUNCTIONS) { translation("error.expression.unknown_function", callee.name) }
                     node.args.forEach(::visit)
                 }
                 is MethodNode -> { requireLocalized(node.method in METHODS) { translation("error.expression.unsupported_method", node.method) }; visit(node.obj); node.args.forEach(::visit) }
                 else -> throw LocalizedArgumentException(translation("error.expression.math_only"))
             }
         }
-        visit(parseExpression(expr))
+        visit(root)
     }
 
     companion object {
@@ -446,6 +472,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
         /** 锚点偏移公式能用的输入：只有发射器级的量，没有样本。 */
         val ANCHOR_INPUTS = setOf("t", "dt")
+        private val CONSTANTS = setOf("PI", "E", "this")
         private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
 
         /** 命令公式允许调用的函数；必须都是运行时内建里真有的（测试钉着，别只改一边）。 */

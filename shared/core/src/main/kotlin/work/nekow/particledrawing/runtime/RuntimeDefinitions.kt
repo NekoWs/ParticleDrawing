@@ -123,23 +123,23 @@ class DefinitionStore(private val maxDefinitions: Int = MAX_DEFINITIONS) {
 
     /** 新增或替换定义。替换时 revision 自增；替换后若形成依赖环则拒绝。 */
     fun put(definition: Definition): RuntimeError? {
+        validatePut(definition)?.let { return it }
+        val previous = definitions[definition.id]
+        definitions[definition.id] = definition.copy(revision = (previous?.revision ?: 0) + 1)
+        revisionCounter++
+        return null
+    }
+
+    internal fun validatePut(definition: Definition): RuntimeError? {
         definition.validate()?.let { return it }
         if (definition.dependencies.size > Definition.MAX_DEPENDENCIES) return RuntimeError.limit(definition.id.toString())
-        val existing = definitions[definition.id]
-        if (existing == null && definitions.size >= maxDefinitions) return RuntimeError.limit()
+        if (definition.id !in definitions && definitions.size >= maxDefinitions) return RuntimeError.limit()
         for (dependency in definition.dependencies) {
             if (dependency !in definitions && dependency != definition.id) {
                 return RuntimeError(RuntimeErrorCode.DEPENDENCY_MISSING, dependency.toString(), field = definition.id.toString())
             }
         }
-        val previous = definitions[definition.id]
-        definitions[definition.id] = definition.copy(revision = (existing?.revision ?: 0) + 1)
-        cycle(definitions)?.let { error ->
-            if (previous == null) definitions.remove(definition.id) else definitions[definition.id] = previous
-            return error
-        }
-        revisionCounter++
-        return null
+        return cycle(definitions + (definition.id to definition))
     }
 
     /** 删除定义；仍被其它定义引用时拒绝。返回被引用者列表便于报错。 */

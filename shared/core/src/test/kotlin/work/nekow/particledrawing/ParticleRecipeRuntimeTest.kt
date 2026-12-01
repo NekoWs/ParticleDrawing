@@ -1,6 +1,9 @@
 package work.nekow.particledrawing
 
+import java.util.Locale
+import work.nekow.particledrawing.animation.recipe.ParticleProbe
 import work.nekow.particledrawing.i18n.LocalizedFailure
+import work.nekow.particledrawing.i18n.LocalizedText
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
@@ -10,6 +13,39 @@ import kotlin.test.*
 
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
+
+    @Test fun `声明冲突指出变量名称和两个来源`() {
+        val ex = assertFailsWith<IllegalArgumentException> {
+            recipe().copy(variables = mapOf("gain" to 1.0), lets = mapOf("gain" to "2")).validate()
+        }
+        val text = (ex as LocalizedFailure).text
+        assertEquals("particledrawing.error.expression.name_overlap", text.key)
+        assertEquals(listOf("gain", "variable", "let"), text.arguments)
+        assertContains(text.resolve(Locale.SIMPLIFIED_CHINESE), "gain")
+        assertContains(text.resolve(Locale.ENGLISH), "gain")
+    }
+
+    @Test fun `探测键只在对应探测组实际配置时保留`() {
+        val spec = recipe().copy(state = mapOf("probe1_hit" to 1.0))
+        val probe = ParticleProbe(4.0)
+        spec.copy(probes = listOf(probe)).validate()
+        val ex = assertFailsWith<IllegalArgumentException> {
+            spec.copy(probes = listOf(probe, probe)).validate()
+        }
+        val text = (ex as LocalizedFailure).text
+        assertEquals("particledrawing.error.expression.probe_name", text.key)
+        assertEquals(listOf("state", "probe1_hit"), text.arguments)
+    }
+
+    @Test fun `公式语法错误包含字段和具体位置`() {
+        val ex = assertFailsWith<IllegalArgumentException> {
+            recipe().copy(where = "u @ 0").validate()
+        }
+        val text = (ex as LocalizedFailure).text
+        assertEquals("filter", text.arguments.first())
+        assertContains(text.resolve(Locale.ENGLISH), "unexpected character '@'")
+        assertContains(text.resolve(Locale.ENGLISH), "line 1, col 3")
+    }
 
     @Test fun `按预算出生且每颗有独立年龄和寿命`() {
         val r = RecipeRuntime(recipe(5, 2).copy(lifetime = 3), true)
@@ -260,7 +296,11 @@ class ParticleRecipeRuntimeTest {
         val ex = assertFailsWith<IllegalArgumentException> {
             RecipeRuntime(recipe(1).copy(orbit = "vec3(u, 0, 0)"), true)
         }
-        assertEquals("particledrawing.error.expression.unknown_variable", (ex as? LocalizedFailure)?.text?.key)
+        val text = (ex as LocalizedFailure).text
+        assertEquals("orbit", text.arguments.first())
+        val reason = text.arguments[1] as LocalizedText
+        assertEquals("particledrawing.error.expression.unknown_variable", reason.key)
+        assertEquals(listOf("u"), reason.arguments)
     }
 
     @Test fun `锚点偏移存在时引用样本变量的 let 仍走逐粒子路径`() {

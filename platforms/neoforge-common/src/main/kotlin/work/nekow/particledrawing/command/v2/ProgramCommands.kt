@@ -491,6 +491,8 @@ internal object ProgramCommands {
                 }
                 is Action.VariableLive, is Action.VariableEase -> {
                     requireLocalized(cursor == 0L) { translation("error.command.v2.live_cursor") }
+                    val name = if (action is Action.VariableEase) action.name else (action as Action.VariableLive).name
+                    requireLocalized(relaxed || name !in entities) { translation("error.group.variable_handle_conflict", name) }
                     if (action is Action.VariableEase) action.ticks * 50L else 0L
                 }
                 is Action.Retire -> {

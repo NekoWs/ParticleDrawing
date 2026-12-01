@@ -1,6 +1,8 @@
 package work.nekow.particledrawing.selftest
 
 import com.mojang.brigadier.StringReader
+import net.minecraft.commands.CommandSource
+import net.minecraft.network.chat.Component
 import net.minecraft.commands.arguments.EntityArgument
 import net.minecraft.core.BlockPos
 import net.minecraft.world.entity.projectile.Projectile
@@ -25,6 +27,7 @@ import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.command.v2.ProgramTemplates
 import work.nekow.particledrawing.command.CommandParticleRecipes
 import work.nekow.particledrawing.command.help.HelpCommands
+import work.nekow.particledrawing.core.runtime.RuntimeDefinitions
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import work.nekow.particledrawing.core.server.ServerParticleSources
@@ -145,6 +148,47 @@ object RuntimeSelfTest {
             fun suggest(command: String): List<String> = server.commands.dispatcher.getCompletionSuggestions(
                 server.commands.dispatcher.parse(command, source),
             ).join().list.map { it.text }
+
+            check("变量重名回显包含具体字段并复用错误 ID") {
+                val feedback = ArrayList<Component>()
+                val output = object : CommandSource {
+                    override fun sendSystemMessage(message: Component) { feedback += message }
+                    override fun acceptsSuccess() = true
+                    override fun acceptsFailure() = true
+                    override fun shouldInformAdmins() = false
+                }
+                val capturing = source.withSource(output)
+                val command = "pdraw particle emitter diag_overlap with variable gain 1 with state gain 0 dryrun"
+                if (run(command, capturing) != 0 || run(command, capturing) != 0) return@check false
+                val messages = feedback.map { it.string }
+                messages.size == 2 && messages[0] == messages[1] &&
+                    listOf("gain", "variable", "state").all(messages[0]::contains) &&
+                    Regex("[0-9a-f]{8}").containsMatchIn(messages[0])
+            }
+            check("配方语法错误保留 Brigadier 位置") {
+                val reader = server.commands.dispatcher
+                val command = "pdraw particle emitter diag_missing life"
+                val error = runCatching { reader.execute(command, source) }.exceptionOrNull()
+                    as? com.mojang.brigadier.exceptions.CommandSyntaxException ?: return@check false
+                error.input == command && error.cursor == command.length && error.message.orEmpty().contains("life") &&
+                    Regex("[0-9a-f]{8}").containsMatchIn(error.message.orEmpty())
+            }
+            check("失败的创建命令不覆盖定义也不创建新定义") {
+                val id = ResourceId("selftest", "command_diagnostic")
+                val missing = ResourceId("selftest", "command_diagnostic_missing")
+                val prefix = "pdraw runtime definition save"
+                val good = "pdraw particle emitter diag_replay sample count 2 dryrun"
+                val bad = "pdraw particle emitter diag_replay with variable gain 1 let gain 2 dryrun"
+                try {
+                    if (run("$prefix $id command $good") != 1) return@check false
+                    val saved = RuntimeDefinitions.get(id) ?: return@check false
+                    run("$prefix $id command $bad") == 0 && RuntimeDefinitions.get(id) == saved &&
+                        run("$prefix $missing command $bad") == 0 && RuntimeDefinitions.get(missing) == null
+                } finally {
+                    RuntimeDefinitions.remove(id)
+                    if (RuntimeDefinitions.get(missing) != null) RuntimeDefinitions.remove(missing)
+                }
+            }
 
             val anchorName = "v2_anchor"
             val linkedName = "v2_linked"
