@@ -10,6 +10,7 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks
 internal object LoaderPlatform {
     val isClientDist get() = VersionPlatform.isClientDist
     val gameDirectory get() = FMLPaths.GAMEDIR.get()
+    const val preferWeightedParticleTransparency = false
     val currentServer get() = ServerLifecycleHooks.getCurrentServer()
 
     fun isModLoaded(id: String) = ModList.get()?.isLoaded(id) == true

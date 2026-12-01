@@ -6,12 +6,12 @@
 
 ## 顺序无关透明（OIT）
 
-- Minecraft 1.21.1 和 26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
+- Fabric 三个版本及 NeoForge 1.21.1、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
   为 ParticleDrawing 的普通半透明粒子启用加权 OIT。场景深度仍遮挡粒子，重叠粒子的颜色按不透明度混合。
   这是合成近似，颜色可能与逐层排序略有差异。
-- Minecraft 26.3 使用游戏视频设置中的「改进的透明度」。启用后，普通半透明和加色粒子参加原版 OIT。启用 Iris 光影包时，普通半透明粒子使用
+- NeoForge 26.3 使用游戏视频设置中的「改进的透明度」。启用后，普通半透明和加色粒子参加原版 OIT。启用 Iris 光影包时，普通半透明粒子使用
   ParticleDrawing 的加权 OIT，由同一个客户端配置控制。
-- 在 1.21.1 和 26.2 上，水、玻璃及其他模组粒子使用各自的渲染路径。加色粒子做加法混合，场景材质、
+- 使用加权 OIT 时，水、玻璃及其他模组粒子使用各自的渲染路径。加色粒子做加法混合，场景材质、
   实例化和 GPU 粒子也沿用各自的合成路径。
 
 ## 只做完整性校验的签名

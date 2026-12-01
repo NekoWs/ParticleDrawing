@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.systems.RenderSystem
+import work.nekow.particledrawing.platform.LoaderPlatform
 
 internal typealias SceneGpuFormat = com.mojang.renderpearl.api.GpuFormat
 internal typealias SceneBindGroupLayout = com.mojang.renderpearl.api.pipeline.BindGroupLayout
@@ -36,7 +37,8 @@ internal fun SceneRenderPass.useScenePipeline(pipeline: SceneRenderPipeline) =
 internal fun SceneRenderPass.bindSceneTexture(name: String, texture: SceneTextureView, sampler: SceneSampler) =
     setUniform(name, texture, sampler)
 
-internal fun useWeightedParticleTransparency(): Boolean = ShaderCompat.postShaderParticles()
+internal fun useWeightedParticleTransparency(): Boolean =
+    LoaderPlatform.preferWeightedParticleTransparency || ShaderCompat.postShaderParticles()
 
 internal fun createOitTexture(width: Int, height: Int, format: SceneGpuFormat) =
     com.mojang.blaze3d.pipeline.TextureTarget("Particle OIT", width, height, format, null)

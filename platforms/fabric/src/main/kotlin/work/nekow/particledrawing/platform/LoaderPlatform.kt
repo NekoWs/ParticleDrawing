@@ -13,6 +13,7 @@ internal object LoaderPlatform {
     private val loader = FabricLoader.getInstance()
     val isClientDist get() = loader.environmentType == EnvType.CLIENT
     val gameDirectory get() = loader.gameDir
+    const val preferWeightedParticleTransparency = true
     var currentServer: MinecraftServer? = null
 
     fun isModLoaded(id: String) = loader.isModLoaded(id)
