@@ -190,7 +190,7 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 
 注意 `block_break` 事件在方块被移除**之前**触发，所以事件驱动的守卫在同一次 `on block_break` 求值里读到的 `member_present` 仍是 `1`；要跟“变空气”请用周期守卫，或把判断延后到下一 tick。
 
-成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。配方若要在公式里使用 `closing`，必须先在发射器里声明该变量（例如 `variable closing 0`）；只写不读时未声明会被忽略，但公式引用未声明变量会导致绑定失败。`bind merged` 只有一份实例级来源，无法按成员单独淡出，因此忽略成员级 `fade`（命令仍接受参数，但不产生过渡）。LOD 解冻/关卡恢复会重绑来源，消退期内的成员会在新来源上重新写 `closing`；`guard remove` 在消退期内会撤销 `closing` 并把成员恢复为可继续状态。
+成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。配方若要在公式里使用 `closing`，必须先在发射器里声明该变量（例如 `with variable closing 0`）；只写不读时未声明会被忽略，但公式引用未声明变量会导致绑定失败。`bind merged` 只有一份实例级来源，无法按成员单独淡出，因此忽略成员级 `fade`（命令仍接受参数，但不产生过渡）。LOD 解冻/关卡恢复会重绑来源，消退期内的成员会在新来源上重新写 `closing`；`guard remove` 在消退期内会撤销 `closing` 并把成员恢复为可继续状态。
 
 `member_*` 输入（`member_x/y/z/samples/bound/present`）只有成员级守卫能提供；实例级守卫与事件过滤器在编译期拒绝引用它们，避免“编译成功但永不生效”。
 
@@ -235,7 +235,7 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 
 公式里可读：`sample_index`、`sample_face`、`sample_edge`、`sample_corner`、`sample_area`、`sample_member`、`sample_has_normal`，以及原有的 `sample_nx/ny/nz`、`sample_has_uv`、`sample_tex_u/v`。
 
-没有几何来源时字段为 `-1`/`0`，公式不会得到 NaN。该字段随 `ParticleRecipePayload` 传输，registrar 版本从 `46` 升到 `47`。
+没有几何来源时字段为 `-1`/`0`，公式不会得到 NaN。采样元数据会随配方同步给客户端。
 
 ## 6. 持久化
 
@@ -262,55 +262,76 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 
 ## 8. API
 
+在服务端主线程调用。`ParticleRuntime`、`RuntimeInstanceHandle`、`RuntimeGuards` 和
+`runtimeInstantiateSpec` 位于 `work.nekow.particledrawing.api`。位置参数用 Minecraft `Vec3`，
+查询规格、维度与方块标识则使用核心类型。下面为指定区域的石头表面建立来源。
+先在同一维度用 `pdraw particle emitter pd_docs_surface …` 保存一个配方，见下节完整命令。
+
 ```kotlin
-// 定义与实例
-val definition = ParticleRuntime.defineEmitterRecipe(ResourceId("mymod", "aura"), "aura")
-val source = ParticleRuntime.regionSource(
-    dimensionId,
-    Pos3i(-8, 60, -8), Pos3i(8, 70, 8),
-    BlockMatcher.id(ResourceId.parse("minecraft:stone")),
-)
-val handle = ParticleRuntime.instantiate(level, runtimeInstantiateSpec(definition.id, source), "aura_1")
+import net.minecraft.server.level.ServerLevel
+import work.nekow.particledrawing.api.ParticleRuntime
+import work.nekow.particledrawing.api.RuntimeGuards
+import work.nekow.particledrawing.api.RuntimeInstanceHandle
+import work.nekow.particledrawing.api.runtimeInstantiateSpec
+import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.runtime.BlockMatcher
+import work.nekow.particledrawing.runtime.Pos3i
 
-// 成员增量
-handle.addMember("pillar", Vec3(1.0, 64.0, 1.0), mapOf("brightness" to 1.2))
-handle.removeMembers("pillar*")
-
-// 事件与守卫
-val subscription = ParticleRuntime.onEvent(level, setOf(WorldEventType.BLOCK_BREAK)) { event -> /* ... */ }
-handle.guard(RuntimeGuards.retireWhen(handle.id, "member_bound == 0", memberPattern = "block_*", graceTicks = 20, fadeTicks = 10))
-handle.guard(RuntimeGuards.retireWhen(handle.id, "member_present == 0", cadenceTicks = 1, memberPattern = "block_*"))
-
-// 表面采样：faces = SampleFaces.ALL 时连被遮挡内侧面也采
-val surfaceSpec = runtimeInstantiateSpec(definition.id, source, sampleMode = SampleMode.SURFACE, faces = SampleFaces.ALL)
-
-
-// 查询/指标/快照
-val state = ParticleRuntime.queryPoint(level, Vec3(0.0, 64.0, 0.0))
-val metrics = ParticleRuntime.instanceMetrics(handle.id)
-ParticleRuntime.save()
+fun wrapStone(level: ServerLevel, dimension: ResourceId): RuntimeInstanceHandle {
+    val definition = ParticleRuntime.defineEmitterRecipe(ResourceId("pd_demo", "stone_surface"), "pd_docs_surface")
+    val source = ParticleRuntime.regionSource(
+        dimension, Pos3i(-8, 60, -8), Pos3i(8, 70, 8),
+        BlockMatcher.id(ResourceId.parse("minecraft:stone")),
+    )
+    val handle = ParticleRuntime.instantiate(level, runtimeInstantiateSpec(definition.id, source), "pd_demo_surface")
+    handle.guard(RuntimeGuards.retireWhen(handle.id, "member_present == 0", cadenceTicks = 5, memberPattern = "*"))
+    return handle
+}
 ```
 
-Java 可直接调用 `ParticleRuntime` 的 `@JvmStatic` 方法；`RuntimeInstanceHandle` / `RuntimeEventHandle` 是稳定句柄。
+`dimension` 是与 `level` 对应的核心标识，例如主世界用 `ResourceId.parse("minecraft:overworld")`。
+调用方负责选择已加载的区域与唯一实例名。`runtimeInstantiateSpec` 默认按成员绑定，采样暴露在外的面。
+想包含被遮挡的内部面时设置 `faces = SampleFaces.ALL`，`SampleFaces` 位于 `work.nekow.particledrawing.runtime`。
+
+| 操作 | 调用 |
+| --- | --- |
+| 添加、查询或删除成员 | `handle.addMember(key, nativeVec, params)` 返回是否成功，`handle.members()` 返回成员记录，`handle.removeMembers(pattern)` 返回匹配数量 |
+| 查询实例和世界 | `ParticleRuntime.instance(level, name)`、`ParticleRuntime.queryPoint(level, position)`、`ParticleRuntime.instanceMetrics(handle.id)` |
+| 订阅事件 | `val sub = ParticleRuntime.onEvent(level, setOf(WorldEventType.BLOCK_BREAK)) { event -> … }`，用 `sub.unsubscribe()` 解除，`WorldEventType` 在 `work.nekow.particledrawing.runtime` |
+| 停发或移除 | `handle.stop()` 停发，`handle.stop(remove = true)` 立即移除。需要立即写存档时调用 `ParticleRuntime.save()` |
+
+Java 直接调用 `ParticleRuntime` 和 `RuntimeGuards` 的静态方法。用
+`ParticleRuntimeKt.runtimeInstantiateSpec(definition.getId(), source)` 调用顶层工厂。给
+`defineEmitterRecipe(id, emitterName, Set.of())` 显式传入标签集合。
 
 ### 命令错误上报
 
 `/pdraw` 下所有命令入口统一经过失败上报：失败时聊天栏会收到“命令执行失败（上下文）：原因 [错误 ID]”，服务端日志用同一 ID 记录；非预期异常会附完整堆栈，用户输入错误只给本地化原因。命令补全吞掉不完整输入属于正常行为，不产生错误。`/pdraw runtime event emit` 若订阅处理失败会回显失败订阅数与首条原因。
 
-## 9. 组合验收：用原子能力重建“方块包裹”
+## 9. 为方块表面生成粒子
 
-```text
-/pdraw particle emitter aura_recipe at 0 64 0 sample count 1 look style soft_dot life 20 rate 2
-/pdraw runtime definition save my:aura from emitter aura_recipe
-/pdraw runtime instantiate my:aura as aura at 0 64 0 \
-    owner region 0 60 0 to 15 66 15 where tag minecraft:logs \
-    from region 0 60 0 to 15 66 15 where tag minecraft:logs \
-    bind per_member sample surface footprint 0.35 boundary include
-/pdraw runtime guard add aura keep while "owner_valid == 1" cadence 20 stop
-/pdraw runtime guard add aura member "0.5,60.5,0.5" retire when "member_bound == 0"
+在测试世界挑一个已加载的固体方块。假设其坐标为 `0 70 0`，逐条执行以下命令。放在
+`.mcfunction` 时沿用一行一条的布局，聊天栏加 `/`。
+
+```mcfunction
+pdraw particle emitter pd_docs_surface sample count 1 look style soft_dot size 0.08 life 20 rate 4
+pdraw runtime definition save pd_demo:stone_surface from emitter pd_docs_surface
+pdraw runtime instantiate pd_demo:stone_surface as pd_demo_surface at 0 70 0 from block 0 70 0 bind per_member sample surface footprint 0.35
+pdraw runtime guard add pd_demo_surface member "*" retire when "member_present == 0" cadence 1
+pdraw runtime instance inspect pd_demo_surface
 ```
 
-这里没有任何“方块壳”专用入口：owner 是区域、成员是方块、成员内是表面样本、破坏/放置事件驱动守卫、重启由定义+快照恢复。换成实体拖尾只需把 `owner` 与 `from` 换成实体来源；实体 owner 的实例锚点每 tick 跟随实体，使 `bind merged` 来源随实体移动（`from entities` 生成的成员位置本身是快照）。
+先用无动作的 `emitter` 保存配方。实例让方块的暴露面成为一个成员的采样点，移除该方块后，
+周期守卫让成员退场。可用 `pdraw runtime instance members pd_demo_surface` 检查成员，
+用 `pdraw runtime instance remove pd_demo_surface` 提前清理。
+清理可复用配置时，再依次调用 `pdraw runtime definition delete pd_demo:stone_surface`
+和 `pdraw particle delete emitter pd_docs_surface`。
+
+`from emitter` 只保存对命名发射器的引用。若要跨重启恢复，给它增加一个负责重建配方的命令定义，
+并通过 `depends` 声明顺序。例如先保存 `definition save pd_demo:surface_setup command pdraw particle emitter pd_docs_surface …`，
+再保存 `definition save pd_demo:stone_surface depends pd_demo:surface_setup from emitter pd_docs_surface`。
+重放会使用服务器命令源，需要固定维度和位置时，把 `execute in … positioned …` 写入保存的命令。
+快照恢复的范围见 [持久化](#6-持久化)。
 
 ## 10. 限制与非目标
 
@@ -330,7 +351,7 @@ Java 可直接调用 `ParticleRuntime` 的 `@JvmStatic` 方法；`RuntimeInstanc
 ## 11. 验收
 
 - 核心纯逻辑：`RuntimeCoreTest`、`RuntimeServicesTest`、`RuntimePersistenceTest`（`gradlew -p shared/core test`）。
-- 服务端集成：`RuntimeSelfTest` 中的“原子运行时”用例组（57 项），三个目标都用 `-PpdSelfTest` 跑过：
+- 服务端集成：`RuntimeSelfTest` 覆盖原子运行时的命令入口，三个目标都用 `-PpdSelfTest` 跑过：
   `gradlew runGameTestServer -PpdSelfTest`（26.3 默认）、
   `gradlew -p platforms/neoforge-1.21.1 runGameTestServer -PpdSelfTest`、
   `gradlew -p platforms/neoforge-26.2 runGameTestServer -PpdSelfTest`。

@@ -1,44 +1,103 @@
 # 快速开始
 
-## 环境要求
+## 安装
 
-| Minecraft | 最低 NeoForge | Java |
-| --- | --- | --- |
-| 1.21.1 | 21.1.235 | 21 |
-| 26.2 | 26.2.0.59 | 25 |
-| 26.3 | 26.3.0.101 | 25 |
+| Minecraft | 最低 NeoForge | Java | Maven artifact |
+| --- | --- | --- | --- |
+| 1.21.1 | 21.1.235 | 21 | `particledrawing-neoforge-1.21.1` |
+| 26.2 | 26.2.0.59 | 25 | `particledrawing-neoforge-26.2` |
+| 26.3 | 26.3.0.101 | 25 | `particledrawing-neoforge-26.3` |
 
-选择与游戏版本对应的 ParticleDrawing JAR，放入 `mods/`。联机时，客户端与服务端安装同一版本的
-ParticleDrawing。[播放第一个动画](animation.md#播放动画文件)
+选择对应 Minecraft 版本的 JAR 放入 `mods/`。联机时，客户端与服务端安装相同版本。进游戏后，从有管理权限的聊天栏执行 `/pdraw help`。可以先播放一段无素材依赖的粒子效果：
 
-## Gradle 依赖
+```text
+/pdraw particle draw circle at ~ ~1 ~ radius 1.5 count 32 look color aqua style soft_dot size 0.12 life 80
+```
 
-以下以 Minecraft 26.3 为例。坐标末尾替换为目标游戏版本，`<version>` 取该目标已发布的版本。
+下载入口见 [Modrinth](https://modrinth.com/mod/particledrawing) 或 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
+
+## 选择入口
+
+| 想做的事 | 入口 |
+| --- | --- |
+| 用聊天命令或命令方块制作效果 | [粒子命令](particle-commands.md) |
+| 用 `.mcfunction` 部署可重复调用的效果 | [从空目录编写数据包](datapacks.md) |
+| 在 NeoForge 模组中用 Kotlin 或 Java 调用 | [在模组中调用 API](#在模组中调用-api) |
+| 播放编辑器导出的时间轴动画 | [播放动画文件](animation.md#播放动画文件) |
+
+## 在模组中调用 API
+
+在已有的 NeoForge 模组工程配置依赖。若自己的工程未自动配置 `localRuntime`，将它接入开发运行的运行时配置。坐标为 `work.nekow:<artifact>:<version>`。`<artifact>` 从上表选择，`<version>` 替换为该目标的已发布版本。下面的例子以 26.3 为目标。
 
 ```kotlin
+// build.gradle.kts
+repositories {
+    mavenCentral()
+}
+
 dependencies {
     compileOnly("work.nekow:particledrawing-neoforge-26.3:<version>")
     localRuntime("work.nekow:particledrawing-neoforge-26.3:<version>")
 }
 ```
 
-在自己的 `META-INF/neoforge.mods.toml` 中声明依赖。
+```groovy
+// build.gradle
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly 'work.nekow:particledrawing-neoforge-26.3:<version>'
+    localRuntime 'work.nekow:particledrawing-neoforge-26.3:<version>'
+}
+```
+
+`compileOnly` 提供编译时 API，`localRuntime` 给开发运行加载模组。采用独立依赖发布时，正式实例也要安装 ParticleDrawing。在 `src/main/resources/META-INF/neoforge.mods.toml` 中声明依赖。下例的 `my_mod` 换成自己的模组 ID。使用 Gradle 模板展开模组 ID 的项目也可写 `[[dependencies.${mod_id}]]`。
 
 ```toml
-[[dependencies.${mod_id}]]
+[[dependencies.my_mod]]
 modId = "particledrawing"
 type = "required"
 ordering = "AFTER"
+side = "BOTH"
 ```
 
-## 第一个粒子效果
+依赖字段说明见 [NeoForge 模组文件](https://docs.neoforged.net/docs/gettingstarted/modfiles/)。需内嵌模组时，使用项目的 NeoForge Jar-in-Jar 配置和匹配目标的同一坐标。发布坐标与历史版本见[多版本构建](multiversion.md#发布)。
 
-在服务端主线程调用。`level` 是 `ServerLevel`，`center` 是原生 `Vec3`。
+### Kotlin 的第一个圆环
+
+从现有的服务端命令、游戏事件或物品逻辑传入 `ServerLevel` 和 Minecraft 原生 `Vec3`。在该事件的服务端主线程调用函数。圆环以传入坐标为中心，寿命 80 刻，可用返回的组句柄提前取消。
 
 ```kotlin
-val manager = ParticleManager.of(level)
-Draw.circle(manager, center, radius = 4.0, count = 80, lifetime = 100)
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.ParticleGroup
+import work.nekow.particledrawing.api.ParticleManager
+
+fun drawRing(level: ServerLevel, center: Vec3): ParticleGroup =
+    Draw.circle(ParticleManager.of(level), center, radius = 1.5, count = 32, lifetime = 80)
 ```
 
-`Draw.circle` 返回 `ParticleGroup`。这个圆环保留 100 个游戏刻。
-1 刻为 50 毫秒。[更多代码示例](guide.md) · [类型索引](api-reference.md)
+### Java 的第一个圆环
+
+Java 使用普通静态方法和 Builder。短重载采用默认的无限寿命，本例安排组在 80 刻后删除。若事件只提供 `Level`，先用 `instanceof ServerLevel` 匹配服务端世界，再调用此函数。
+
+```java
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+import work.nekow.particledrawing.api.Draw;
+import work.nekow.particledrawing.api.ParticleGroup;
+import work.nekow.particledrawing.api.ParticleManager;
+
+public final class RingEffect {
+    public static ParticleGroup drawRing(ServerLevel level, Vec3 center) {
+        ParticleGroup ring = Draw.circle(ParticleManager.of(level), center, 1.5, 32);
+        ring.destroyAfter(80);
+        return ring;
+    }
+}
+```
+
+ParticleDrawing 不需要额外初始化。将效果创建放在一次性触发逻辑中，保留返回的句柄来执行 `remove()` 或追加动作。每刻变动的位置可由同一个发射器句柄更新锚点。需要客户端本地播放时，从客户端入口调用 `ClientEffects`。继续见 [Kotlin 与 Java 使用指南](guide.md) 和 [API 参考](api-reference.md)。

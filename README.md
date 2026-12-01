@@ -37,7 +37,9 @@ Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Re
 
 ## Commands
 
-The commands below draw a named ring and delete it. In chat, add a leading `/`.
+To build a data pack from scratch, use the directory tree, versioned metadata, and start/stop functions in the [data pack guide](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md).
+
+Run the commands separately to draw a named ring and then remove it. Add a leading `/` in chat.
 
 ```mcfunction
 pdraw particle draw circle as ring at ~ ~1 ~ radius 3 count 96 look color aqua
@@ -61,7 +63,7 @@ pdraw particle delete group ring
 Combine these options to shape and animate an effect.
 
 - `draw` accepts `dot`, `field`, `line`, `beam`, `helix`, `circle`, `disc`, `triangle`, `hexagram`,
-  `rect`, `sphere`, `cuboid`, `text`, `sin` and `expr`.
+  `rect`, `sphere`, `cuboid`, `text`, `sin`, `expr` and `pointset`.
 - `stagger` and `enter fade|grow|fade_grow` animate each particle's entrance.
 - `then move|spin|delay|recolor|fade_out|follow …` builds a group timeline.
 - `look` controls color, size, texture, glow, blending and scene-aware effects.
@@ -72,6 +74,8 @@ Press Tab for available arguments, or run `/pdraw help cmd draw` or `/pdraw help
 for command-specific help. [Particle command syntax and examples](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
 
 ## API
+
+See the [Kotlin and Java quickstart](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md#在模组中调用-api) for complete methods with imports and the [API reference](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md) for signatures and handle lifetimes.
 
 Add Maven Central to your Gradle repositories and use the artifact for your Minecraft version.
 The Kotlin DSL example targets Minecraft 26.3. Replace `<version>` with a published ParticleDrawing version.
@@ -144,7 +148,9 @@ update variables, or stop playback. [Animation playback](https://github.com/Neko
 
 - [Documentation index](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md)
 - [Getting started](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md)
+- [Build a data pack](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
 - [Particle commands](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
+- [Full command reference](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/command-v2-design.md)
 - [API reference](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)
 - [Kotlin and Java examples](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md)
 - [Animation playback](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)

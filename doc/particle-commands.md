@@ -1,6 +1,6 @@
 # 粒子命令
 
-`/pdraw particle` 用于命令方块和数据包。聊天栏的命令带 `/`，`.mcfunction` 中省略。完整的参数顺序、取值和迁移规则见 [粒子命令 v2 规范](command-v2-design.md)。
+`/pdraw particle` 用于命令方块和数据包。聊天栏的命令带 `/`，`.mcfunction` 中省略。完整参数和迁移规则见[命令参考](command-v2-design.md)。需要准备 `pack.mcmeta`、函数目录和加载入口时，先读[编写数据包](datapacks.md)。
 
 ## 命令绘制与数据包
 
@@ -11,7 +11,7 @@ pdraw particle delete group ring
 
 `as` 命名组，重复执行会完整替换同名组。省略 `as` 时各次绘制独立，反馈与 `/pdraw particle group list` 会显示 `anon:…` 临时组名，复制这个名字即可清理单组。临时组在成员与待出生任务耗尽后自动回收。`at` 或 `from` 用原版坐标，支持 `~` 与 `^`。`group_pivot` 覆盖组轴心。`also` 将下一个图元加入同一组，每个图元可有自己的外观、寿命和错峰设置。
 
-常用形状包括 `dot`、`field`、`line`、`beam`、`helix`、`circle`、`disc`、`triangle`、`hexagram`、`rect`、`sphere`、`cuboid`、`text`、`sin` 和 `expr`。查看[图元参数](command-v2-design.md#31-声明与几何)和[外观字段](command-v2-design.md#32-外观-look)。
+常用形状包括 `dot`、`field`、`line`、`beam`、`helix`、`circle`、`disc`、`triangle`、`hexagram`、`rect`、`sphere`、`cuboid`、`text`、`sin`、`expr` 和 `pointset`。查看[图元参数](command-v2-design.md#31-声明与几何)和[外观字段](command-v2-design.md#32-外观-look)。
 
 `draw text` 和 `sample text` 由服务端 Java 进程按字体轮廓采样。多行文字用引号内的 `\n`，例如 `text "第一行\n第二行"`。若绘制中文等文字时提示缺少字形，请在服务端安装覆盖该文字的字体，并重启服务端，使 Java 的默认无衬线字体能找到相应字形。
 
@@ -88,7 +88,7 @@ pdraw particle program inspect wave
 模板在服务端展开成线性指令，客户端不需要新协议。`then if <条件>` 按展开时的参数、成员数 `n` 与重复序号 `r` 选一支执行，`then repeat <次数> then … end` 最多 256 次：
 
 ```mcfunction
-pdraw particle draw line as branch at ~ ~1 ~ to ~1 ~1 ~ count 8 then if n > 4 then repeat 2 then delay 2 end else then delay 4 end
+pdraw particle draw line as branch from ~ ~1 ~ to ~1 ~1 ~ count 8 then if n > 4 then repeat 2 then delay 2 end else then delay 4 end
 ```
 
 控制流有界：展开后最多 4096 条指令，`call` 最多嵌套 4 层；`dryrun` 会完整展开并校验但不创建组。模板按维度保存，用 `program list` 查看、`program delete <名称或模式>` 删除。
@@ -180,6 +180,28 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 `collide …` 设置碰撞类别及反弹、摩擦。`subemit …` 可配置死亡后释放的子粒子。`with environment …` 和 `with probe …` 为公式提供世界输入，`with on …` 可在出生、碰撞或死亡时运行子配方。查看[高级配置](command-v2-design.md#71-配方配置和原地修改)。
 
+## 素材放在哪里
+
+| 用途 | 文件位置 | 命令参数 |
+| --- | --- | --- |
+| 服务端读取图片像素生成点 | 数据包 `data/pd_demo/particle_images/mask.png`，或服务端工作目录 `particleImages/mask.png` | `sample image resource pd_demo:particle_images/mask.png` 或 `sample image file mask.png` |
+| 服务端从 OBJ 表面取点 | 数据包 `data/pd_demo/particle_meshes/shape.obj`，或工作目录 `particleMeshes/shape.obj` | `sample mesh resource pd_demo:particle_meshes/shape.obj count 256` 或 `sample mesh file shape.obj count 256` |
+| 渲染粒子的图片 | 客户端资源包、游戏已有粒子贴图，或 API 登记的 PNG | `look texture particle:minecraft:end_rod` 或[预排动画图集](#预排动画图集) |
+| 直接播放已有分镜 | 游戏或服务端工作目录 `animations/<名称>.pdrawc` | `pdraw animation play <名称> [位置]` |
+
+图片和模型的资源 ID 是 `data/<命名空间>/` 后的完整路径，含扩展名。文本与公式可直接写入函数。只需柔边点或条带时，用 `look style soft_dot` 或 `look style line`。关于客户端资源和服务器分发，见[贴图登记与下发](guide.md#贴图登记与下发)。
+
+## 力场
+
+力场为同维度配方提供 `field_ax`、`field_ay`、`field_az`。配方在 `move` 中显式读取这些加速度。下列两条命令创建向 +X 吹的风和受风影响的粒子。
+
+```mcfunction
+pdraw particle field wind "pd_demo:wind" 6 0.02 1,0,0
+pdraw particle emitter pd_demo:wind_dots at ~ ~1 ~ sample count 8 move set ax field_ax look style soft_dot size 0.12 life 40 rate 8 burst
+```
+
+力场类型为 `wind`、`vortex`、`attract`、`turbulence`，参数为名称、影响半径（0.05..128 格）和强度（-4..4）。`wind`、`vortex` 另需逗号分隔的三轴方向。`attract` 正值吸引、负值排斥。创建时以命令位置为中心。可用 `pdraw particle field anchor "pd_demo:wind" fixed ~ ~1 ~` 改到指定坐标，或用 `anchor "pd_demo:wind" entity @s` 跟随实体。名称含冒号时，配置及改锚命令用双引号。用 `field list` 检查，用 `pdraw particle field remove pd_demo:wind` 清除。
+
 ## 按名字批量清理
 
 `*` 匹配零个或多个字符，`?` 匹配一个字符。模式匹配整个名字并区分大小写，`.`、`:` 等字符按字面比较。一条命令只在指定类型、当前维度内操作。`unbind` 只操作执行命令的实体。带通配符的命令返回匹配数量，未匹配时返回 0。
@@ -230,7 +252,7 @@ pdraw particle template arrow_impact sample count 16 spawn set velocity vec3(0.1
 
 `/pdraw help` 打开目录，`/pdraw help cmd draw` 或 `/pdraw help cmd emitter` 打开单条命令说明，`/pdraw help examples` 打开可执行示例。使用 Tab 查看当前位置支持的段和已有对象。`/pdraw particle field` 保留原来的程序化粒子场入口。
 
-在参数后留一个空格，按 Tab 即可查看下一段。选择器内可继续补全，例如 `@e[ty`。`without look.` 会列出可清除的外观字段。`sample image file` 和 `sample mesh file` 补全服务端素材路径，`resource` 补全数据包中常用目录下的资源 ID，例如 `particle_images/` 和 `particle_meshes/`。带空格的名字会自动加引号。
+在参数后留一个空格，按 Tab 即可查看下一段。选择器内可继续补全，例如 `@e[ty`。`without look.` 会列出可清除的外观字段。`sample image file` 和 `sample mesh file` 补全服务端素材路径，`resource` 补全数据包中常用目录下的资源 ID，例如 `particle_images/` 和 `particle_meshes/`。有空格的素材路径需要双引号；粒子组等命名对象只接受字母、数字、下划线、点、冒号和连字符。
 
 ## 自由镜头 /pdraw camera
 

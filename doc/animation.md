@@ -25,21 +25,52 @@ v20 增加管状拖尾截面；丝带和管状拖尾按游戏刻记录世界位�
 
 ### Kotlin 与 Java 入口
 
-服务端用 `Effects.register(key, bytes)` 注册签名文件，再按锚点播放。
-`key` 使用宿主的资源标识，`origin` 是原生 `Vec3`。
+服务端按文件名取得已签名的字节，注册到特效 key 后可在指定锚点播放。以下用 26.x 的
+`Identifier`。在 1.21.1 将导入和类型名改为 `net.minecraft.resources.ResourceLocation`。
 
 ```kotlin
-val bytes = AnimationLoader.load("magic_circle") ?: return
-if (!Effects.register(key, bytes)) return
+import net.minecraft.resources.Identifier
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.animation.AnimationLoader
+import work.nekow.particledrawing.api.Anchor
+import work.nekow.particledrawing.api.Authority
+import work.nekow.particledrawing.api.EffectHandle
+import work.nekow.particledrawing.api.EffectOptions
+import work.nekow.particledrawing.api.Effects
 
-val effect = Effects.play(key, level, Anchor.Fixed(origin), EffectOptions().authority(Authority.SERVER))
-effect.setParam("rad", 4.0).setSpeed(0.75)
+fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
+    val bytes = AnimationLoader.load("magic_circle") ?: return null
+    val key = Identifier.fromNamespaceAndPath("my_mod", "magic_circle")
+    if (!Effects.register(key, bytes)) return null
+    return Effects.play(key, level, Anchor.Fixed(origin), EffectOptions().authority(Authority.SERVER))
+}
 ```
 
-`seek`、`pause`、`resume` 与 `setSpeed` 要求 `Authority.SERVER`。
-`setParam` 覆盖编辑器中声明的变量，`onFinished` 可监听自然结束或主动停止。
-按文件名直接播放可用 `ServerAnimationManager.playByName`，纯客户端播放使用 `ClientEffects`。
-完整类型见 [API 参考](api-reference.md)。
+| 操作 | 用法 |
+| --- | --- |
+| 同步播放控制 | `seek(ms)`、`pause()`、`resume()`、`setSpeed(multiplier)`。服务端句柄须在创建时设置 `Authority.SERVER` |
+| 变更参数 | `setParam(name, value: Double)` 或 `setVariable(name, value: String)`，使用动画内已声明的变量名 |
+| 停止与回调 | `stop()` 主动停止。用 `onFinished { id -> … }` 监听结束，或用 `isActive()` 检查状态 |
+| 移动锚点 | 创建时可选 `Anchor.Entity(entityId, offset)` 或 `Anchor.Movable(pos, velocity, orient)`，后者用 `updateAnchor(pos, velocity)` 更新 |
+| 客户端本地播放 | 客户端先 `Effects.register(key, bytes)`，再 `ClientEffects.play(key, anchor, EffectOptions())`，在客户端关卡中调用。缺少资产或解析失败时返回空值 |
+
+Java 可直接调用 `AnimationLoader.load`、`Effects.register` 与 `Effects.play`。固定锚点用
+`new Anchor.Fixed(origin)`，播放选项用 `new EffectOptions().authority(Authority.SERVER)`。
+按文件名直接播放可用 `ServerAnimationManager.playByName`。使用环境和参数签名见 [API 参考](api-reference.md)。
+
+### 客户端预烘焙关键帧
+
+已有 PDG1 二进制资产时，将 `example/glyph.pdg.gz` 放入每个客户端资源包的
+`assets/my_mod/particle_keyframes/example/glyph.pdg.gz`。服务器用当前命令源的位置和偏航播放。
+
+```mcfunction
+pdraw animation keyframes play my_mod:example/glyph
+pdraw animation keyframes stop
+```
+
+播放 ID 省略目录前缀与文件扩展名。命令将同一个资源 ID 发给当前维度的玩家，文件从各客户端的资源包读取，
+缺失时查看客户端日志。
 
 ### 入场编排
 

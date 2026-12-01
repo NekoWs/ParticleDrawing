@@ -75,29 +75,28 @@ manager.create().position(p).scale(3f).lifetime(20)
 
 ## 命令
 
-`/pdraw particle add` 使用 `key=value`。分步发射器用 `appearance <参数> <值>` 设置同样的属性。
-完整语法见[粒子命令](particle-commands.md)。
+绘制命令和发射器在 `look` 段设置灯光。用 `glow` 让粒子片元全亮，用 `light` 向场景投光。
+完整字段见[命令参考](command-v2-design.md#32-外观-look)。
 
 | 参数 | 含义 |
 | --- | --- |
-| `light=15` | 0–15 的对外光照等级，0 关灯 |
-| `intensity=0.75` | 非负强度倍数，最终亮度最高为 15 |
-| `spot=45,25,2` | 外锥半角、内锥半角、边缘锐度；可省略后两项。内锥默认是外锥的 60%，锐度默认 1，内外锥相等为硬边 |
-| `light_dir=0,-90` | 世界偏航与俯仰，单位为度。偏航 0 朝 +Z，俯仰 -90 朝下 |
-| `light_range=12` | 灯的照射半径，最大 64 格，0 沿用客户端默认半径 |
-| `light_falloff=smooth` | 径向衰减，支持 `constant`、`linear`（默认）、`smooth`、`inverse`、`inverse_square` |
-| `color=#ff5938` | 设置粒子颜色；已配置形状的光源也用它为地形新增亮度上色 |
-| `light_only=true` | 隐藏发光粒子的外观 |
-| `light_curve=0:1,8:0.2,16:1` | 按粒子存活刻数调光，可与锥角、衰减和亮度组合 |
+| `light 15` | 0–15 的对外光照等级，0 关灯 |
+| `light_intensity 0.75` | 非负强度倍数，最终亮度最高为 15 |
+| `spot 45,25,2` | 外锥半角、内锥半角、边缘锐度；可省略后两项。内锥默认是外锥的 60%，锐度默认 1，内外锥相等为硬边 |
+| `light_dir 0 -90` | 世界偏航与俯仰，单位为度。偏航 0 朝 +Z，俯仰 -90 朝下 |
+| `light_range 12` | 灯的照射半径，最大 64 格，0 沿用客户端默认半径 |
+| `light_falloff smooth` | 径向衰减，支持 `constant`、`linear`（默认）、`smooth`、`inverse`、`inverse_square` |
+| `color #ff5938` | 设置粒子颜色；已配置形状的光源也用它为地形新增亮度上色 |
+| `light_only` | 隐藏发光粒子的外观 |
+| `light_curve 0:1,8:0.2,16:1` | 按粒子存活刻数调光，可与锥角、衰减和亮度组合 |
 
 在平坦地面上执行以下函数，射灯位于执行点上方三格。
 
 ```mcfunction
-pdraw particle group reset lamps ~ ~3 ~
-pdraw particle add lamps dot ~ ~3 ~ light=15 light_only=true color=#ff5938 spot=35,20 light_dir=0,-90 light_range=12 light_falloff=smooth
+pdraw particle draw dot as lamps at ~ ~3 ~ look light 15 light_only color #ff5938 spot 35,20 light_dir 0 -90 light_range 12 light_falloff smooth life 100
 ```
 
-`/pdraw light` 在单人世界显示光源和地形覆盖数据。
+`pdraw particle delete group lamps` 可提前关灯。`/pdraw light` 在单人世界显示光源和地形覆盖数据。
 
 ## 编辑器脚本
 

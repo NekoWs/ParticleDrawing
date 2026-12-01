@@ -34,6 +34,8 @@
 
 ## 类型与原生服务
 
+模组调用的类型映射和 Java/Kotlin 方法见 [API 调用环境](api-reference.md#调用环境)。数据包的版本字段见[三端 `pack.mcmeta`](datapacks.md#从空目录建包)。
+
 动画模型使用 `work.nekow.particledrawing.math.Vec3` 与 `ResourceId`。游戏入口接受 Minecraft 原生类型。
 Kotlin 可用 `toCore()` 和 `toMinecraft()` 转换 `Vec3`，Java 可调用 `VectorInteropKt` 的同名静态方法。
 直接构造核心模型的旧调用方在迁移到多版本构建时需重新编译。
@@ -56,9 +58,9 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 
 ```powershell
 .\gradlew.bat -p shared/core build
-.\gradlew.bat -p platforms/neoforge-1.21.1 build runGameTestServer
-.\gradlew.bat -p platforms/neoforge-26.2 build runGameTestServer
-.\gradlew.bat -p platforms/neoforge-26.3 build runGameTestServer
+.\gradlew.bat -p platforms/neoforge-1.21.1 build runGameTestServer -PpdSelfTest
+.\gradlew.bat -p platforms/neoforge-26.2 build runGameTestServer -PpdSelfTest
+.\gradlew.bat -p platforms/neoforge-26.3 build runGameTestServer -PpdSelfTest
 ```
 
 `build` 执行回归测试与打包检查，`runGameTestServer` 启动服务端并运行 GameTest。

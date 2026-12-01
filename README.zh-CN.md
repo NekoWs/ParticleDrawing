@@ -33,7 +33,9 @@ ParticleDrawing 是一个基于 NeoForge 的 Minecraft 粒子效果库。用 `/p
 
 ## 命令
 
-下面两条命令绘制和删除一个命名圆环。在聊天栏执行时请加上开头的 `/`。
+从空目录制作效果时，可以复制完整的目录结构、版本元数据和启动、停止函数。 [数据包指南](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
+
+分开执行下面两条命令，先绘制命名圆环，再删除它。聊天栏命令加上开头的 `/`。
 
 ```mcfunction
 pdraw particle draw circle as ring at ~ ~1 ~ radius 3 count 96 look color aqua
@@ -68,6 +70,8 @@ pdraw particle delete group ring
 可查看对应的命令帮助。[粒子命令语法与示例](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
 
 ## API
+
+[快速开始](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md#在模组中调用-api)提供带导入的 Kotlin 和 Java 入口。[API 参考](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)列出调用签名、类型和清理方式。
 
 在 Gradle 中配置 Maven Central，并按 Minecraft 版本选择依赖坐标。下面是 Minecraft 26.3 的 Kotlin DSL 依赖示例。
 请将 `<version>` 替换为该目标已发布的 ParticleDrawing 版本。
@@ -138,7 +142,9 @@ OGG/WAV 音频和带脚本的函数对象。
 
 - [文档索引](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md)
 - [快速开始](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md)
+- [编写数据包](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
 - [粒子命令](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
+- [完整命令参考](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/command-v2-design.md)
 - [API 参考](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)
 - [Kotlin 与 Java 示例](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md)
 - [动画播放](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)

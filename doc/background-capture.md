@@ -1,5 +1,7 @@
 # 后台截图与录像
 
+可以将已有数据包的启动入口写成单行 `function <命名空间>:<路径>` 作为录制场景。包和依赖的准备方法见[编写数据包](datapacks.md)，取景命令见[自由镜头](particle-commands.md#自由镜头-pdraw-camera)。
+
 ## 一键录制
 
 在 Windows 下从仓库根目录运行。需要 Python 3.9 或更新版本、PATH 上的 FFmpeg 和 FFprobe，以及对应目标的 JDK（1.21.1 用 JDK 21，26.x 用 JDK 25）。

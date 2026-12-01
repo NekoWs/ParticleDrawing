@@ -1,6 +1,6 @@
-# 粒子命令 v2 设计
+# 粒子命令参考
 
-本规范定义粒子命令 v2 的行为。各 Minecraft 目标共用语法。
+各 Minecraft 目标共用本页的粒子命令语法。首次制作请从[编写数据包](datapacks.md)或[粒子命令示例](particle-commands.md)开始。
 
 ## 1. 范围与命令入口
 
@@ -191,7 +191,7 @@ then call <模板> [<参数> <值>]…
 /pdraw particle program list|inspect <名称>|delete <名称或模式>
 ```
 
-- `if` 条件在**服务端展开时**求值一次，可用程序参数、成员数 `n` 与 `repeat` 的序号 `r`（不带引号，也可写整串引号）；未选中的分支仍做结构校验，语法错误在解析阶段就报出。客户端只收到展开后的线性指令，网络协议不变。
+- `if` 条件在**服务端展开时**求值一次，可用程序参数、成员数 `n` 与 `repeat` 的序号 `r`，条件直接写到 `then` 前。未选中的分支仍做结构校验，语法错误在解析阶段就报出。客户端只收到展开后的线性指令，网络协议不变。
 - `repeat` 次数 `1..256`，展开后总指令数上限 4096；`call` 嵌套上限 4 层，超出明确报错。`repeat` 体内可用 `{r}` 引用当前轮次（从 0 开始）。
 - `call` 的参数用 `{参数}` 文本替换，可出现在公式、文字、数字与点源名称里；数字参数在 `if` 条件里直接参与运算。模板按维度保存在内存里，最多 256 个，关卡卸载与停服时丢弃。
 - `program define` 在定义时按缺省参数校验动作语法；实参不同导致的展开错误在绘制/追加时报告。`dryrun` 会完整走展开、采样与校验，但不会创建组。
@@ -213,7 +213,7 @@ pdraw particle draw circle as ring at ~ ~1 ~ radius 2 count 24 then follow @p
 pdraw particle draw dot at ~ ~1 ~ also dot at ~ ~2 ~
 ```
 
-最后一行中的上浮和旋转同刻开始，40 刻后开始淡出，20 刻后移除整组。
+最后一行用 `also` 把不同高度的两个点加入同一组。
 
 ## 4. 发射器
 
@@ -278,11 +278,26 @@ orbit <vec3 公式>
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
 - 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色写 RGBA，颜色公式写 RGB，各自与已声明的对应出生分量互斥。静态 `look scale` 与 `spawn set sc` 互斥。
 
+除已声明的变量、状态和 `let` 外，可读取以下字段。写在命令里的公式若有空格，要用双引号包住。`then if` 直接读取到下一个分支关键字。下表中用斜线连接的写法表示多个独立字段，例如 `world_x/y/z` 展开为 `world_x`、`world_y`、`world_z`。
+
+| 类别 | 可读字段 |
+| --- | --- |
+| 样本与时钟 | `i` 从 0 开始递增，`n` 是一次采样的点数，`u` 是样本参数。发射器 `t` 为运行毫秒，`age/life/dt` 为游戏刻，`progress` 为寿命比例（无限寿命时为 0） |
+| 相对坐标 | `x/y/z` 为当前位置，`dx/dy/dz` 为出生后的初始位置，`sx/sy/sz` 为原始样本位置。需要世界坐标时用 `world_x/y/z` |
+| 当前外观和运动 | `vx/vy/vz`、`ax/ay/az`、`r/g/b/a`、`sc`、`glow`、`light`。RGBA 各分量为 0..1，`light` 为 0..15，`sc` 非负 |
+| 方块与介质 | `world_loaded`、`block_light`、`sky_light`、`open_sky`、`in_solid`、`in_fluid`、`flow_x/y/z` |
+| 实体、邻居与力场 | `entity_near`、`entity_dx/dy/dz`。`neighbor_count`、`neighbor_dx/dy/dz`、`neighbor_vx/vy/vz`。`field_ax/ay/az` |
+| 探测 | 首组为 `probe_hit`、`probe_matches`、`probe_distance`、`probe_nx/ny/nz`、`probe_px/py/pz`。第二组起用 `probe1_`、`probe2_` 等前缀 |
+| 事件子配方 | `event_x/y/z`、`event_nx/ny/nz`、`event_vx/vy/vz`，分别是世界位置、接触法线和入射速度 |
+| 几何采样 | `sample_nx/ny/nz`、`sample_tex_u/v`、`sample_has_uv`，以及 [样本元数据](atomic-runtime.md#5-公式里的采样元数据cp-17) |
+
+常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))` 沿圆周采样，`move set vy "0.03 + 0.01*sin(t/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
+
 ### 4.4 运行参数与动作
 
 | 段 | 值域与默认 |
 | --- | --- |
-| `strand` | 爆发的光带分组长度，在 `look` 后、`life` 前。0 使用独立粒子，非零值须为 2..8192 且整除采样总数。可用 `burst`，或给带面设置 `glow additive` 后使用 `burst instanced` |
+| `strand` | 爆发的光带分组长度。0 使用独立粒子，非零值须为 2..8192 且整除采样总数。可用 `burst`，或给带面设置 `glow additive` 后使用 `burst instanced` |
 | `life` | `-1` 或 `1..1000000`。默认 80。`-1` 的粒子仍可被公式、碰撞或显式清理移除 |
 | `rate` | `1..65536`。默认 8。是每次发射最多尝试的样本数 |
 | `interval` | `1..1000000`。默认 1。按刻发射模式的间隔 |
@@ -294,7 +309,15 @@ orbit <vec3 公式>
 | `collide` | `none/solid/liquid/both/entity/all`，默认 `none`。可跟 `[bounce <0..1>] [friction <0..1>] [half_size <0..64>] [steps <1..64>]`，默认依次为 0.35、0.55、0、1 |
 | `subemit` | `off` 或 `count <1..1024> [life <1..1000000>] [speed <0..64>] [scale <0.001..64>]`。默认 `off`，启用时省略的值使用 `SubEmit` 默认值 |
 
-`start` 持续遍历样本，`burst` 按当前节奏遍历一轮，可能跨多刻，受发射窗口和存活上限影响。`burst` 要求 `spacing` 和 `sim_range` 为 0。动作默认 `standard`。`gpu` 只用于 `burst`，继续使用现有的有限寿命、无实体锚点和弹道约束。`instanced`、`synced` 的配方兼容性和容量限制各走现有运行时校验。非法动作或不兼容的组合在准备阶段报错。客户端已有的光影兼容行为沿用各平台渲染契约。
+`start` 持续遍历样本，`burst` 按当前节奏遍历一轮，可能跨多刻，受发射窗口和存活上限影响。`burst` 要求 `spacing` 和 `sim_range` 为 0。动作默认 `standard`。`gpu` 只用于 `burst`，继续使用现有的有限寿命、无实体锚点和弹道约束。三种特殊模式按下表选用。可以在执行前追加 `dryrun` 校验整条声明。
+
+| 模式 | 适用范围与主要限制 |
+| --- | --- |
+| `synced` | 服务端计算粒子和事件，晚进入视距可收到已有状态。每个来源的 `rate`、`max` 均不超过 64，全服最多 64 个活跃同步源 |
+| `instanced` | 客户端模拟并复用实例绘制，支持四边形和网格。配方不能使用场景折射、深度淡出、仅光源模式或印记，子配方遵循同样限制。传统 `subemit` 不可用。实例光带须全亮加色 |
+| `gpu` | 一次爆发、固定锚点、有限寿命。使用 `look glow additive` 的广告牌，不投光，无拖尾、网格和寿命曲线。运动段只支持常量 `ax/ay/az`，可另给出生速度。碰撞、事件、世界查询、逐刻状态和发射窗口需改用其他模式 |
+
+各平台的显示限制见 [已知限制](known-issues.md)。
 
 ### 4.5 发射示例
 
@@ -304,7 +327,7 @@ pdraw particle emitter delayed at ~ ~1 ~ sample count 1 life 10 window 20 burst
 pdraw particle emitter image at ~ ~2 ~ sample image file "example.png" stride 2 life 40 max 8192 burst
 ```
 
-第一条命令持续发射向上移动的粒子。第二条命令等 20 刻再发射一轮。图片用例读取游戏工作目录下的 `particleImages/example.png`，每隔一个像素采样。
+第一条命令持续向上发射粒子，用 `pdraw particle stop rising` 停止。第二条命令等 20 刻再发射一轮。图片用例读取游戏工作目录下的 `particleImages/example.png`，每隔一个像素采样。
 
 ## 5. 模板与覆盖
 
@@ -392,7 +415,7 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 - 命名对象不存在时报错，已存在对象的 `stop` 和 `clear` 可安全重试。`clear`、`delete` 显式指定种类，允许不同种类同名。已经停止但包含无限寿命粒子的实例仍可按名字清理。
 - `stop`、`clear`、`delete`、`unbind` 和 `field remove` 接受完整名称或通配模式。`*` 匹配任意长度，`?` 匹配单字符，区分大小写。模式返回匹配数量，零匹配返回 0。批量删除发射器一次校验全部外部锚点引用，同批引用可一起移除。
 - 成功重建或删除后，旧 ID 的延迟任务和回调不得作用于同名新对象。关卡卸载和停服时清除本命令系统持有的模板、组、配置和挂起引用，不写入存档。
-- 每维度最多 1024 个命名组、256 个命名发射器配置和 256 个模板。活跃实例仍受运行时全服 1024 个源及最多 64 个同步源约束。停止后仍需扫尾的实例计入活跃容量。完全移除的旧实例，在同一次替换容量检查中可用其名额。匿名组受现有服务端粒子和组资源约束，结束即回收。
+- 每维度最多 1024 个命名组、256 个命名发射器配置和 1024 个发射器模板。活跃实例仍受运行时全服 1024 个源及最多 64 个同步源约束。停止后仍需扫尾的实例计入活跃容量。完全移除的旧实例，在同一次替换容量检查中可用其名额。匿名组受现有服务端粒子和组资源约束，结束即回收。
 
 ## 7. 高级命令
 
@@ -416,9 +439,9 @@ with state <名字> <数>
 with select <条件>
 with change <属性> <公式>
 
-with environment entity_radius <0..32>
+with environment entity_radius <0..1024>
 with environment entity_type any|<实体类型>
-with environment neighbor_radius <0.05..16>
+with environment neighbor_radius <0.05..1024>
 
 with probe add <探测参数>
 with probe set <索引> <探测参数>
@@ -435,7 +458,7 @@ with on clear
 ```
 
 - `apply` 与 `remove_selected` 的条件在粒子当前状态上求值。`with change` 和出生输出使用同一属性集合。已有实例的变量和状态保留各自的更新规则。改变状态初值用在新出生的粒子上，已有粒子继续使用自己的状态。
-- 探测使用 `ParticleProbe` 的范围、材质及数量校验，碰撞模式不能用 `none`。索引从 0 开始。`set` 只允许替换已有索引。`remove` 和 `clear` 后按剩余各组顺序重新编号，引用缺失探测字段的配方校验失败。旧版设置首组的用法在空列表用 `add`，已有首组用 `set 0`。
+- 探测使用 `ParticleProbe` 的范围、材质及数量校验，碰撞模式不能用 `none`。每个配方最多 16 组，索引从 0 开始。`set` 只允许替换已有索引。`remove` 和 `clear` 后按剩余各组顺序重新编号，引用缺失探测字段的配方校验失败。旧版设置首组的用法在空列表用 `add`，已有首组用 `set 0`。
 - 事件使用同维度已定义的子配方，在准备时冻结其采样和配方快照。子配方后续覆盖不影响已保存的事件定义。禁止自引用，子配方不得嵌套事件或子发射，并满足 `RecipeEmission` 的数量和寿命限制。碰撞事件默认单次触发，`repeat` 开启重复。`on clear` 清空原规则。
 
 ### 7.2 已有组

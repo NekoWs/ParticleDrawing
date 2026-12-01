@@ -1,7 +1,34 @@
 # API 参考
 
-常用 Kotlin 与 Java 入口位于 `work.nekow.particledrawing.api`。以下按用途索引，参数与重载见对应类的
-KDoc。只在特定包中提供的类型单独注明。代码示例见[使用指南](guide.md)。
+常用入口位于 `work.nekow.particledrawing.api`。本页的类型和签名采用 Kotlin 写法，
+等号后的值为缺省值。`T?` 表示可能为空。Java 调用使用括号内的参数顺序，默认参数须显式传入，
+或选用下面标明的 Java 重载。[依赖与完整 Java/Kotlin 入口](getting-started.md#在模组中调用-api)
+
+## 调用环境
+
+| 类型或约定 | 用法 |
+| --- | --- |
+| `net.minecraft.server.level.ServerLevel` | 从服务端游戏事件、命令或物品逻辑取得，在服务端主线程创建、更新和移除 |
+| `net.minecraft.world.phys.Vec3` | 游戏世界坐标。用于 `Draw`、单粒子、组和 `Anchor` |
+| `work.nekow.particledrawing.math.Vec3` | 核心坐标。用于 `RecipeAnchor`、`ParticleSeed`、`PointSet` 和动画数据模型 |
+| `work.nekow.particledrawing.math.ResourceId` | 核心资源标识。用 `ResourceId("my_mod", "path")` 或 `ResourceId.parse("my_mod:path")` 创建 |
+| Minecraft 原生资源标识 | `Effects` 的 key 用 `net.minecraft.resources.Identifier`（26.x）或 `net.minecraft.resources.ResourceLocation`（1.21.1）。两端都可用该类型的静态 `fromNamespaceAndPath("my_mod", "path")` |
+| `work.nekow.particledrawing.platform.toCore` | Kotlin 的 `nativeVec.toCore()`。Java 可用 `VectorInteropKt.toCore(nativeVec)` |
+| 单位 | 位置为格，常规寿命、时长和错峰为游戏刻，速度为格/刻，加速度为格/刻²。动画关键帧和配方公式的 `t` 用毫秒，默认 20 TPS 时一刻为 50 毫秒。角度按各调用的参数约定 |
+
+`ParticleManager.of(level)` 需要服务端世界。客户端本地动画从客户端线程调用 `ClientEffects`。句柄与创建时的世界绑定，换维度需重新获取管理器。世界卸载后可丢弃对应的句柄。
+
+## 按目标选择入口
+
+| 目标 | 创建 | 停止或清理 |
+| --- | --- | --- |
+| 一颗独立粒子 | `ParticleManager.of(level).create().position(pos).lifetime(40).spawn()` | `handle?.remove()` |
+| 一个固定成员的形状或编排 | `Draw.circle(manager, center, 1.5, 32)` | `group.remove()` 或 `group.destroyAfter(80)` |
+| 逐刻增删的粒子流 | `ParticleBatch(manager)` | `batch.clear()` |
+| 沿移动物体等距生成尾迹 | `manager.emitter(Anchor.Fixed(origin)).spacing(0.25).life(12).spawn()` | `handle.stop()`，已生粒子按寿命结束 |
+| 公式、采样、碰撞或同步 | `ParticleSources.start(level, recipe, anchor, burst = true)` | `source.stop()` 停发，`source.remove()` 立即移除 |
+| 播放已注册的时间轴效果 | `Effects.play(key, level, Anchor.Fixed(origin))` | `effect.stop()` |
+| 跨重启恢复、成员增删和世界条件 | `ParticleRuntime.instantiate(level, spec, name)` | `handle.stop(remove = true)` |
 
 ## 创建与控制
 
@@ -16,6 +43,25 @@ KDoc。只在特定包中提供的类型单独注明。代码示例见[使用指
 | `Draw`、`ColorSource`、`Color` | 绘制预设或参数形状，指定 RGBA、渐变、彩虹或自定义颜色函数 |
 | `Anchor`、`Frames`、`CoordinateFrame` | 描述固定、实体和可移动锚点及形状坐标基 |
 | `PolygonSpec`、`Shape`、`ShapePart`、`PartSelector`、`Shapes` | 创建正多边形和命名部件，按部件选择成员 |
+
+### 常用签名
+
+| 调用 | 参数与返回值 |
+| --- | --- |
+| `ParticleManager.of(level: ServerLevel): ParticleManager` | Kotlin 与 Java 均可直接静态调用 |
+| `manager.create(): ParticleHandle.Builder` | 用 `position(Vec3)`、`color(Color)`、`scale(Float)`、`lifetime(Int)`、`visual(ParticleVisual)`、`delay(Int)` 配置出生。累计达到维度容量时，`spawn(): ParticleHandle?` 返回空值 |
+| `handle.move(target: Vec3, durationTicks: Int, easing: EasingType)` | 移动单颗到绝对坐标。`moveInstant(target)` 立即到位。`position(): Vec3?` 读取仍可用的位置。`EasingType` 位于 `work.nekow.particledrawing.core.easing` |
+| `handle.setVelocity(velocity: Vec3)` / `handle.applyForce(acceleration: Vec3, ticks: Int)` | 设置格/刻速度，或施加格/刻²的加速度。力的 `ticks = -1` 表示持续施力 |
+| `manager.createGroup(pivot: Vec3): ParticleGroup` | 创建空组。用 `Draw` 的 `group` 参数加入图元。首个程序下发前确定成员 |
+| `Draw.circle(manager, center, radius, count, axis, colorFn, scale, stagger, group, visual, lifeCurve, lifetime)` | Kotlin 的 `radius: Double`、`count: Int` 必填。`axis` 默认为 XZ，`stagger` 默认为 0，`lifetime` 默认为 `-1`。Java 可调用四参数静态重载，或传入全部参数 |
+| `group.move(delta: Vec3, durationTicks: Int, easing: EasingType = LINEAR)` | 按相对偏移移动整组。`group.delay(ticks)` 推进组编排游标。`group.fadeOut(durationTicks, removeAfter = true, easing = EASE_IN)` 可淡出并移除成员 |
+| `group.followEntity(uuid: UUID, offset: Vec3 = Vec3.ZERO, local: Boolean = false)` | 绑定实体轴心。`local = true` 时偏移随实体朝向旋转 |
+| `group.destroyAfter(ticks: Int)` / `group.remove()` | 延迟移除或立即清理组。Java 都可直接调用 |
+| `manager.spawnAll(specs: List<ParticleSpawnSpec>): List<ParticleHandle?>` | 每个输入下标都有一项，容量拒绝的项为空。需要原因时用 `spawnAllDetailed(specs): List<SpawnResult>` |
+| `batch.add(handle)` / `batch.remove(handle)` / `batch.clear()` | 加入句柄、从批次移出已出生的粒子、销毁批次成员。移出待出生的成员会取消排程。批次控制各成员，适合不断补充的粒子流 |
+| `ParticleManager.registerTexture(name: String, pngBytes: ByteArray): Boolean` | 登记并同步内嵌 PNG。相同名称沿用第一次登记。返回值表示登记是否成功，实际纹理由客户端解码 |
+
+[更多形状与尺寸参数](guide.md#绘制形状) · [动画组](guide.md#编排式动画) · [批量生成](guide.md#批量生成与粒子集)
 
 ## 外观与光照
 
@@ -49,6 +95,22 @@ KDoc。只在特定包中提供的类型单独注明。代码示例见[使用指
 | `ParticleVisual.texture("sheet:namespace:name")` | 引用客户端资源包中按行预排的动画图集，用描述文件指定帧尺寸、帧数和帧率 |
 | `ParticleRecipe.strandSamples` | 普通爆发每条光带的样本数。相邻样本共享柔边截面，颜色和尺寸沿段插值 |
 | `ParticleSources.startInstanced(level, recipe, anchor, burst)` / `burstGpu(level, recipe, anchor)` | 使用客户端配方和常驻实例数据绘制四边形、透明粒子与网格，或在 GPU 上推进四边形弹道 |
+
+### 配方和发射器签名
+
+| 调用 | 参数与返回值 |
+| --- | --- |
+| `ParticleSampling.count(count: Int): List<ParticleSeed>` | 1..8192 个归一化采样，公式可用 `i`、`n`、`u`。`range(begin, end, step)` 和 `grid(min, max, step)` 可生成区间或网格 |
+| `ParticleRecipe(seeds, rate = 8, interval = 1, lifetime = 80, maxAlive = 4096, …)` | Kotlin 用命名参数设置 `birth`、`motion`、`lets`、`variables`、`state`、`where`、`kill` 等。`birth/motion/lets` 使用 `Map<String, String>`，`where/kill` 是独立表达式字符串，状态和变量用 `Map<String, Double>` |
+| `RecipeAnchor(position: CoreVec3, entity: UUID? = null, entityId: Int = -1, offset: CoreVec3 = ZERO, local: Boolean = false)` | 固定锚点只给位置。实体锚点使用 UUID，数字 ID 为客户端查找提示。游戏坐标可先 `toCore()` |
+| `ParticleSources.start(level, recipe, anchor, burst: Boolean = false): ParticleSourceHandle` | 客户端本地推进。`burst = true` 消费一轮采样。Java 可用三参或四参静态重载 |
+| `ParticleSources.startSynced(level, recipe, anchor, burst = false)` | 服务端推进并补发当前状态。它和 `startInstanced(level, recipe, anchor, burst = false)` 都有三参和四参 Java 静态重载 |
+| `ParticleSources.burstGpu(level, recipe, anchor)` | 固定坐标、有限寿命的 GPU 弹道爆发 |
+| `source.update(recipe)` / `source.variable(name, value)` / `source.anchor(anchor)` | 热更新声明、已声明变量或锚点。GPU 模式有更新限制。更改既有状态字段的名称集合会被拒绝 |
+| `source.changeWhere(predicate, changes)` / `source.removeWhere(predicate)` | 对匹配的当前粒子应用公式或移除 |
+| `source.stop()` / `source.remove()` / `source.isActive()` | 停止新生、立即移除和检查句柄登记。已停发但还在扫尾时，句柄仍可有效 |
+
+完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 
 ## 点源与点集
 
@@ -84,6 +146,7 @@ KDoc。只在特定包中提供的类型单独注明。代码示例见[使用指
 | `ClientEffects`、`ClientEffectHandle` | 客户端本地播放与控制 |
 | `AnimationLoader`、`ServerAnimationManager` | 在 `animation` 包中按文件名加载、验签和播放 |
 | `ParticleAnimation`、`TrackPr`、`UvData` | `animation` 包中的动画模型、轨道分量和贴图取景规格 |
-| `MorphRuntime`、`MorphAllocator`、`MorphSample` | `animation.morph` 中的形变运行时：最近邻/序号/极角分配、逐 tick 推进与渲染循环批量取数；大组分配走空间网格，避免 O(n²) |
+| `MorphOptions`、`MorphSpace` | `animation.morph` 包中的组形变配置。默认 `WORLD`，局部模式使用 `LOCAL` |
+| `ParticleRuntime`、`RuntimeInstanceHandle`、`RuntimeGuards` | 运行时实例、定义、事件、守卫、持久化和预算，详见[原子运行时](atomic-runtime.md#8-api) |
 
 [播放与构建动画](animation.md) · [核心与平台类型转换](multiversion.md#类型与原生服务)

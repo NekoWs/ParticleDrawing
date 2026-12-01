@@ -1,19 +1,22 @@
 # Kotlin 与 Java 使用指南
 
-用代码创建粒子、编排粒子组和运行发射器。依赖配置见[快速开始](getting-started.md)，
-类型索引见 [API 参考](api-reference.md)。
+在服务端主线程用代码创建粒子、编排粒子组和运行发射器。先复制[完整的 Kotlin 或 Java 入口](getting-started.md#在模组中调用-api)，
+再按任务添加下列操作。`level` 是 `net.minecraft.server.level.ServerLevel`，`m` 或 `manager` 是 `ParticleManager.of(level)`，
+`center`、`pos`、`a/b/c/d` 和 `start/end` 是调用方选定的 Minecraft 世界坐标。
+本页的 `Vec3` 默认指 `net.minecraft.world.phys.Vec3`，配方和点集的核心坐标会另外注明。
+类型的包名、签名和生命周期见 [API 参考](api-reference.md)。
 
 - [绘制形状](#绘制形状)
 - [编排式动画](#编排式动画)
 - [单粒子](#单粒子)
 - [批量生成与粒子集](#批量生成与粒子集)
-- [运行时发射器](#运行时发射器)
+- [运行时发射器](#运行时发射器) · [公式配方](#配方生命周期) · [实体绑定](#将配方绑定到实体事件)
 - [单位、表达式与退场](#单位表达式与退场)
 - [动画文件与轨道](animation.md) · [动态光照](lighting.md) · [游戏命令](particle-commands.md)
 
 ## 绘制形状
 
-`Draw` 里的每个方法画出一个形状并返回它的 `ParticleGroup`，可以直接链式接编排动画。
+`Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 只返回采样点。
 
 通用可选参数：
 
@@ -25,7 +28,8 @@
 | `group` | `ParticleGroup?` | 复用已有组而不是新建，默认 null |
 | `visual` | `ParticleVisual` | 外观规格：贴图、柔边形状、各向异性、朝向、加色、免光照、光强乘数 |
 | `taper` | `Boolean` | 仅 `line` / `curve`：沿线从细到粗、两端渐隐，默认 false |
-| `lifeCurve` | `ParticleLifeCurve?` | 逐粒子寿命曲线，片元自己淡入收放 |
+| `lifeCurve` | `ParticleLifeCurve?` | 逐粒子寿命曲线，控制淡入和收放 |
+| `lifetime` | `Int` | 逐粒子寿命，从各自出生开始计算，默认 `-1` 表示无限 |
 
 ```kotlin
 val m = ParticleManager.of(level)
@@ -38,7 +42,7 @@ Draw.line(m, start, end, count = 40,
     colorFn = ColorSource.gradient(Color.CYAN, Color.MAGENTA))
 
 // 自由曲线：任意参数函数
-Draw.curve(m, { t -> Vec3(t * 10.0, sin(t * PI) * 3.0, 0.0) }, steps = 60)
+Draw.curve(m, { t -> center.add(t * 10.0, kotlin.math.sin(t * Math.PI) * 3.0, 0.0) }, steps = 60)
 
 // 圆周与圆盘（axis 选择所在平面）
 Draw.circle(m, center, radius = 4.0, count = 80, axis = Draw.Axis.XZ)
@@ -127,7 +131,7 @@ ColorSource.gradient(Color.YELLOW, Color.RED)
 ColorSource.rainbow(alpha = 1f)
 
 // 自定义 lambda
-Draw.line(m, a, b, 50) { t -> if (t < 0.5) Color.BLUE else Color.WHITE }
+Draw.line(m, a, b, 50, colorFn = ColorSource { t -> if (t < 0.5) Color.BLUE else Color.WHITE })
 ```
 
 ## 编排式动画
@@ -212,8 +216,7 @@ val g = manager.createGroup(pos)      // 建组、铺成员、录一段出场动
 g.delay(1).fadeOut(durationTicks = 5) // 100 tick 后：1 tick 后开始、5 tick 淡完
 ```
 
-`fadeOut(removeAfter = true)` 的销毁时刻与客户端用同一套换算，都从当下起算。成员变化触发的全量重发
-保留原程序起点，只刷新成员清单和客户端绑定，不会把时间轴重新从当下起算。
+`fadeOut(removeAfter = true)` 的销毁时刻与客户端用同一套换算，都从当下起算。程序首次下发后，组的成员清单固定。需要持续增删成员时使用 `ParticleBatch`，需要完整改组时重新创建形状。
 
 ### 生命周期与完成信号
 
@@ -233,8 +236,7 @@ group.onAnimationComplete { /* 账本走完时回调 */ }
 
 - `setVariableInterpolated` 是一笔「N tick 后到点」的账，最后一次有效缓动跑完即算完成；
 - 重定向替换同名旧终点，所以「每 tick 重设新目标」期间不会提前触发上一次的回调；
-- 表达式组里糖指令一条都不执行，因此不认它们；要给它终点就用 `expression(code, durationTicks)`
-  或一条变量缓动；
+- 表达式接管位置等几何变换，锚点和透明度指令仍执行。可用表达式的时长或变量缓动登记终点。
 - 没有终点的东西不参与：`spin`、无限 `pulse`、`setVariableLive`；
 - 账本为空时 `onAnimationComplete` 与 `retire` 都不触发。
 
@@ -732,7 +734,7 @@ trail.isActive()
   变更只发锚点段，密度变更只发口径段，其余整份参数替换。
 - 上限：`maxAlive(n)`（默认 4096）限制单个发射器同时存活的粒子数，客户端另有全局
   `maxRenderParticles` 兜底。到客户端上限时新粒子被丢弃，日志每 10 秒汇总一条并给出被丢颗数。
-- 后进服、切维度、走进范围的玩家由 PD 补发声明，不会看到一条空尾迹。
+- 后进服或切维度的玩家收到发射器声明，从当前锚点开始生成。若需要补发已经存在的粒子和尾迹，使用[服务端同步配方](#配方生命周期)。
 - 拖尾长度按格给、寿命等于长度除以速度、总强度倍率这类游戏语义仍由调用方计算，发射器只提供机制。
 
 ### 发射预算
@@ -764,13 +766,39 @@ trail.isActive()
 进入视距的客户端从当前状态开始显示。配方的 `rate` 和 `maxAlive` 均须不超过 64。
 返回的句柄支持停止出生、更新变量与移除实例。详细限制见[服务端同步](particle-commands.md#服务端同步)。
 
-持续配方设置 `simulationRange` 与 `preserveSimulation = true` 后，可在相机远离时暂停并保留粒子状态。
-同材质的全亮加色四边形可通过 `ParticleSources.startInstanced` 批量绘制，弹道爆发可用
-普通 `ParticleSources.burst` 可用 `ParticleRecipe.strandSamples` 将同组相邻采样点连接为连续柔边光带。
-`ParticleSources.burstGpu` 在 GPU 求匀加速运动。见[实例绘制与 GPU 弹道](particle-commands.md#实例绘制与-gpu-弹道)。
+下面的函数用 32 个样本一次发出圆周状的点。出生位置相对锚点，`vy` 让粒子出生后向上漂移。
+寿命单位为游戏刻。调用方可以保存返回的句柄，用 `remove()` 提前移除。
 
-发射器的公式在启动时会被编译成一段直接读写寄存器的指令序列，逐粒子逐刻只做数组访问，
-不再按名字查表。写配方时留意两点，避免掉回慢路径（约慢 5～10 倍）：
+```kotlin
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ParticleSourceHandle
+import work.nekow.particledrawing.api.ParticleSources
+import work.nekow.particledrawing.api.ParticleStyle
+import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.RecipeAnchor
+import work.nekow.particledrawing.platform.toCore
+
+fun burstRing(level: ServerLevel, origin: Vec3): ParticleSourceHandle {
+    val recipe = ParticleRecipe(
+        seeds = ParticleSampling.count(32),
+        rate = 32,
+        lifetime = 30,
+        birth = mapOf("position" to "vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))", "vy" to "0.04"),
+        visual = ParticleVisual().style(ParticleStyle.SOFT_DOT).anisoWorld(0.12f, 0.12f),
+    )
+    return ParticleSources.start(level, recipe, RecipeAnchor(origin.toCore()), burst = true)
+}
+```
+
+持续配方设置 `simulationRange` 与 `preserveSimulation = true` 后，可在相机远离时暂停并保留粒子状态。
+`startInstanced` 使用 CPU 模拟、GPU 插值和实例绘制。`start(..., burst = true)` 的配方可用 `strandSamples`
+将相邻采样点连接为柔边光带。`burstGpu` 在 GPU 推进固定锚点的匀加速弹道。
+模式要求见 [执行模式](command-v2-design.md#44-运行参数与动作)。
+
+配方公式会尝试在启动时编译为寄存器指令。选择标量写法可减少逐粒子逐刻的解释开销。
 
 | 写法 | 走哪条路 |
 | --- | --- |
@@ -782,9 +810,6 @@ trail.isActive()
 
 比较和逻辑运算（`< > == != && || !`）的结果是布尔值，只有 `where`、`kill`、`glow` 这三处是按真假用的，
 可以随便写；写在别的输出里（比如 `r = x > 0`）整条配方会回退到解释器，并且和改动前一样报类型错。
-
-实测参考（7800 XT、2 万颗、全部逐刻重算公式）：黑洞吸积 240–260 帧，升级动画的环 100–110 帧，
-单刻推进都在 4ms 以内。
 
 **写运动公式时容易踩的坑**：`motion acceleration` 是「每刻都施加一次的加速度」，写一个恒定的切向分量
 会让速度无界增长，几秒内粒子就被甩出视野（表现是画面瞬间变空、帧率虚高）。要做环绕运动，应该在
@@ -1035,4 +1060,46 @@ PolygonSpec p = Shapes.builder();
 p.setSides(6);
 p.setRadius(Length.blocks(1.0));
 Shape s = Draw.polygon(manager, p);
+```
+
+
+#### Java 的配方爆发
+
+`ParticleRecipe` 是 Kotlin 数据类，Java 构造时传入全部参数。此例用相同的出生位置和速度生成 32 点圆环。
+Kotlin 与 Java 混合的项目也可以直接调用上文的 Kotlin 工厂。
+
+```java
+import java.util.List;
+import java.util.Map;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+import work.nekow.particledrawing.animation.recipe.ParticleEntityQuery;
+import work.nekow.particledrawing.animation.recipe.RecipeCollision;
+import work.nekow.particledrawing.api.ParticleRecipe;
+import work.nekow.particledrawing.api.ParticleSampling;
+import work.nekow.particledrawing.api.ParticleSourceHandle;
+import work.nekow.particledrawing.api.ParticleSources;
+import work.nekow.particledrawing.api.ParticleStyle;
+import work.nekow.particledrawing.api.ParticleVisual;
+import work.nekow.particledrawing.api.RecipeAnchor;
+import work.nekow.particledrawing.platform.VectorInteropKt;
+
+public final class RecipeRing {
+    public static ParticleSourceHandle burst(ServerLevel level, Vec3 origin) {
+        ParticleVisual visual = new ParticleVisual().style(ParticleStyle.SOFT_DOT).anisoWorld(0.12f, 0.12f);
+        ParticleRecipe recipe = new ParticleRecipe(
+            ParticleSampling.count(32), 32, 1, 30, 4096, false,       // samples, rate, interval, life, maxAlive, follow
+            Map.of(), Map.of(), Map.of(),                             // variables, state, lets
+            Map.of("position", "vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))", "vy", "0.04"),
+            Map.of(), "true", "false", visual, null, "",               // motion, where, kill, visual, lifeCurve, orbit
+            RecipeCollision.NONE, 0.35, 0.55, null, List.of(),         // collision, bounce, friction, subEmit, emissions
+            0.0, 0.0, 1, new ParticleEntityQuery(), 2.0, List.of(),     // spacing, collisionHalfSize, collisionSteps, entityQuery, neighborRadius, probes
+            0.0, false, 0, -1, 0                                     // simulationRange, preserveSimulation, emitFromTick, emitUntilTick, strandSamples
+        );
+        RecipeAnchor anchor = new RecipeAnchor(
+            VectorInteropKt.toCore(origin), null, -1, work.nekow.particledrawing.math.Vec3.ZERO, false
+        );
+        return ParticleSources.start(level, recipe, anchor, true);
+    }
+}
 ```
