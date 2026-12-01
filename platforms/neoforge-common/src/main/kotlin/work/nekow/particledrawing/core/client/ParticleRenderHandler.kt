@@ -2,23 +2,12 @@ package work.nekow.particledrawing.core.client
 
 import work.nekow.particledrawing.platform.PlatformCompat
 import net.minecraft.client.Minecraft
-import net.minecraft.client.multiplayer.ClientLevel
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.client.event.ClientTickEvent
-import net.neoforged.neoforge.client.event.RenderFrameEvent
-import net.neoforged.neoforge.client.event.ViewportEvent
-import net.neoforged.neoforge.event.level.LevelEvent
-import net.neoforged.neoforge.event.tick.PlayerTickEvent
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.lighting.DynamicLightManager
 
 // 客户端粒子渲染处理器：每 game tick 更新粒子引擎缓动，速度积分与缓动轮转对时间敏感，不能按渲染帧推进；
 // 每渲染帧推进函数对象 process、同步帧级同步派生粒子并刷新动态光照；
 // 普通粒子与编排动画程序仍按 game tick 推进，避免按渲染帧全量重算。
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 @Suppress("unused")
 object ParticleRenderHandler {
     private val diagnosticLogTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -75,10 +64,8 @@ object ParticleRenderHandler {
      * 只在该 tick 关卡真的走过时推进：单人按 Esc 暂停时关卡不 tick（原版 particleEngine.tick
      * 同样被跳过），引擎若照跑，速度与力驱动的粒子会在服务端冻结期间沿最后速度继续外推。
      */
-    @SubscribeEvent
     @JvmStatic
-    @Suppress("UNUSED_PARAMETER")
-    fun onClientTick(event: ClientTickEvent.Post) {
+    fun onClientTick() {
         if (!engineInitialized) {
             ClientParticleEngine.init()
             engineInitialized = true
@@ -103,12 +90,9 @@ object ParticleRenderHandler {
      * 每渲染帧推进函数对象 process 并同步帧级同步派生粒子，再刷新动态光照，
      * 使光源位置取本帧最新的粒子位置。普通粒子不在此路径推进。
      */
-    @SubscribeEvent
     @JvmStatic
-    @Suppress("UNUSED_PARAMETER")
-    fun onRenderFrame(event: RenderFrameEvent.Pre) {
+    fun onRenderFrame(partialTick: Float) {
         ParticleGeometryBudget.beginFrame()
-        val partialTick = event.partialTick.getGameTimeDeltaPartialTick(false)
         ClientGpuParticles.partialTick = partialTick
         ClientAnimationManager.frameTick(partialTick)
         ClientParticleKeyframes.advance()
@@ -169,13 +153,8 @@ object ParticleRenderHandler {
 
     // 玩家 game tick 事件（约 20Hz）：只在本地玩家的 tick 里推进一次，PlayerTickEvent 对每个在场玩家各触发一次。
     // 编排动画程序在实体本 tick 移动完成后取值，写一对干净的桥接插值端点交给渲染端用 partialTick 平滑扫掠，同时推进本地动画时间轴。
-    @SubscribeEvent
     @JvmStatic
-    @Suppress("UNUSED_PARAMETER")
-    fun onPlayerTick(event: PlayerTickEvent.Post) {
-        if (!event.entity.level().isClientSide) return
-        val mc = Minecraft.getInstance()
-        if (event.entity !== mc.player) return
+    fun onPlayerTick() {
         ClientAnimationManager.tick()
         ClientAnimationProgramManager.tick()
     }
@@ -185,44 +164,25 @@ object ParticleRenderHandler {
      * 本地动画播放的桥接粒子不可恢复，清空播放条目，等服务端在玩家到达新世界后
      * 重发 PlayAnimationPayload 再重建。
      */
-    @SubscribeEvent
     @JvmStatic
-    @Suppress("UNUSED_PARAMETER")
-    fun onClientLevelUnload(event: LevelEvent.Unload) {
-        if (event.level is ClientLevel) {
-            // 换关卡后 gameTime 从新世界重新计，旧值留着会误判成本 tick 没走
-            lastLevelGameTime = Long.MIN_VALUE
-            ClientAnimationManager.onClientLevelUnload()
-            ClientParticleKeyframes.clear()
-            // 发射器声明随旧关卡一起作废，服务端会在新维度补发
-            ClientEmitterManager.clearAll()
-            // 旧关卡的粒子桥接已随 ParticleEngine 销毁，编排程序留着只会空转
-            ClientAnimationProgramManager.clearAll()
-            ClientParticleEngine.instance()?.clearAll()
-            // 旧世界的光源表与受光缓存不能带到新维度
-            DynamicLightManager.clear()
-        }
+    fun onClientLevelUnload() {
+        // 换关卡后 gameTime 从新世界重新计，旧值留着会误判成本 tick 没走
+        lastLevelGameTime = Long.MIN_VALUE
+        ClientAnimationManager.onClientLevelUnload()
+        ClientParticleKeyframes.clear()
+        // 发射器声明随旧关卡一起作废，服务端会在新维度补发
+        ClientEmitterManager.clearAll()
+        // 旧关卡的粒子桥接已随 ParticleEngine 销毁，编排程序留着只会空转
+        ClientAnimationProgramManager.clearAll()
+        ClientParticleEngine.instance()?.clearAll()
+        // 旧世界的光源表与受光缓存不能带到新维度
+        DynamicLightManager.clear()
     }
 
-    /**
-     * FOV 覆盖：摄像机预览模式下把玩家相机的视场角设为摄像机关键帧值。
-     * `ComputeFov` 在 `Camera.update` 的 `calculateFov` 内触发，结果写入 `camera.fov`，
-     * 早于 `prepareCullFrustum` / `setupPerspective`，所以覆盖能作用于投影矩阵。
-     */
-    @SubscribeEvent
+    /** 相机预览使用与姿态插值相同的渲染分数刻。 */
     @JvmStatic
-    @Suppress("UNUSED_PARAMETER")
-    fun onComputeFov(event: ViewportEvent.ComputeFov) {
-        // 没有姿态覆盖能力的版本（1.21.1）连 FOV 也不该改，否则只有视场角变、位置不动。
-        if (!PlatformCompat.supportsCameraOverride) return
-        CameraController.freeCameraFov()?.let { fov ->
-            PlatformCompat.applyFov(event, fov)
-            return
-        }
-        // 与 CameraMixin 的姿态插值同规则：按渲染 partialTick 在相邻 tick 之间插值，FOV 不逐 tick 跳变
-        // 26.3 返回 Float，旧版返回 Double。
-        @Suppress("REDUNDANT_CALL_OF_CONVERSION_METHOD")
-        val fov = CameraController.currentFov(event.partialTick.toDouble()) ?: return
-        PlatformCompat.applyFov(event, fov)
+    fun fovOverride(partialTick: Double): Float? {
+        if (!PlatformCompat.supportsCameraOverride) return null
+        return CameraController.freeCameraFov() ?: CameraController.currentFov(partialTick)
     }
 }

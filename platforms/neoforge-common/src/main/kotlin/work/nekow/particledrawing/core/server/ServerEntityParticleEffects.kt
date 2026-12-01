@@ -4,14 +4,7 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
-import net.neoforged.bus.api.EventPriority
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent
-import net.neoforged.neoforge.event.entity.ProjectileImpactEvent
-import net.neoforged.neoforge.event.entity.living.LivingDeathEvent
 import org.apache.logging.log4j.LogManager
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.EntityParticleBurst
@@ -25,7 +18,6 @@ import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 
-@EventBusSubscriber(modid = ParticleDrawing.MODID)
 internal object ServerEntityParticleEffects {
     private class Binding(var source: ParticleSourceHandle?, val events: MutableMap<ResourceId, EntityParticleBurst>) {
         fun stop() {
@@ -106,27 +98,19 @@ internal object ServerEntityParticleEffects {
         }
         return started
     }
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
     @JvmStatic
-    fun onImpact(event: ProjectileImpactEvent) {
-        val hit = event.rayTraceResult
-        if (!event.isCanceled && hit.type != HitResult.Type.MISS) {
-            trigger(event.projectile, EntityParticleEffects.IMPACT, hit.location)
+    fun onImpact(projectile: Entity, hit: HitResult, canceled: Boolean) {
+        if (!canceled && hit.type != HitResult.Type.MISS) {
+            trigger(projectile, EntityParticleEffects.IMPACT, hit.location)
         }
     }
-
-    @SubscribeEvent(priority = EventPriority.LOWEST)
     @JvmStatic
-    fun onDeath(event: LivingDeathEvent) {
-        if (!event.isCanceled) trigger(event.entity, EntityParticleEffects.DEATH, event.entity.position())
+    fun onDeath(entity: Entity) {
+        trigger(entity, EntityParticleEffects.DEATH, entity.position())
     }
-
-    @SubscribeEvent
     @JvmStatic
-    fun onEntityLeave(event: EntityLeaveLevelEvent) {
-        if (event.level !is ServerLevel) return
-        val removed = bindings.remove(event.entity) ?: return
+    fun onEntityLeave(entity: Entity) {
+        val removed = bindings.remove(entity) ?: return
         bindingCount -= removed.size
         removed.values.forEach(Binding::stop)
     }

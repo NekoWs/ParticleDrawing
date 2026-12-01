@@ -18,7 +18,7 @@ internal class ParticleSceneBuffers : AutoCloseable {
             current.colorTexture?.format == color.format && current.depthTexture?.format == depth.format
         ) current else {
             current?.destroyBuffers()
-            TextureTarget("Particle scene", source.width, source.height, true, source.useStencil, color.format).also { snapshot = it }
+            createSceneTexture(source, color.format).also { snapshot = it }
         }
         RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
             color, requireNotNull(target.colorTexture), 0, 0, 0, 0, 0, source.width, source.height,

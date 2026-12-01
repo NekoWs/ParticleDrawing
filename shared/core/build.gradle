@@ -37,7 +37,7 @@ tasks.register('verifyPlatformIndependence') {
     inputs.files(fileTree('src/main'))
     inputs.file(tasks.named('jar', Jar).flatMap { it.archiveFile })
     doLast {
-        def forbidden = ~/(?m)^\s*import\s+(net\.minecraft\.|net\.minecraftforge\.|net\.neoforged\.|com\.mojang\.|org\.lwjgl\.)/
+        def forbidden = ~/(?m)^\s*import\s+(net\.minecraft\.|net\.minecraftforge\.|net\.neoforged\.|net\.fabricmc\.|com\.mojang\.|org\.lwjgl\.)/
         fileTree('src/main').matching { include '**/*.kt', '**/*.java' }.each { source ->
             if (source.getText('UTF-8') =~ forbidden) {
                 throw new GradleException("平台依赖不能进入 pdraw-core: $source")
@@ -45,7 +45,7 @@ tasks.register('verifyPlatformIndependence') {
         }
         configurations.compileClasspath.resolvedConfiguration.resolvedArtifacts.each { artifact ->
             def group = artifact.moduleVersion.id.group
-            if (group.startsWith('net.neoforged') || group.startsWith('net.minecraftforge') || group.startsWith('org.lwjgl')) {
+            if (group.startsWith('net.neoforged') || group.startsWith('net.minecraftforge') || group.startsWith('net.fabricmc') || group.startsWith('org.lwjgl')) {
                 throw new GradleException("平台依赖不能进入 pdraw-core classpath: ${artifact.moduleVersion.id}")
             }
         }
@@ -54,7 +54,7 @@ tasks.register('verifyPlatformIndependence') {
             def major = ((bytes[6] & 255) << 8) | (bytes[7] & 255)
             if (major > 65) throw new GradleException("核心字节码高于 Java 21: $entry")
             def constants = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
-            if (['net/minecraft/', 'net/minecraftforge/', 'net/neoforged/', 'com/mojang/', 'org/lwjgl/'].any { constants.contains(it) }) {
+            if (['net/minecraft/', 'net/minecraftforge/', 'net/neoforged/', 'net/fabricmc/', 'com/mojang/', 'org/lwjgl/'].any { constants.contains(it) }) {
                 throw new GradleException("核心字节码包含平台类型: $entry")
             }
         }

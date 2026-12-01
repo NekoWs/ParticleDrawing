@@ -3,6 +3,7 @@ package work.nekow.particledrawing.core.client
 import work.nekow.particledrawing.platform.toMinecraft
 
 
+import work.nekow.particledrawing.platform.PlatformCompat
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
@@ -206,9 +207,7 @@ object ClientAnimationManager {
                 return
             }
             pendingEffectPlays[payload.playbackId] = payload
-            Minecraft.getInstance().connection?.send(
-                work.nekow.particledrawing.core.network.EffectRequestPayload(payload.key)
-            )
+            PlatformCompat.sendToServer(work.nekow.particledrawing.core.network.EffectRequestPayload(payload.key))
             return
         }
         startEffect(payload.playbackId, cached, payload.key, payload.anchor, payload.options, payload.startGameTick)

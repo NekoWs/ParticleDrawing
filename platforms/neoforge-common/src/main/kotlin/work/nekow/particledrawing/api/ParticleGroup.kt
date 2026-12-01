@@ -19,7 +19,7 @@ import work.nekow.particledrawing.core.server.ServerProgramDelivery
 import work.nekow.particledrawing.core.server.ServerProgramCompletion
 import work.nekow.particledrawing.animation.program.finiteDurationMs
 import work.nekow.particledrawing.core.server.AnimationScheduler
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import java.util.UUID
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -253,7 +253,7 @@ class ParticleGroup(
         }
         pivot = current
         for (player in manager.getPlayers()) {
-            PacketDistributor.sendToPlayer(player, ProgramAnchorPayload(
+            LoaderPlatform.sendToPlayer(player, ProgramAnchorPayload(
                 id,
                 previous.x, previous.y, previous.z,
                 current.x, current.y, current.z,
@@ -479,7 +479,7 @@ class ParticleGroup(
     /** 给单个玩家补发完整程序（含已下发的追加段），用于迟到可见成员。 */
     private fun sendFullProgram(player: net.minecraft.server.level.ServerPlayer) {
         val head = AnimationProgramCodecs.instructionChunks(deliveredInstructions).firstOrNull().orEmpty()
-        PacketDistributor.sendToPlayer(
+        LoaderPlatform.sendToPlayer(
             player,
             AnimationProgramPayload(
                 id,
@@ -500,7 +500,7 @@ class ParticleGroup(
     private fun sendAppends(batch: List<AnimInstruction>, players: Collection<net.minecraft.server.level.ServerPlayer>) {
         for (chunk in AnimationProgramCodecs.instructionChunks(batch)) {
             for (player in players) {
-                PacketDistributor.sendToPlayer(player, AnimationProgramAppendPayload(id, chunk))
+                LoaderPlatform.sendToPlayer(player, AnimationProgramAppendPayload(id, chunk))
             }
         }
     }
@@ -578,7 +578,7 @@ class ParticleGroup(
         ServerProgramCompletion.cancel(id)
         ServerProgramDelivery.clear(id)
         for (player in manager.getPlayers()) {
-            PacketDistributor.sendToPlayer(player, work.nekow.particledrawing.core.network.StopAnimationProgramPayload(id, destroyParticles))
+            LoaderPlatform.sendToPlayer(player, work.nekow.particledrawing.core.network.StopAnimationProgramPayload(id, destroyParticles))
         }
     }
 
@@ -819,7 +819,7 @@ class ParticleGroup(
             // 已下发：走增量变量通道；全量重发会把程序时间轴重置成 0 并二次叠加变换。
             val literal = numberLiteral(value)
             for (player in manager.getPlayers()) {
-                PacketDistributor.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, literal))
+                LoaderPlatform.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, literal))
             }
         }
         return this
@@ -888,7 +888,7 @@ class ParticleGroup(
         varEaseEndTicks.remove(name)
         ledgerChanged()
         for (player in manager.getPlayers()) {
-            PacketDistributor.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, value))
+            LoaderPlatform.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, value))
         }
     }
 
@@ -923,7 +923,7 @@ class ParticleGroup(
             id, name, value, ticks * 50, easing,
         )
         for (player in manager.getPlayers()) {
-            PacketDistributor.sendToPlayer(player, payload)
+            LoaderPlatform.sendToPlayer(player, payload)
         }
         return this
     }

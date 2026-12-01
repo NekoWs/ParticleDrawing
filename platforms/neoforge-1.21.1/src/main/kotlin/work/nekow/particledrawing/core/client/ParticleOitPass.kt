@@ -15,27 +15,21 @@ import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.client.event.RegisterShadersEvent
 import org.lwjgl.opengl.GL30
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 internal object ParticleOitPass {
     private var accumulate: ShaderInstance? = null
     private var composite: ShaderInstance? = null
     private var accumulation: TextureTarget? = null
     private var vertices: ByteBufferBuilder? = null
 
-    @SubscribeEvent
-    @JvmStatic fun register(event: RegisterShadersEvent) {
+    @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
         val accumulateId = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "oit_accumulate")
         val compositeId = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "oit_composite")
-        event.registerShader(ShaderInstance(event.resourceProvider, accumulateId, DefaultVertexFormat.PARTICLE)) { accumulate = it }
-        event.registerShader(ShaderInstance(event.resourceProvider, compositeId, DefaultVertexFormat.POSITION)) { composite = it }
+        register.register(accumulateId, DefaultVertexFormat.PARTICLE) { accumulate = it }
+        register.register(compositeId, DefaultVertexFormat.POSITION) { composite = it }
     }
 
     fun enabled(): Boolean = accumulate != null && composite != null &&

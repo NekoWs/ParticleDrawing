@@ -1,7 +1,7 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.world.phys.Vec3
-import net.neoforged.neoforge.network.handling.IPayloadContext
+import work.nekow.particledrawing.core.network.PayloadContext
 import work.nekow.particledrawing.core.client.ClientAnimationManager
 import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
 import work.nekow.particledrawing.core.client.ClientAnimationSyncManager
@@ -16,15 +16,15 @@ import work.nekow.particledrawing.core.client.ResolvedVisual
  */
 internal object ClientPayloadHandler {
 
-    fun handleRecipe(payload: ParticleRecipePayload, context: IPayloadContext) {
+    fun handleRecipe(payload: ParticleRecipePayload, context: PayloadContext) {
         context.enqueueWork { work.nekow.particledrawing.core.client.ClientParticleSources.handle(payload) }
     }
 
-    fun handleRecipeState(payload: ParticleRecipeStatePayload, context: IPayloadContext) {
+    fun handleRecipeState(payload: ParticleRecipeStatePayload, context: PayloadContext) {
         context.enqueueWork { ClientSyncedRecipes.receive(payload) }
     }
 
-    fun handleSpawn(payload: ParticleSpawnPayload, context: IPayloadContext) {
+    fun handleSpawn(payload: ParticleSpawnPayload, context: PayloadContext) {
         context.enqueueWork {
             val engine = ClientParticleEngine.instance() ?: return@enqueueWork
             spawnOne(engine, payload)
@@ -32,7 +32,7 @@ internal object ClientPayloadHandler {
     }
 
     /** 批量生成：整批走与单发完全相同的落地路径。 */
-    fun handleSpawnBatch(payload: ParticleSpawnBatchPayload, context: IPayloadContext) {
+    fun handleSpawnBatch(payload: ParticleSpawnBatchPayload, context: PayloadContext) {
         context.enqueueWork {
             val engine = ClientParticleEngine.instance() ?: return@enqueueWork
             for (entry in payload.entries) spawnOne(engine, entry)
@@ -54,13 +54,13 @@ internal object ClientPayloadHandler {
     }
 
     /** 程序化贴图内容块：按 id 累积，收齐后解码注册。 */
-    fun handleTexture(payload: ParticleTexturePayload, context: IPayloadContext) {
+    fun handleTexture(payload: ParticleTexturePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientTextureSyncManager.onChunk(payload)
         }
     }
 
-    fun handleUpdate(payload: ParticleUpdatePayload, context: IPayloadContext) {
+    fun handleUpdate(payload: ParticleUpdatePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.updateParticle(
                 payload.particleId,
@@ -73,7 +73,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleExitWatch(payload: ParticleExitWatchPayload, context: IPayloadContext) {
+    fun handleExitWatch(payload: ParticleExitWatchPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.handleExitWatch(
                 payload.exitId,
@@ -85,13 +85,13 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleDestroy(payload: ParticleDestroyPayload, context: IPayloadContext) {
+    fun handleDestroy(payload: ParticleDestroyPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.destroyParticles(payload.particleIds)
         }
     }
 
-    fun handleVelocity(payload: ParticleVelocityPayload, context: IPayloadContext) {
+    fun handleVelocity(payload: ParticleVelocityPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.setVelocity(
                 payload.particleId, payload.vx, payload.vy, payload.vz
@@ -99,7 +99,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleVelocityBatch(payload: ParticleVelocityBatchPayload, context: IPayloadContext) {
+    fun handleVelocityBatch(payload: ParticleVelocityBatchPayload, context: PayloadContext) {
         context.enqueueWork {
             val engine = ClientParticleEngine.instance() ?: return@enqueueWork
             for (u in payload.updates) {
@@ -108,7 +108,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleForce(payload: ParticleForcePayload, context: IPayloadContext) {
+    fun handleForce(payload: ParticleForcePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.setAcceleration(
                 payload.particleId, payload.ax, payload.ay, payload.az, payload.ticks
@@ -116,7 +116,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleForceBatch(payload: ParticleForceBatchPayload, context: IPayloadContext) {
+    fun handleForceBatch(payload: ParticleForceBatchPayload, context: PayloadContext) {
         context.enqueueWork {
             val engine = ClientParticleEngine.instance() ?: return@enqueueWork
             for (u in payload.updates) {
@@ -125,7 +125,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleTrack(payload: ParticleTrackPayload, context: IPayloadContext) {
+    fun handleTrack(payload: ParticleTrackPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.trackParticle(
                 payload.particleId, payload.x, payload.y, payload.z
@@ -133,7 +133,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleTrackBatch(payload: ParticleTrackBatchPayload, context: IPayloadContext) {
+    fun handleTrackBatch(payload: ParticleTrackBatchPayload, context: PayloadContext) {
         context.enqueueWork {
             val engine = ClientParticleEngine.instance() ?: return@enqueueWork
             for (u in payload.updates) {
@@ -142,7 +142,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleAttach(payload: ParticleAttachPayload, context: IPayloadContext) {
+    fun handleAttach(payload: ParticleAttachPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.attachParticle(
                 payload.particleId, payload.entityId, payload.entityUuid,
@@ -151,7 +151,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleRotation(payload: ParticleRotationPayload, context: IPayloadContext) {
+    fun handleRotation(payload: ParticleRotationPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.rotateParticle(
                 payload.particleId,
@@ -163,7 +163,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleTranslate(payload: ParticleTranslatePayload, context: IPayloadContext) {
+    fun handleTranslate(payload: ParticleTranslatePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.translateParticle(
                 payload.particleId,
@@ -175,7 +175,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleSetPosition(payload: ParticleSetPositionPayload, context: IPayloadContext) {
+    fun handleSetPosition(payload: ParticleSetPositionPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.setPosition(
                 payload.particleId,
@@ -186,7 +186,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleLightLevel(payload: ParticleLightLevelPayload, context: IPayloadContext) {
+    fun handleLightLevel(payload: ParticleLightLevelPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.setLightLevel(
                 payload.particleId, payload.lightLevel
@@ -194,7 +194,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleLightIntensity(payload: ParticleLightIntensityPayload, context: IPayloadContext) {
+    fun handleLightIntensity(payload: ParticleLightIntensityPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.setLightIntensity(
                 payload.particleId, payload.multiplier, payload.durationTicks, payload.easing
@@ -202,7 +202,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    internal fun handleLightShape(payload: ParticleLightShapePayload, context: IPayloadContext) {
+    internal fun handleLightShape(payload: ParticleLightShapePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientParticleEngine.instance()?.setLightShape(
                 payload.particleId, payload.shape, payload.part, payload.durationTicks, payload.easing,
@@ -212,19 +212,19 @@ internal object ClientPayloadHandler {
 
     // 运行时发射器：客户端按渲染帧自己发射
 
-    fun handleEmitterSpawn(payload: EmitterSpawnPayload, context: IPayloadContext) {
+    fun handleEmitterSpawn(payload: EmitterSpawnPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientEmitterManager.spawn(payload)
         }
     }
 
-    fun handleEmitterUpdate(payload: EmitterUpdatePayload, context: IPayloadContext) {
+    fun handleEmitterUpdate(payload: EmitterUpdatePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientEmitterManager.update(payload)
         }
     }
 
-    fun handleEmitterStop(payload: EmitterStopPayload, context: IPayloadContext) {
+    fun handleEmitterStop(payload: EmitterStopPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientEmitterManager.stop(payload.emitterId)
         }
@@ -232,7 +232,7 @@ internal object ClientPayloadHandler {
 
     // 编排动画程序：客户端自驱
 
-    fun handleProgram(payload: AnimationProgramPayload, context: IPayloadContext) {
+    fun handleProgram(payload: AnimationProgramPayload, context: PayloadContext) {
         context.enqueueWork {
             work.nekow.particledrawing.core.client.ClientAnimationProgramManager.arm(
                 payload.programId, payload.particleIds, payload.anchorGameTime,
@@ -242,7 +242,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleProgramAppend(payload: AnimationProgramAppendPayload, context: IPayloadContext) {
+    fun handleProgramAppend(payload: AnimationProgramAppendPayload, context: PayloadContext) {
         context.enqueueWork {
             work.nekow.particledrawing.core.client.ClientAnimationProgramManager.append(
                 payload.programId, payload.instructions
@@ -250,7 +250,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleSetProgramVar(payload: SetProgramVarPayload, context: IPayloadContext) {
+    fun handleSetProgramVar(payload: SetProgramVarPayload, context: PayloadContext) {
         context.enqueueWork {
             work.nekow.particledrawing.core.client.ClientAnimationProgramManager.setVariable(
                 payload.programId, payload.name, payload.value
@@ -259,7 +259,7 @@ internal object ClientPayloadHandler {
     }
 
     /** 变量热更并渐变到目标值。 */
-    fun handleSetProgramVarEase(payload: SetProgramVarEasePayload, context: IPayloadContext) {
+    fun handleSetProgramVarEase(payload: SetProgramVarEasePayload, context: PayloadContext) {
         context.enqueueWork {
             work.nekow.particledrawing.core.client.ClientAnimationProgramManager.setVariableEased(
                 payload.programId, payload.name, payload.value, payload.durationMs, payload.easing
@@ -268,7 +268,7 @@ internal object ClientPayloadHandler {
     }
 
     /** 移动轴心的相邻样本（上一位置 → 当前位置）。 */
-    fun handleProgramAnchor(payload: ProgramAnchorPayload, context: IPayloadContext) {
+    fun handleProgramAnchor(payload: ProgramAnchorPayload, context: PayloadContext) {
         context.enqueueWork {
             work.nekow.particledrawing.core.client.ClientAnimationProgramManager.applyAnchor(
                 payload.programId,
@@ -279,7 +279,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleStopProgram(payload: StopAnimationProgramPayload, context: IPayloadContext) {
+    fun handleStopProgram(payload: StopAnimationProgramPayload, context: PayloadContext) {
         context.enqueueWork {
             work.nekow.particledrawing.core.client.ClientAnimationProgramManager.stop(
                 payload.programId, payload.destroyParticles
@@ -287,7 +287,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handlePlayAnimation(payload: PlayAnimationPayload, context: IPayloadContext) {
+    fun handlePlayAnimation(payload: PlayAnimationPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.play(
                 payload.animationId,
@@ -298,7 +298,7 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handlePlayAnimationData(payload: PlayAnimationDataPayload, context: IPayloadContext) {
+    fun handlePlayAnimationData(payload: PlayAnimationDataPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.play(
                 payload.animationId,
@@ -309,13 +309,13 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleVariableUpdate(payload: VariableUpdatePayload, context: IPayloadContext) {
+    fun handleVariableUpdate(payload: VariableUpdatePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.updateVariable(payload.animationId, payload.variable, payload.value)
         }
     }
 
-    fun handleStopAnimation(payload: StopAnimationPayload, context: IPayloadContext) {
+    fun handleStopAnimation(payload: StopAnimationPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.stop(payload.animationId)
         }
@@ -323,13 +323,13 @@ internal object ClientPayloadHandler {
 
     // 特效 API：按 key 播放 + 锚点 + 时钟 + 资源下发
 
-    fun handlePlayEffect(payload: PlayEffectPayload, context: IPayloadContext) {
+    fun handlePlayEffect(payload: PlayEffectPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.playEffect(payload)
         }
     }
 
-    fun handleAnchorUpdates(payload: AnchorUpdateBatchPayload, context: IPayloadContext) {
+    fun handleAnchorUpdates(payload: AnchorUpdateBatchPayload, context: PayloadContext) {
         context.enqueueWork {
             for (u in payload.updates) {
                 ClientAnimationManager.updateAnchor(
@@ -341,13 +341,13 @@ internal object ClientPayloadHandler {
         }
     }
 
-    fun handleClockSync(payload: ClockSyncPayload, context: IPayloadContext) {
+    fun handleClockSync(payload: ClockSyncPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.applyClockSync(payload.playbackId, payload.position, payload.playing, payload.speed, payload.seek)
         }
     }
 
-    fun handleEffectData(payload: EffectDataPayload, context: IPayloadContext) {
+    fun handleEffectData(payload: EffectDataPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationManager.onEffectData(payload.key, payload.data)
         }
@@ -355,27 +355,27 @@ internal object ClientPayloadHandler {
 
     // 动画文件同步（配置阶段）
 
-    fun handleSyncBegin(payload: AnimationSyncBeginPayload, context: IPayloadContext) {
+    fun handleSyncBegin(payload: AnimationSyncBeginPayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationSyncManager.onBegin(context)
         }
     }
 
-    fun handleSyncFile(payload: AnimationSyncFilePayload, context: IPayloadContext) {
+    fun handleSyncFile(payload: AnimationSyncFilePayload, context: PayloadContext) {
         context.enqueueWork {
             ClientAnimationSyncManager.onFileChunk(payload.name, payload.eof, payload.data)
         }
     }
 
-    fun handleSyncDone(payload: AnimationSyncDonePayload, context: IPayloadContext) {
+    fun handleSyncDone(payload: AnimationSyncDonePayload, context: PayloadContext) {
         context.enqueueWork {
-            ClientAnimationSyncManager.onDone(context)
+            ClientAnimationSyncManager.onDone()
         }
     }
 
     // 自由镜头：目标姿态交给 CameraController，渲染帧逐帧插值。
 
-    fun handleCameraPose(payload: CameraPosePayload, context: IPayloadContext) {
+    fun handleCameraPose(payload: CameraPosePayload, context: PayloadContext) {
         context.enqueueWork {
             val controller = work.nekow.particledrawing.core.client.CameraController
             if (!payload.active) {

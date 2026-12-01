@@ -13,15 +13,9 @@ import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.core.network.ParticleKeyframesPayload
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.lighting.DynamicLightManager
 import net.minecraft.world.phys.Vec3
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.fml.loading.FMLEnvironment
-import net.neoforged.neoforge.event.RegisterCommandsEvent
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.animation.AnimationLoader
 import work.nekow.particledrawing.animation.ServerAnimationManager
 import work.nekow.particledrawing.animation.ServerEffectManager
@@ -43,7 +37,6 @@ import work.nekow.particledrawing.i18n.translation
 /**
  * 命令注册：/pdraw 及粒子绘制、动画播放、贴图管理子命令。
  */
-@EventBusSubscriber(modid = ParticleDrawing.MODID)
 @Suppress("unused")
 object ParticleDrawCommands {
 
@@ -51,11 +44,8 @@ object ParticleDrawCommands {
         context: String,
         action: (CommandContext<CommandSourceStack>) -> Int,
     ): T = executes { ctx -> CommandFailureReporter.execute(ctx, context) { action(ctx) } }
-    @SubscribeEvent
     @JvmStatic
-    fun onRegisterCommands(event: RegisterCommandsEvent) {
-        val dispatcher = event.dispatcher
-
+    fun register(dispatcher: com.mojang.brigadier.CommandDispatcher<CommandSourceStack>) {
         val animation = Commands.literal("animation")
                 .requires(work.nekow.particledrawing.platform.PlatformCompat.gamemastersOnly())
                 .safeExecutes("animation usage") { ctx -> animationUsage(ctx) }
@@ -82,7 +72,7 @@ object ParticleDrawCommands {
                                     )
                                     var sent = 0
                                     for (player in ctx.source.level.players()) {
-                                        PacketDistributor.sendToPlayer(player, payload)
+                                        LoaderPlatform.sendToPlayer(player, payload)
                                         sent++
                                     }
                                     ctx.source.reply({ translation("command.animation.keyframes.play", sent).component() })
@@ -93,7 +83,7 @@ object ParticleDrawCommands {
                         val payload = ParticleKeyframesPayload(null)
                         var sent = 0
                         for (player in ctx.source.level.players()) {
-                            PacketDistributor.sendToPlayer(player, payload)
+                            LoaderPlatform.sendToPlayer(player, payload)
                             sent++
                         }
                         ctx.source.reply({ translation("command.animation.keyframes.stop", sent).component() })
@@ -447,7 +437,7 @@ object ParticleDrawCommands {
     /** /pdraw camera stop：恢复玩家视角。 */
     private fun stopFreeCamera(ctx: CommandContext<CommandSourceStack>): Int {
         val player = ctx.source.player ?: freeCameraFailure()
-        PacketDistributor.sendToPlayer(player, CameraPosePayload.stop())
+        LoaderPlatform.sendToPlayer(player, CameraPosePayload.stop())
         ctx.source.reply({ translation("command.free_camera.stop").component() })
         return 1
     }
@@ -486,7 +476,7 @@ object ParticleDrawCommands {
         x: Double, y: Double, z: Double,
         yaw: Float, pitch: Float, fov: Float, smooth: Float,
     ) {
-        PacketDistributor.sendToPlayer(player, CameraPosePayload(true, x, y, z, yaw, pitch, fov, smooth))
+        LoaderPlatform.sendToPlayer(player, CameraPosePayload(true, x, y, z, yaw, pitch, fov, smooth))
         ctx.source.reply({ translation("command.free_camera.set").component() })
     }
 

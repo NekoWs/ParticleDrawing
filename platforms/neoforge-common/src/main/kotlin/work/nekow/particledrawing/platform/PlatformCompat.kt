@@ -13,9 +13,6 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.util.LightCoordsUtil
 import net.minecraft.world.level.Level
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.fml.loading.FMLEnvironment
-import net.neoforged.neoforge.client.network.ClientPacketDistributor
 import java.util.function.Predicate
 
 /**
@@ -26,14 +23,12 @@ import java.util.function.Predicate
  */
 object PlatformCompat {
 
-    /** 当前进程是否客户端。26.x 是方法 `getDist()`，1.21.1 是字段 `dist`。 */
-    val isClientDist: Boolean get() = FMLEnvironment.getDist() == Dist.CLIENT
+    val isClientDist: Boolean get() = LoaderPlatform.isClientDist
 
     /** 该版本能否覆盖玩家相机姿态。 */
     val supportsCameraOverride: Boolean get() = true
 
-    /** 客户端向服务端发包。26.x 走 `ClientPacketDistributor`。 */
-    fun sendToServer(payload: CustomPacketPayload) = ClientPacketDistributor.sendToServer(payload)
+    fun sendToServer(payload: CustomPacketPayload) = LoaderPlatform.sendToServer(payload)
 
     /** 关卡时钟（世界时间）。26.x 是 `overworldClockTime`。 */
     fun clockTime(level: ClientLevel): Long = level.overworldClockTime
@@ -64,11 +59,6 @@ object PlatformCompat {
         Minecraft.getInstance().levelExtractor.setSectionDirty(sectionX, sectionY, sectionZ)
     }
 
-    /** FOV 覆盖：26.x 的 fov 字段是 float。 */
-    fun applyFov(event: net.neoforged.neoforge.client.event.ViewportEvent.ComputeFov, fov: Float) {
-        event.fov = fov
-    }
-
     /** 写一个像素。26.x 是 `setPixel`，1.21.1 是 `setPixelRGBA`。 */
     fun setPixel(image: NativeImage, x: Int, y: Int, argb: Int) = image.setPixel(x, y, argb)
 
@@ -87,4 +77,5 @@ object PlatformCompat {
 
     /** 命令权限：只允许游戏管理员。 */
     fun gamemastersOnly(): Predicate<CommandSourceStack> = Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)
+
 }

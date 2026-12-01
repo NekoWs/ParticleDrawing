@@ -6,7 +6,7 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
 import work.nekow.particledrawing.api.Anchor
@@ -117,7 +117,7 @@ object ServerEffectManager {
         val payload = PlayEffectPayload(id, key, anchor, options, startGameTick)
         val ids = HashSet<UUID>()
         for (player in players) {
-            PacketDistributor.sendToPlayer(player, payload)
+            LoaderPlatform.sendToPlayer(player, payload)
             rememberDelivered(player.uuid, key)
             ids.add(player.uuid)
         }
@@ -179,7 +179,7 @@ object ServerEffectManager {
             // 按载荷上限拆包：同时活着的播放实例多了之后一个包塞不下
             for (chunk in BatchChunking.chunks(list, AnchorUpdateBatchPayload.MAX_BATCH)) {
                 val payload = AnchorUpdateBatchPayload(chunk)
-                for (p in targets) PacketDistributor.sendToPlayer(p, payload)
+                for (p in targets) LoaderPlatform.sendToPlayer(p, payload)
             }
         }
     }
@@ -240,7 +240,7 @@ object ServerEffectManager {
     private fun sendClock(pb: Playback, players: Collection<ServerPlayer>, seek: Boolean = false) {
         val payload = ClockSyncPayload(pb.playbackId, pb.clock.position, pb.clock.playing, pb.clock.speed, seek)
         for (p in players) {
-            if (p.uuid in pb.playerIds) PacketDistributor.sendToPlayer(p, payload)
+            if (p.uuid in pb.playerIds) LoaderPlatform.sendToPlayer(p, payload)
         }
     }
 
@@ -251,7 +251,7 @@ object ServerEffectManager {
         val pb = playbacks.remove(playbackId) ?: return false
         pendingAnchors.remove(playbackId)
         for (p in players) {
-            if (p.uuid in pb.playerIds) PacketDistributor.sendToPlayer(p, StopAnimationPayload(playbackId))
+            if (p.uuid in pb.playerIds) LoaderPlatform.sendToPlayer(p, StopAnimationPayload(playbackId))
         }
         EffectCallbacks.fireFinished(playbackId)   // 手动停止也算「放完」
         return true
@@ -276,7 +276,7 @@ object ServerEffectManager {
         pb.vars.set(name, value)
         val payload = VariableUpdatePayload(playbackId, name, value)
         for (p in players) {
-            if (p.uuid in pb.playerIds) PacketDistributor.sendToPlayer(p, payload)
+            if (p.uuid in pb.playerIds) LoaderPlatform.sendToPlayer(p, payload)
         }
         EffectCallbacks.fireParamChanged(playbackId, name, value)
     }
@@ -301,7 +301,7 @@ object ServerEffectManager {
         for (pb in playbacks.values) {
             if (pb.dimensionId != dim || player.uuid !in pb.playerIds) continue
             if (!pb.loop && pb.maxMs > 0 && pb.clock.position >= pb.maxMs) continue
-            PacketDistributor.sendToPlayer(
+            LoaderPlatform.sendToPlayer(
                 player,
                 PlayEffectPayload(pb.playbackId, pb.key, pb.anchor, pb.options, pb.startGameTick)
             )

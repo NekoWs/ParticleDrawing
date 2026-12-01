@@ -1,8 +1,7 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.level.ServerPlayer
-import net.neoforged.neoforge.network.PacketDistributor
-import net.neoforged.neoforge.server.ServerLifecycleHooks
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.core.network.ParticleExitWatchPayload
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
@@ -75,7 +74,7 @@ object ServerExitCompletion {
                     chunk,
                     index == chunks.lastIndex,
                 )
-                for (player in recipients) PacketDistributor.sendToPlayer(player, payload)
+                for (player in recipients) LoaderPlatform.sendToPlayer(player, payload)
             }
         }
         scheduleFallback(exitId, entry, version, durationTicks)
@@ -128,7 +127,7 @@ object ServerExitCompletion {
     }
 
     private fun isOnline(playerId: UUID, dimensionId: UUID): Boolean {
-        val player = ServerLifecycleHooks.getCurrentServer()?.playerList?.getPlayer(playerId) ?: return false
+        val player = LoaderPlatform.currentServer?.playerList?.getPlayer(playerId) ?: return false
         return ParticleUtils.dimensionUUID(player.level()) == dimensionId
     }
 

@@ -2,11 +2,9 @@ package work.nekow.particledrawing.core.network
 
 import work.nekow.particledrawing.animation.ServerEffectManager
 import net.minecraft.network.Connection
-import net.minecraft.server.level.ServerPlayer
-import net.neoforged.neoforge.network.PacketDistributor
-import net.neoforged.neoforge.network.handling.IPayloadContext
+import work.nekow.particledrawing.platform.LoaderPlatform
+import work.nekow.particledrawing.core.network.PayloadContext
 import work.nekow.particledrawing.api.EffectRegistry
-import work.nekow.particledrawing.core.server.AnimationSyncConfigTask
 import work.nekow.particledrawing.core.server.AnimationSyncService
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.core.server.ServerExitCompletion
@@ -28,13 +26,13 @@ internal object ServerPayloadHandler {
 
     // 客户端「动画同步请求」：比对差异，分块下发缺失或变化的文件，最后发完成信号并结束配置任务。
     // 内存连接（单机 / LAN）与客户端共享目录，直接回完成信号；重复请求忽略。
-    fun handleSyncRequest(payload: AnimationSyncRequestPayload, context: IPayloadContext) {
+    fun handleSyncRequest(payload: AnimationSyncRequestPayload, context: PayloadContext) {
         context.enqueueWork {
-            val connection = context.connection()
+            val connection = context.connection
             if (!handledConnections.add(connection)) return@enqueueWork
             if (connection.isMemoryConnection()) {
                 context.reply(AnimationSyncDonePayload(0))
-                context.finishCurrentTask(AnimationSyncConfigTask.TYPE)
+                context.finishConfiguration()
                 return@enqueueWork
             }
             val report = AnimationSyncService.SyncReport()
@@ -55,21 +53,21 @@ internal object ServerPayloadHandler {
             }
             context.reply(AnimationSyncDonePayload(diff.size))
             // 配置任务收尾，让连接进入下一阶段
-            context.finishCurrentTask(AnimationSyncConfigTask.TYPE)
+            context.finishConfiguration()
         }
     }
 
     /**
      * 处理客户端「特效字节请求」：客户端缓存缺失时按 key 下发注册表里的 .pdrawc 字节。
      */
-    fun handleEffectRequest(payload: EffectRequestPayload, context: IPayloadContext) {
+    fun handleEffectRequest(payload: EffectRequestPayload, context: PayloadContext) {
         context.enqueueWork {
-            val player = context.player() as? ServerPlayer ?: return@enqueueWork
+            val player = context.player ?: return@enqueueWork
             // 只发回该玩家确实被下发过播放的特效字节，避免枚举/搬运注册表内容
             if (!ServerEffectManager.wasDelivered(player.uuid, payload.key)) return@enqueueWork
             if (!ServerEffectManager.allowEffectRequest(player.uuid)) return@enqueueWork
             val data = EffectRegistry.dataFor(payload.key) ?: return@enqueueWork
-            PacketDistributor.sendToPlayer(player, EffectDataPayload(payload.key, data))
+            LoaderPlatform.sendToPlayer(player, EffectDataPayload(payload.key, data))
         }
     }
 
@@ -77,23 +75,23 @@ internal object ServerPayloadHandler {
      * 客户端「编排动画跑完了」：触发注册的完成回调，登记了 retire 时在余量后销毁整组。
      * 多个客户端各自上报，第一个到达即生效。
      */
-    fun handleProgramComplete(payload: ProgramCompletePayload, context: IPayloadContext) {
+    fun handleProgramComplete(payload: ProgramCompletePayload, context: PayloadContext) {
         context.enqueueWork {
-            val player = context.player() as? ServerPlayer ?: return@enqueueWork
+            val player = context.player ?: return@enqueueWork
             // 只接受真正收到过这套程序的玩家的完成回报，避免任意客户端提前销毁别人的效果。
             if (!ServerProgramDelivery.isSent(payload.programId, player.uuid)) return@enqueueWork
             ServerProgramCompletion.complete(payload.programId)
         }
     }
 
-    fun handleExitComplete(payload: ParticleExitCompletePayload, context: IPayloadContext) {
+    fun handleExitComplete(payload: ParticleExitCompletePayload, context: PayloadContext) {
         context.enqueueWork {
-            val player = context.player() as? ServerPlayer ?: return@enqueueWork
+            val player = context.player ?: return@enqueueWork
             ServerExitCompletion.complete(payload.exitId, payload.version, player.uuid)
         }
     }
 
-    private fun sendFile(context: IPayloadContext, name: String, bytes: ByteArray) {
+    private fun sendFile(context: PayloadContext, name: String, bytes: ByteArray) {
         if (bytes.isEmpty()) {
             context.reply(AnimationSyncFilePayload(name, true, ByteArray(0)))
             return

@@ -1,6 +1,6 @@
 package work.nekow.particledrawing.core.client
 
-import net.neoforged.neoforge.network.handling.IPayloadContext
+import work.nekow.particledrawing.core.network.PayloadContext
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.animation.AnimationLoader
 import work.nekow.particledrawing.animation.PdrawcReader
@@ -31,11 +31,11 @@ object ClientAnimationSyncManager {
 
     /** 会话开始：识别连接并上报该服务器目录下已有文件哈希。 */
     @JvmStatic
-    fun onBegin(context: IPayloadContext) {
+    internal fun onBegin(context: PayloadContext) {
         pendingFiles.clear()
         pendingBytes = 0
         currentRoot = null
-        if (context.connection().isMemoryConnection) {
+        if (context.connection.isMemoryConnection) {
             // 单机 / LAN 主机：服务器与客户端共享同一目录，无需同步文件
             context.reply(AnimationSyncRequestPayload(emptyMap()))
             return
@@ -109,15 +109,15 @@ object ClientAnimationSyncManager {
 
     /** 同步完成：清理缓存，等待服务端结束配置任务；客户端不能调用 finishCurrentTask。 */
     @JvmStatic
-    fun onDone(context: IPayloadContext) {
+    fun onDone() {
         pendingFiles.clear()
         pendingBytes = 0
         currentRoot = null
     }
 
     /** 从连接远端地址推导服务器目录名：用可读 host，非默认端口追加 `_port`。 */
-    private fun serverKey(context: IPayloadContext): String? {
-        val addr = context.connection().remoteAddress as? InetSocketAddress ?: return null
+    private fun serverKey(context: PayloadContext): String? {
+        val addr = context.connection.remoteAddress as? InetSocketAddress ?: return null
         val host = addr.hostString ?: addr.address?.hostAddress ?: return null
         val safe = buildString {
             for (c in host.take(128)) {

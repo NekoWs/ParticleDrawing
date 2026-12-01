@@ -34,8 +34,7 @@ val ADDITIVE_PARTICLE: RenderPipeline = RenderPipeline.builder()
     .build()
 
 // OIT 的深度范围、透射率和颜色累积三阶段都需要管线；加色不遮挡后方，只贡献按 alpha 加权的颜色。
-val ADDITIVE_OIT_PARTICLE: OitPipelineSet = OitPipelineSet.builder(
-    Identifier.fromNamespaceAndPath("particledrawing", "additive_particle"),
+val ADDITIVE_OIT_PARTICLE: OitPipelineSet = createAdditiveOitPipeline(
     RenderPipeline.builder()
         .withVertexShader("core/particle")
         .withFragmentShader("core/particle")
@@ -46,7 +45,7 @@ val ADDITIVE_OIT_PARTICLE: OitPipelineSet = OitPipelineSet.builder(
         .withVertexBinding(0, DefaultVertexFormat.PARTICLE)
         .withPrimitiveTopology(PrimitiveTopology.QUADS)
         .withCull(false),
-).build()
+)
 
 fun particleLayer(texture: Identifier, translucent: Boolean, additive: Boolean): net.minecraft.client.particle.SingleQuadParticle.Layer {
     val pipeline = if (additive) ADDITIVE_PARTICLE else if (translucent) net.minecraft.client.renderer.RenderPipelines.TRANSLUCENT_PARTICLE else net.minecraft.client.renderer.RenderPipelines.OPAQUE_PARTICLE

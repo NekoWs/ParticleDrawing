@@ -6,7 +6,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.phys.Vec3
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleSpawnSpec
@@ -178,7 +178,7 @@ class ServerParticleEngine(
             while (index < batch.size) {
                 val end = minOf(index + ParticleSpawnBatchPayload.MAX_BATCH, batch.size)
                 val chunk = batch.subList(index, end)
-                PacketDistributor.sendToPlayer(player, ParticleSpawnBatchPayload(chunk.toList()))
+                LoaderPlatform.sendToPlayer(player, ParticleSpawnBatchPayload(chunk.toList()))
                 for (payload in chunk) track(player.uuid, payload.particleId, groupId)
                 index = end
             }
@@ -302,7 +302,7 @@ class ServerParticleEngine(
                 visible.add(id to value)
             }
             for (chunk in BatchChunking.chunks(visible, maxBatch)) {
-                PacketDistributor.sendToPlayer(player, payloadOf(chunk))
+                LoaderPlatform.sendToPlayer(player, payloadOf(chunk))
             }
         }
     }
@@ -350,7 +350,7 @@ class ServerParticleEngine(
             }
             // 与速度/力同口径拆包，协议上限由这里兜住
             for (chunk in BatchChunking.chunks(visible, ParticleTrackBatchPayload.MAX_BATCH)) {
-                PacketDistributor.sendToPlayer(player, ParticleTrackBatchPayload(chunk))
+                LoaderPlatform.sendToPlayer(player, ParticleTrackBatchPayload(chunk))
             }
         }
         return moved.size
@@ -785,7 +785,7 @@ class ServerParticleEngine(
             if (trackedCount >= maxPerPlayer) continue
 
             val firstForGroup = groupId != null && !playerTracksGroup(player.uuid, groupId)
-            PacketDistributor.sendToPlayer(player, payload)
+            LoaderPlatform.sendToPlayer(player, payload)
             track(player.uuid, particleId, groupId)
             if (groupId != null) ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
         }
@@ -813,7 +813,7 @@ class ServerParticleEngine(
                     tracked.remove(particleId)
                     visibleTo[particleId]?.remove(player.uuid)
                     if (groupId != null) releaseGroupCount(player.uuid, groupId)
-                    PacketDistributor.sendToPlayer(player, ParticleDestroyPayload.single(particleId))
+                    LoaderPlatform.sendToPlayer(player, ParticleDestroyPayload.single(particleId))
                     if (groupId != null && !playerTracksGroup(player.uuid, groupId)) {
                         ServerProgramDelivery.onUntracked(groupId, player.uuid)
                     }
@@ -829,7 +829,7 @@ class ServerParticleEngine(
 
                     val groupId = data.groupId
                     val firstForGroup = groupId != null && !playerTracksGroup(player.uuid, groupId)
-                    PacketDistributor.sendToPlayer(player, spawnPayload(data))
+                    LoaderPlatform.sendToPlayer(player, spawnPayload(data))
                     track(player.uuid, particleId, groupId)
                     groupId?.let { ServerProgramDelivery.onTracked(it, player, firstForGroup) }
                     count++
@@ -890,7 +890,7 @@ class ServerParticleEngine(
                               payload: CustomPacketPayload) {
         for (player in players) {
             if (ParticleVisibilityManager.isWithinViewDistance(player, position)) {
-                PacketDistributor.sendToPlayer(player, payload)
+                LoaderPlatform.sendToPlayer(player, payload)
             }
         }
     }
@@ -910,7 +910,7 @@ class ServerParticleEngine(
 
         for (player in players) {
             if (player.uuid in recipients) {
-                PacketDistributor.sendToPlayer(player, payload)
+                LoaderPlatform.sendToPlayer(player, payload)
             }
         }
     }

@@ -1,6 +1,6 @@
 package work.nekow.particledrawing.animation
 
-import net.neoforged.fml.loading.FMLPaths
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.translation
 import java.nio.file.Files
@@ -13,7 +13,7 @@ import java.nio.file.Path
 object AnimationLoader {
 
     /** 动画播放文件存放目录：`<gameDir>/animations/`。 */
-    val DIRECTORY: Path = FMLPaths.GAMEDIR.get().resolve("animations")
+    val DIRECTORY: Path = LoaderPlatform.gameDirectory.resolve("animations")
 
     /** 单个动画文件上限：再大的一律拒绝，避免读到超大文件把内存撑爆。 */
     private const val MAX_FILE_BYTES = 64L shl 20

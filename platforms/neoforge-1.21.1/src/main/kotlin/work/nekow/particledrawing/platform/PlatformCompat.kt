@@ -13,9 +13,6 @@ import net.minecraft.resources.ResourceKey
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.level.Level
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.fml.loading.FMLEnvironment
-import net.neoforged.neoforge.network.PacketDistributor
 import java.util.function.Predicate
 
 /**
@@ -25,13 +22,11 @@ import java.util.function.Predicate
  */
 object PlatformCompat {
 
-    /** 当前进程是否客户端。1.21.1 是字段 `dist`。 */
-    val isClientDist: Boolean get() = FMLEnvironment.dist == Dist.CLIENT
+    val isClientDist: Boolean get() = LoaderPlatform.isClientDist
 
     val supportsCameraOverride: Boolean get() = true
 
-    /** 客户端向服务端发包。1.21.1 走 `PacketDistributor`。 */
-    fun sendToServer(payload: CustomPacketPayload) = PacketDistributor.sendToServer(payload)
+    fun sendToServer(payload: CustomPacketPayload) = LoaderPlatform.sendToServer(payload)
 
     /** 关卡时钟（世界时间）。1.21.1 用 `dayTime`。 */
     fun clockTime(level: ClientLevel): Long = level.dayTime
@@ -62,11 +57,6 @@ object PlatformCompat {
         Minecraft.getInstance().levelRenderer.setSectionDirty(sectionX, sectionY, sectionZ)
     }
 
-    /** FOV 覆盖：1.21.1 的 fov 字段是 double。 */
-    fun applyFov(event: net.neoforged.neoforge.client.event.ViewportEvent.ComputeFov, fov: Float) {
-        event.fov = fov.toDouble()
-    }
-
     /** 写一个像素。1.21.1 是 `setPixelRGBA`。 */
     fun setPixel(image: NativeImage, x: Int, y: Int, argb: Int) = image.setPixelRGBA(x, y, argb)
 
@@ -87,4 +77,5 @@ object PlatformCompat {
 
     /** 命令权限：只允许游戏管理员（等级 2）。 */
     fun gamemastersOnly(): Predicate<CommandSourceStack> = Predicate { it.hasPermission(2) }
+
 }

@@ -1,0 +1,88 @@
+package work.nekow.particledrawing.core.client;
+
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import work.nekow.particledrawing.animation.ClientAnimationPlayer;
+
+public final class CameraPoseApplication {
+    private CameraPoseApplication() {}
+
+    @FunctionalInterface
+    public interface Position {
+        void apply(double x, double y, double z);
+    }
+
+    @FunctionalInterface
+    public interface Rotation {
+        void apply(float yaw, float pitch, float roll);
+    }
+
+    public static void applyRoll(Quaternionf rotation, Vector3f up, Vector3f left, float roll) {
+        if (roll == 0.0F) return;
+        rotation.rotateZ((float) -Math.toRadians(roll));
+        up.set(0.0F, 1.0F, 0.0F).rotate(rotation);
+        left.set(-1.0F, 0.0F, 0.0F).rotate(rotation);
+    }
+
+    public static void apply(float partialTicks, Position position, Rotation rotation) {
+        CameraController.FreePose free = CameraController.freeCameraPose();
+        if (free != null) {
+            position.apply(free.x, free.y, free.z);
+            rotation.apply(free.yaw, free.pitch, 0.0F);
+            return;
+        }
+
+        ClientAnimationPlayer.CameraPose pose = CameraController.currentPose((double) partialTicks);
+        if (pose == null) {
+            return;
+        }
+
+        double[] pos = pose.getPos();
+        double[] target = pose.getTarget();
+        double rollDeg = pose.getRoll();
+
+        position.apply(pos[0], pos[1], pos[2]);
+
+        // 视线方向 d = normalize(target - pos)
+        double dx = target[0] - pos[0];
+        double dy = target[1] - pos[1];
+        double dz = target[2] - pos[2];
+        double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < 1.0E-4) {
+            return;
+        }
+
+        // 局部 +Z（视线反向），与 MC Camera FORWARDS=(0,0,-1) 一致
+        double zx = -dx / len;
+        double zy = -dy / len;
+        double zz = -dz / len;
+
+        // x = up(0,1,0) × z；y = z × x（与 THREE Matrix4.lookAt 一致）
+        double h = Math.sqrt(zx * zx + zz * zz);
+        double xx, xy, xz;
+        if (h < 1.0E-4) {
+            xx = 1.0; xy = 0.0; xz = 0.0;
+        } else {
+            xx = zz / h; xy = 0.0; xz = -zx / h;
+        }
+        double yx = zy * xz - zz * xy;
+        double yy = zz * xx - zx * xz;
+        double yz = zx * xy - zy * xx;
+
+        // roll 绕局部 +Z（编辑器 camera.rotateZ(roll) 语义）
+        double c = Math.cos(Math.toRadians(rollDeg));
+        double s = Math.sin(Math.toRadians(rollDeg));
+        double xpy = xy * c + yy * s;
+        double ypy = -xy * s + yy * c;
+
+        // 反解 rotationYXZ(π − yRot, −xRot, −roll)，视向竖直时上面已退化处理。
+        double a = Math.atan2(zx, zz);
+        double b = Math.asin(Math.max(-1.0, Math.min(1.0, -zy)));
+        double cc = Math.atan2(xpy, ypy);
+        float yRot = (float) Math.toDegrees(Math.PI - a);
+        float xRot = (float) Math.toDegrees(-b);
+        float rollMc = (float) Math.toDegrees(-cc);
+
+        rotation.apply(yRot, xRot, rollMc);
+    }
+}

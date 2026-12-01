@@ -1,14 +1,15 @@
 # 多版本构建
 
-从 `master` 构建各个 Minecraft 目标。最低 NeoForge 版本与 Java 要求见[快速开始](getting-started.md)，
-实际构建参数由 `platforms/<目标>/target.properties` 提供。
+从 `master` 构建 Minecraft 1.21.1、26.2 与 26.3 的 NeoForge 和 Fabric 目标。安装要求见[快速开始](getting-started.md)。
 
 ## 代码边界
 
 | 目录 | 职责 |
 | --- | --- |
 | `shared/core/` | Java 21 核心，包含动画解析与验签、脚本求值、时钟、外观与曲线模型、发射器步进和采样、贴图选帧、数学类型 |
-| `platforms/neoforge-common/src/` | 公用的游戏 API、命令、网络、运行时、渲染与音频接入 |
+| `platforms/neoforge-common/src/` | 两种加载器共用的游戏 API、命令、载荷、运行时和渲染实现，另保留 NeoForge 事件接线 |
+| `platforms/fabric/src/` | Fabric 入口、网络、配置和 Minecraft 接口适配 |
+| `platforms/fabric/targets/<版本>/` | Fabric 目标依赖、Java 工具链、复用的游戏适配与版本差异 |
 | `platforms/neoforge-<版本>/` | 版本依赖、模组清单、Mixin 配置和原生接口适配 |
 | `gradle/neoforge-platform.gradle` | 源码组合、工具链、开发运行和发布 |
 
@@ -68,6 +69,30 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 客户端可用 `runClient`，专服可用 `runServer`。游戏目录为 `run/<目标>/<运行名>/`，动画、粒子图片和存档
 放在相应目标的运行目录内。[CI 矩阵](../.github/workflows/build.yml)
 
+## Fabric
+
+Fabric 构建使用 JDK 25 运行 Loom。1.21.1 的编译及游戏运行使用 JDK 21，26.x 使用 JDK 25。
+`minecraftVersion` 缺省为 26.3，所有目标使用根 `gradle.properties` 的 `mod_version`。
+
+```powershell
+.\gradlew.bat -p platforms/fabric '-PminecraftVersion=1.21.1' build
+.\gradlew.bat -p platforms/fabric '-PminecraftVersion=26.2' build
+.\gradlew.bat -p platforms/fabric '-PminecraftVersion=26.3' build
+```
+
+产物位于 `platforms/fabric/build/<Minecraft 版本>/libs/`。运行 `runClient` 或 `runServer` 时，游戏目录为
+`run/fabric-<Minecraft 版本>/<运行名>/`。配置位于游戏目录内的
+`config/particledrawing-client.properties` 和 `config/particledrawing-server.properties`。
+存档可在 `serverconfig/particledrawing-server.properties` 覆盖服务端选项。
+
+Fabric 的 `runServer -PpdSelfTest` 运行与 NeoForge 共用的服务端契约自检，完成后停止服务器。
+Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及其客户端需要匹配 Fabric 构建。
+
+新增 Fabric 版本时，在 `platforms/fabric/targets/<版本>/target.properties` 声明依赖和 Java 工具链，
+并选择现有 Minecraft 源码适配。1.21.1 使用官方映射重映射，26.x 使用官方原生命名。目标可在同目录
+`src/main/` 加入对应版本的 API 或 Mixin 适配。命令、配置定义、网络编解码、运行时和自检由所有版本复用。
+把新目标加入 CI，同时验证专服与客户端。
+
 ## 适配与迁移
 
 - `PlatformCompat` 封装发包、时钟、资源标识、实体查找、光图、区块标脏和权限的版本差异。
@@ -100,5 +125,5 @@ Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>
 `work.nekow:particledrawing:<version>`。`verifyPackagedCore` 检查包内核心与宿主实现，
 `verifyPublishedDependencies` 检查 POM 对独立核心的引用。
 
-一个 `v<version>` 标签对应所有目标。GitHub Release 汇集主 JAR、源码 JAR 与校验文件，
-Maven Central 和 Modrinth 按游戏版本发布。
+一个 `v<version>` 标签对应所有目标。GitHub Release 汇集 NeoForge 与 Fabric 的主 JAR、源码 JAR 和校验文件。
+NeoForge 在 Maven Central 和 Modrinth 按游戏版本发布。

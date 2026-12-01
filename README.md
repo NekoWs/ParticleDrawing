@@ -7,7 +7,7 @@
 [![Modrinth](https://img.shields.io/modrinth/dt/particledrawing?label=Modrinth&logo=modrinth)](https://modrinth.com/mod/particledrawing)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/NekoWs/ParticleDrawing/blob/master/LICENSE)
 
-ParticleDrawing is a particle effects library for Minecraft on NeoForge. Use `/pdraw` in chat, command
+ParticleDrawing is a particle effects library for Minecraft on NeoForge and Fabric. Use `/pdraw` in chat, command
 blocks, or data pack functions to draw shapes, animate particle groups, and run emitters. Mod
 developers can build effects with the Kotlin and Java API. The mod also plays `.pdrawc` animations
 exported from the ParticleDrawing editor.
@@ -28,12 +28,13 @@ orientation, additive blending, and dynamic lighting.
 | 26.2 | 26.2.0.59 | 25 |
 | 26.3 | 26.3.0.101 | 25 |
 
-1. Install NeoForge for your Minecraft version.
-2. Place the matching ParticleDrawing JAR in `mods/`. In multiplayer, install the same ParticleDrawing
-   version on the server and each client.
+1. Install NeoForge or Fabric Loader for your Minecraft version. Fabric also requires Fabric API.
+2. Place the ParticleDrawing JAR for your Minecraft version and loader in `mods/`. In multiplayer, install the same build on the server and each client.
 3. In game, run `/pdraw help` with an account that has command permissions.
 
 Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases).
+
+Fabric builds support the same three Minecraft versions. See [Fabric builds](doc/multiversion.md#fabric) for build commands and file names.
 
 ## Commands
 

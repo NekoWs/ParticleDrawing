@@ -8,7 +8,7 @@
 | 26.2 | 26.2.0.59 | 25 | `particledrawing-neoforge-26.2` |
 | 26.3 | 26.3.0.101 | 25 | `particledrawing-neoforge-26.3` |
 
-选择对应 Minecraft 版本的 JAR 放入 `mods/`。联机时，客户端与服务端安装相同版本。进游戏后，从有管理权限的聊天栏执行 `/pdraw help`。可以先播放一段无素材依赖的粒子效果：
+NeoForge 与 Fabric 均支持表中的三个 Minecraft 版本。Fabric 需要安装 Fabric API。选择对应游戏版本和加载器的 JAR 放入 `mods/`，联机时客户端与服务端安装相同构建。进游戏后，从有管理权限的聊天栏执行 `/pdraw help`。可以先播放一段无素材依赖的粒子效果：
 
 ```text
 /pdraw particle draw circle at ~ ~1 ~ radius 1.5 count 32 look color aqua style soft_dot size 0.12 life 80
@@ -22,7 +22,7 @@
 | --- | --- |
 | 用聊天命令或命令方块制作效果 | [粒子命令](particle-commands.md) |
 | 用 `.mcfunction` 部署可重复调用的效果 | [从空目录编写数据包](datapacks.md) |
-| 在 NeoForge 模组中用 Kotlin 或 Java 调用 | [在模组中调用 API](#在模组中调用-api) |
+| 在模组中用 Kotlin 或 Java 调用 | [在模组中调用 API](#在模组中调用-api) |
 | 播放编辑器导出的时间轴动画 | [播放动画文件](animation.md#播放动画文件) |
 
 ## 在模组中调用 API
@@ -64,6 +64,10 @@ side = "BOTH"
 ```
 
 依赖字段说明见 [NeoForge 模组文件](https://docs.neoforged.net/docs/gettingstarted/modfiles/)。需内嵌模组时，使用项目的 NeoForge Jar-in-Jar 配置和匹配目标的同一坐标。发布坐标与历史版本见[多版本构建](multiversion.md#发布)。
+
+Fabric 模组使用对应版本的 Fabric JAR，在 Loom 中通过 `modImplementation(files("libs/<Fabric JAR>"))`
+引入 1.21.1 构建。26.x 的 Loom 工程使用 `implementation(files("libs/<Fabric JAR>"))`。
+在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。构建命令见 [Fabric 构建](multiversion.md#fabric)。
 
 ### Kotlin 的第一个圆环
 

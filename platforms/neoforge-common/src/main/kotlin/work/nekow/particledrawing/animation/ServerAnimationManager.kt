@@ -6,7 +6,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.core.network.PlayAnimationDataPayload
 import work.nekow.particledrawing.core.network.PlayAnimationPayload
 import work.nekow.particledrawing.core.network.StopAnimationPayload
@@ -65,7 +65,7 @@ object ServerAnimationManager {
         val payload = PlayAnimationPayload(id, origin.x, origin.y, origin.z, startGameTick, data)
         val ids = HashSet<UUID>()
         for (player in players) {
-            PacketDistributor.sendToPlayer(player, payload)
+            LoaderPlatform.sendToPlayer(player, payload)
             ids.add(player.uuid)
         }
         playbacks[id] = Playback(id, dimensionId, ids, origin, data, null, startGameTick, anim.timelineLength(),
@@ -85,7 +85,7 @@ object ServerAnimationManager {
         val payload = PlayAnimationDataPayload(id, origin.x, origin.y, origin.z, startGameTick, animation)
         val ids = HashSet<UUID>()
         for (player in players) {
-            PacketDistributor.sendToPlayer(player, payload)
+            LoaderPlatform.sendToPlayer(player, payload)
             ids.add(player.uuid)
         }
         playbacks[id] = Playback(id, dimensionId, ids, origin, null, animation, startGameTick, animation.timelineLength(),
@@ -116,12 +116,12 @@ object ServerAnimationManager {
             if (AnimationProgress.isFinished(gameTime - pb.startGameTick, pb.maxMs, pb.loop)) continue
             val anim = pb.animation
             if (anim != null) {
-                PacketDistributor.sendToPlayer(
+                LoaderPlatform.sendToPlayer(
                     player,
                     PlayAnimationDataPayload(pb.animationId, pb.origin.x, pb.origin.y, pb.origin.z, pb.startGameTick, anim)
                 )
             } else if (pb.data != null) {
-                PacketDistributor.sendToPlayer(
+                LoaderPlatform.sendToPlayer(
                     player,
                     PlayAnimationPayload(pb.animationId, pb.origin.x, pb.origin.y, pb.origin.z, pb.startGameTick, pb.data)
                 )
@@ -214,7 +214,7 @@ object ServerAnimationManager {
 
     private fun sendToPlaybackPlayers(pb: Playback, players: Collection<ServerPlayer>, payload: CustomPacketPayload) {
         for (player in players) {
-            if (player.uuid in pb.playerIds) PacketDistributor.sendToPlayer(player, payload)
+            if (player.uuid in pb.playerIds) LoaderPlatform.sendToPlayer(player, payload)
         }
     }
 }

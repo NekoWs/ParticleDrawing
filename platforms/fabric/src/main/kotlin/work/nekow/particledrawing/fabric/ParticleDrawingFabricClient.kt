@@ -1,0 +1,26 @@
+package work.nekow.particledrawing.fabric
+
+import net.fabricmc.api.ClientModInitializer
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
+import work.nekow.particledrawing.config.ConfigPlatform
+import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
+import work.nekow.particledrawing.core.client.ClientTextureLifecycle
+import work.nekow.particledrawing.core.client.ParticleRenderHandler
+
+class ParticleDrawingFabricClient : ClientModInitializer {
+    override fun onInitializeClient() {
+        ConfigPlatform.loadClient()
+        FabricNetwork.registerClient()
+        ClientTickEvents.END_CLIENT_TICK.register { ParticleRenderHandler.onClientTick() }
+        ClientEntityEvents.ENTITY_LOAD.register { entity, _ -> ClientAnimationProgramManager.onEntityJoin(entity) }
+        ClientEntityEvents.ENTITY_UNLOAD.register { entity, _ -> ClientAnimationProgramManager.onEntityLeave(entity) }
+        ClientPlayConnectionEvents.JOIN.register { _, _, _ -> ClientTextureLifecycle.onLoggingIn() }
+        ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
+            ClientTextureLifecycle.onLoggingOut()
+            ParticleRenderHandler.onClientLevelUnload()
+        }
+        FabricMinecraftHooks.registerClientEvents()
+    }
+}

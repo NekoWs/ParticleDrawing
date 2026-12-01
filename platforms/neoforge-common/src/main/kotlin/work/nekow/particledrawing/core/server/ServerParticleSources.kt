@@ -3,7 +3,7 @@ package work.nekow.particledrawing.core.server
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
@@ -243,7 +243,7 @@ internal object ServerParticleSources {
     internal fun availableSlots(): Int = (MAX_SOURCES - activeCount()).coerceAtLeast(0)
 
     private fun send(e: Entry, level: ServerLevel, payload: ParticleRecipePayload) {
-        for (player in level.players()) if (player.uuid in e.sent) PacketDistributor.sendToPlayer(player, payload)
+        for (player in level.players()) if (player.uuid in e.sent) LoaderPlatform.sendToPlayer(player, payload)
     }
 
     private fun sync(id: UUID, e: Entry, player: ServerPlayer, initial: Boolean = false) {
@@ -253,7 +253,7 @@ internal object ServerParticleSources {
         // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
         if (!RuntimeServer.allowSourceSync(id, player)) return
         if (!e.sent.add(player.uuid)) return
-        PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.START, e.recipe, e.anchor, e.burst, mode = e.mode))
+        LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.START, e.recipe, e.anchor, e.burst, mode = e.mode))
     }
 
     fun sync(player: ServerPlayer) { for ((id, e) in entries) sync(id, e, player) }
@@ -311,7 +311,7 @@ internal object ServerParticleSources {
             for (uuid in e.sent.toList()) {
                 val player = online[uuid] ?: continue
                 if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) {
-                    PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.STOP))
+                    LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.STOP))
                     e.sent.remove(uuid)
                     work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "visibility_revocations")
                 }

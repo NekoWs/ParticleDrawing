@@ -9,11 +9,6 @@ import net.minecraft.client.particle.ParticleRenderType
 import net.minecraft.client.particle.QuadParticleGroup
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.client.renderer.state.level.ParticleGroupRenderState
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.client.event.RegisterParticleGroupsEvent
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 
@@ -70,13 +65,3 @@ class BatchedQuadParticleGroup(
         return renderState
     }
 }
-
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
-object ParticleGroupRegistrar {
-    @SubscribeEvent
-    @JvmStatic
-    fun onRegister(event: RegisterParticleGroupsEvent) {
-        event.register(BATCHED_QUADS) { engine -> BatchedQuadParticleGroup(engine, BATCHED_QUADS) }
-    }
-}
-

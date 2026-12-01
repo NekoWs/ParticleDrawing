@@ -1,6 +1,6 @@
 package work.nekow.particledrawing.core.client
 
-import net.neoforged.fml.ModList
+import work.nekow.particledrawing.platform.LoaderPlatform
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import java.lang.reflect.Method
@@ -61,7 +61,7 @@ object ShaderCompat {
     }
 
     private fun query(): Boolean {
-        if (ModList.get()?.isLoaded("iris") != true) return false
+        if (!LoaderPlatform.isModLoaded("iris")) return false
         val api = resolve() ?: return false
         return try {
             (api.inUse.invoke(api.instance) as? Boolean) == true

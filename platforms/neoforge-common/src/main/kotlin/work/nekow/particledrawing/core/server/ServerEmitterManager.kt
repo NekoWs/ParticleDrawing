@@ -3,7 +3,7 @@ package work.nekow.particledrawing.core.server
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EmitMode
 import work.nekow.particledrawing.core.network.EmitterParams
@@ -83,7 +83,7 @@ object ServerEmitterManager {
         for (player in players) {
             if (!isWithinRange(player, anchor)) continue
             record.sent.add(player.uuid)
-            PacketDistributor.sendToPlayer(player, record.declaration())
+            LoaderPlatform.sendToPlayer(player, record.declaration())
         }
         return emitterId
     }
@@ -97,9 +97,9 @@ object ServerEmitterManager {
         for (player in players) {
             if (!isWithinRange(player, anchor)) continue
             if (record.sent.add(player.uuid)) {
-                PacketDistributor.sendToPlayer(player, record.declaration())
+                LoaderPlatform.sendToPlayer(player, record.declaration())
             } else {
-                PacketDistributor.sendToPlayer(player, record.anchorUpdate())
+                LoaderPlatform.sendToPlayer(player, record.anchorUpdate())
             }
         }
     }
@@ -111,7 +111,7 @@ object ServerEmitterManager {
         record.params = record.params.copy(mode = mode, spacing = spacing, intervalMs = intervalMs)
         val payload = record.cadenceUpdate()
         for (player in players) {
-            if (player.uuid in record.sent) PacketDistributor.sendToPlayer(player, payload)
+            if (player.uuid in record.sent) LoaderPlatform.sendToPlayer(player, payload)
         }
     }
 
@@ -124,7 +124,7 @@ object ServerEmitterManager {
         record.params = params
         val payload = record.paramsUpdate()
         for (player in players) {
-            if (player.uuid in record.sent) PacketDistributor.sendToPlayer(player, payload)
+            if (player.uuid in record.sent) LoaderPlatform.sendToPlayer(player, payload)
         }
     }
 
@@ -133,7 +133,7 @@ object ServerEmitterManager {
         val record = records.remove(emitterId) ?: return
         val payload = EmitterStopPayload(record.emitterId)
         for (player in players) {
-            if (player.uuid in record.sent) PacketDistributor.sendToPlayer(player, payload)
+            if (player.uuid in record.sent) LoaderPlatform.sendToPlayer(player, payload)
         }
     }
 
@@ -151,7 +151,7 @@ object ServerEmitterManager {
             if (record.dimensionId != dimensionId) continue
             val payload = EmitterStopPayload(record.emitterId)
             for (player in players) {
-                if (player.uuid in record.sent) PacketDistributor.sendToPlayer(player, payload)
+                if (player.uuid in record.sent) LoaderPlatform.sendToPlayer(player, payload)
             }
             it.remove()
         }
@@ -168,7 +168,7 @@ object ServerEmitterManager {
             if (record.dimensionId != dim) continue
             if (!isWithinRange(player, record.anchor)) continue
             if (record.sent.add(player.uuid)) {
-                PacketDistributor.sendToPlayer(player, record.declaration())
+                LoaderPlatform.sendToPlayer(player, record.declaration())
             }
         }
     }
@@ -188,7 +188,7 @@ object ServerEmitterManager {
                     if (player.uuid in record.sent) continue
                     if (!isWithinRange(player, record.anchor)) continue
                     record.sent.add(player.uuid)
-                    PacketDistributor.sendToPlayer(player, record.declaration())
+                    LoaderPlatform.sendToPlayer(player, record.declaration())
                 }
             }
         }

@@ -5,8 +5,6 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.fml.loading.FMLEnvironment
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.client.ClientTextureSyncManager
 import work.nekow.particledrawing.core.network.EmitterParams

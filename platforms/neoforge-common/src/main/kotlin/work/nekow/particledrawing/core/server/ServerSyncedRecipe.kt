@@ -2,7 +2,7 @@ package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.animation.recipe.RecipeLook
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.animation.recipe.SyncedRecipe
@@ -49,7 +49,7 @@ internal class ServerSyncedRecipe(
         for (player in players) {
             if (!RuntimeServer.allowSourceSync(id, player)) {
                 if (visible.remove(player.uuid) != null) {
-                    PacketDistributor.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, emptyList())))
+                    LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, emptyList())))
                 }
                 continue
             }
@@ -60,7 +60,7 @@ internal class ServerSyncedRecipe(
             }
             if (samples.isEmpty()) {
                 if (visible.remove(player.uuid) != null) {
-                    PacketDistributor.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, emptyList())))
+                    LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, emptyList())))
                 }
                 continue
             }
@@ -69,7 +69,7 @@ internal class ServerSyncedRecipe(
             val rows = samples.map { sample ->
                 val lookId = looks.getOrPut(sample.look) { nextLookId++ }
                 if (lookIds.add(lookId) && previous?.looks?.contains(lookId) != true) {
-                    PacketDistributor.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Look(lookId, sample.look)))
+                    LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Look(lookId, sample.look)))
                 }
                 particleIds += sample.id
                 val history = if (sample.look.visual.trailTicks > 0 && previous?.particles?.contains(sample.id) != true) {
@@ -78,7 +78,7 @@ internal class ServerSyncedRecipe(
                 RecipeStateRow(sample, lookId, history)
             }
             visible[player.uuid] = Visible(particleIds, lookIds)
-            PacketDistributor.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, rows)))
+            LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, rows)))
         }
     }
 
@@ -90,5 +90,5 @@ internal class ServerSyncedRecipe(
     }
 
     private fun sendRemove(player: ServerPlayer) =
-        PacketDistributor.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.REMOVE))
+        LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.REMOVE))
 }

@@ -1,33 +1,28 @@
 package work.nekow.particledrawing.config
 
-import net.neoforged.neoforge.common.ModConfigSpec
+import java.util.function.Supplier
 
-// 服务端与客户端配置定义。ServerConfig：粒子上限与可见性；ClientConfig：动态光照与渲染。
+// 同一份选项、默认值和范围由各加载器写入自己的配置格式。
+interface ParticleConfigBuilder {
+    fun push(section: String)
+    fun pop()
+    fun comment(text: String): ParticleConfigBuilder
+    fun defineInRange(name: String, default: Int, min: Int, max: Int): Supplier<Int>
+    fun defineInRange(name: String, default: Double, min: Double, max: Double): Supplier<Double>
+    fun define(name: String, default: Boolean): Supplier<Boolean>
+}
+
 object ParticleDrawingConfig {
-
-    val SERVER: ServerConfig
-    val SERVER_SPEC: ModConfigSpec
-
-    val CLIENT: ClientConfig
-    val CLIENT_SPEC: ModConfigSpec
-
-    init {
-        val serverPair = ModConfigSpec.Builder().configure(::ServerConfig)
-        SERVER = serverPair.left
-        SERVER_SPEC = serverPair.right
-
-        val clientPair = ModConfigSpec.Builder().configure(::ClientConfig)
-        CLIENT = clientPair.left
-        CLIENT_SPEC = clientPair.right
-    }
+    val SERVER = ServerConfig(ConfigPlatform.serverBuilder())
+    val CLIENT = ClientConfig(ConfigPlatform.clientBuilder())
 
     /**
      * 服务端配置：粒子上限与可见性。
      */
-    class ServerConfig(builder: ModConfigSpec.Builder) {
-        val maxParticlesPerDimension: ModConfigSpec.IntValue
-        val maxParticlesPerPlayer: ModConfigSpec.IntValue
-        val visibilityCheckInterval: ModConfigSpec.IntValue
+    class ServerConfig(builder: ParticleConfigBuilder) {
+        val maxParticlesPerDimension: Supplier<Int>
+        val maxParticlesPerPlayer: Supplier<Int>
+        val visibilityCheckInterval: Supplier<Int>
 
         init {
             builder.push("particle_limits")
@@ -50,26 +45,26 @@ object ParticleDrawingConfig {
     /**
      * 客户端配置：动态光照与渲染参数。
      */
-    class ClientConfig(builder: ModConfigSpec.Builder) {
-        val maxDynamicLights: ModConfigSpec.IntValue
-        val maxDynamicLightsPerCell: ModConfigSpec.IntValue
-        val dynamicLightMaxDistance: ModConfigSpec.DoubleValue
-        val showSpotlightBeams: ModConfigSpec.BooleanValue
-        val maxShadowedParticleLights: ModConfigSpec.IntValue
-        val enableDynamicLights: ModConfigSpec.BooleanValue
-        val lightBrightness: ModConfigSpec.DoubleValue
-        val maxRenderParticles: ModConfigSpec.IntValue
-        val maxParticleGeometryQuads: ModConfigSpec.IntValue
-        val particleLodDistance: ModConfigSpec.DoubleValue
-        val particleBatchSize: ModConfigSpec.IntValue
-        val customAdditivePipeline: ModConfigSpec.BooleanValue
-        val sceneMaterials: ModConfigSpec.BooleanValue
-        val terrainDynamicLights: ModConfigSpec.BooleanValue
-        val shaderCompat: ModConfigSpec.BooleanValue
-        val weightedParticleTransparency: ModConfigSpec.BooleanValue
-        val shaderLightPools: ModConfigSpec.BooleanValue
-        val debugLogFps: ModConfigSpec.BooleanValue
-        val forceLegacyPipelines: ModConfigSpec.BooleanValue
+    class ClientConfig(builder: ParticleConfigBuilder) {
+        val maxDynamicLights: Supplier<Int>
+        val maxDynamicLightsPerCell: Supplier<Int>
+        val dynamicLightMaxDistance: Supplier<Double>
+        val showSpotlightBeams: Supplier<Boolean>
+        val maxShadowedParticleLights: Supplier<Int>
+        val enableDynamicLights: Supplier<Boolean>
+        val lightBrightness: Supplier<Double>
+        val maxRenderParticles: Supplier<Int>
+        val maxParticleGeometryQuads: Supplier<Int>
+        val particleLodDistance: Supplier<Double>
+        val particleBatchSize: Supplier<Int>
+        val customAdditivePipeline: Supplier<Boolean>
+        val sceneMaterials: Supplier<Boolean>
+        val terrainDynamicLights: Supplier<Boolean>
+        val shaderCompat: Supplier<Boolean>
+        val weightedParticleTransparency: Supplier<Boolean>
+        val shaderLightPools: Supplier<Boolean>
+        val debugLogFps: Supplier<Boolean>
+        val forceLegacyPipelines: Supplier<Boolean>
 
         init {
             builder.push("dynamic_lights")
@@ -144,8 +139,3 @@ object ParticleDrawingConfig {
         }
     }
 }
-
-
-
-
-

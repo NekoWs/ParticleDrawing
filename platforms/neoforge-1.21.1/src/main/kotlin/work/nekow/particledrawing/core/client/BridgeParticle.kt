@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.Camera
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.particle.ParticleRenderType
-import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.util.Mth
 import net.minecraft.world.phys.Vec3
 import org.joml.Quaternionf
@@ -43,7 +42,7 @@ class BridgeParticle(
     private val textureClock: RenderParticle? = null,
     /** 只发光不画外观：不提交任何顶点，粒子本身仍在引擎里走时钟与光照收集。 */
     private val lightOnly: Boolean = false,
-) : SingleQuadParticle(level, x, y, z) {
+) : LegacyParticleBridge(level, x, y, z) {
 
     // 贴图解析结果（贴图已注册时才非 null）：Identifier + 尺寸
     @Volatile

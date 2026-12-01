@@ -1,8 +1,7 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.level.ServerPlayer
-import net.neoforged.neoforge.network.PacketDistributor
-import net.neoforged.neoforge.server.ServerLifecycleHooks
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.network.ParticleTexturePayload
 
@@ -21,7 +20,7 @@ object TextureSyncService {
     @JvmStatic
     fun broadcast(entry: TextureRegistry.Entry) {
         val bytes = entry.bytes ?: return
-        val server = ServerLifecycleHooks.getCurrentServer() ?: return
+        val server = LoaderPlatform.currentServer ?: return
         for (player in server.playerList.players) {
             send(player, entry.id, entry.name, bytes)
         }
@@ -42,7 +41,7 @@ object TextureSyncService {
         while (offset < bytes.size) {
             val len = minOf(ParticleTexturePayload.CHUNK_SIZE, bytes.size - offset)
             val eof = offset + len >= bytes.size
-            PacketDistributor.sendToPlayer(
+            LoaderPlatform.sendToPlayer(
                 player,
                 ParticleTexturePayload(id, name, eof, bytes.copyOfRange(offset, offset + len)),
             )

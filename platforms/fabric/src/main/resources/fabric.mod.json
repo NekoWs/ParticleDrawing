@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "A server-authoritative particle effects library.",
+  "license": "${mod_license}",
+  "icon": "icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["work.nekow.particledrawing.fabric.ParticleDrawingFabric"],
+    "client": ["work.nekow.particledrawing.fabric.ParticleDrawingFabricClient"]
+  },
+  "mixins": ["particledrawing.fabric.mixins.json"],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": ">=${fabric_api_version}",
+    "minecraft": "=${minecraft_version}",
+    "java": ">=${java_version}"
+  }
+}

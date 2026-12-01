@@ -1,13 +1,8 @@
 package work.nekow.particledrawing.core.client
 
 import net.minecraft.client.Minecraft
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent
-import net.neoforged.api.distmarker.Dist
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.network.ParticleTexturePayload
@@ -126,22 +121,17 @@ object ClientTextureSyncManager {
 }
 
 /** 客户端生命周期：换服务器时清掉上一台服务器的贴图 id 映射。 */
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 @Suppress("unused")
 object ClientTextureLifecycle {
-
-    @SubscribeEvent
     @JvmStatic
-    fun onLoggingIn(event: ClientPlayerNetworkEvent.LoggingIn) {
+    fun onLoggingIn() {
         ClientTextureSyncManager.clearRemote()
         // 换服务器：旧服的贴图与特效字节都作废
         TextureCache.clear()
         ClientAnimationManager.clearNetworkCaches()
     }
-
-    @SubscribeEvent
     @JvmStatic
-    fun onLoggingOut(event: ClientPlayerNetworkEvent.LoggingOut) {
+    fun onLoggingOut() {
         ClientAnimationManager.clearNetworkCaches()
     }
 }

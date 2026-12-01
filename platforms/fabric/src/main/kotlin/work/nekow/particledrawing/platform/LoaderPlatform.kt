@@ -1,0 +1,29 @@
+package work.nekow.particledrawing.platform
+
+import net.fabricmc.api.EnvType
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
+import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import net.minecraft.server.MinecraftServer
+import net.minecraft.server.level.ServerPlayer
+import work.nekow.particledrawing.fabric.FabricLargePayloads
+
+internal object LoaderPlatform {
+    private val loader = FabricLoader.getInstance()
+    val isClientDist get() = loader.environmentType == EnvType.CLIENT
+    val gameDirectory get() = loader.gameDir
+    var currentServer: MinecraftServer? = null
+
+    fun isModLoaded(id: String) = loader.isModLoaded(id)
+
+    fun sendToServer(payload: CustomPacketPayload) {
+        if (ClientPlayNetworking.canSend(payload.type())) ClientPlayNetworking.send(payload)
+    }
+
+    fun sendToPlayer(player: ServerPlayer, payload: CustomPacketPayload) {
+        if (ServerPlayNetworking.canSend(player, FabricLargePayloads.channel(payload))) {
+            FabricLargePayloads.send(payload) { ServerPlayNetworking.send(player, it) }
+        }
+    }
+}

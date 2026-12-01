@@ -9,12 +9,6 @@ import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.EntityHitResult
 import net.minecraft.world.phys.Vec3
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.event.server.ServerStartedEvent
-import net.neoforged.neoforge.event.entity.ProjectileImpactEvent
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.animation.morph.MorphOptions
 import work.nekow.particledrawing.animation.morph.MorphParticle
 import work.nekow.particledrawing.animation.morph.MorphRuntime
@@ -51,14 +45,11 @@ import java.util.Locale
  * 只有传 `-Dpd.selftest=1` 时才执行，通过时打印 `[PD-SELFTEST] PASS`，失败时打印带原因的
  * FAIL，CI 依据该标记判定。
  */
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.DEDICATED_SERVER])
 object RuntimeSelfTest {
 
     private const val MARK = "[PD-SELFTEST]"
-
-    @SubscribeEvent
     @JvmStatic
-    fun onServerStarted(event: ServerStartedEvent) {
+    fun onServerStarted(server: net.minecraft.server.MinecraftServer) {
         if (System.getProperty("pd.selftest") == null) return
         val failures = ArrayList<String>()
         var checks = 0
@@ -77,8 +68,8 @@ object RuntimeSelfTest {
         try {
             // 与 RuntimeEventHooks 同监听 ServerStartedEvent；事件总线不保证跨类顺序，
             // 自检必须先幂等初始化运行时，否则快照/守卫/指标会因 server 尚未绑定而失败。
-            work.nekow.particledrawing.core.runtime.RuntimeServer.onServerStarted(event.server)
-            val level = event.server.overworld()
+            work.nekow.particledrawing.core.runtime.RuntimeServer.onServerStarted(server)
+            val level = server.overworld()
             val manager = ParticleManager.of(level)
 
             val lamp = manager.create()
@@ -135,7 +126,6 @@ object RuntimeSelfTest {
             check("中文文案可解析") { text.resolve(Locale.SIMPLIFIED_CHINESE).isNotBlank() }
             check("英文文案可解析") { text.resolve(Locale.ENGLISH).isNotBlank() }
 
-            val server = event.server
             val source = server.createCommandSourceStack()
             val dimension = work.nekow.particledrawing.util.ParticleUtils.dimensionUUID(level)
 
@@ -370,9 +360,7 @@ object RuntimeSelfTest {
                         .sortedBy { it.x }
                     if (arrows.size != 2 || !arrows.all { EntityParticleEffects.isBound(it, "arrow_fx") }) return@check false
                     val (falling, other) = arrows
-                    val hit = ProjectileImpactEvent(other, EntityHitResult(falling))
-                    hit.isCanceled = true
-                    ServerEntityParticleEffects.onImpact(hit)
+                    ServerEntityParticleEffects.onImpact(other, EntityHitResult(falling), canceled = true)
                     falling.tick()
                     if (EntityParticleEffects.trigger(falling, EntityParticleEffects.IMPACT, falling.position()) != 0 ||
                         EntityParticleEffects.trigger(other, EntityParticleEffects.IMPACT, other.position()) != 1 ||

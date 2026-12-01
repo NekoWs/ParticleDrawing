@@ -2,7 +2,7 @@ package work.nekow.particledrawing.api
 
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
-import net.neoforged.neoforge.network.PacketDistributor
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.core.network.FieldPlacement
 import work.nekow.particledrawing.core.network.ParticleFieldSnapshot
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -52,7 +52,7 @@ object ParticleForceFields {
 
     internal fun sync(player: ServerPlayer) {
         val fields = dimensions[ParticleUtils.dimensionUUID(player.level())] ?: return
-        PacketDistributor.sendToPlayer(player, ParticleFieldSnapshot(fields.values.toList()))
+        LoaderPlatform.sendToPlayer(player, ParticleFieldSnapshot(fields.values.toList()))
     }
 
     internal fun placements(level: ServerLevel): Collection<FieldPlacement> =
@@ -64,6 +64,6 @@ object ParticleForceFields {
 
     private fun broadcast(level: ServerLevel, fields: Map<ResourceId, FieldPlacement>) {
         val payload = ParticleFieldSnapshot(fields.values.toList())
-        for (player in level.players()) PacketDistributor.sendToPlayer(player, payload)
+        for (player in level.players()) LoaderPlatform.sendToPlayer(player, payload)
     }
 }

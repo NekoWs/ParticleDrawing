@@ -2,8 +2,7 @@ package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
-import net.neoforged.neoforge.network.PacketDistributor
-import net.neoforged.neoforge.server.ServerLifecycleHooks
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.core.network.StopAnimationProgramPayload
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
@@ -124,14 +123,14 @@ object ServerProgramCompletion {
 
     /** 销毁整组粒子，并让客户端停掉这段程序（粒子已经没了，程序继续跑没有意义）。 */
     private fun destroy(groupId: UUID, dimensionId: UUID) {
-        val level = levelOf(ServerLifecycleHooks.getCurrentServer(), dimensionId) ?: return
+        val level = levelOf(LoaderPlatform.currentServer, dimensionId) ?: return
         val recipients = ServerProgramDelivery.sentPlayersOf(groupId)
         ServerProgramDelivery.clear(groupId)
         ServerParticleEngine.get(dimensionId)?.destroyGroup(groupId, level.players())
         val stop = StopAnimationProgramPayload(groupId, destroyParticles = false)
         for (player in level.players()) {
             if (recipients.isEmpty() || player.uuid in recipients) {
-                PacketDistributor.sendToPlayer(player, stop)
+                LoaderPlatform.sendToPlayer(player, stop)
             }
         }
     }

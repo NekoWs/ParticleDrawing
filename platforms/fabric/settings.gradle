@@ -1,0 +1,21 @@
+pluginManagement {
+    repositories {
+        maven {
+            url = 'https://maven.fabricmc.net/'
+            content { includeGroupByRegex 'net[.]fabricmc([.].*)?' }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+    plugins {
+        id 'net.fabricmc.fabric-loom' version '1.18.4'
+        id 'net.fabricmc.fabric-loom-remap' version '1.18.4'
+        id 'org.jetbrains.kotlin.jvm' version '2.4.10'
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'ParticleDrawing-Fabric'

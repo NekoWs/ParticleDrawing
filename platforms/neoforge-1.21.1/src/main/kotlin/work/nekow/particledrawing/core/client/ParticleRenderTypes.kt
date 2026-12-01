@@ -35,6 +35,8 @@ fun particleRenderType(texture: Identifier, translucent: Boolean, additive: Bool
     return renderTypes.computeIfAbsent(key) { PdParticleRenderType(texture, translucent, additive) }
 }
 
+fun isParticleDrawingRenderType(type: ParticleRenderType): Boolean = type is PdParticleRenderType
+
 private class PdParticleRenderType(
     private val texture: Identifier,
     private val translucent: Boolean,

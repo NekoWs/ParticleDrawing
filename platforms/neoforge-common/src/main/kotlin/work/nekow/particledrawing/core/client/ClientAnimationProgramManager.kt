@@ -12,10 +12,6 @@ import work.nekow.particledrawing.animation.morph.MorphSlotFormulas
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.platform.toMinecraft
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.animation.script.CompiledExpression
 import work.nekow.particledrawing.animation.script.GetterRewriter
 import work.nekow.particledrawing.animation.script.InputKey
@@ -41,23 +37,18 @@ import work.nekow.particledrawing.i18n.translation
 // 客户端动画程序运行时：解释 AnimInstruction 指令流并直写渲染。
 // 组级状态（pivot/pathOffset/scaleMul/pulseMul/fade 因子）+ 粒子级相对轴心的偏移 rel；
 // 旋转按每帧增量累加到 rel，表达式每 tick 求值，再按世界坐标或组锚点局部坐标落地。
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 internal object ClientAnimationProgramManager {
 
     private val LOGGER = com.mojang.logging.LogUtils.getLogger()
 
     private val entityByUuid = ConcurrentHashMap<UUID, Entity>()
-
-    @SubscribeEvent
     @JvmStatic
-    fun onEntityJoin(ev: net.neoforged.neoforge.event.entity.EntityJoinLevelEvent) {
-        if (ev.level.isClientSide) entityByUuid[ev.entity.uuid] = ev.entity
+    fun onEntityJoin(entity: Entity) {
+        entityByUuid[entity.uuid] = entity
     }
-
-    @SubscribeEvent
     @JvmStatic
-    fun onEntityLeave(ev: net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent) {
-        if (ev.level.isClientSide) entityByUuid.remove(ev.entity.uuid, ev.entity)
+    fun onEntityLeave(entity: Entity) {
+        entityByUuid.remove(entity.uuid, entity)
     }
 
     // 找实体：本地玩家 → 缓存（校验存活与维度）→ 全局注册表直查 → 渲染列表兜底

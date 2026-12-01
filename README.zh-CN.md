@@ -7,7 +7,7 @@
 [![Modrinth](https://img.shields.io/modrinth/dt/particledrawing?label=Modrinth&logo=modrinth)](https://modrinth.com/mod/particledrawing)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/NekoWs/ParticleDrawing/blob/master/LICENSE)
 
-ParticleDrawing 是一个基于 NeoForge 的 Minecraft 粒子效果库。用 `/pdraw` 可以在聊天栏、命令方块
+ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果库。用 `/pdraw` 可以在聊天栏、命令方块
 或数据包函数中绘制图形、编排粒子组动画和控制发射器。模组开发者可以用 Kotlin 或 Java API 构建效果。
 游戏中也能播放 ParticleDrawing 编辑器导出的 `.pdrawc` 动画。
 
@@ -25,11 +25,13 @@ ParticleDrawing 是一个基于 NeoForge 的 Minecraft 粒子效果库。用 `/p
 | 26.2 | 26.2.0.59 | 25 |
 | 26.3 | 26.3.0.101 | 25 |
 
-1. 安装与 Minecraft 版本对应的 NeoForge。
-2. 将对应的 ParticleDrawing JAR 放进 `mods/`。联机时，服务端与所有客户端需安装同一版本的 ParticleDrawing。
+1. 安装对应 Minecraft 版本的 NeoForge 或 Fabric Loader。Fabric 还需要 Fabric API。
+2. 将对应游戏版本和加载器的 ParticleDrawing JAR 放进 `mods/`。联机时，服务端与所有客户端使用同一构建。
 3. 进入游戏后，使用有命令权限的账号运行 `/pdraw help`。
 
 下载地址见 [Modrinth](https://modrinth.com/mod/particledrawing) 与 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
+
+Fabric 同样支持表中的三个 Minecraft 版本。安装时选择带 `-fabric-` 的 JAR，联机双方使用同一构建。构建命令见 [Fabric 构建](doc/multiversion.md#fabric)。
 
 ## 命令
 

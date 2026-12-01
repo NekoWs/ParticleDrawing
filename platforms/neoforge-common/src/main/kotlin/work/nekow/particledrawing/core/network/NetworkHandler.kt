@@ -1,23 +1,32 @@
 package work.nekow.particledrawing.core.network
 
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
-import net.neoforged.neoforge.network.registration.PayloadRegistrar
-import work.nekow.particledrawing.ParticleDrawing
+import net.minecraft.network.Connection
+import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.network.codec.StreamCodec
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import net.minecraft.server.level.ServerPlayer
 
-/**
- * 网络包注册处理器：注册所有 `playToClient` 数据包。
- */
-@EventBusSubscriber(modid = ParticleDrawing.MODID)
-@Suppress("unused")
-object NetworkHandler {
+internal interface PayloadContext {
+    val connection: Connection
+    val player: ServerPlayer? get() = null
+    fun enqueueWork(work: () -> Unit)
+    fun reply(payload: CustomPacketPayload): Unit = error("Replies require a configuration context")
+    fun finishConfiguration(): Unit = error("Only server configuration has a completion task")
+}
 
-    @SubscribeEvent
-    @JvmStatic
-    fun register(event: RegisterPayloadHandlersEvent) {
-        // 载荷集合或字段变化时提升版本号，避免新旧端误配
-        val registrar: PayloadRegistrar = event.registrar("47")
+internal interface PayloadRegistry {
+    fun <T : CustomPacketPayload> playToClient(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> playToServer(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> configurationToClient(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> configurationToServer(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+}
+
+/** 两种加载器共用载荷集合、编解码器和运行时处理器。 */
+internal object NetworkHandler {
+    // 载荷集合或字段变化时提升版本号，避免新旧端误配。
+    const val PROTOCOL = "47"
+
+    fun register(registrar: PayloadRegistry) {
         registrar.playToClient(ParticleKeyframesPayload.TYPE, ParticleKeyframesPayload.CODEC) { payload, context ->
             context.enqueueWork { work.nekow.particledrawing.core.client.ClientParticleKeyframes.receive(payload) }
         }

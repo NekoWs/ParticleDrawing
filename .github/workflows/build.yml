@@ -80,3 +80,39 @@ jobs:
             fi
             exit 1
           fi
+
+  fabric:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        minecraft: ['1.21.1', '26.2', '26.3']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21 toolchain
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - name: Set up Java 25 for Loom and Minecraft 26.x
+        uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Fabric artifact
+        env:
+          MINECRAFT: ${{ matrix.minecraft }}
+        run: bash ./gradlew -p platforms/fabric "-PminecraftVersion=$MINECRAFT" build --console=plain
+      - name: Run shared server self-test on Fabric
+        env:
+          MINECRAFT: ${{ matrix.minecraft }}
+        run: |
+          set -euo pipefail
+          run_dir="run/fabric-$MINECRAFT/server"
+          mkdir -p "$run_dir"
+          printf 'eula=true\n' > "$run_dir/eula.txt"
+          printf 'level-type=minecraft:flat\n' > "$run_dir/server.properties"
+          test_log="$(mktemp)"
+          bash ./gradlew -p platforms/fabric "-PminecraftVersion=$MINECRAFT" runServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
+          grep -Fq '[PD-SELFTEST] PASS' "$test_log"

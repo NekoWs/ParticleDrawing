@@ -9,15 +9,10 @@ import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.client.event.RegisterShadersEvent
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.ParticleDrawing
 
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 internal object ParticleInstancePass {
     private val format = VertexFormat.builder().add("Corner", VertexFormatElement.POSITION)
         .add("FaceNormal", VertexFormatElement.NORMAL).add("ModelUV", VertexFormatElement.UV0).build()
@@ -32,10 +27,9 @@ internal object ParticleInstancePass {
     private val geometry = hashMapOf<ParticleModelRenderer.Model?, Geometry>()
     private val usedGeometry = hashSetOf<ParticleModelRenderer.Model?>()
 
-    @SubscribeEvent
-    @JvmStatic fun register(event: RegisterShadersEvent) {
-        event.registerShader(ShaderInstance(event.resourceProvider, Identifier.fromNamespaceAndPath(
-            ParticleDrawing.MODID, "particle_instances"), format)) { active ->
+    @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
+        register.register(Identifier.fromNamespaceAndPath(
+            ParticleDrawing.MODID, "particle_instances"), format) { active ->
             shader = active
             glUniformBlockBinding(active.id, glGetUniformBlockIndex(active.id, "PDInstances"), 0)
             glUniformBlockBinding(active.id, glGetUniformBlockIndex(active.id, "PDFrame"), 1)

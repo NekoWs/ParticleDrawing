@@ -1,0 +1,186 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm'
+    id 'net.fabricmc.fabric-loom' apply false
+    id 'net.fabricmc.fabric-loom-remap' apply false
+}
+
+def repositoryRoot = rootDir.parentFile.parentFile
+def minecraftVersion = providers.gradleProperty('minecraftVersion').getOrElse('26.3')
+def targetDir = file("targets/${minecraftVersion}")
+def targetFile = new File(targetDir, 'target.properties')
+if (!targetFile.isFile()) {
+    throw new GradleException("Unknown Fabric target: ${minecraftVersion}")
+}
+def target = new Properties()
+targetFile.withInputStream { target.load(it) }
+def mod = new Properties()
+new File(repositoryRoot, 'gradle.properties').withInputStream { mod.load(it) }
+
+def remap = target.getProperty('remap') == 'true'
+apply plugin: remap ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+
+version = mod.getProperty('mod_version')
+group = mod.getProperty('mod_group_id')
+base.archivesName = "${mod.getProperty('mod_id')}-${minecraftVersion}-fabric"
+layout.buildDirectory.set(layout.projectDirectory.dir("build/${minecraftVersion}"))
+
+def javaVersion = target.getProperty('java_version') as int
+java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+java.withSourcesJar()
+kotlin.jvmToolchain(javaVersion)
+
+// 共享游戏实现、Minecraft 版本适配、Fabric 接线分别加入同一个模组。
+def nativeDir = new File(repositoryRoot, "platforms/${target.getProperty('minecraft_adapter')}")
+def nativeSource = new File(nativeDir, 'src/main')
+def sharedSource = new File(repositoryRoot, 'platforms/neoforge-common/src/main')
+def fabricSource = file('src/main')
+def familySource = file("src/${target.getProperty('fabric_adapter')}")
+def targetSource = new File(targetDir, 'src/main')
+def coreSource = new File(repositoryRoot, 'shared/core/src/main')
+def nativeProperties = new Properties()
+new File(nativeDir, 'target.properties').withInputStream { nativeProperties.load(it) }
+def nativeExclusions = ['shared_replacements', 'shared_exclusions'].collectMany { key ->
+    nativeProperties.getProperty(key, '').tokenize(',')
+}.toSet()
+def loaderFiles = [
+    'ParticleDrawing.kt',
+    'config/ConfigPlatform.kt',
+    'core/client/NeoForgeParticleGroups.kt',
+    'core/client/NeoForgeLegacyShaders.kt',
+    'core/client/ParticleTextureReloadListener.kt',
+    'core/network/NeoForgeNetwork.kt',
+    'core/runtime/RuntimeEventHooks.kt',
+    'core/server/AnimationSyncConfigTask.kt',
+    'dev/RecordingCapture.kt',
+    'lighting/LightPoolRenderer.kt',
+    'lighting/SpotlightBeamRenderer.kt',
+    'lighting/TerrainVertexConsumer.java',
+    'mixin/BackgroundMouseMixin.java',
+    'platform/LoaderPlatform.kt',
+    'platform/NeoForgeGameplayEvents.kt',
+    'platform/VersionPlatform.kt',
+]
+def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
+def sharedGameRoots = [sharedSource, nativeSource]
+def sourcePriority = [targetSource, familySource, fabricSource, nativeSource, sharedSource, coreSource]
+def excludedSource = { File file, String type ->
+    def roots = sourcePriority.collect { new File(it, type) }
+    def path = file.toPath().toAbsolutePath().normalize()
+    int index = roots.findIndexOf { path.startsWith(it.toPath().toAbsolutePath().normalize()) }
+    if (index < 0) return false
+    def relative = roots[index].toPath().toAbsolutePath().normalize().relativize(path).toString().replace(File.separator, '/')
+    def root = sourcePriority[index]
+    if (root in sharedGameRoots && (relative in loaderPaths || relative.contains('/sodium/'))) return true
+    if (root == sharedSource && relative in nativeExclusions) return true
+    roots.take(index).any { new File(it, relative).isFile() }
+}
+sourceSets.main {
+    kotlin.setSrcDirs(sourcePriority.collect { new File(it, 'kotlin') })
+    kotlin.exclude { element -> excludedSource(element.file, 'kotlin') }
+    java.setSrcDirs(sourcePriority.collect { new File(it, 'java') })
+    java.exclude { element -> excludedSource(element.file, 'java') }
+    resources.setSrcDirs([coreSource, sharedSource, nativeSource, fabricSource, familySource, targetSource].collect {
+        new File(it, 'resources')
+    })
+    resources.exclude 'META-INF/neoforge.mods.toml', 'particledrawing.mixins.json', 'particledrawing.sodium.mixins.json'
+}
+sourceSets.test.kotlin.srcDir(new File(nativeDir, 'src/test/kotlin'))
+
+tasks.named('sourcesJar') {
+    exclude { element -> excludedSource(element.file, 'kotlin') || excludedSource(element.file, 'java') }
+}
+
+if (remap) {
+    // Kotlin 类型别名只在编译期存在。删除位于 Minecraft 包内的空 facade。
+    tasks.named('compileKotlin') {
+        incremental = false
+        doLast { delete new File(destinationDirectory.get().asFile, 'net/minecraft') }
+    }
+    tasks.named('jar') { exclude 'net/minecraft/**' }
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.fabricmc.net/' }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraftVersion}"
+    def loader = "net.fabricmc:fabric-loader:${target.getProperty('loader_version')}"
+    def api = "net.fabricmc.fabric-api:fabric-api:${target.getProperty('fabric_api_version')}"
+    if (remap) {
+        mappings loom.officialMojangMappings()
+        modImplementation loader
+        modImplementation api
+    } else {
+        implementation loader
+        implementation api
+    }
+    include implementation('org.jetbrains.kotlin:kotlin-stdlib:2.4.10')
+    testImplementation 'org.jetbrains.kotlin:kotlin-test'
+}
+
+loom {
+    runs {
+        configureEach {
+            runDir "../../run/fabric-${minecraftVersion}/${name}"
+        }
+        server {
+            programArg '--nogui'
+            if (providers.gradleProperty('pdSelfTest').isPresent()) {
+                vmArg '-Dpd.selftest=1'
+                vmArg '-Dpd.selftest.exit=true'
+            }
+        }
+    }
+}
+
+def properties = [
+    mod_id: mod.getProperty('mod_id'),
+    mod_name: mod.getProperty('mod_name'),
+    mod_version: version,
+    mod_license: mod.getProperty('mod_license'),
+    minecraft_version: minecraftVersion,
+    java_version: javaVersion,
+    loader_version: target.getProperty('loader_version'),
+    fabric_api_version: target.getProperty('fabric_api_version'),
+]
+tasks.named('processResources') {
+    inputs.properties properties
+    filesMatching(['fabric.mod.json', 'particledrawing.fabric.mixins.json']) { expand properties }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(Test).configureEach {
+    workingDir repositoryRoot
+}
+
+
+def releaseJar = tasks.named(remap ? 'remapJar' : 'jar')
+tasks.register('verifyFabricJar') {
+    dependsOn releaseJar
+    inputs.file(releaseJar.flatMap { it.archiveFile })
+    doLast {
+        def archive = releaseJar.get().archiveFile.get().asFile
+        new java.util.zip.ZipFile(archive).withCloseable { zip ->
+            [
+                'fabric.mod.json',
+                'particledrawing.fabric.mixins.json',
+                'work/nekow/particledrawing/fabric/ParticleDrawingFabric.class',
+                'work/nekow/particledrawing/animation/PdrawcReader.class',
+                'META-INF/services/work.nekow.particledrawing.animation.script.ScriptWavePcm$OggReader',
+            ].each { path ->
+                if (zip.getEntry(path) == null) throw new GradleException("Missing $path in ${archive.name}")
+            }
+            def metadata = new groovy.json.JsonSlurper().parse(zip.getInputStream(zip.getEntry('fabric.mod.json')))
+            if (metadata.id != properties.mod_id || metadata.version != version ||
+                metadata.depends.minecraft != "=${minecraftVersion}" ||
+                !metadata.jars?.any { it.file.contains('kotlin-stdlib') }) {
+                throw new GradleException("Unexpected Fabric metadata in ${archive.name}")
+            }
+            if (zip.getEntry('META-INF/neoforge.mods.toml') != null) {
+                throw new GradleException("Unexpected NeoForge metadata in ${archive.name}")
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn 'verifyFabricJar' }
