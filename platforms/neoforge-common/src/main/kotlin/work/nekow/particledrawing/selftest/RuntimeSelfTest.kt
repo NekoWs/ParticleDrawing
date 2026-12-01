@@ -72,6 +72,9 @@ object RuntimeSelfTest {
         }
 
         try {
+            // 与 RuntimeEventHooks 同监听 ServerStartedEvent；事件总线不保证跨类顺序，
+            // 自检必须先幂等初始化运行时，否则快照/守卫/指标会因 server 尚未绑定而失败。
+            work.nekow.particledrawing.core.runtime.RuntimeServer.onServerStarted(event.server)
             val level = event.server.overworld()
             val manager = ParticleManager.of(level)
 
