@@ -73,8 +73,7 @@ internal object FabricNetwork : PayloadRegistry {
         FabricMinecraftHooks.clientboundConfiguration.register(type, codec)
         clientReceivers += {
             ClientConfigurationNetworking.registerGlobalReceiver(type) { payload, context ->
-                val listener = FabricMinecraftHooks.clientListener(context)
-                val connection = (listener as ClientConnectionAccessor).pdrawGetConnection()
+                val connection = FabricMinecraftHooks.clientConnection(context)
                 handler(payload, Context({ context.client().execute(it) }, connection, send = { FabricLargePayloads.send(it, context.responseSender()::sendPacket) }))
             }
         }

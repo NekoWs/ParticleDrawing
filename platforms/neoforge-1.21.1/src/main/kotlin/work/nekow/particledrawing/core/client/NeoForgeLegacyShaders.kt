@@ -11,8 +11,10 @@ import work.nekow.particledrawing.ParticleDrawing
 object NeoForgeLegacyShaders {
     @SubscribeEvent @JvmStatic
     fun register(event: RegisterShadersEvent) {
-        val register = LegacyShaderRegistrar { id, format, callback ->
-            event.registerShader(ShaderInstance(event.resourceProvider, id, format), callback)
+        val register = LegacyShaderRegistrar { id, format ->
+            var active: LegacyShader? = null
+            event.registerShader(ShaderInstance(event.resourceProvider, id, format)) { active = it }
+            LegacyShaderProvider { active }
         }
         ParticleInstancePass.registerShaders(register)
         ParticleOitPass.registerShaders(register)

@@ -81,12 +81,30 @@ jobs:
             exit 1
           fi
 
+  fabric-targets:
+    runs-on: ubuntu-latest
+    outputs:
+      minecraft: ${{ steps.targets.outputs.minecraft }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: targets
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          targets = [path.parent.name for path in Path('platforms/fabric/targets').glob('*/target.properties')]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
+              print('minecraft=' + json.dumps(sorted(targets)), file=outputs)
+
   fabric:
+    needs: fabric-targets
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ['1.21.1', '26.2', '26.3']
+        minecraft: ${{ fromJSON(needs.fabric-targets.outputs.minecraft) }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java 21 toolchain

@@ -57,19 +57,17 @@ object PlatformCompat {
         Minecraft.getInstance().levelRenderer.setSectionDirty(sectionX, sectionY, sectionZ)
     }
 
-    /** 写一个像素。1.21.1 是 `setPixelRGBA`。 */
-    fun setPixel(image: NativeImage, x: Int, y: Int, argb: Int) = image.setPixelRGBA(x, y, argb)
+    /** 写一个 ARGB 像素。 */
+    fun setPixel(image: NativeImage, x: Int, y: Int, argb: Int) = writeLegacyPixel(image, x, y, argb)
 
     /** 读一个像素。 */
-    fun getPixel(image: NativeImage, x: Int, y: Int): Int = image.getPixelRGBA(x, y)
+    fun getPixel(image: NativeImage, x: Int, y: Int): Int = readLegacyPixel(image, x, y)
 
-    /** 建动态贴图。1.21.1 的构造器只吃底图。 */
-    fun dynamicTexture(name: String, image: NativeImage) = DynamicTexture(image)
+    /** 建动态贴图。 */
+    fun dynamicTexture(name: String, image: NativeImage) = createLegacyTexture(name, image)
 
-    /** 登记失败时释放。1.21.1 的 `DynamicTexture` 没有 `close()`，直接释放底图。 */
-    fun closeTexture(texture: DynamicTexture, image: NativeImage) {
-        image.close()
-    }
+    /** 登记失败时释放。 */
+    fun closeTexture(texture: DynamicTexture, image: NativeImage) = closeLegacyTexture(texture, image)
 
     /** 群系 ID；1.21.1 的资源键取 `location()`。 */
     fun biomeId(level: Level, pos: net.minecraft.core.BlockPos): Identifier? =

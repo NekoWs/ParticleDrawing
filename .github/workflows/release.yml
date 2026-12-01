@@ -112,7 +112,8 @@ jobs:
           if [ -d platforms/fabric/targets ]; then
             for PROPERTIES in platforms/fabric/targets/*/target.properties; do
               MC_VERSION="$(basename "$(dirname "$PROPERTIES")")"
-              ./gradlew -p platforms/fabric "-PminecraftVersion=$MC_VERSION" build --console=plain
+              ./gradlew -p platforms/fabric "-PminecraftVersion=$MC_VERSION" build --console=plain \
+                --project-cache-dir "$RUNNER_TEMP/pdraw-fabric-gradle-$MC_VERSION"
               ARTIFACT="$MOD_ID-$MC_VERSION-fabric-$VERSION"
               FABRIC_LIBS="platforms/fabric/build/$MC_VERSION/libs"
               test -s "$FABRIC_LIBS/$ARTIFACT.jar"

@@ -13,7 +13,8 @@
   },
   "mixins": [
     "particledrawing.fabric.mixins.json",
-    {"config": "particledrawing.fabric.sodium.mixins.json", "environment": "client"}
+    {"config": "particledrawing.fabric.sodium.mixins.json", "environment": "client"},
+    {"config": "particledrawing.fabric.target.mixins.json", "environment": "client"}
   ],
   "depends": {
     "fabricloader": ">=${loader_version}",

@@ -22,6 +22,7 @@ import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.server.ServerParticleHandler
 import work.nekow.particledrawing.lighting.LightPools
 import work.nekow.particledrawing.lighting.SpotlightBeams
+import work.nekow.particledrawing.mixin.fabric.ClientConnectionAccessor
 
 internal object FabricMinecraftHooks {
     val clientboundPlay get() = PayloadTypeRegistry.clientboundPlay()
@@ -29,7 +30,8 @@ internal object FabricMinecraftHooks {
     val clientboundConfiguration get() = PayloadTypeRegistry.clientboundConfiguration()
     val serverboundConfiguration get() = PayloadTypeRegistry.serverboundConfiguration()
 
-    fun clientListener(context: ClientConfigurationNetworking.Context) = context.packetListener()
+    fun clientConnection(context: ClientConfigurationNetworking.Context) =
+        (context.packetListener() as ClientConnectionAccessor).pdrawGetConnection()
     fun serverListener(context: ServerConfigurationNetworking.Context) = context.packetListener()
     fun addAnimationTask(listener: ServerConfigurationPacketListenerImpl, key: ConfigurationTask.Type) {
         (listener as FabricServerConfigurationPacketListenerImpl).addTask(FabricAnimationSyncTask(key))

@@ -12,7 +12,6 @@ import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
-import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
 import org.lwjgl.opengl.GL30
@@ -20,23 +19,25 @@ import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 
 internal object ParticleOitPass {
-    private var accumulate: ShaderInstance? = null
-    private var composite: ShaderInstance? = null
+    private var accumulate: LegacyShaderProvider? = null
+    private var composite: LegacyShaderProvider? = null
     private var accumulation: TextureTarget? = null
     private var vertices: ByteBufferBuilder? = null
 
     @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
         val accumulateId = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "oit_accumulate")
         val compositeId = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "oit_composite")
-        register.register(accumulateId, DefaultVertexFormat.PARTICLE) { accumulate = it }
-        register.register(compositeId, DefaultVertexFormat.POSITION) { composite = it }
+        accumulate = register.register(accumulateId, DefaultVertexFormat.PARTICLE)
+        composite = register.register(compositeId, DefaultVertexFormat.POSITION)
     }
 
-    fun enabled(): Boolean = accumulate != null && composite != null &&
-        ParticleDrawingConfig.CLIENT.weightedParticleTransparency.get() && !ShaderCompat.legacyPipelines()
+    fun enabled(): Boolean = ParticleDrawingConfig.CLIENT.weightedParticleTransparency.get() &&
+        !ShaderCompat.legacyPipelines() && accumulate?.get() != null && composite?.get() != null
 
     fun render(camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture) {
         if (!enabled()) return
+        val accumulateShader = accumulate?.get() ?: return
+        val compositeShader = composite?.get() ?: return
         val engine = ClientParticleEngine.instance() ?: return
         val batches = linkedMapOf<Identifier, MutableList<BridgeParticle>>()
         engine.forEachBridgeParticle { particle ->
@@ -53,7 +54,7 @@ internal object ParticleOitPass {
         val vertexBuffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
         try {
             val target = bindAccumulation(source)
-            RenderSystem.setShader { accumulate }
+            setLegacyShader(accumulateShader)
             lightmap.turnOnLightLayer()
             RenderSystem.enableBlend()
             RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE)
@@ -68,7 +69,7 @@ internal object ParticleOitPass {
             }
 
             source.bindWrite(true)
-            RenderSystem.setShader { composite }
+            setLegacyShader(compositeShader)
             RenderSystem.setShaderTexture(0, target.colorTextureId)
             RenderSystem.disableDepthTest()
             RenderSystem.defaultBlendFunc()
@@ -80,7 +81,7 @@ internal object ParticleOitPass {
             BufferUploader.drawWithShader(fullscreen.buildOrThrow())
         } finally {
             source.bindWrite(true)
-            RenderSystem.setShader { previousShader }
+            setLegacyShader(previousShader)
             RenderSystem.setShaderTexture(0, previousTexture)
             RenderSystem.setShaderTexture(2, previousLightmap)
             RenderSystem.colorMask(true, true, true, true)
@@ -96,7 +97,7 @@ internal object ParticleOitPass {
         val current = accumulation
         val target = if (current?.width == source.width && current.height == source.height) current else {
             current?.destroyBuffers()
-            TextureTarget(source.width, source.height, false, Minecraft.ON_OSX).also {
+            legacyTextureTarget(source.width, source.height, false).also {
                 accumulation = it
                 GlStateManager._bindTexture(it.colorTextureId)
                 GlStateManager._texImage2D(GL30.GL_TEXTURE_2D, 0, GL30.GL_RGBA16F, it.width, it.height, 0,

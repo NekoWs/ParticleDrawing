@@ -11,7 +11,6 @@ import com.mojang.blaze3d.vertex.VertexSorting
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
-import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.ParticleDrawing
@@ -27,14 +26,12 @@ object SceneParticlePass {
         .add("UV2", VertexFormatElement.UV2)
         .add("UV1", VertexFormatElement.UV1)
         .build()
-    private var shader: ShaderInstance? = null
+    private var shader: LegacyShaderProvider? = null
     private val scene = ParticleSceneBuffers()
     private var vertices: ByteBufferBuilder? = null
 
-    @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
-        register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format) {
-            shader = it
-        }
+    internal fun registerShaders(register: LegacyShaderRegistrar) {
+        shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format)
     }
 
     private data class Batch(val texture: Identifier, val additive: Boolean)
@@ -47,7 +44,7 @@ object SceneParticlePass {
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
         val postShader = ShaderCompat.postShaderParticles()
         if (!sceneMaterials && !postShader) return
-        val activeShader = shader ?: return
+        val activeShader = shader?.get() ?: return
         val engine = ClientParticleEngine.instance() ?: return
         val batches = linkedMapOf<Batch, MutableList<BridgeParticle>>()
         fun collect(particle: BridgeParticle) {
@@ -69,7 +66,7 @@ object SceneParticlePass {
         val previousShader = RenderSystem.getShader()
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
-        RenderSystem.setShader { activeShader }
+        setLegacyShader(activeShader)
         lightmap.turnOnLightLayer()
         scene.bind(activeShader)
         RenderSystem.enableBlend()
@@ -91,7 +88,7 @@ object SceneParticlePass {
                 BufferUploader.drawWithShader(mesh)
             }
         } finally {
-            RenderSystem.setShader { previousShader }
+            setLegacyShader(previousShader)
             RenderSystem.setShaderTexture(0, previousTexture)
             RenderSystem.setShaderTexture(2, previousLightmap)
             RenderSystem.depthMask(true)

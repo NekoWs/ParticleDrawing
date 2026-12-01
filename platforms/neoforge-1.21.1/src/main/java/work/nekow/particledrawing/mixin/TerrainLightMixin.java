@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Desc;
 import work.nekow.particledrawing.lighting.DynamicLightManager;
+import work.nekow.particledrawing.platform.LegacyTerrainAccessKt;
 
 @Mixin(value = ModelBlockRenderer.class, priority = 900)
 public abstract class TerrainLightMixin {
@@ -30,7 +31,7 @@ public abstract class TerrainLightMixin {
     ) {
         if (DynamicLightManager.hasTerrainLightsAt(pos.getX(), pos.getY(), pos.getZ())) {
             int[] data = quad.getVertices();
-            var offset = state.getOffset(level, pos);
+            var offset = LegacyTerrainAccessKt.legacyModelOffset(state, level, pos);
             consumer = new TerrainVertexConsumer(consumer, data, pos, offset);
         }
         original.call(consumer, pose, quad, shades, red, green, blue, alpha, lights, overlay, readColor);

@@ -34,7 +34,11 @@ def nativeDir = new File(repositoryRoot, "platforms/${target.getProperty('minecr
 def nativeSource = new File(nativeDir, 'src/main')
 def sharedSource = new File(repositoryRoot, 'platforms/neoforge-common/src/main')
 def fabricSource = file('src/main')
-def familySource = file("src/${target.getProperty('fabric_adapter')}")
+def familySources = target.getProperty('fabric_adapter').tokenize(',').collect { name ->
+    def adapter = file("src/${name.trim()}")
+    if (!adapter.isDirectory()) throw new GradleException("Unknown Fabric adapter: ${name}")
+    adapter
+}
 def targetSource = new File(targetDir, 'src/main')
 def coreSource = new File(repositoryRoot, 'shared/core/src/main')
 def nativeProperties = new Properties()
@@ -42,6 +46,7 @@ new File(nativeDir, 'target.properties').withInputStream { nativeProperties.load
 def nativeExclusions = ['shared_replacements', 'shared_exclusions'].collectMany { key ->
     nativeProperties.getProperty(key, '').tokenize(',')
 }.toSet()
+def targetExclusions = target.getProperty('source_exclusions', '').tokenize(',').collect { it.trim() }.toSet()
 def loaderFiles = [
     'ParticleDrawing.kt',
     'config/ConfigPlatform.kt',
@@ -62,26 +67,32 @@ def loaderFiles = [
 ]
 def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
 def sharedGameRoots = [sharedSource, nativeSource]
-def sourcePriority = [targetSource, familySource, fabricSource, nativeSource, sharedSource, coreSource]
+def sourcePriority = [targetSource] + familySources + [fabricSource, nativeSource, sharedSource, coreSource]
+def sourceRoots = ['java', 'kotlin', 'resources'].collectEntries { type ->
+    [(type): sourcePriority.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
+}
 def excludedSource = { File file, String type ->
-    def roots = sourcePriority.collect { new File(it, type) }
+    def roots = sourceRoots[type]
     def path = file.toPath().toAbsolutePath().normalize()
-    int index = roots.findIndexOf { path.startsWith(it.toPath().toAbsolutePath().normalize()) }
+    int index = roots.findIndexOf { path.startsWith(it) }
     if (index < 0) return false
-    def relative = roots[index].toPath().toAbsolutePath().normalize().relativize(path).toString().replace(File.separator, '/')
-    def root = sourcePriority[index]
-    if (root in sharedGameRoots && (relative in loaderPaths || relative.contains('/sodium/'))) return true
-    if (root == sharedSource && relative in nativeExclusions) return true
-    roots.take(index).any { new File(it, relative).isFile() }
+    def relative = roots[index].relativize(path)
+    def name = relative.toString().replace(File.separator, '/')
+    if (name in targetExclusions) return true
+    if (type != 'resources') {
+        def location = sourcePriority[index]
+        if (location in sharedGameRoots && (name in loaderPaths || name.contains('/sodium/'))) return true
+        if (location == sharedSource && name in nativeExclusions) return true
+    }
+    roots.take(index).any { it.resolve(relative).toFile().isFile() }
 }
 sourceSets.main {
-    kotlin.setSrcDirs(sourcePriority.collect { new File(it, 'kotlin') })
+    kotlin.setSrcDirs(sourceRoots.kotlin.collect { it.toFile() })
     kotlin.exclude { element -> excludedSource(element.file, 'kotlin') }
-    java.setSrcDirs(sourcePriority.collect { new File(it, 'java') })
+    java.setSrcDirs(sourceRoots.java.collect { it.toFile() })
     java.exclude { element -> excludedSource(element.file, 'java') }
-    resources.setSrcDirs([coreSource, sharedSource, nativeSource, fabricSource, familySource, targetSource].collect {
-        new File(it, 'resources')
-    })
+    resources.setSrcDirs(sourceRoots.resources.collect { it.toFile() })
+    resources.exclude { element -> excludedSource(element.file, 'resources') }
     resources.exclude 'META-INF/neoforge.mods.toml', 'particledrawing.mixins.json', 'particledrawing.sodium.mixins.json'
 }
 sourceSets.test.kotlin.srcDir(new File(nativeDir, 'src/test/kotlin'))
@@ -148,6 +159,16 @@ def properties = [
 tasks.named('processResources') {
     inputs.properties properties
     filesMatching(['fabric.mod.json', 'particledrawing.fabric*.mixins.json']) { expand properties }
+    if (familySources.any { it.name == 'program-shaders' }) {
+        filesMatching('assets/particledrawing/shaders/core/*.json') {
+            filter { line -> line.replaceFirst(/("(?:vertex|fragment)":\s*")(?:(particledrawing):)?(\w+)"/) {
+                _, field, namespace, name -> "${field}${namespace ?: 'minecraft'}:core/${name}\""
+            } }
+        }
+        filesMatching('assets/particledrawing/shaders/core/*') {
+            filter { line -> line.replace('#moj_import <fog.glsl>', '#moj_import <minecraft:fog.glsl>') }
+        }
+    }
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.withType(Test).configureEach {
@@ -166,6 +187,7 @@ tasks.register('verifyFabricJar') {
                 'fabric.mod.json',
                 'particledrawing.fabric.mixins.json',
                 'particledrawing.fabric.sodium.mixins.json',
+                'particledrawing.fabric.target.mixins.json',
                 'work/nekow/particledrawing/fabric/ParticleDrawingFabric.class',
                 'work/nekow/particledrawing/animation/PdrawcReader.class',
                 'META-INF/services/work.nekow.particledrawing.animation.script.ScriptWavePcm$OggReader',
@@ -177,6 +199,27 @@ tasks.register('verifyFabricJar') {
                 metadata.depends.minecraft != "=${minecraftVersion}" ||
                 !metadata.jars?.any { it.file.contains('kotlin-stdlib') }) {
                 throw new GradleException("Unexpected Fabric metadata in ${archive.name}")
+            }
+            metadata.mixins.each { declaration ->
+                def configName = declaration instanceof String ? declaration : declaration.config
+                def entry = zip.getEntry(configName)
+                if (entry == null) throw new GradleException("Missing ${configName} in ${archive.name}")
+                def config = new groovy.json.JsonSlurper().parse(zip.getInputStream(entry))
+                def classes = ['mixins', 'client', 'server'].collectMany { config[it] ?: [] }
+                    .collect { "${config.package}.${it}".toString() }
+                if (config.plugin) classes.add(config.plugin)
+                classes.each { name ->
+                    if (zip.getEntry(name.replace('.', '/') + '.class') == null) {
+                        throw new GradleException("Missing ${name} declared by ${configName} in ${archive.name}")
+                    }
+                }
+            }
+            if (remap) {
+                def entry = zip.getEntry('work/nekow/particledrawing/mixin/fabric/BlockItemMixin.class')
+                def bytecode = zip.getInputStream(entry).getText('ISO-8859-1')
+                if (bytecode.contains('net/minecraft/world/item/BlockItem') || !bytecode.contains('net/minecraft/class_')) {
+                    throw new GradleException("Minecraft references were not remapped in ${archive.name}")
+                }
             }
             if (zip.getEntry('META-INF/neoforge.mods.toml') != null) {
                 throw new GradleException("Unexpected NeoForge metadata in ${archive.name}")

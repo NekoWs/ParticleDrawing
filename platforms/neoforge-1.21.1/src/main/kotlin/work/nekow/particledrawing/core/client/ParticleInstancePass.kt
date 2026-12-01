@@ -6,7 +6,6 @@ import com.mojang.blaze3d.vertex.VertexFormat
 import com.mojang.blaze3d.vertex.VertexFormatElement
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
-import net.minecraft.client.renderer.ShaderInstance
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import org.lwjgl.opengl.GL33C.*
@@ -16,7 +15,8 @@ import work.nekow.particledrawing.ParticleDrawing
 internal object ParticleInstancePass {
     private val format = VertexFormat.builder().add("Corner", VertexFormatElement.POSITION)
         .add("FaceNormal", VertexFormatElement.NORMAL).add("ModelUV", VertexFormatElement.UV0).build()
-    private var shader: ShaderInstance? = null
+    private var shader: LegacyShaderProvider? = null
+    private var boundShader: LegacyShader? = null
     private var frame = 0
     private data class Geometry(val vao: Int, val buffer: Int)
     private data class Arena(val buffer: Int, var revision: Long = Long.MIN_VALUE)
@@ -28,20 +28,22 @@ internal object ParticleInstancePass {
     private val usedGeometry = hashSetOf<ParticleModelRenderer.Model?>()
 
     @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
-        register.register(Identifier.fromNamespaceAndPath(
-            ParticleDrawing.MODID, "particle_instances"), format) { active ->
-            shader = active
-            glUniformBlockBinding(active.id, glGetUniformBlockIndex(active.id, "PDInstances"), 0)
-            glUniformBlockBinding(active.id, glGetUniformBlockIndex(active.id, "PDFrame"), 1)
-        }
+        shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "particle_instances"), format)
+        boundShader = null
     }
 
     fun render(camera: Vec3, lightmap: LightTexture) {
         // 光影包生效时实例化粒子的管线不被识别，整批跳过；新生成的配方已按普通粒子降级。
         if (ShaderCompat.legacyPipelines()) return
         try {
-            val active = shader ?: return
             if (!ParticleInstanceDraws.hasDraws()) return
+            val active = shader?.get() ?: return
+            if (boundShader !== active) {
+                val id = active.legacyId()
+                glUniformBlockBinding(id, glGetUniformBlockIndex(id, "PDInstances"), 0)
+                glUniformBlockBinding(id, glGetUniformBlockIndex(id, "PDFrame"), 1)
+                boundShader = active
+            }
             renderInstances(active, camera, lightmap)
         } finally {
             ParticleInstanceDraws.endFrame()
@@ -60,7 +62,7 @@ internal object ParticleInstancePass {
         }
     }
 
-    private fun renderInstances(active: ShaderInstance, camera: Vec3, lightmap: LightTexture) {
+    private fun renderInstances(active: LegacyShader, camera: Vec3, lightmap: LightTexture) {
         val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)

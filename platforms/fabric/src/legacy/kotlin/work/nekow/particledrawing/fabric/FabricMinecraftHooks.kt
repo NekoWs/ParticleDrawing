@@ -1,8 +1,6 @@
 package work.nekow.particledrawing.fabric
 
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientWorldEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking
-import net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents
@@ -20,11 +18,6 @@ import net.minecraft.server.network.ServerConfigurationPacketListenerImpl
 import net.minecraft.server.packs.PackType
 import net.minecraft.server.packs.resources.ResourceManager
 import work.nekow.particledrawing.ParticleDrawing
-import work.nekow.particledrawing.core.client.LegacyShaderRegistrar
-import work.nekow.particledrawing.core.client.ParticleInstancePass
-import work.nekow.particledrawing.core.client.ParticleOitPass
-import work.nekow.particledrawing.core.client.ParticleRenderHandler
-import work.nekow.particledrawing.core.client.SceneParticlePass
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.server.ServerParticleHandler
 import work.nekow.particledrawing.lighting.LightPools
@@ -36,7 +29,7 @@ internal object FabricMinecraftHooks {
     val clientboundConfiguration get() = PayloadTypeRegistry.configurationS2C()
     val serverboundConfiguration get() = PayloadTypeRegistry.configurationC2S()
 
-    fun clientListener(context: ClientConfigurationNetworking.Context) = context.networkHandler()
+    fun clientConnection(context: ClientConfigurationNetworking.Context) = legacyConfigurationConnection(context)
     fun serverListener(context: ServerConfigurationNetworking.Context) = context.networkHandler()
     fun addAnimationTask(listener: ServerConfigurationPacketListenerImpl, key: ConfigurationTask.Type) {
         (listener as FabricServerConfigurationNetworkHandler).addTask(FabricAnimationSyncTask(key))
@@ -50,17 +43,11 @@ internal object FabricMinecraftHooks {
     }
 
     fun registerClientEvents() {
-        ClientWorldEvents.AFTER_CLIENT_WORLD_CHANGE.register { _, _ -> ParticleRenderHandler.onClientLevelUnload() }
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(object : SimpleSynchronousResourceReloadListener {
             override fun getFabricId() = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "particle_textures")
             override fun onResourceManagerReload(manager: ResourceManager) = FabricTextureReload.invalidate()
         })
-        CoreShaderRegistrationCallback.EVENT.register { context ->
-            val register = LegacyShaderRegistrar(context::register)
-            ParticleInstancePass.registerShaders(register)
-            ParticleOitPass.registerShaders(register)
-            SceneParticlePass.registerShaders(register)
-        }
+        registerLegacyShaderPrograms()
         WorldRenderEvents.LAST.register { context ->
             val pose = context.matrixStack()?.last() ?: return@register
             val camera = context.camera().position

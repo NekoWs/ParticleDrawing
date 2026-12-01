@@ -7,7 +7,6 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.Tesselator
 import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.particle.ParticleRenderType
-import net.minecraft.client.renderer.GameRenderer
 import net.minecraft.client.renderer.texture.TextureManager
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.config.ParticleDrawingConfig
@@ -44,7 +43,7 @@ private class PdParticleRenderType(
 ) : ParticleRenderType {
 
     override fun begin(tesselator: Tesselator, textureManager: TextureManager): BufferBuilder {
-        RenderSystem.setShader(GameRenderer::getParticleShader)
+        setLegacyParticleShader()
         RenderSystem.setShaderTexture(0, texture)
         if (additive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !ShaderCompat.legacyPipelines()) {
             RenderSystem.enableBlend()
