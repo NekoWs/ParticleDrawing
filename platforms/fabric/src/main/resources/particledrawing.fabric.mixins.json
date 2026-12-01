@@ -18,6 +18,7 @@
     "TerrainLightMixin",
     "fabric.ClientConnectionAccessor",
     "fabric.FrameMixin",
+    "fabric.IndigoTerrainLightMixin",
     "fabric.LocalPlayerMixin",
     "fabric.ParticleEngineMixin",
     "fabric.FovMixin"

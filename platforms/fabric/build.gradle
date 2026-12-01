@@ -147,7 +147,7 @@ def properties = [
 ]
 tasks.named('processResources') {
     inputs.properties properties
-    filesMatching(['fabric.mod.json', 'particledrawing.fabric.mixins.json']) { expand properties }
+    filesMatching(['fabric.mod.json', 'particledrawing.fabric*.mixins.json']) { expand properties }
 }
 tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 tasks.withType(Test).configureEach {
@@ -165,6 +165,7 @@ tasks.register('verifyFabricJar') {
             [
                 'fabric.mod.json',
                 'particledrawing.fabric.mixins.json',
+                'particledrawing.fabric.sodium.mixins.json',
                 'work/nekow/particledrawing/fabric/ParticleDrawingFabric.class',
                 'work/nekow/particledrawing/animation/PdrawcReader.class',
                 'META-INF/services/work.nekow.particledrawing.animation.script.ScriptWavePcm$OggReader',

@@ -11,7 +11,10 @@
     "main": ["work.nekow.particledrawing.fabric.ParticleDrawingFabric"],
     "client": ["work.nekow.particledrawing.fabric.ParticleDrawingFabricClient"]
   },
-  "mixins": ["particledrawing.fabric.mixins.json"],
+  "mixins": [
+    "particledrawing.fabric.mixins.json",
+    {"config": "particledrawing.fabric.sodium.mixins.json", "environment": "client"}
+  ],
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": ">=${fabric_api_version}",
