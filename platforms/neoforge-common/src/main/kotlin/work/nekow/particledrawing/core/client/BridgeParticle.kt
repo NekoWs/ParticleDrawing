@@ -3,7 +3,6 @@ package work.nekow.particledrawing.core.client
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.particle.ParticleRenderType
-import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.client.renderer.state.level.QuadParticleRenderState
 import net.minecraft.client.renderer.texture.TextureAtlasSprite
 import net.minecraft.data.AtlasIds
@@ -40,7 +39,7 @@ class BridgeParticle(
     private val textureClock: RenderParticle? = null,
     /** 只发光不画外观：不提交任何顶点，粒子本身仍在引擎里走时钟与光照收集。 */
     private val lightOnly: Boolean = false,
-) : SingleQuadParticle(level, x, y, z, defaultSprite()) {
+) : ParticleBridgeBase(level, x, y, z, defaultSprite()) {
 
     // 贴图解析结果（贴图已注册时才非 null）：Identifier + 尺寸
     @Volatile
