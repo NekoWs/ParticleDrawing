@@ -622,25 +622,31 @@ object RuntimeSelfTest {
                     exposed > 0 && all > exposed
             }
             check("原子运行时：成员存在性与消退过渡") {
-                if (run("setblock 0 60 0 minecraft:stone") != 1 ||
-                    run("pdraw runtime instantiate rt_recipe as rt_present at 0 60 0 from block 0 60 0 bind per_member sample point") != 1 ||
-                    run("pdraw runtime guard add rt_present member \"*\" retire when \"member_present == 0\" fade 2 on block_break") != 1
-                ) return@check false
+                val stone = run("setblock 0 60 0 minecraft:stone")
+                val instantiate = run("pdraw runtime instantiate rt_recipe as rt_present at 0 60 0 from block 0 60 0 bind per_member sample point")
+                val guard = run("pdraw runtime guard add rt_present member \"*\" retire when \"member_present == 0\" fade 2 on block_break")
                 val instance = work.nekow.particledrawing.core.runtime.RuntimeInstances.find(level, "rt_present")
-                    ?: return@check false
+                if (stone != 1 || instantiate != 1 || guard != 1 || instance == null) {
+                    throw IllegalStateException("stone=$stone instantiate=$instantiate guard=$guard instance=${instance != null}")
+                }
                 val before = work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(instance.id).size
                 val clock = level.gameTime.toLong() + 1000
                 work.nekow.particledrawing.core.runtime.RuntimeInstances.tickDimension(level, clock)
-                run("setblock 0 60 0 minecraft:air") == 1
+                val air = run("setblock 0 60 0 minecraft:air")
                 work.nekow.particledrawing.core.runtime.RuntimeEvents.handleBlockBreak(
                     level, work.nekow.particledrawing.runtime.Pos3i(0, 60, 0), null,
                 )
-                val fadingState = work.nekow.particledrawing.core.runtime.RuntimeInstances
-                    .memberRecords(instance.id).firstOrNull()?.state
-                val stillPresent = work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(instance.id).size == before
-                run("pdraw runtime instance stop rt_present") == 1 &&
-                    fadingState == work.nekow.particledrawing.runtime.MemberState.STOPPING &&
-                    stillPresent
+                val records = work.nekow.particledrawing.core.runtime.RuntimeInstances.memberRecords(instance.id)
+                val fadingState = records.firstOrNull()?.state
+                val stillPresent = records.size == before
+                val stopped = run("pdraw runtime instance stop rt_present")
+                if (air != 1 || stopped != 1 || fadingState != work.nekow.particledrawing.runtime.MemberState.STOPPING || !stillPresent) {
+                    throw IllegalStateException(
+                        "air=$air stopped=$stopped before=$before after=${records.size} " +
+                            "state=$fadingState states=${records.map { it.state }}",
+                    )
+                }
+                true
             }
             check("原子运行时：可见性与 LOD") {
                 run("pdraw runtime visibility rt_instance dimension") == 1 &&
@@ -678,12 +684,16 @@ object RuntimeSelfTest {
                     run("pdraw runtime event unsubscribe st_break") == 1
             }
             check("原子运行时：预算、指标与快照") {
-                run("pdraw runtime budget set global * births_per_tick 1000 priority 1") == 1 &&
-                    run("pdraw runtime budget list") >= 1 &&
-                    run("pdraw runtime metrics instance rt_instance") >= 1 &&
-                    run("pdraw runtime snapshot save selftest") == 1 &&
-                    run("pdraw runtime instance stop rt_instance") == 1 &&
-                    run("pdraw runtime budget remove global *") >= 0
+                val budget = run("pdraw runtime budget set global * births_per_tick 1000 priority 1")
+                val list = run("pdraw runtime budget list")
+                val metrics = run("pdraw runtime metrics instance rt_instance")
+                val save = run("pdraw runtime snapshot save selftest")
+                val stop = run("pdraw runtime instance stop rt_instance")
+                val removed = run("pdraw runtime budget remove global *")
+                if (budget != 1 || list < 1 || metrics < 1 || save != 1 || stop != 1 || removed < 0) {
+                    throw IllegalStateException("budget=$budget list=$list metrics=$metrics save=$save stop=$stop removed=$removed")
+                }
+                true
             }
             check("原子运行时：预算实际扣减") {
                 if (run("pdraw runtime budget set global * births_per_tick 1000 priority 1") != 1) return@check false
@@ -704,12 +714,19 @@ object RuntimeSelfTest {
                 ok
             }
             check("原子运行时：快照恢复往返") {
-                if (run("pdraw runtime snapshot list") < 1) return@check false
+                val list = run("pdraw runtime snapshot list")
                 val added = run("pdraw runtime snapshot restore selftest")
                 val restored = work.nekow.particledrawing.core.runtime.RuntimeInstances.records().any { it.name == "rt_instance" }
-                added >= 1 && restored && run("pdraw runtime instance stop rt_instance") == 1 &&
-                    run("pdraw runtime definition delete rt_recipe") == 1 &&
-                    run("pdraw runtime budget remove global *") >= 0
+                val stop = run("pdraw runtime instance stop rt_instance")
+                val delete = run("pdraw runtime definition delete rt_recipe")
+                val removed = run("pdraw runtime budget remove global *")
+                if (list < 1 || added < 1 || !restored || stop != 1 || delete != 1 || removed < 0) {
+                    throw IllegalStateException(
+                        "list=$list added=$added restored=$restored stop=$stop delete=$delete removed=$removed " +
+                            "names=${work.nekow.particledrawing.core.runtime.RuntimeInstances.records().map { it.name }}",
+                    )
+                }
+                true
             }
             check("原子运行时：自定义事件") {
                 run("pdraw runtime event subscribe custom selftest:signal label st_custom") == 1 &&
