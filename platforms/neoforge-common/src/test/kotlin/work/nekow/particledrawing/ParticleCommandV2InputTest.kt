@@ -78,6 +78,32 @@ class ParticleCommandV2InputTest {
         assertFailsWith<CommandSyntaxException> { CommandLook.parse(CommandInput("size 0.2 size_relative 1 2")) }
     }
 
+    @Test fun emitterSectionsCanBeMixedWithoutReorderingLets() {
+        val draft = Draft(RecipeAnchor(Vec3.ZERO))
+        val input = CommandInput(
+            "life 40 let radius 2 sample count 3 sim_range 32 preserve " +
+                "move set vx speed let speed radius/2 subemit count 1 life 10 start",
+        )
+        EmitterDeclaration.parse(input, emptyList()).apply(draft, EmitterDeclaration.Binding(null, "mixed"))
+        input.expect("start")
+        input.finish()
+        assertEquals(listOf("radius", "speed"), draft.recipe.lets.keys.toList())
+        assertEquals("speed", draft.recipe.motion["vx"])
+        assertEquals(40, draft.recipe.lifetime)
+        assertEquals(10, draft.recipe.subEmit?.lifetime)
+        assertTrue(draft.recipe.preserveSimulation)
+        assertFailsWith<CommandSyntaxException> {
+            EmitterDeclaration.parse(CommandInput("life 40 rate 2 life 30"), emptyList())
+        }
+    }
+
+    @Test fun declarationCompletionUsesTheCurrentFieldPosition() {
+        val raw = "life 40 sa"
+        val input = CommandInput(raw, suggesting = true)
+        EmitterDeclaration.parse(input, emptyList())
+        assertEquals(listOf("life 40 sample"), input.suggestions(SuggestionsBuilder(raw, 0)).build().list.map { it.apply(raw) })
+    }
+
     @Test fun suggestionsReplaceOnlyTheCurrentArgument() {
         val input = CommandInput("name sam", suggesting = true)
         assertEquals("name", input.name())

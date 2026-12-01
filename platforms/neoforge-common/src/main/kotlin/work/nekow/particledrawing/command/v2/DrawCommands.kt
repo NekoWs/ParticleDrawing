@@ -195,7 +195,6 @@ internal object DrawCommands {
         val force = if (shape == "field" && input.take("force")) input.vector("force") else null
         val forceTicks = if (force != null && input.take("force_ticks")) input.integer("force_ticks", -1) else -1
         val look = if (input.take("look")) CommandLook.parse(input, if (shape == "beam") beamLook else CommandLook.fields) else emptyMap()
-        if (shape == "beam" && look.keys.any { it !in beamLook }) input.invalid("beam look", look.keys.first { it !in beamLook })
         val life = if (input.take("life")) input.integer("life", -1) else -1
         val stagger = if (input.take("stagger")) input.integer("stagger", 0, Int.MAX_VALUE - 1) else 0
         if (stagger != 0 && shape in setOf("field", "dot")) input.invalid("stagger 0 for $shape", stagger.toString())
@@ -352,7 +351,7 @@ internal object DrawCommands {
             maxOf(entry.membersReadyTick, AnimationScheduler.currentTick() + readyDelay)
     }
 
-    fun advanced(input: CommandInput, source: CommandSourceStack): () -> Int {
+    fun group(input: CommandInput, source: CommandSourceStack): () -> Int {
         val dimension = ParticleUtils.dimensionUUID(source.level)
         if (input.take("list")) {
             input.finish()

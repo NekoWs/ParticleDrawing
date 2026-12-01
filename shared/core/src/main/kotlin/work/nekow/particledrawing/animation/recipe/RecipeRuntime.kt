@@ -82,7 +82,7 @@ class RecipeRuntime(
     private val birthOut = LinkedHashMap<String, Double>()
     internal var frame: RecipeFrame? = RecipeFrame.IDENTITY
         private set
-    private var persistent: Map<String, Int> = persistentSlots()
+    private var persistent: Map<String, Int> = emptyMap()
     private var checkSlots: IntArray = intArrayOf()
     private var checkNames: Array<String> = arrayOf()
 
@@ -118,24 +118,9 @@ class RecipeRuntime(
     private fun rebuildLayout() {
         listens.fill(false)
         for (rule in recipe.emissions) listens[rule.event.ordinal] = true
-        persistent = persistentSlots()
-        val slots = expressions.slots
-        val names = ArrayList<String>(slots.map.size)
-        val indices = ArrayList<Int>(slots.map.size)
-        for ((name, slot) in slots.map) {
-            if (name in RecipeExpressions.INPUT_SLOTS) continue
-            names += name
-            indices += slot
-        }
-        checkSlots = indices.toIntArray()
-        checkNames = names.toTypedArray()
-    }
-
-    private fun persistentSlots(): Map<String, Int> {
-        val slots = expressions.slots.map
-        val out = LinkedHashMap<String, Int>(slots.size)
-        for ((name, slot) in slots) if (name !in RecipeExpressions.INPUT_SLOTS) out[name] = slot
-        return out
+        persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS }
+        checkSlots = persistent.values.toIntArray()
+        checkNames = persistent.keys.toTypedArray()
     }
 
     /** 有没有锚点偏移公式。 */
@@ -175,8 +160,8 @@ class RecipeRuntime(
         triggers.clear()
         neighbors?.let(::snapshotNeighbors)
         val fast = expressions.fast
-        if (fast != null) advanceFast(fast) else advanceSlow()
-        collectRemoved()
+        val hasDead = if (fast != null) advanceFast(fast) else advanceSlow()
+        if (hasDead) collectRemoved() else removed.clear()
         if (listens[ParticleEvent.DEATH.ordinal]) for (particle in removed) {
             trigger(ParticleEvent.DEATH, particle, frameOf(particle))
         }
@@ -190,7 +175,7 @@ class RecipeRuntime(
             if (!particle.alive) continue
             val space = inputFrame(particle) ?: continue
             val r = particle.regs
-            val velocity = space.velocity(Vec3(r[Reg.VX], r[Reg.VY], r[Reg.VZ]))
+            val velocity = space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
             target.add(particle, space.position(particle.x, particle.y, particle.z), velocity)
         }
     }
@@ -304,7 +289,7 @@ class RecipeRuntime(
             if (triggers.size < MAX_EVENTS_PER_TICK) {
                 val position = surface?.position ?: space.position(particle.x, particle.y, particle.z)
                 val r = particle.regs
-                val velocity = incoming ?: space.velocity(Vec3(r[Reg.VX], r[Reg.VY], r[Reg.VZ]))
+                val velocity = incoming ?: space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
                 triggers += Trigger(rule, EventInput(
                     position, velocity, surface?.normal ?: Vec3.ZERO, surface?.material, rule.decalRadius, rule.wrapDecal,
                 ))
@@ -316,16 +301,26 @@ class RecipeRuntime(
 
     // ── 热路径 ────────────────────────────────────────────────────────────────
 
-    private fun advanceFast(fast: RecipeFast) {
+    private inline fun advanceParticles(advance: (Particle) -> Unit): Boolean {
+        var hasDead = false
+        for (p in particles) {
+            if (p.alive) {
+                p.age++
+                if (p.lifetime > 0 && p.age >= p.lifetime) p.alive = false
+                else advance(p)
+            }
+            if (!p.alive) hasDead = true
+        }
+        return hasDead
+    }
+
+    private fun advanceFast(fast: RecipeFast): Boolean {
         val program = fast.tick.program
         val stack = fast.tickStack
         val killSlot = fast.base
         val t = ticks * 50.0
         val n = recipe.seeds.size.toDouble()
-        for (p in particles) {
-            if (!p.alive) continue
-            p.age++
-            if (p.lifetime > 0 && p.age >= p.lifetime) { p.alive = false; continue }
+        return advanceParticles { p ->
             val r = p.regs
             r[Reg.N] = n
             r[Reg.T] = t
@@ -336,9 +331,11 @@ class RecipeRuntime(
             val z = p.z
             inputs.prepare(p, inputFrame(p), neighbors)
             program.exec(r, stack, null)
-            if (r[killSlot] != 0.0) { p.alive = false; continue }
-            integrate(p, x, y, z, fast.writesX, fast.writesY, fast.writesZ)
-            validateFast(p)
+            if (r[killSlot] != 0.0) p.alive = false
+            else {
+                integrate(p, x, y, z, fast.writesX, fast.writesY, fast.writesZ)
+                validateParticle(p)
+            }
         }
     }
 
@@ -346,7 +343,7 @@ class RecipeRuntime(
         val regs = p.regs
         inputs.prepare(p, p.birthFrame, neighbors)
         fast.birth.program.exec(regs, fast.birthStack, null)
-        validateFast(p)
+        validateParticle(p)
         p.initialPosition = p.position
         regs[RecipeExpressions.DX] = p.initialPosition.x
         regs[RecipeExpressions.DY] = p.initialPosition.y
@@ -357,7 +354,7 @@ class RecipeRuntime(
         return regs[fast.base] != 0.0 && regs[fast.base + 1] == 0.0
     }
 
-    private fun validateFast(p: Particle) {
+    private fun validateParticle(p: Particle) {
         val r = p.regs
         val slots = checkSlots
         for (i in slots.indices) requireLocalized(r[slots[i]].isFinite()) { translation("error.expression.nonfinite_output", checkNames[i]) }
@@ -375,28 +372,26 @@ class RecipeRuntime(
 
     // ── 解释器回退路径 ────────────────────────────────────────────────────────
 
-    private fun advanceSlow() {
-        for (p in particles) {
-            if (!p.alive) continue
-            p.age++
-            if (p.lifetime > 0 && p.age >= p.lifetime) { p.alive = false; continue }
+    private fun advanceSlow(): Boolean =
+        advanceParticles { p ->
             prepare(p)
-            if (expressions.kills()) { p.alive = false; continue }
-            val outputs = expressions.evaluateInto(expressions.motion, motionOut)
-            val x = p.x
-            val y = p.y
-            val z = p.z
-            storeOutputs(p, outputs)
-            integrate(p, x, y, z, "x" in outputs, "y" in outputs, "z" in outputs)
-            validateSlow(p)
+            if (expressions.kills()) p.alive = false
+            else {
+                val outputs = expressions.evaluateInto(expressions.motion, motionOut)
+                val x = p.x
+                val y = p.y
+                val z = p.z
+                storeOutputs(p, outputs)
+                integrate(p, x, y, z, "x" in outputs, "y" in outputs, "z" in outputs)
+                validateParticle(p)
+            }
         }
-    }
 
     private fun spawnSlow(p: Particle): Boolean {
         val regs = p.regs
         prepare(p, p.birthFrame)
         storeOutputs(p, expressions.evaluateInto(expressions.birth, birthOut))
-        validateSlow(p)
+        validateParticle(p)
         p.initialPosition = p.position
         regs[RecipeExpressions.DX] = p.initialPosition.x
         regs[RecipeExpressions.DY] = p.initialPosition.y
@@ -434,7 +429,7 @@ class RecipeRuntime(
         val space = frameOf(p)
         val from = p.previousWorldPosition ?: space.position(oldX, oldY, oldZ)
         val to = space.position(p.x, p.y, p.z)
-        val incoming = space.velocity(Vec3(r[Reg.VX], r[Reg.VY], r[Reg.VZ]))
+        val incoming = space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
         val contact = solveMovement(p, query, space, from, to, incoming)
         p.previousWorldPosition = contact?.position ?: to
         if (contact == null) return
@@ -486,17 +481,17 @@ class RecipeRuntime(
     }
 
     /** 把持久槽读进复用的 map，供解释器按名字取值。 */
-    private fun loadPersistent(p: Particle) {
-        attrMap.clear()
-        for ((name, slot) in persistent) attrMap[name] = p.regs[slot]
-    }
-
-    private fun prepare(p: Particle, space: RecipeFrame? = inputFrame(p)) {
-        loadPersistent(p)
+    private fun prepare(
+        p: Particle, space: RecipeFrame? = inputFrame(p),
+        expressions: RecipeExpressions = this.expressions, inputs: RecipeInputReader = this.inputs,
+        neighbors: ParticleNeighbors? = this.neighbors, attributes: MutableMap<String, Double> = attrMap,
+    ) {
+        attributes.clear()
+        for ((name, slot) in persistent) attributes[name] = p.regs[slot]
         // 慢路径按名字求值：探测结果也写进这张表，公式才读得到。
-        inputs.readInto(p, space, neighbors, attrMap)
+        inputs.readInto(p, space, neighbors, attributes)
         expressions.prepare(
-            attrMap,
+            attributes,
             p.index.toDouble(), recipe.seeds.size.toDouble(), p.seed.u, ticks * 50.0, 1.0,
             p.age.toDouble(), p.lifetime.toDouble(),
             if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0,
@@ -504,22 +499,6 @@ class RecipeRuntime(
             p.seed.position.x, p.seed.position.y, p.seed.position.z,
             recipe.variables,
         )
-    }
-
-    private fun validateSlow(p: Particle) {
-        val r = p.regs
-        val slots = checkSlots
-        for (i in slots.indices) requireLocalized(r[slots[i]].isFinite()) { translation("error.expression.nonfinite_output", checkNames[i]) }
-        requireLocalized(r[Reg.SC] >= 0.0) { translation("error.expression.scale") }
-        requireLocalized(r[Reg.R] in 0.0..1.0) { translation("error.expression.red") }
-        requireLocalized(r[Reg.G] in 0.0..1.0) { translation("error.expression.green") }
-        requireLocalized(r[Reg.B] in 0.0..1.0) { translation("error.expression.blue") }
-        requireLocalized(r[Reg.A] in 0.0..1.0) { translation("error.expression.alpha") }
-        requireLocalized(r[Reg.LIGHT] in 0.0..15.0) { translation("error.expression.light") }
-        requireLocalized(r[Reg.X].toFloat().isFinite() && r[Reg.Y].toFloat().isFinite() && r[Reg.Z].toFloat().isFinite()) {
-            translation("error.render.position_range")
-        }
-        requireLocalized(r[Reg.SC].toFloat().isFinite()) { translation("error.render.scale_range") }
     }
 
     /** 写一颗粒子的初值：属性、本刻输入与 state（寄存器数组本身已清零）。 */
@@ -559,18 +538,7 @@ class RecipeRuntime(
         val selected = arrayListOf<Pair<Particle, Map<String, Double>>>()
         val map = HashMap<String, Double>(32)
         for (p in particles) {
-            map.clear()
-            for ((name, slot) in persistent) map[name] = p.regs[slot]
-            editInputs.readInto(p, inputFrame(p), editNeighbors, map)
-            edit.prepare(
-                map,
-                p.index.toDouble(), recipe.seeds.size.toDouble(), p.seed.u, ticks * 50.0, 1.0,
-                p.age.toDouble(), p.lifetime.toDouble(),
-                if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0,
-                p.initialPosition.x, p.initialPosition.y, p.initialPosition.z,
-                p.seed.position.x, p.seed.position.y, p.seed.position.z,
-                recipe.variables,
-            )
+            prepare(p, expressions = edit, inputs = editInputs, neighbors = editNeighbors, attributes = map)
             if (edit.accepts()) selected += p to if (remove) emptyMap() else HashMap(edit.evaluate(edit.birth))
         }
         for ((p, outputs) in selected) {
@@ -579,7 +547,7 @@ class RecipeRuntime(
             } else {
                 storeOutputs(p, outputs)
                 if ("x" in outputs || "y" in outputs || "z" in outputs) p.previousWorldPosition = null
-                validateSlow(p)
+                validateParticle(p)
             }
         }
         collectRemoved()

@@ -29,7 +29,7 @@
 
 ## 4. 行为约束
 
-- 延迟/异步失败不再只写日志：`/pdraw particle advanced group <name> status` 可查最近错误，在线执行者会收到一次回显；错误日志按首次/每 5 秒限频。
+- 延迟/异步失败不再只写日志：`/pdraw particle group <name> status` 可查最近错误，在线执行者会收到一次回显；错误日志按首次/每 5 秒限频。
 - `ParticleGroup.add` 在程序首次下发后会抛本地化误用异常（无运行时加入成员协议；全量 re-arm 会双重变换）。
 - 无限寿命来源 `stop` 后与活跃来源分开计额（active 1024 / stopped 256；synced 64 / 32），超限 FIFO 强制 `REMOVE`；`ParticleSourceHandle.isActive()` 仍表示条目已登记（停止但待清理也为 true，便于 `clear/delete` 和重启）。
 - 相机 FOV 与编辑器预览一致：有 SET 用 SET，无 SET 时 OP 按绝对值；其他相机分量 SET+OP。

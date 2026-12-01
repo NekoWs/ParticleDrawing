@@ -5,7 +5,6 @@ import net.minecraft.network.FriendlyByteBuf
 import work.nekow.particledrawing.api.ParticleTextures
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.api.particleVisual
-import work.nekow.particledrawing.command.ParticleCommandOptionParser
 import work.nekow.particledrawing.core.network.ParticleVisualCodec
 import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.animation.script.compileFunctionObject
@@ -55,7 +54,7 @@ class ParticleTexturesTest {
         assertEquals(expected, ParticleTextures.of("end_rod"))
         assertEquals(expected, ParticleVisual().particleTexture("minecraft:end_rod").texture)
         assertEquals(expected, particleVisual { particleTexture("end_rod") }.texture)
-        assertEquals(expected, ParticleCommandOptionParser.parse("texture=$expected").visual.texture)
+        assertEquals(expected, lookOptions("texture $expected").visual.texture)
         assertEquals("particle:example:magic#2", ParticleTextures.of("example:magic", 2))
         assertEquals("particle:minecraft:end_rod#0", ParticleTextures.of("end_rod", 0))
         assertEquals("particle:minecraft:end_rod@8", ParticleTextures.animated("end_rod", 8.0))

@@ -55,6 +55,17 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         private val scalarSections = setOf("at", "sample", "filter", "kill", "orbit", "window", "collide", "subemit",
             "sim_range", "strand", "life", "rate", "interval", "max", "spacing", "follow", "select", "probe", "on")
         private val environmentFields = setOf("entity_radius", "entity_type", "neighbor_radius")
+        private val boundedFields = mapOf(
+            "life" to -1..ParticleRecipe.MAX_LIFETIME,
+            "rate" to 1..ParticleRecipe.MAX_RATE,
+            "interval" to 1..ParticleRecipe.MAX_EMIT_TICK,
+            "max" to 1..ParticleRecipe.MAX_ALIVE,
+        )
+        private val declarationFields = setOf(
+            "at", "sample", "let", "spawn", "move", "filter", "kill", "orbit", "look", "strand",
+            "life", "rate", "interval", "max", "window", "spacing", "sim_range", "follow", "collide", "subemit", "with",
+        )
+        private val emitterLook = CommandLook.fields - "gradient"
         private const val MIN_TEXT_HEIGHT = 0.001
         private const val MAX_TEXT_HEIGHT = 1_000_000.0
         private val default get() = Draft(RecipeAnchor(CoreVec3.ZERO))
@@ -66,107 +77,104 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 if (!repeat && !seen.add(field)) input.invalid("distinct field", field)
                 changes += Change(field, change)
             }
-            if (input.take("at")) add("at", change = anchor(input, names))
-            if (input.take("sample")) add("sample", change = sampling(input))
-            while (input.take("let")) {
-                val name = input.identifier()
-                val formula = input.formula("let")
-                add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
-            }
-            for ((stage, shorthand) in listOf("spawn" to "position", "move" to "velocity")) {
-                while (input.take(stage)) {
-                    val field = if (input.take("set")) input.output() else shorthand
-                    val formula = input.formula(field)
-                    add("$stage.$field") {
-                        if (stage == "spawn") rawBirth = birth() + (field to formula)
-                        else recipe = recipe.copy(motion = recipe.motion + (field to formula))
+            while (true) {
+                val field = input.takeChoice(declarationFields) ?: break
+                when (field) {
+                    "at" -> add(field, change = anchor(input, names))
+                    "sample" -> add(field, change = sampling(input))
+                    "let" -> {
+                        val name = input.identifier()
+                        val formula = input.formula(field)
+                        add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
+                    }
+                    "spawn", "move" -> {
+                        val output = if (input.take("set")) input.output() else if (field == "spawn") "position" else "velocity"
+                        val formula = input.formula(output)
+                        add("$field.$output") {
+                            if (field == "spawn") rawBirth = birth() + (output to formula)
+                            else recipe = recipe.copy(motion = recipe.motion + (output to formula))
+                        }
+                    }
+                    "filter", "kill", "orbit" -> {
+                        val formula = input.formula(field)
+                        add(field) {
+                            recipe = when (field) {
+                                "filter" -> recipe.copy(where = formula)
+                                "kill" -> recipe.copy(kill = formula)
+                                else -> recipe.copy(orbit = formula)
+                            }
+                        }
+                    }
+                    "look" -> {
+                        val look = CommandLook.parse(input, emitterLook)
+                        val slots = look.keys.map(CommandLook::slot).toSet()
+                        add(field) {
+                            appearance.keys.removeAll { CommandLook.slot(it) in slots }
+                            appearance.putAll(look)
+                        }
+                    }
+                    "strand" -> {
+                        val samples = input.integer(field, 0, ParticleRecipe.MAX_SEEDS)
+                        add(field) { recipe = recipe.copy(strandSamples = samples) }
+                    }
+                    "life", "rate", "interval", "max" -> {
+                        val range = boundedFields.getValue(field)
+                        val value = input.integer(field, range.first, range.last)
+                        add(field) {
+                            recipe = when (field) {
+                                "life" -> recipe.copy(lifetime = value)
+                                "rate" -> recipe.copy(rate = value)
+                                "interval" -> recipe.copy(interval = value)
+                                else -> recipe.copy(maxAlive = value)
+                            }
+                        }
+                    }
+                    "window" -> {
+                        val from = input.integer(field, 0, ParticleRecipe.MAX_EMIT_TICK)
+                        val until = if (input.take("until")) input.integer("until", from + 1, ParticleRecipe.MAX_EMIT_TICK) else -1
+                        add(field) { recipe = recipe.copy(emitFromTick = from, emitUntilTick = until) }
+                    }
+                    "spacing" -> {
+                        val spacing = input.number(field)
+                        add(field) { recipe = recipe.copy(spacing = spacing) }
+                    }
+                    "sim_range" -> {
+                        val range = input.number(field)
+                        val preserve = input.take("preserve") && input.flag()
+                        add(field) { recipe = recipe.copy(simulationRange = range, preserveSimulation = preserve) }
+                    }
+                    "follow" -> {
+                        val follow = input.boolean()
+                        add(field) { recipe = recipe.copy(follow = follow) }
+                    }
+                    "collide" -> {
+                        val mode = input.collision()
+                        val bounce = if (input.take("bounce")) input.number("bounce") else 0.35
+                        val friction = if (input.take("friction")) input.number("friction") else 0.55
+                        val size = if (input.take("half_size")) input.number("half_size") else 0.0
+                        val steps = if (input.take("steps")) input.integer("steps", 1, ParticleRecipe.MAX_COLLISION_STEPS) else 1
+                        add(field) {
+                            recipe = recipe.copy(collision = mode, bounce = bounce, friction = friction,
+                                collisionHalfSize = size, collisionSteps = steps)
+                        }
+                    }
+                    "subemit" -> {
+                        val value = if (input.take("off")) null else {
+                            val defaults = SubEmit()
+                            input.expect("count")
+                            val count = input.integer("count", 1, SubEmit.MAX_COUNT)
+                            val life = if (input.take("life")) input.integer("life", 1, ParticleRecipe.MAX_LIFETIME) else defaults.lifetime
+                            val speed = if (input.take("speed")) input.number("speed") else defaults.speed
+                            val scale = if (input.take("scale")) input.number("scale") else defaults.scale
+                            defaults.copy(count = count, lifetime = life, speed = speed, scale = scale)
+                        }
+                        add(field) { recipe = recipe.copy(subEmit = value) }
+                    }
+                    "with" -> {
+                        val change = advanced(input, names)
+                        add(change.field, change.field == "probe" || change.field == "on", change.apply)
                     }
                 }
-            }
-            for (stage in listOf("filter", "kill", "orbit")) {
-                if (!input.take(stage)) continue
-                val formula = input.formula(stage)
-                add(stage) {
-                    recipe = when (stage) {
-                        "filter" -> recipe.copy(where = formula)
-                        "kill" -> recipe.copy(kill = formula)
-                        else -> recipe.copy(orbit = formula)
-                    }
-                }
-            }
-            if (input.take("look")) {
-                val look = CommandLook.parse(input, CommandLook.fields - "gradient")
-                if ("gradient" in look) input.invalid("emitter look color", "gradient")
-                add("look") {
-                    val slots = look.keys.map(CommandLook::slot).toSet()
-                    appearance.keys.removeAll { CommandLook.slot(it) in slots }
-                    appearance.putAll(look)
-                }
-            }
-            if (input.take("strand")) {
-                val samples = input.integer("strand", 0, ParticleRecipe.MAX_SEEDS)
-                add("strand") { recipe = recipe.copy(strandSamples = samples) }
-            }
-            for ((field, range) in mapOf(
-                "life" to -1..ParticleRecipe.MAX_LIFETIME,
-                "rate" to 1..ParticleRecipe.MAX_RATE,
-                "interval" to 1..ParticleRecipe.MAX_EMIT_TICK,
-                "max" to 1..ParticleRecipe.MAX_ALIVE,
-            )) {
-                if (!input.take(field)) continue
-                val value = input.integer(field, range.first, range.last)
-                add(field) {
-                    recipe = when (field) {
-                        "life" -> recipe.copy(lifetime = value)
-                        "rate" -> recipe.copy(rate = value)
-                        "interval" -> recipe.copy(interval = value)
-                        else -> recipe.copy(maxAlive = value)
-                    }
-                }
-            }
-            if (input.take("window")) {
-                val from = input.integer("window", 0, ParticleRecipe.MAX_EMIT_TICK)
-                val until = if (input.take("until")) input.integer("until", from + 1, ParticleRecipe.MAX_EMIT_TICK) else -1
-                add("window") { recipe = recipe.copy(emitFromTick = from, emitUntilTick = until) }
-            }
-            if (input.take("spacing")) {
-                val spacing = input.number("spacing")
-                add("spacing") { recipe = recipe.copy(spacing = spacing) }
-            }
-            if (input.take("sim_range")) {
-                val range = input.number("sim_range")
-                val preserve = input.take("preserve") && input.boolean()
-                add("sim_range") { recipe = recipe.copy(simulationRange = range, preserveSimulation = preserve) }
-            }
-            if (input.take("follow")) {
-                val follow = input.boolean()
-                add("follow") { recipe = recipe.copy(follow = follow) }
-            }
-            if (input.take("collide")) {
-                val mode = input.collision()
-                val bounce = if (input.take("bounce")) input.number("bounce") else 0.35
-                val friction = if (input.take("friction")) input.number("friction") else 0.55
-                val size = if (input.take("half_size")) input.number("half_size") else 0.0
-                val steps = if (input.take("steps")) input.integer("steps", 1, ParticleRecipe.MAX_COLLISION_STEPS) else 1
-                add("collide") {
-                    recipe = recipe.copy(collision = mode, bounce = bounce, friction = friction,
-                        collisionHalfSize = size, collisionSteps = steps)
-                }
-            }
-            if (input.take("subemit")) {
-                val value = if (input.take("off")) null else {
-                    input.expect("count")
-                    val count = input.integer("count", 1, SubEmit.MAX_COUNT)
-                    val life = if (input.take("life")) input.integer("life", 1, ParticleRecipe.MAX_LIFETIME) else 12
-                    val speed = if (input.take("speed")) input.number("speed") else SubEmit().speed
-                    val scale = if (input.take("scale")) input.number("scale") else SubEmit().scale
-                    SubEmit().copy(count = count, lifetime = life, speed = speed, scale = scale)
-                }
-                add("subemit") { recipe = recipe.copy(subEmit = value) }
-            }
-            while (input.take("with")) {
-                val change = advanced(input, names)
-                add(change.field, change.field in setOf("probe", "on"), change.apply)
             }
             return EmitterDeclaration(changes)
         }

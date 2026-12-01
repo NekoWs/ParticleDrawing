@@ -22,10 +22,11 @@ import java.util.UUID
 internal object EmitterCommands {
     private data class Template(val declaration: EmitterDeclaration?, val snapshot: Draft?)
     private val templates = hashMapOf<UUID, LinkedHashMap<String, Template>>()
+    private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected")
+    private val startModes = setOf("standard", "instanced", "synced")
+    private val burstModes = startModes + "gpu"
 
     private data class Launch(val burst: Boolean, val mode: String) {
-        val label get() = if (burst) "burst" else "start"
-
         fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet()): () -> UUID =
             ServerParticleSources.prepareStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
                 when (mode) {
@@ -40,7 +41,9 @@ internal object EmitterCommands {
         val names = CommandParticleRecipes.names(dimension)
         return when (op) {
             "emitter" -> {
-                val name = input.name(names)
+                val op = input.takeChoice(operations)
+                if (op != null) return operate(input, source, dimension, names, op)
+                val name = input.name(names, reserved = operations)
                 val declaration = EmitterDeclaration.parse(input, names)
                 val launch = input.launch()
                 val dryrun = input.end()
@@ -117,7 +120,6 @@ internal object EmitterCommands {
                     success(source, pattern, "stop", targets.size)
                 }
             }
-            "advanced" -> advanced(input, source, dimension, names)
             else -> throw work.nekow.particledrawing.i18n.LocalizedStateException(translation("error.command.v2.failed"))
         }
     }
@@ -151,22 +153,17 @@ internal object EmitterCommands {
     }
 
     private fun CommandInput.mode(burst: Boolean): Launch {
-        val valid = listOf("standard", "instanced", "synced") + if (burst) listOf("gpu") else emptyList()
+        val valid = if (burst) burstModes else startModes
         // 两种写法都收：裸写 standard/instanced/... 与显式 mode <m>（与 bind 一致）。
         if (take("mode")) {
             val raw = value("mode", valid)
             if (raw !in valid) invalid("mode (${valid.joinToString("|")})", raw)
             return Launch(burst, raw)
         }
-        val picked = valid.firstOrNull { peek() == it }
-        if (picked != null) {
-            take(picked)
-            return Launch(burst, picked)
-        }
+        val picked = takeChoice(valid)
+        if (picked != null) return Launch(burst, picked)
         // 明确的模式词但当前动词不支持（如 start gpu）要给出可用值，而不是落到 end-of-command。
-        if (peek() in setOf("standard", "instanced", "synced", "gpu")) {
-            invalid("mode (${valid.joinToString("|")})", peek())
-        }
+        if (peek() in burstModes) invalid("mode (${valid.joinToString("|")})")
         return Launch(burst, "standard")
     }
 
@@ -212,15 +209,15 @@ internal object EmitterCommands {
         return result(source, name, draft, launch, dryrun)
     }
 
-    private fun advanced(
-        input: CommandInput, source: CommandSourceStack, dimension: UUID, names: List<String>,
+    private fun operate(
+        input: CommandInput, source: CommandSourceStack, dimension: UUID, names: List<String>, op: String,
     ): () -> Int {
-        if (input.take("list")) {
+        if (op == "list") {
             input.finish()
             return { list(source, names, "command.v2.list_empty.emitter") }
         }
         val name = input.name(names)
-        return when (val op = input.choice(listOf("inspect", "edit", "apply", "remove_selected"))) {
+        return when (op) {
             "inspect" -> {
                 input.finish()
                 command {

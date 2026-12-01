@@ -9,7 +9,7 @@ pdraw particle draw circle as ring at ~ ~1 ~ radius 3 count 96 look color aqua
 pdraw particle delete group ring
 ```
 
-`as` 命名组，重复执行会完整替换同名组。省略 `as` 时各次绘制独立，反馈与 `/pdraw particle advanced group list` 会显示 `anon:…` 临时组名，复制这个名字即可清理单组。临时组在成员与待出生任务耗尽后自动回收。`at` 或 `from` 用原版坐标，支持 `~` 与 `^`。`group_pivot` 覆盖组轴心。`also` 将下一个图元加入同一组，每个图元可有自己的外观、寿命和错峰设置。
+`as` 命名组，重复执行会完整替换同名组。省略 `as` 时各次绘制独立，反馈与 `/pdraw particle group list` 会显示 `anon:…` 临时组名，复制这个名字即可清理单组。临时组在成员与待出生任务耗尽后自动回收。`at` 或 `from` 用原版坐标，支持 `~` 与 `^`。`group_pivot` 覆盖组轴心。`also` 将下一个图元加入同一组，每个图元可有自己的外观、寿命和错峰设置。
 
 常用形状包括 `dot`、`field`、`line`、`beam`、`helix`、`circle`、`disc`、`triangle`、`hexagram`、`rect`、`sphere`、`cuboid`、`text`、`sin` 和 `expr`。查看[图元参数](command-v2-design.md#31-声明与几何)和[外观字段](command-v2-design.md#32-外观-look)。
 
@@ -126,7 +126,7 @@ pdraw particle clear emitter rising
 pdraw particle delete emitter rising
 ```
 
-`emitter` 定义完整配方。省略 `start` 或 `burst` 时只存配置。同名完整声明成功后清除旧实例。`stop` 停止出生，已有粒子按寿命运行。`clear` 清理实例并保留配置，`delete` 连同配置一起删除。`dryrun` 校验整条声明并回显样本数。
+`emitter` 定义完整配方。省略 `start` 或 `burst` 时只存配置。同名完整声明成功后清除旧实例。`stop` 停止出生，已有粒子按寿命运行。`clear` 清理实例并保留配置，`delete` 连同配置一起删除。`dryrun` 校验整条声明并回显样本数。声明段落可按任意顺序填写，例如 `emitter rising life 20 at ~ ~1 ~ start`。
 
 `spawn` 默认写出生位置，`move` 默认写逐刻速度。用 `spawn set velocity …` 写出生速度，或用 `move set position …` 直接控制逐刻位置。`let` 按声明顺序求值，公式中的 `u` 是采样参数，`t` 是运行毫秒，`age` 和 `life` 是刻数。带空格的公式用双引号括起。
 
@@ -135,7 +135,9 @@ pdraw particle template colored_dot at ~ ~1 ~ sample count 1 look color red life
 pdraw particle use colored_dot as blue_dot look color blue burst
 ```
 
-模板中的坐标和选择器在 `use` 时按当时的命令源解析。用 `without orbit`、`without look.trail` 等清除继承值。要在原有效果上修改参数，可用 `advanced emitter <名字> edit …`。需要复用所有设置时可用 `template <名字> from emitter <发射器>` 保存快照。
+模板中的坐标和选择器在 `use` 时按当时的命令源解析。用 `without orbit`、`without look.trail` 等清除继承值。要在原有效果上修改参数，可用 `emitter edit <名字> …`。需要复用所有设置时可用 `template <名字> from emitter <发射器>` 保存快照。
+
+旧数据包里的 `advanced emitter <名字> <操作>` 改为 `emitter <操作> <名字>`，`advanced group …` 改为 `group …`。列出发射器使用 `emitter list`。定义名与操作同名的发射器时，给名字加双引号。
 
 ### 采样与发射窗口
 
@@ -145,7 +147,7 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 
 ### 连续光带
 
-`strand <每条样本数>` 放在 `look` 之后、`life` 之前，按样本顺序把相邻点接成光带。总样本数
+`strand <每条样本数>` 按样本顺序把相邻点接成光带。总样本数
 必须能被每条样本数整除，`strand 0` 恢复独立粒子。每条光带按相邻采样点逐帧更新位置、
 宽度和颜色。纹理沿宽度采样中心截面，`style soft_dot` 提供柔边。滤掉或删除中间样本时，
 光带在缺口处断开。

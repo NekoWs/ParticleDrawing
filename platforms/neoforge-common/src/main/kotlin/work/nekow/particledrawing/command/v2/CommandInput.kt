@@ -22,7 +22,7 @@ import java.util.concurrent.CompletableFuture
 
 internal class CommandInput(
     raw: String,
-    private val suggesting: Boolean = false,
+    val suggesting: Boolean = false,
     val suggestionSource: CommandSourceStack? = null,
 ) {
     private val reader = StringReader(raw)
@@ -112,9 +112,12 @@ internal class CommandInput(
     }
 
     fun take(word: String): Boolean {
-        suggest(listOf(word))
-        if (peek() != word) return false
-        reader.cursor += word.length
+        if (suggesting) suggest(listOf(word))
+        val from = start()
+        val end = from + word.length
+        if (!reader.string.startsWith(word, from) ||
+            end < reader.totalLength && !reader.string[end].isWhitespace()) return false
+        reader.cursor = end
         return true
     }
 
@@ -122,10 +125,13 @@ internal class CommandInput(
         if (!take(word)) invalid(word)
     }
 
-    fun choice(choices: Collection<String>, label: String = choices.joinToString("/"), candidates: Collection<String> = choices): String {
+    fun takeChoice(choices: Collection<String>, candidates: Collection<String> = choices): String? {
         suggest(candidates)
-        return peek().takeIf { it in choices }?.also { reader.cursor += it.length } ?: invalid(label)
+        return peek().takeIf { it in choices }?.also { reader.cursor += it.length }
     }
+
+    fun choice(choices: Collection<String>, label: String? = null, candidates: Collection<String> = choices): String =
+        takeChoice(choices, candidates) ?: invalid(label ?: choices.joinToString("/"))
 
     fun value(label: String, choices: Collection<String> = emptyList()): String {
         if (choices.isNotEmpty()) valueSuggestions(choices)
@@ -166,8 +172,8 @@ internal class CommandInput(
         invalid(label)
     }
 
-    fun name(choices: Collection<String> = emptyList()): String {
-        suggestNames(choices)
+    fun name(choices: Collection<String> = emptyList(), reserved: Set<String> = emptySet()): String {
+        suggestNames(choices, reserved)
         return value("name").also {
             if (!NAME.matches(it)) invalid("name", it)
         }
@@ -180,10 +186,10 @@ internal class CommandInput(
         }
     }
 
-    private fun suggestNames(choices: Collection<String>) {
+    private fun suggestNames(choices: Collection<String>, reserved: Set<String> = emptySet()) {
         if (!suggesting) return
         val quoted = reader.string.getOrNull(start()) == '"'
-        suggest(choices.map { if (quoted || it in RESERVED) quote(it) else it })
+        suggest(choices.map { if (quoted || it in RESERVED || it in reserved) quote(it) else it })
     }
 
     fun integer(label: String, min: Int = Int.MIN_VALUE, max: Int = Int.MAX_VALUE): Int =
@@ -286,9 +292,9 @@ internal object CommandLook {
     private val toggles = setOf("glow", "additive", "billboard", "light_only", "align_velocity")
     private val widths = mapOf("uv" to 4, "spin" to 3, "light_dir" to 2, "trail_width" to 2)
     private val aliases = mapOf("glowing" to "glow", "intensity" to "light_intensity")
-    private val legacy = mapOf("glow" to "glowing", "light_intensity" to "intensity", "size_relative" to "size")
-    val fields = (ParticleCommandOptionParser.appearanceKeys - "size" - aliases.keys) +
-        aliases.values + setOf("size", "size_relative", "gradient")
+    val fields = ParticleCommandOptionParser.appearanceKeys
+    private val keywords = fields + aliases.keys
+    private val sizePairs = setOf("size_world", "size_relative")
     internal const val COLOR_EXPRESSION = "color.expr"
 
     fun key(field: String): String = aliases[field] ?: field
@@ -302,9 +308,12 @@ internal object CommandLook {
     fun parse(input: CommandInput, allowed: Set<String> = fields): Map<String, String> {
         val values = linkedMapOf<String, String>()
         val seen = hashSetOf<String>()
-        do {
-            val candidates = (fields + aliases.keys).filter { key(it) in allowed && slot(it) !in seen }
-            val field = key(input.choice(fields + aliases.keys, candidates = candidates))
+        while (true) {
+            val candidates = if (input.suggesting) keywords.filter { key(it) in allowed && slot(it) !in seen } else emptyList()
+            val next = if (values.isEmpty()) input.choice(keywords, "look field", candidates)
+                else input.takeChoice(keywords, candidates) ?: break
+            val field = key(next)
+            if (field !in allowed) input.invalid("look field", next)
             if (!seen.add(slot(field))) input.invalid("distinct look field", field)
             when {
                 field in toggles -> values[field] = input.flag().toString()
@@ -325,19 +334,17 @@ internal object CommandLook {
                 field == "light_falloff" -> values[field] = input.value(field, LightFalloff.entries.map { it.name.lowercase() })
                 field == "light" -> values[field] = input.value(field, listOf("0", "7", "15"))
                 field == "size" -> values["size_world"] = input.number(field).let { "$it,$it" }
-                field in setOf("size_world", "size_relative") -> values[field] = List(2) { input.number(field) }.joinToString(",")
+                field in sizePairs -> values[field] = List(2) { input.number(field) }.joinToString(",")
                 field == "trail_color" -> values[field] = List(2) {
                     input.value(field, ParticleCommandOptionParser.colorNames + "inherit")
                 }.joinToString(":")
                 field in widths -> values[field] = List(widths.getValue(field)) { input.number(field) }.joinToString(",")
                 else -> values[field] = input.value(field)
             }
-            input.suggest((fields + aliases.keys).filter { key(it) in allowed && slot(it) !in seen })
-        } while (input.peek() in fields || input.peek() in aliases)
+        }
         return values
     }
 
     fun options(values: Map<String, String>, extras: Map<String, String> = emptyMap()) =
-        ParticleCommandOptionParser.parse((values.filterKeys { it != COLOR_EXPRESSION } + extras).entries
-            .joinToString(" ") { (key, value) -> "${legacy[key] ?: key}=${CommandInput.quote(value)}" })
+        ParticleCommandOptionParser.parse((values - COLOR_EXPRESSION) + extras)
 }

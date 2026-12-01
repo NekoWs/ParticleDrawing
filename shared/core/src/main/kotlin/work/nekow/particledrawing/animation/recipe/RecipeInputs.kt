@@ -68,6 +68,7 @@ internal enum class RecipeInput(val key: String, val worldField: ParticleWorldFi
     val readsNeighbors: Boolean get() = ordinal in NEIGHBOR_COUNT.ordinal..NEIGHBOR_VZ.ordinal
 
     val needsWorld: Boolean get() = worldField != null || this == WORLD_LOADED
+    val readsPosition: Boolean get() = ordinal <= WORLD_Z.ordinal || needsWorld || readsNeighbors
 
     fun read(
         position: Vec3, sample: ParticleWorldSample, event: EventInput?, seed: ParticleSeed, neighbors: ParticleNeighbors.Sample,
@@ -140,6 +141,8 @@ internal class RecipeInputReader(
     private val fields = inputs.mapNotNull { (input, _) -> input.worldField }.toSet()
     private val needsWorld = inputs.any { (input, _) -> input.needsWorld }
     val readsNeighbors = inputs.any { (input, _) -> input.readsNeighbors }
+    private val readsPosition = probes.isNotEmpty() || inputs.any { (input, _) -> input.readsPosition }
+    private val hasInputs = probes.isNotEmpty() || inputs.isNotEmpty()
     private val unavailable = ParticleWorldSample()
 
     /** 单次探测的结果缓冲：逐粒子遍历复用，避免每组每刻新建数组。 */
@@ -166,7 +169,8 @@ internal class RecipeInputReader(
         particle: RecipeRuntime.Particle, frame: RecipeFrame?, neighbors: ParticleNeighbors?,
         store: (String, Int, Double) -> Unit,
     ) {
-        val position = frame?.position(particle.x, particle.y, particle.z) ?: Vec3.ZERO
+        if (!hasInputs) return
+        val position = if (readsPosition && frame != null) frame.position(particle.x, particle.y, particle.z) else Vec3.ZERO
         if (inputs.isNotEmpty()) {
             val sample = if (needsWorld && frame != null) world?.sample(position, fields, entities) ?: unavailable else unavailable
             val nearby = if (readsNeighbors && frame != null) neighbors?.at(particle, position) ?: ParticleNeighbors.EMPTY

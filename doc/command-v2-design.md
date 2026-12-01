@@ -4,7 +4,7 @@
 
 ## 1. 范围与命令入口
 
-命令方块和数据包可以用一条命令定义并播放一个效果。常用字段使用固定段顺序和关键字补全。公式沿用现有脚本前端和配方求值器。完整声明默认覆盖同维度的同名定义，原地修改和追加编排有显式入口。
+命令方块和数据包可以用一条命令定义并播放一个效果。发射器声明的各段可按需排列，并提供关键字补全。公式沿用现有脚本前端和配方求值器。完整声明默认覆盖同维度的同名定义，原地修改和追加编排有显式入口。
 
 | 入口 | 用途 |
 | --- | --- |
@@ -13,16 +13,17 @@
 | `particle template` / `particle use` | 保存发射器模板、覆盖字段后实例化 |
 | `particle start` / `particle burst` / `particle stop` | 控制已有发射器 |
 | `particle clear` / `particle delete` | 分别清理实例与删除命名对象 |
-| `particle advanced` | 配方热更新、复杂世界输入、已有组的追加与编排 |
+| `particle emitter edit` | 原地更新配方及世界输入 |
+| `particle group` | 管理已有组，以及追加图元、编排和形变 |
 | `particle pointset` | 把采样结果存成命名点集，供形变等消费者复用 |
 
 命令均位于 `/pdraw` 下。`particle field`、`camera`、`animation`、`texture`、`light` 继续使用现有入口。`/pdraw help` 保留，粒子帮助改用 v2 语法。
 
-v2 发布时删除 `particle batch`、`particle group`、`particle add`、`particle program` 和旧分步 `particle emitter` 语法。各 Minecraft 目标共用命令语义和错误条件。公开 Kotlin/Java API 和编辑器文件格式沿用原契约。
+旧版的 `particle batch`、`particle add` 及旧组操作、程序和分步发射器语法见第 9 节迁移表。各 Minecraft 目标共用命令语义和错误条件。公开 Kotlin/Java API 和编辑器文件格式沿用原契约。
 
 ## 2. 通用语法
 
-- 表格和代码块中的 `<…>` 是参数，`[…]` 可选，`{…}` 可重复，`|` 表示择一。关键字使用小写。命名对象按大小写区分，名称匹配 `[A-Za-z0-9_.:-]{1,64}`。发射器、模板、组分别在当前维度查找。和命令关键字同名时可加双引号，例如 `advanced emitter "list" inspect`。补全应返回可直接执行的名称。
+- 表格和代码块中的 `<…>` 是参数，`[…]` 可选，`{…}` 可重复，`|` 表示择一。关键字使用小写。命名对象按大小写区分，名称匹配 `[A-Za-z0-9_.:-]{1,64}`。发射器、模板、组分别在当前维度查找。和命令关键字同名时可加双引号，例如 `emitter "list" life 40`。补全应返回可直接执行的名称。
 - 数字使用有限十进制数。刻数和数量必须是整数，禁止自动取整。非退化尺寸、步长和成员上限按各段校验。角度为度，距离为世界格，速度为格/刻，加速度为格/刻²。
 - `<坐标>` 使用原版 `Vec3Argument` 的绝对、`~` 和 `^` 语义，包括绝对坐标的居中规则。`<向量>` 是三个普通数字，用于偏移、速度和轴。选择器沿用原版单实体参数，在实际命令源上检查权限并解析，支持 `execute as … at …`。
 - `<公式>` 是一个参数。无空白的公式可以裸写，包括括号和逗号。含空白的公式使用双引号，引号内支持 `\"`、`\\`、`\n` 和 `\t`。解析后的公式最多 2048 字符。字符串与资源引用同样支持双引号。文字中的 `\n` 转成换行，`|` 不再有特殊含义。
@@ -70,7 +71,7 @@ v2 发布时删除 `particle batch`、`particle group`、`particle add`、`parti
 - `cuboid size` 用正数边长同时设置三轴。`cuboid edges` 要求三轴尺寸均为正。每条棱含端点均匀采样 `density` 个位置，共享角点只在第一次经过时生成。以底面最小 X/Z 角点为起点，依次画底边、同序竖边和顶边。第 `i` 颗粒子在 `i × stagger + e × edge_gap` 刻出生，`i` 是图元内从零开始的粒子序号，`e` 是从零开始计数的有新增粒子的棱序号。`edge_gap` 默认 0。仅设置 `edge_gap` 时每条棱的新增粒子同时出生。
 - `enter` 从每颗粒子出生开始播放。`fade` 将透明度乘数从 0 缓动到 1，`grow` 改变尺寸乘数，`fade_grow` 同时改变两者。时长必须为正整数，默认使用 `ease_out_quad`，结束后乘数保持 1。预设与 `look` 自定义寿命曲线相乘，有限寿命到期时粒子照常销毁。
 - 普通 `count` 为 `1..8192`，`text` 为 `1..8192`。分段、密度和层数沿用现有图元的上下限。在准备阶段按实际生成数校验整组最多 8192 个成员，包含待出生的成员。创建结果要么足额，要么失败。`beam` 的 `look` 只接受色源、`texture`、`additive`、`glow` 和寿命曲线。`thickness` 默认 0.1 格，`taper` 默认开启。两端太近、无法形成条带时报错。
-- 所有命令绘制的组可接受后续 `advanced group` 操作。显式命名组在成员自然过期后保留组名。匿名绘制登记为 `anon:<组 UUID>`，可列出、清理或删除，无成员和待出生任务时自动回收。覆盖或清理组时，旧成员、待出生任务、编排和形变草稿一起清理。
+- 所有命令绘制的组可接受后续 `group` 操作。显式命名组在成员自然过期后保留组名。匿名绘制登记为 `anon:<组 UUID>`，可列出、清理或删除，无成员和待出生任务时自动回收。覆盖或清理组时，旧成员、待出生任务、编排和形变草稿一起清理。
 
 ### 3.2 外观 `look`
 
@@ -216,7 +217,7 @@ pdraw particle draw dot at ~ ~1 ~ also dot at ~ ~2 ~
 
 ## 4. 发射器
 
-### 4.1 声明顺序
+### 4.1 声明语法
 
 ```text
 /pdraw particle emitter <名字> <声明> [<动作>] [dryrun]
@@ -228,14 +229,14 @@ pdraw particle draw dot at ~ ~1 ~ also dot at ~ ~2 ~
     [look <外观字段>…]
     [life <刻>] [rate <数量>] [interval <刻>] [max <数量>]
     [window <开始刻> [until <结束刻>]] [spacing <格>]
-    [sim_range <格> [preserve true|false]] [follow true|false]
+    [sim_range <格> [preserve [true|false]]] [follow true|false]
     [collide <碰撞>] [subemit <子发射>]
     {with <高级配置>}
 
 <动作> = start [standard|instanced|synced] | burst [standard|instanced|gpu|synced]
 ```
 
-没有动作时只保存配置。同名成功覆盖会清理旧实例，即使新声明只保存配置。对已保存的定义单独启动和停止使用第 6 节的控制命令。`<声明>` 各段都可省略，缺省值见下文。
+没有动作时只保存配置。同名成功覆盖会清理旧实例，即使新声明只保存配置。对已保存的定义单独启动和停止使用第 6 节的控制命令。`<声明>` 各段都可省略，可按任意顺序填写。同一字段只能设置一次，`let` 和重复的 `with probe/on` 仍按书写顺序应用。两个 `life` 同时出现时，把发射器的 `life` 写在 `subemit` 前。
 
 ### 4.2 锚点与采样
 
@@ -398,11 +399,11 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 ### 7.1 配方配置和原地修改
 
 ```text
-/pdraw particle advanced emitter list
-/pdraw particle advanced emitter <名字> inspect
-/pdraw particle advanced emitter <名字> edit {without <路径>} <声明> [dryrun]
-/pdraw particle advanced emitter <名字> apply [where <条件>]
-/pdraw particle advanced emitter <名字> remove_selected [where <条件>]
+/pdraw particle emitter list
+/pdraw particle emitter inspect <名字>
+/pdraw particle emitter edit <名字> {without <路径>} <声明> [dryrun]
+/pdraw particle emitter apply <名字> [where <条件>]
+/pdraw particle emitter remove_selected <名字> [where <条件>]
 ```
 
 `edit` 至少提供一个配置变更，覆盖规则与 `use` 一致。它保留实例 ID、已有粒子、当前发射进度和运行时状态。采样布局、状态字段集合等不支持热更新的改动，要在实例停止并完全回收后执行，或用完整声明重建。校验需覆盖目标配置及该名称下所有活跃实例。`apply` 使用配置中已保存的 `with change`，只改已有粒子。`remove_selected` 删除选中的已有粒子。省略 `where` 时使用已保存的 `with select`，默认 `true`。模式不支持运行期编辑时返回错误。
@@ -440,17 +441,18 @@ with on clear
 ### 7.2 已有组
 
 ```text
-/pdraw particle advanced group list
-/pdraw particle advanced group clear_all
-/pdraw particle advanced group <组名> create at <坐标> [dryrun]
-/pdraw particle advanced group <组名> reset at <坐标> [dryrun]
-/pdraw particle advanced group <组名> append <图元> {also <图元>} [dryrun]
-/pdraw particle advanced group <组名> program [append|replace] then <动作> {then <动作>} [dryrun]
-/pdraw particle advanced group <组名> morph configure slots <数量|all> <位置公式> {<形变选项>} [dryrun]
-/pdraw particle advanced group <组名> morph configure target <点源> {<形变选项>} [dryrun]
-/pdraw particle advanced group <组名> morph start [dryrun]
-/pdraw particle advanced group <组名> morph inspect
-/pdraw particle advanced group <组名> morph reset
+/pdraw particle group list
+/pdraw particle group clear_all
+/pdraw particle group <组名> status
+/pdraw particle group <组名> create at <坐标> [dryrun]
+/pdraw particle group <组名> reset at <坐标> [dryrun]
+/pdraw particle group <组名> append <图元> {also <图元>} [dryrun]
+/pdraw particle group <组名> program [append|replace] then <动作> {then <动作>} [dryrun]
+/pdraw particle group <组名> morph configure slots <数量|all> <位置公式> {<形变选项>} [dryrun]
+/pdraw particle group <组名> morph configure target <点源> {<形变选项>} [dryrun]
+/pdraw particle group <组名> morph start [dryrun]
+/pdraw particle group <组名> morph inspect
+/pdraw particle group <组名> morph reset
 ```
 
 - `create` 仅创建空组，同名时报错。`reset` 覆盖成指定轴心的空组。`append` 仅允许尚未录制程序的组，保留轴心、已有成员及形变草稿。已有组可通过第 6 节清理。`clear_all` 删除当前维度由命令创建的组及其状态。
@@ -459,13 +461,13 @@ with on clear
 
 ## 8. 校验、提交与可观测结果
 
-1. 解析成带参数位置的声明。先归一化别名，再检查重复项、段顺序和互斥项。解析器、帮助和补全共用字段定义。补全处理不完整输入，只读取当前维度中与命令相关的配置和名称。
+1. 解析成带参数位置的声明。先归一化别名，再检查重复项、各段内部的参数位置和互斥项。解析器、帮助和补全共用字段定义。补全处理不完整输入，只读取当前维度中与命令相关的配置和名称。
 2. 在服务端主线程准备操作。复制旧配置或模板，解析引用与资产，校验依赖、模式、取值、容量和完整动作链。一次操作只读一份采样或分析结果。绘制在准备阶段确定点数、可验证的公式结果、待出生计划和编排容量。发射器编译公式并验证可判定的输出，随未来世界或粒子状态变化的计算继续在运行时求值。
 3. `dryrun` 执行适用的准备逻辑并回显。模板定义仅校验它在保存时可判定的内容。绘制回显成员数，动作操作回显动作或模式，发射回显原始样本数、速率和存活上限。它不修改注册表、旧实例、随机流、任务队列，也不发出粒子数据。
 4. 准备成功后，一次提交更新名字映射和运行对象。须先保证所需容量，包含待出生成员和本次可回收的旧容量。应用完整变更后按先移除旧 ID、再发布新 ID 的顺序下发。提交阶段不重新选择实体、重新读资源或执行可失败的业务校验。校验失败时，旧对象、已运行实例与依赖者保持原状态。客户端断线或未来公式出错使用现有运行时错误处理。
 5. 对客户端迟到、错峰出生和重复执行，继续使用现有按实例 ID 的同步和回收机制。同名重建、清理和卸载使用实例 ID 识别已过期的计划。组动作受现有成员、待发指令和单包容量约束。指令按协议分包，单包最多 512 条。配方按已有样本、公式、环境、探测和事件限制校验。
 
-错误返回 0，消息包含出错的字段、目标名字或参数位置。尾随 token 统一提示“不能在此处继续写 …，可按 Tab 查看可用项”；含空格的文本/公式提示使用双引号。列表命令空时返回 1 并明确说明“当前维度没有 …”，不再显示悬空的“已列出：”。`draw`、`advanced group … append` 返回实际接收的成员数，`program` 返回接受的动作数，通配模式返回匹配的目标数。其他成功操作和 `dryrun` 返回 1。帮助、错误、补全提示与反馈文案同步维护 `zh_cn`、`en_us`。
+错误返回 0，消息包含出错的字段、目标名字或参数位置。尾随 token 统一提示“不能在此处继续写 …，可按 Tab 查看可用项”；含空格的文本/公式提示使用双引号。列表命令空时返回 1 并明确说明“当前维度没有 …”，不再显示悬空的“已列出：”。`draw`、`group … append` 返回实际接收的成员数，`program` 返回接受的动作数，通配模式返回匹配的目标数。其他成功操作和 `dryrun` 返回 1。帮助、错误、补全提示与反馈文案同步维护 `zh_cn`、`en_us`。
 
 ## 9. 迁移规则
 
@@ -477,16 +479,16 @@ with on clear
 | `birth.*` / `motion.*` | `spawn set` / `move set`。单个 position / velocity 输出可用简写。逐刻位置、出生速度、加速度、颜色和透明度都能迁移 |
 | `where/kill/orbit/let/variable/state` | `filter/kill/orbit/let`，变量与状态用 `with`。配置好世界输入后可在同一条命令中引用 |
 | `interval/emit_from/emit_until/simulation_range/follow/collision_*` | `interval/window/sim_range/follow/collide`。子发射及全部碰撞参数保留 |
-| `select/change/apply/remove_selected`、`environment/probe/on/decal` | 用 `with` 定义配置，`advanced emitter` 原地编辑或执行筛选 |
+| `select/change/apply/remove_selected`、`environment/probe/on/decal` | 用 `with` 定义配置，`emitter edit/apply/remove_selected` 原地编辑或执行筛选 |
 | `emitter <名字> start/burst/stop/remove/delete` | 第 6 节控制命令。原 `remove` 对应 `clear emitter`，原 `delete` 对应 `delete emitter` |
 | `*_instanced/*_gpu/*_synced`、`dryrun=true` | 动作后跟对应模式，`gpu` 仅用于 `burst`。`dryrun` 移到末尾 |
 | `emitter copy` | `template <模板> from emitter <源>` 后 `use <模板> as <目标>` |
-| 发射器 `keep=true`、`unset` | `advanced emitter <名字> edit` 和 `without`。需要复用配置时使用模板 |
-| `batch kind=形状`、`particle add`、`group create/reset` | `draw`。同组组合图元用 `also`，跨多条命令建组用 `advanced group … create/reset/append` |
+| 发射器 `keep=true`、`unset` | `emitter edit <名字>` 和 `without`。需要复用配置时使用模板 |
+| `batch kind=形状`、`particle add`、`group create/reset` | `draw`。同组组合图元用 `also`，跨多条命令建组用 `group … create/reset/append` |
 | `particle.*/shape.*`、`appearance.*` | 图元选项、`life/stagger` 和 `look`。旧相对 `size` 改为 `size_relative`，原 `size_world` 保持世界单位 |
-| `group list/clear/remove` | `advanced group list/clear_all` 和 `delete group` |
-| `program`、`batch kind=program` | 新定义内使用 `then`。已有组使用 `advanced group … program append/replace`。多个 `program.<序号>` 先按原序号排序再迁移 |
-| `morph.*`、`program morph` | `then morph slots` 或 `advanced group … morph configure/start/inspect/reset` |
+| `group list/clear/remove` | `group list/clear_all` 和 `delete group` |
+| `program`、`batch kind=program` | 新定义内使用 `then`。已有组使用 `group … program append/replace`。多个 `program.<序号>` 先按原序号排序再迁移 |
+| `morph.*`、`program morph` | `then morph slots` 或 `group … morph configure/start/inspect/reset` |
 | `rainbow` | 改用 `color expr`。迁移带透明度的效果时用颜色公式配合独立 alpha 设置，发射器可用 `spawn set a`，图元可用恒定 `alpha_curve` |
 | `particle batch help` / `help keys` | `/pdraw help` 的 v2 命令主题 |
 

@@ -30,7 +30,11 @@ internal class RecipeFrame private constructor(
         out[2] = worldZ(x, y, z)
     }
 
-    fun velocity(v: Vec3): Vec3 = xAxis.scale(v.x).add(yAxis.scale(v.y)).add(zAxis.scale(v.z))
+    fun velocity(v: Vec3): Vec3 = velocity(v.x, v.y, v.z)
+    fun velocity(x: Double, y: Double, z: Double): Vec3 =
+        Vec3(xAxis.x * x + yAxis.x * y + zAxis.x * z,
+            xAxis.y * x + yAxis.y * y + zAxis.y * z,
+            xAxis.z * x + yAxis.z * y + zAxis.z * z)
     fun localPosition(p: Vec3): Vec3 = localVelocity(p.subtract(origin))
     fun localVelocity(v: Vec3): Vec3 = Vec3(v.dot(xAxis), v.dot(yAxis), v.dot(zAxis))
 

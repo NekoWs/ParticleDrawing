@@ -45,6 +45,7 @@ internal object HelpCommands {
             HelpParam("spawn", "command.help.cmd.emitter.p3"),
             HelpParam("move", "command.help.cmd.emitter.p4"),
             HelpParam("look", "command.help.cmd.emitter.p5"),
+            HelpParam("list / inspect / edit / apply / remove_selected", "command.help.cmd.emitter.operations"),
         )),
         "template" to ("emitter" to listOf(
             HelpParam("from emitter", "command.help.cmd.template.p1"),
@@ -72,9 +73,10 @@ internal object HelpCommands {
             HelpParam("group", "command.help.cmd.delete.p2"),
             HelpParam("template", "command.help.cmd.delete.p3"),
         )),
-        "advanced" to ("particle" to listOf(
-            HelpParam("emitter", "command.help.cmd.advanced.p1"),
-            HelpParam("group", "command.help.cmd.advanced.p2"),
+        "group" to ("particle" to listOf(
+            HelpParam("list / status", "command.help.cmd.group.p1"),
+            HelpParam("create / reset / append", "command.help.cmd.group.p2"),
+            HelpParam("program / morph", "command.help.cmd.group.p3"),
         )),
         "pointset" to ("particle" to listOf(
             HelpParam("define", "command.help.cmd.pointset.p1"),

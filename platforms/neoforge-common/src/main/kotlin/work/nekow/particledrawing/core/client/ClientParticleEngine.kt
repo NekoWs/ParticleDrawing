@@ -29,7 +29,7 @@ class ClientParticleEngine {
 
     private val particles: MutableMap<UUID, RenderParticle> = ConcurrentHashMap()
     private val bridges: MutableMap<UUID, BridgeParticle> = ConcurrentHashMap()
-    private val groups: MutableMap<UUID, MutableSet<UUID>> = ConcurrentHashMap()
+    private val deadIds = ArrayList<UUID>()
 
     // 动画本地播放直接同步的粒子：跳过 frameUpdate 的缓动轮转
     private val takeover = ParticleTakeover()
@@ -97,10 +97,7 @@ class ClientParticleEngine {
         }
 
         // 同一个 id 重新 spawn（服务端重发、迟到同步）：先把旧的整条状态摘掉
-        if (particles.containsKey(id)) {
-            removeOne(id)
-            for (memberSet in groups.values) memberSet.remove(id)
-        }
+        if (particles.containsKey(id)) removeOne(id)
 
         // lightOnly 的粒子一定是光源，免得调用方漏设 emitsLight 就完全没光
         val emits = emitsLight || lightOnly
@@ -128,10 +125,6 @@ class ClientParticleEngine {
             if (prev != null) bp.syncPosition(x, y, z, snap = false)
             pe.add(bp)
             bridges[id] = bp
-        }
-
-        if (groupId != null) {
-            groups.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }.add(id)
         }
     }
 
@@ -456,7 +449,7 @@ class ClientParticleEngine {
     }
 
     /**
-     * 销毁指定粒子并从所有分组中移除。
+     * 销毁指定粒子。
      */
     fun destroyParticles(ids: Array<UUID>) = removeParticles(ids, keepTrails = false)
 
@@ -464,17 +457,13 @@ class ClientParticleEngine {
 
     private fun removeParticles(ids: Array<UUID>, keepTrails: Boolean) {
         for (id in ids) removeOne(id, keepTrails)
-        for (gms in groups.values) {
-            for (id in ids) gms.remove(id)
-        }
     }
 
     /**
      * 摘掉一个粒子：桥接粒子、各索引与 track 缓冲一并清掉。
      */
     private fun removeOne(id: UUID, keepTrail: Boolean = false) {
-        particleVersion++
-        particles.remove(id)
+        if (particles.remove(id) != null) particleVersion++
         ClientAnimationProgramManager.onParticleRemoved(id)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         bridges.remove(id)?.let { bridge ->
@@ -526,7 +515,7 @@ class ClientParticleEngine {
         // 其余粒子走公平轮转的缓动同步
         syncParticlesInBatches(motionIds)
 
-        val deadIds = ArrayList<UUID>()
+        deadIds.clear()
         for ((id, rp) in particles) {
             if (rp.recipeSuspended) continue
             // 寿命与缓动都按引擎时钟（这里每 tick 推一次）：关卡暂停时不流逝。
@@ -543,13 +532,7 @@ class ClientParticleEngine {
             }
         }
         for (id in deadIds) removeOne(id, keepTrail = true)
-        if (deadIds.isNotEmpty()) {
-            for (memberSet in groups.values) {
-                for (id in deadIds) memberSet.remove(id)
-            }
-        }
-
-        groups.values.removeIf { it.isEmpty() }
+        deadIds.clear()
         checkExitWatches()
         ClientParticleFields.refresh()
         ClientParticleSources.tick()
@@ -683,7 +666,7 @@ class ClientParticleEngine {
             if (cachedIds.size < n) cachedIds = arrayOfNulls(maxOf(n, cachedIds.size * 2))
             var i = 0
             for (id in particles.keys) cachedIds[i++] = id
-            if (i < cachedIds.size) cachedIds[i] = null
+            if (i < cachedCount) cachedIds.fill(null, i, cachedCount)
             cachedCount = n
             cachedVersion = particleVersion
             if (syncCursor >= cachedCount) syncCursor = 0
@@ -818,7 +801,7 @@ class ClientParticleEngine {
         particleVersion++
         particles.clear()
         bridges.clear()
-        groups.clear()
+        deadIds.clear()
         takeover.clearAll()
         lightIndex.clear()
         motionIds.clear()

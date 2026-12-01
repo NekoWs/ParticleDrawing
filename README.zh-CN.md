@@ -47,7 +47,8 @@ pdraw particle delete group ring
 | `/pdraw particle template` / `use …` | 保存发射器声明，并在实例化时覆盖参数。 |
 | `/pdraw particle start` / `burst` / `stop …` | 启动持续发射、触发一轮发射，或停止生成新粒子。 |
 | `/pdraw particle clear` / `delete …` | 清理运行中的实例，或删除命名的发射器、粒子组或模板。 |
-| `/pdraw particle advanced …` | 查看配方、修改运行中的发射器，或向已有组追加动作。 |
+| `/pdraw particle emitter edit <名称> …` | 原地编辑发射器。 |
+| `/pdraw particle group <名称> …` | 检查粒子组、追加图元或编排动作。 |
 | `/pdraw animation …` | 列出、播放或停止 `.pdrawc` 动画，也可查看播放状态。 |
 | `/pdraw camera …` | 控制自由镜头，用于录制和运镜。 |
 | `/pdraw texture reload` | 从磁盘热重载粒子贴图。 |

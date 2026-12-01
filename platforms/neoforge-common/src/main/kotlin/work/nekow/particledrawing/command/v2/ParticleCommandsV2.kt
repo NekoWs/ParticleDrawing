@@ -11,7 +11,8 @@ internal object ParticleCommandsV2 {
     private const val INPUT = "declaration"
     val usages = linkedMapOf(
         "draw" to "draw <shape> [as <group>] [group_pivot <pos>] <geometry/options> [look ...] [life <ticks>] [stagger <ticks>] [enter <style> <ticks>] [also <shape> ...] [then <action> ...] [dryrun]",
-        "emitter" to "emitter <name> <declaration> [start|burst [standard|instanced|gpu|synced]] [dryrun]",
+        "emitter" to "emitter <name> [declaration] [start|burst [mode]] [dryrun] | emitter list|inspect|edit|apply|remove_selected ...",
+        "group" to "group list|clear_all | group <name> status|create|reset|append|program|morph ...",
         "pointset" to "pointset define|copy|transform|combine|filter|sort|shuffle|list|inspect|delete ...",
         "program" to "program define <name> [with <param> <default> ...] [then <action> ...] | program list|inspect|delete ...",
         "template" to "template <name> [from emitter <source>|...] [dryrun]",
@@ -23,7 +24,6 @@ internal object ParticleCommandsV2 {
         "stop" to "stop <emitter|pattern>",
         "clear" to "clear emitter|group <name|pattern>",
         "delete" to "delete emitter|group|template <name|pattern>",
-        "advanced" to "advanced emitter|group <name> create|reset|append|program|morph|status|edit|inspect|remove|list ...",
     )
 
     fun register(root: LiteralArgumentBuilder<CommandSourceStack>): LiteralArgumentBuilder<CommandSourceStack> {
@@ -59,13 +59,10 @@ internal object ParticleCommandsV2 {
     private fun parse(verb: String, input: CommandInput, source: CommandSourceStack): () -> Int =
         when (verb) {
             "draw" -> DrawCommands.parse(input, source)
+            "group" -> DrawCommands.group(input, source)
             "pointset" -> PointSetCommands.parse(input, source)
             "program" -> ProgramTemplateCommands.parse(input, source)
             "bind", "unbind" -> EntityBindingCommands.parse(verb, input, source)
-            "advanced" -> when (input.choice(listOf("emitter", "group"))) {
-                "group" -> DrawCommands.advanced(input, source)
-                else -> EmitterCommands.parse(verb, input, source)
-            }
             "clear", "delete" -> {
                 val kinds = if (verb == "delete") listOf("emitter", "group", "template") else listOf("emitter", "group")
                 val kind = input.choice(kinds)

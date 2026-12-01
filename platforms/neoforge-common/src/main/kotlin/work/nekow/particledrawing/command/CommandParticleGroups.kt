@@ -25,7 +25,7 @@ internal object CommandParticleGroups {
         var programState: ProgramCommands.State? = null,
         var morphDraft: GroupActions.MorphConfig? = null,
         val pendingPrograms: MutableList<() -> Unit> = arrayListOf(),
-        /** 最近一次延迟/异步动作失败原因；命令返回成功后可通过 advanced group status 查看。 */
+        /** 最近一次延迟或异步动作失败原因，可通过 group <name> status 查看。 */
         var lastError: String? = null,
         var lastErrorTick: Long = 0L,
         var lastErrorCount: Int = 0,
@@ -123,7 +123,7 @@ internal object CommandParticleGroups {
         }
     }
 
-    /** 记录延迟/异步动作失败；已回显成功的命令可以稍后用 advanced group status 查到原因。 */
+    /** 记录延迟或异步动作失败。 */
     fun reportError(entry: Entry, error: Throwable) {
         entry.lastError = error.diagnosticSummary()
         entry.lastErrorTick = AnimationScheduler.currentTick()

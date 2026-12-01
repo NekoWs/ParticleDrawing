@@ -159,10 +159,10 @@ object RuntimeSelfTest {
             }
             check("发射窗口可原位更新和恢复") {
                 val handle = CommandParticleRecipes.get(dimension, linkedName).handle ?: return@check false
-                if (run("pdraw particle advanced emitter $linkedName edit window 20") != 1) return@check false
+                if (run("pdraw particle emitter edit $linkedName window 20") != 1) return@check false
                 val updated = CommandParticleRecipes.get(dimension, linkedName)
                 updated.handle === handle && updated.recipe.emitFromTick == 20 &&
-                    run("pdraw particle advanced emitter $linkedName edit window 0") == 1 &&
+                    run("pdraw particle emitter edit $linkedName window 0") == 1 &&
                     CommandParticleRecipes.get(dimension, linkedName).recipe.emitFromTick == 0 &&
                     run("pdraw particle delete emitter $linkedName") == 1 &&
                     run("pdraw particle delete emitter $anchorName") == 1
@@ -235,12 +235,22 @@ object RuntimeSelfTest {
                     CommandParticleRecipes.find(dimension, name) == null
             }
             check("发射器声明与外观落地") {
-                run("pdraw particle emitter $name at 0 60 0 sample count 3 look style soft_dot color red life 20 rate 4 start") == 1 &&
+                run("pdraw particle emitter $name life 20 rate 4 at 0 60 0 look style soft_dot color red sample count 3 start") == 1 &&
                     CommandParticleRecipes.get(dimension, name).let {
                         it.recipe.seeds.size == 3 && it.recipe.rate == 4 &&
                             it.recipe.visual.texture == work.nekow.particledrawing.api.ParticleStyle.SOFT_DOT.textureName &&
                             it.recipe.birth["r"] == "1.0" && it.handle?.isActive() == true
                     }
+            }
+            check("发射器操作与同名配方可区分") {
+                run("""pdraw particle emitter "list" rate 1 life 20""") == 1 &&
+                    run("pdraw particle emitter list") == 1 &&
+                    run("pdraw particle emitter inspect list") == 1 &&
+                    run("pdraw particle emitter edit list max 8 life 30") == 1 &&
+                    CommandParticleRecipes.get(dimension, "list").recipe.lifetime == 30 &&
+                    run("pdraw particle emitter apply list where true") == 1 &&
+                    run("pdraw particle emitter remove_selected list where true") == 1 &&
+                    run("pdraw particle delete emitter list") == 1
             }
             check("不兼容模式和错误外观保留原配置与句柄") {
                 val before = CommandParticleRecipes.get(dimension, name)
@@ -270,7 +280,7 @@ object RuntimeSelfTest {
             }
             check("名字链拒绝循环与被引用的删除") {
                 run("pdraw particle emitter v2_child at emitter v2_blue") == 1 &&
-                    run("pdraw particle advanced emitter v2_blue edit at emitter v2_child") == 0 &&
+                    run("pdraw particle emitter edit v2_blue at emitter v2_child") == 0 &&
                     run("pdraw particle delete emitter v2_blue") == 0 &&
                     run("pdraw particle delete emitter v2_child") == 1
             }
@@ -370,14 +380,14 @@ object RuntimeSelfTest {
                     CommandParticleGroups.get(dimension, name) === before
             }
             check("编排追加、形变草稿与替换边界") {
-                run("pdraw particle advanced group $name program then delay 5 then spin 0 1 0 3") == 2 &&
-                    run("pdraw particle advanced group $name program replace then delay 1") == 0 &&
-                    run("pdraw particle advanced group $name morph configure slots all \"vec3(i, 70, 0)\" ticks 10") == 1 &&
-                    run("pdraw particle advanced group $name morph start") == 1 &&
-                    run("pdraw particle advanced group $name morph inspect") == 1 &&
-                    run("pdraw particle advanced group $name morph configure slots all " +
+                run("pdraw particle group $name program then delay 5 then spin 0 1 0 3") == 2 &&
+                    run("pdraw particle group $name program replace then delay 1") == 0 &&
+                    run("pdraw particle group $name morph configure slots all \"vec3(i, 70, 0)\" ticks 10") == 1 &&
+                    run("pdraw particle group $name morph start") == 1 &&
+                    run("pdraw particle group $name morph inspect") == 1 &&
+                    run("pdraw particle group $name morph configure slots all " +
                         "\"vec3(cos(u*2*PI)*2, sin(u*2*PI)*2, 0)\" space local ticks 10") == 1 &&
-                    run("pdraw particle advanced group $name morph start") == 1 &&
+                    run("pdraw particle group $name morph start") == 1 &&
                     run("pdraw particle draw line as v2_auto from 0 70 0 to 4 70 0 count 5 " +
                         "then morph slots all \"vec3(i, 70, 0)\" ticks 5") == 5 &&
                     CommandParticleGroups.get(dimension, "v2_auto")?.group?.size() == 5 &&
@@ -398,13 +408,13 @@ object RuntimeSelfTest {
                     run("pdraw particle draw pointset v2_word at 0 70 0 look color aqua") == 32 &&
                     run("pdraw particle emitter v2_ps sample pointset v2_word life 20 rate 1") == 1 &&
                     run("pdraw particle delete emitter v2_ps") == 1 &&
-                    run("pdraw particle advanced group $name morph configure target pointset v2_word ticks 5") == 1 &&
-                    run("pdraw particle advanced group $name morph start") == 1 &&
-                    run("pdraw particle advanced group $name morph inspect") == 1 &&
-                    run("pdraw particle advanced group $name morph configure target text \"CD\" size 1 ticks 5") == 1 &&
-                    run("pdraw particle advanced group $name morph start") == 1 &&
-                    run("pdraw particle advanced group $name morph configure target group v2_letters ticks 5") == 1 &&
-                    run("pdraw particle advanced group $name morph start") == 1 &&
+                    run("pdraw particle group $name morph configure target pointset v2_word ticks 5") == 1 &&
+                    run("pdraw particle group $name morph start") == 1 &&
+                    run("pdraw particle group $name morph inspect") == 1 &&
+                    run("pdraw particle group $name morph configure target text \"CD\" size 1 ticks 5") == 1 &&
+                    run("pdraw particle group $name morph start") == 1 &&
+                    run("pdraw particle group $name morph configure target group v2_letters ticks 5") == 1 &&
+                    run("pdraw particle group $name morph start") == 1 &&
                     run("pdraw particle draw line as v2_target from 0 70 0 to 4 70 0 count 5 " +
                         "then morph target text \"EF\" size 1 ticks 5") == 5 &&
                     run("pdraw particle delete group v2_target") == 1 &&
@@ -520,7 +530,9 @@ object RuntimeSelfTest {
             }
             check("旧粒子入口已移除") {
                 run("pdraw particle batch old kind=emitter") == 0 &&
-                    run("pdraw particle group list") == 0
+                    run("pdraw particle group create old at 0 60 0") == 0 &&
+                    run("pdraw particle advanced group list") == 0 &&
+                    run("pdraw particle group list") == 1
             }
             check("自由镜头需要玩家") { run("pdraw camera pos 0 60 0 0 0 70 0") == 0 }
             check("匿名组可按名称删除、取消错峰并在过期后回收") {
@@ -663,7 +675,7 @@ object RuntimeSelfTest {
             }
             check("命令组：状态查询") {
                 if (run("pdraw particle draw cuboid as st_status at 0 60 0 size 2 density 3 edges") <= 0) return@check false
-                run("pdraw particle advanced group st_status status") == 1 &&
+                run("pdraw particle group st_status status") == 1 &&
                     run("pdraw particle delete group st_status") == 1
             }
             check("命令组：延迟失败可查询") {
@@ -672,7 +684,7 @@ object RuntimeSelfTest {
                 val entry = CommandParticleGroups.install(dim, "st_error", group)
                 CommandParticleGroups.reportError(entry, IllegalStateException("delayed boom"))
                 val visible = entry.lastError?.contains("delayed boom") == true
-                visible && run("pdraw particle advanced group st_error status") == 1 &&
+                visible && run("pdraw particle group st_error status") == 1 &&
                     run("pdraw particle delete group st_error") == 1
             }
             check("命令：member 输入作用域") {

@@ -81,5 +81,5 @@ GPU 弹道继续使用各自的效果与执行模式。折射从光影包合成�
 - `ParticleSeed` 新增 5 个采样字段属于 alpha 阶段 ABI 变化：Java 构造器经 `@JvmOverloads` 保持兼容，但 Kotlin `copy`/默认参数调用需要重新编译；后续新采样元数据应改为嵌套对象以避免再次破坏签名。
 - 命令补全仍会吞掉“不完整参数”的解析异常（按设计）；执行期错误统一带本地化原因 + 服务端日志 ID。尾随 token 会提示“不能在此处继续写 …”，并建议按 Tab 查看可用项；`emitter`/`use` 同时接受 `mode <模式>` 与裸模式，`bind` 的持续发射同时接受 `emit`/`start`。
 - 客户端动画脚本/UV/音频错误不再 `println`，进入有界诊断环（`Diagnostics`），由客户端日志限频落地，并可在 `/pdraw animation debug` 查看最近 10 条；该命令在专用服务端会明确回“只能在客户端执行”。
-- 延迟出生/`ParticleBatch.clear`/`ParticleGroup` 移除已会撤销排程或走 `cancelPending`；`ParticleGroup` 的延迟成员与程序已下发后的实体/静态变量变更有 API 级限制（见下）。命令组延迟动作失败会记录到 `advanced group <name> status`，在线执行者会收到一次回显，日志按首次/每 5 秒限频。
+- 延迟出生/`ParticleBatch.clear`/`ParticleGroup` 移除已会撤销排程或走 `cancelPending`；`ParticleGroup` 的延迟成员与程序已下发后的实体/静态变量变更有 API 级限制（见下）。命令组延迟动作失败会记录到 `group <name> status`，在线执行者会收到一次回显，日志按首次/每 5 秒限频。
 - `ParticleGroup` 程序首次下发后再调用 `defineEntity` 会抛本地化误用异常；`setVariable` 已下发后走增量变量载荷，不再全量重发；`add` 新增成员同样会抛 `error.group.members_after_delivery`（当前协议没有“运行中加入成员”通道，全量 re-arm 会导致双重变换）。`retire`/`onAnimationComplete` 之后追加无限时长表达式会被拒绝。

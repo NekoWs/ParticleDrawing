@@ -51,7 +51,8 @@ pdraw particle delete group ring
 | `/pdraw particle template` / `use …` | Save an emitter declaration and instantiate it with overrides. |
 | `/pdraw particle start` / `burst` / `stop …` | Start continuous emission, emit a single burst, or stop spawning. |
 | `/pdraw particle clear` / `delete …` | Clear live instances, or remove the named emitter, group or template. |
-| `/pdraw particle advanced …` | Inspect recipes, edit live emitters, or append actions to an existing group. |
+| `/pdraw particle emitter edit <name> …` | Edit an existing emitter. |
+| `/pdraw particle group <name> …` | Inspect a group, add shapes or choreograph it. |
 | `/pdraw animation …` | List, play, stop, and inspect `.pdrawc` animations. |
 | `/pdraw camera …` | Control a free camera for recordings and cinematics. |
 | `/pdraw texture reload` | Hot-reload particle textures from disk. |

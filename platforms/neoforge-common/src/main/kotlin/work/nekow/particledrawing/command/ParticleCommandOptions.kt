@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.command
 
-import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ColorSource
 import work.nekow.particledrawing.api.CurveChannel
@@ -18,58 +17,30 @@ import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
-/** `/pdraw particle add` 各图元共用的外观参数。 */
+/** 绘图和发射器共用的外观参数。 */
 internal data class ParticleCommandOptions(
     val color: ColorSource = ColorSource.of(Color.WHITE),
     val scale: Float = 1f,
-    val stagger: Int = 0,
     val visual: ParticleVisual = ParticleVisual(),
     val lifeCurve: ParticleLifeCurve? = null,
-    val lifetime: Int = -1,
     val axis: Draw.Axis = Draw.Axis.XZ,
     val taper: Boolean = false,
     val hollow: Boolean = false,
     val thickness: Float = 0.1f,
-    val velocity: Vec3? = null,
-    val force: Vec3? = null,
-    val forceTicks: Int = -1,
 )
 
-/**
- * 解析空格分隔的 `key=value` 参数。值可用双引号包住，未知键直接报错。
- */
 internal object ParticleCommandOptionParser {
-    private val booleanFlags = setOf("additive", "glowing", "taper", "hollow", "rainbow", "light_only")
     val appearanceKeys = setOf(
-        "color", "scale", "style", "texture", "uv", "size", "size_world", "billboard", "spin",
-        "spin_space", "additive", "glowing", "light", "light_only", "intensity", "alpha_curve",
+        "color", "gradient", "scale", "style", "texture", "uv", "size", "size_world", "size_relative", "billboard", "spin",
+        "spin_space", "additive", "glow", "light", "light_only", "light_intensity", "alpha_curve",
         "size_curve", "red_curve", "green_curve", "blue_curve", "light_curve", "spot",
         "light_dir", "light_range", "light_falloff", "align_velocity", "stretch", "soft", "trail", "trail_sides",
         "trail_linger", "trail_width", "trail_color", "model",
         "depth_fade", "distortion",
     )
-    private val allowed = appearanceKeys + setOf(
-        "gradient", "rainbow", "stagger", "lifetime", "axis", "taper", "hollow", "thickness",
-        "velocity", "force", "force_ticks",
-    )
-
-    fun parse(input: String): ParticleCommandOptions {
-        if (input.isBlank()) return ParticleCommandOptions()
-        val values = linkedMapOf<String, String>()
-        for (token in tokenize(input)) {
-            val split = token.indexOf('=')
-            val key = (if (split < 0) token else token.substring(0, split)).lowercase()
-            val value = if (split < 0) "true" else token.substring(split + 1)
-            requireLocalized(key in allowed) { translation("error.command.unknown_option", key) }
-            requireLocalized(split >= 0 || key in booleanFlags) { translation("error.command.missing_value", key) }
-            requireLocalized(key !in values) { translation("error.command.duplicate_option", key) }
-            values[key] = value
-        }
-
-        val colorModes = listOf("color", "gradient", "rainbow").filter(values::containsKey)
-        requireLocalized(colorModes.size <= 1) { translation("error.command.color_mode") }
+    fun parse(values: Map<String, String>): ParticleCommandOptions {
+        if (values.isEmpty()) return ParticleCommandOptions()
         requireLocalized("spin_space" !in values || "spin" in values) { translation("error.command.spin_space") }
-        requireLocalized("force_ticks" !in values || "force" in values) { translation("error.command.force_ticks") }
 
         val visual = ParticleVisual()
         values["style"]?.let { visual.style(parseStyle(it)) }
@@ -78,8 +49,8 @@ internal object ParticleCommandOptionParser {
             val n = floats(it, 4, "uv")
             visual.uv(n[0], n[1], n[2], n[3])
         }
-        values["size"]?.let {
-            val n = floats(it, 2, "size")
+        values["size_relative"]?.let {
+            val n = floats(it, 2, "size_relative")
             visual.aniso(n[0], n[1])
         }
         values["size_world"]?.let {
@@ -99,13 +70,13 @@ internal object ParticleCommandOptionParser {
             visual.spin(Math.toRadians(n[0].toDouble()), Math.toRadians(n[1].toDouble()), Math.toRadians(n[2].toDouble()), spinLocal)
         }
         values["additive"]?.let { visual.additive(bool(it, "additive")) }
-        values["glowing"]?.let { visual.glowing(bool(it, "glowing")) }
+        values["glow"]?.let { visual.glowing(bool(it, "glow")) }
         values["light"]?.let {
             val level = int(it, "light")
             requireLocalized(level in 0..15) { translation("error.command.light_level") }
             visual.lightLevel(level)
         }
-        values["intensity"]?.let { visual.lightIntensity(float(it, "intensity")) }
+        values["light_intensity"]?.let { visual.lightIntensity(float(it, "light_intensity")) }
 
         // 光源形状：spot=外锥[,内锥[,锐度]]，light_dir=偏航,俯仰，light_range=半径，light_falloff=曲线名
         val spot = values["spot"]?.let { optionalFloats(it, 3, "spot") }
@@ -172,64 +143,23 @@ internal object ParticleCommandOptionParser {
                 requireLocalized(pair.size == 2) { translation("error.command.gradient") }
                 ColorSource.gradient(parseColor(pair[0]), parseColor(pair[1]))
             }
-            values.containsKey("rainbow") -> ColorSource.rainbow(
-                values.getValue("rainbow").takeUnless { it.equals("true", true) }?.let {
-                    val alpha = float(it, "rainbow")
-                    requireLocalized(alpha in 0f..1f) { translation("error.command.rainbow_alpha") }
-                    alpha
-                } ?: 1f,
-            )
             values.containsKey("color") -> ColorSource.of(parseColor(values.getValue("color")))
             else -> ColorSource.of(Color.WHITE)
         }
 
-        val lifetime = values["lifetime"]?.let { int(it, "lifetime") } ?: -1
-        requireLocalized(lifetime >= -1) { translation("error.command.lifetime") }
-        val forceTicks = values["force_ticks"]?.let { int(it, "force_ticks") } ?: -1
-        requireLocalized(forceTicks >= -1) { translation("error.command.force_duration") }
-        val stagger = values["stagger"]?.let { int(it, "stagger") } ?: 0
-        requireLocalized(stagger >= 0) { translation("error.stagger") }
         val thickness = values["thickness"]?.let { float(it, "thickness") } ?: 0.1f
         requireLocalized(thickness > 0f) { translation("error.command.thickness") }
 
         return ParticleCommandOptions(
-                    color = color,
+            color = color,
             scale = values["scale"]?.let { float(it, "scale") } ?: 1f,
-            stagger = stagger,
             visual = visual,
             lifeCurve = curves.takeUnless { it.isEmpty() },
-            lifetime = lifetime,
             axis = values["axis"]?.let { parseAxis(it) } ?: Draw.Axis.XZ,
             taper = values["taper"]?.let { bool(it, "taper") } ?: false,
             hollow = values["hollow"]?.let { bool(it, "hollow") } ?: false,
             thickness = thickness,
-            velocity = values["velocity"]?.let { vector(it, "velocity") },
-            force = values["force"]?.let { vector(it, "force") },
-            forceTicks = forceTicks,
         )
-    }
-
-    internal fun tokenize(input: String): List<String> {
-        val out = ArrayList<String>()
-        val token = StringBuilder()
-        var quoted = false
-        var escaped = false
-        for (c in input) {
-            when {
-                escaped -> { token.append(c); escaped = false }
-                c == '\\' && quoted -> escaped = true
-                c == '"' -> quoted = !quoted
-                c.isWhitespace() && !quoted -> if (token.isNotEmpty()) {
-                    out += token.toString()
-                    token.setLength(0)
-                }
-                else -> token.append(c)
-            }
-        }
-        requireLocalized(!quoted) { translation("error.command.unclosed_quote") }
-        requireLocalized(!escaped) { translation("error.command.trailing_escape") }
-        if (token.isNotEmpty()) out += token.toString()
-        return out
     }
 
     /** CSS 颜色名到 #RRGGBB 的映射；解析时和十六进制颜色走同一条路径。 */
@@ -353,8 +283,4 @@ internal object ParticleCommandOptionParser {
         return FloatArray(count) { float(p[it], key) }
     }
 
-    private fun vector(raw: String, key: String): Vec3 {
-        val n = floats(raw, 3, key)
-        return Vec3(n[0].toDouble(), n[1].toDouble(), n[2].toDouble())
-    }
 }
