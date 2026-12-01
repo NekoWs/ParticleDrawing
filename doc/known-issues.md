@@ -1,12 +1,12 @@
 # 已知限制
 
-## Minecraft 1.21.1
+## Minecraft 1.21 系列
 
-- 1.21.1 的数据包格式为 48，资源包格式为 34。迁移 26.x 的命令函数时，按目标版本更换 `pack.mcmeta`。三端的数据包元数据见[编写数据包](datapacks.md#从空目录建包)。
+- 制作数据包和资源包时，按目标版本设置包元数据。格式编号见[编写数据包](datapacks.md#从空目录建包)。
 
 ## 顺序无关透明（OIT）
 
-- Fabric 三个版本及 NeoForge 1.21.1、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
+- Fabric 及 NeoForge 1.21.1、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
   为 ParticleDrawing 的普通半透明粒子启用加权 OIT。场景深度仍遮挡粒子，重叠粒子的颜色按不透明度混合。
   这是合成近似，颜色可能与逐层排序略有差异。
 - NeoForge 26.3 使用游戏视频设置中的「改进的透明度」。启用后，普通半透明和加色粒子参加原版 OIT。启用 Iris 光影包时，普通半透明粒子使用

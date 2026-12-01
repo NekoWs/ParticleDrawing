@@ -4,7 +4,7 @@
 
 ## 从空目录建包
 
-本例提供两个手动入口。启动函数在执行点上方绘制一个青色圆环，持续 80 游戏刻。同名重播会替换旧环。停止函数可提前删除它。三端共用函数内容，按目标游戏版本选一份 `pack.mcmeta`。
+本例提供两个手动入口。启动函数在执行点上方绘制一个青色圆环，持续 80 游戏刻。同名重播会替换旧环。停止函数可提前删除它。所有目标共用函数内容，按游戏版本设置 `pack.mcmeta`。
 
 ```text
 pd_demo/
@@ -17,7 +17,7 @@ pd_demo/
                 └── stop.mcfunction
 ```
 
-将 `pd_demo` 文件夹放进世界的 `datapacks/`。单人存档通常在 `saves/<世界名>/datapacks/`，独立服务器使用其 `level-name` 对应的世界目录。打包成 ZIP 时让 `pack.mcmeta` 和 `data/` 直接位于压缩包根目录。三个目标都使用单数目录 `function`。文件保存为 UTF-8。
+将 `pd_demo` 文件夹放进世界的 `datapacks/`。单人存档通常在 `saves/<世界名>/datapacks/`，独立服务器使用其 `level-name` 对应的世界目录。打包成 ZIP 时让 `pack.mcmeta` 和 `data/` 直接位于压缩包根目录。使用单数目录 `function`，文件保存为 UTF-8。
 
 **Minecraft 26.3 的 `pack.mcmeta`**
 
@@ -31,11 +31,24 @@ pd_demo/
 {"pack":{"description":"ParticleDrawing ring","min_format":[107,1],"max_format":[107,1]}}
 ```
 
-**Minecraft 1.21.1 的 `pack.mcmeta`**
+**Minecraft 1.21 至 1.21.8 的 `pack.mcmeta`**
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","pack_format":48}}
 ```
+
+按下面的版本表填写 `pack_format`。从 1.21.9 起，使用上面 26.x 示例的 `min_format` 和 `max_format`，两处都填写目标版本的数组。
+
+| Minecraft | 数据包格式 | 资源包格式 |
+| --- | --- | --- |
+| 1.21、1.21.1 | `48` | `34` |
+| 1.21.2、1.21.3 | `57` | `42` |
+| 1.21.4 | `61` | `46` |
+| 1.21.5 | `71` | `55` |
+| 1.21.6 | `80` | `63` |
+| 1.21.7、1.21.8 | `81` | `64` |
+| 1.21.9、1.21.10 | `[88,0]` | `[69,0]` |
+| 1.21.11 | `[94,1]` | `[75,0]` |
 
 格式依据 [Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
 

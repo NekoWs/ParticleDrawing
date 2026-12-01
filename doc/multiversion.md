@@ -1,6 +1,6 @@
 # 多版本构建
 
-从 `master` 构建 Minecraft 1.21.1、26.2 与 26.3 的 NeoForge 和 Fabric 目标。安装要求见[快速开始](getting-started.md)。
+NeoForge 支持 Minecraft 1.21.1、26.2 和 26.3。Fabric 支持 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3。安装要求见[快速开始](getting-started.md)。
 
 ## 代码边界
 
@@ -35,7 +35,7 @@
 
 ## 类型与原生服务
 
-模组调用的类型映射和 Java/Kotlin 方法见 [API 调用环境](api-reference.md#调用环境)。数据包的版本字段见[三端 `pack.mcmeta`](datapacks.md#从空目录建包)。
+模组调用的类型映射和 Java/Kotlin 方法见 [API 调用环境](api-reference.md#调用环境)。数据包的版本字段见[`pack.mcmeta`](datapacks.md#从空目录建包)。
 
 动画模型使用 `work.nekow.particledrawing.math.Vec3` 与 `ResourceId`。游戏入口接受 Minecraft 原生类型。
 Kotlin 可用 `toCore()` 和 `toMinecraft()` 转换 `Vec3`，Java 可调用 `VectorInteropKt` 的同名静态方法。
@@ -71,11 +71,11 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 
 ## Fabric
 
-Fabric 构建使用 JDK 25 运行 Loom。1.21.1 的编译及游戏运行使用 JDK 21，26.x 使用 JDK 25。
+Fabric 构建使用 JDK 25 运行 Loom。1.21 系列的编译及游戏运行使用 JDK 21，26.x 使用 JDK 25。
 `minecraftVersion` 缺省为 26.3，所有目标使用根 `gradle.properties` 的 `mod_version`。
 
 ```powershell
-.\gradlew.bat -p platforms/fabric '-PminecraftVersion=1.21.1' build
+.\gradlew.bat -p platforms/fabric '-PminecraftVersion=1.21.11' build
 .\gradlew.bat -p platforms/fabric '-PminecraftVersion=26.2' build
 .\gradlew.bat -p platforms/fabric '-PminecraftVersion=26.3' build
 ```
@@ -84,14 +84,24 @@ Fabric 构建使用 JDK 25 运行 Loom。1.21.1 的编译及游戏运行使用 J
 `run/fabric-<Minecraft 版本>/<运行名>/`。配置位于游戏目录内的
 `config/particledrawing-client.properties` 和 `config/particledrawing-server.properties`。
 存档可在 `serverconfig/particledrawing-server.properties` 覆盖服务端选项。
+在同一工作区并行构建不同 Fabric 版本时，为各版本传入独立的 `--project-cache-dir`，隔离 Gradle 的任务输出记录。
 
 Fabric 的 `runServer -PpdSelfTest` 运行与 NeoForge 共用的服务端契约自检，完成后停止服务器。
 Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及其客户端需要匹配 Fabric 构建。
 
 新增 Fabric 版本时，在 `platforms/fabric/targets/<版本>/target.properties` 声明依赖和 Java 工具链，
-并选择现有 Minecraft 源码适配。1.21.1 使用官方映射重映射，26.x 使用官方原生命名。目标可在同目录
-`src/main/` 加入对应版本的 API 或 Mixin 适配。命令、配置定义、网络编解码、运行时和自检由所有版本复用。
-把新目标加入 CI。客户端用同一场景验证默认渲染和 Iris 下的动态光照、加权 OIT 与相机，另行验证专服。
+并选择现有 Minecraft 源码适配。1.21 系列使用官方映射重映射，26.x 使用官方原生命名。CI 和 GitHub Release 自动读取这些目标。
+`fabric_adapter` 按逗号列出 `platforms/fabric/src/` 下的适配层，靠前的同路径源码和资源优先，目标目录的 `src/main/` 优先级最高。
+用 `source_exclusions` 排除当前渲染接口用不到的旧宿主文件。命令、配置定义、网络编解码、运行时和自检由所有版本复用。
+客户端用同一场景验证默认渲染和 Iris 下的动态光照、加权 OIT 与相机，另行验证专服。
+
+| Minecraft | Fabric 渲染适配 |
+| --- | --- |
+| 1.21、1.21.1 | 使用原版粒子顶点提交和旧着色器注册 |
+| 1.21.2–1.21.4 | 保留同一粒子几何与合成过程，按原版着色器管理器解析程序 |
+| 1.21.5–1.21.8 | 接入 GPU 纹理和缓冲，使用共用的 OpenGL 粒子合成 |
+| 1.21.9–1.21.11 | 从原版粒子渲染状态提取几何，复用同一 OpenGL 合成实现 |
+| 26.2、26.3 | 使用原版渲染设备提交粒子与加权透明 |
 
 ## 适配与迁移
 
@@ -104,8 +114,7 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
   服务端配置在 `config/particledrawing-server.toml`，世界可用 `syncedconfig/` 下的同名文件覆盖。
   迁移旧世界时将 `serverconfig/particledrawing-server.toml` 移到该世界的 `syncedconfig/`。
   26.2 继续使用 `serverconfig/`。[NeoForge 26.3 迁移说明](https://docs.neoforged.net/primer/docs/26.3/)
-- 接入其他 1.21.x 版本时，在 `platforms/` 新增目标或扩展已验证目标的兼容范围，并同步 CI 和发布矩阵。
-  客户端渲染、Mixin 注入与服务端加载应分别验证。
+- 同一 Fabric 目标的客户端和专服使用相同构建。新增目标时分别验证客户端渲染、Mixin 注入和专服加载。
 
 各目标共用动画格式与网络载荷。当前 `.pdrawc` 格式为 20，动画网络编解码版本为 11，NeoForge 载荷注册
 版本为 47。命令 v2 的发射器颜色公式使用 RGB 向量输出，客户端需要相同的配方求值语义。联机双方应采用匹配构建。平台功能差异见[已知限制](known-issues.md)。

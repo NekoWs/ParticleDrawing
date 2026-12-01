@@ -34,7 +34,7 @@ orientation, additive blending, and dynamic lighting.
 
 Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases).
 
-Fabric builds support the same three Minecraft versions. See [Fabric builds](doc/multiversion.md#fabric) for build commands and file names.
+Fabric builds cover Minecraft 1.21 through 1.21.11, 26.2 and 26.3. See [Fabric builds](doc/multiversion.md#fabric) for build commands and file names.
 
 ## Commands
 
