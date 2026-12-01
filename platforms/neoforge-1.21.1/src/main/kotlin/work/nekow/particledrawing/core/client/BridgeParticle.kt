@@ -434,7 +434,12 @@ class BridgeParticle(
         }
         alpha *= effect?.alpha(x, y, z, f) ?: 1f
         try {
-            if (!submitInstances && !trailOnly && (alpha > 0f || effect == null)) super.render(consumer, camera, partialTick)
+            if (!submitInstances && !trailOnly && (alpha > 0f || effect == null)) {
+                // Sodium 可在原版入口直接写正方形，桥接粒子需要自己的宽高和朝向。
+                val rotation = camera.rotation()
+                val facing = if (roll == 0f) rotation else Quaternionf(rotation).rotateZ(Mth.lerp(partialTick, oRoll, roll))
+                renderRotatedQuad(consumer, camera, facing, partialTick)
+            }
             if (trail != null) {
                 ribbonVertices.clear()
                 ribbonVertices.append(
