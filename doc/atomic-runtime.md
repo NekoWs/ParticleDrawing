@@ -176,6 +176,14 @@ Frame(origin, yaw, pitch, scale, velocity)
 
 事件类型：`block_break` / `block_place` / `chunk_load` / `chunk_unload` / `level_load` / `level_unload` / `entity_death` / `player_join` / `player_leave`；`custom` 必须带 key，只能由 API/命令 `event emit` 发出。
 
+数据包可以通过 `data/particledrawing/tags/function/block_place.json` 登记放置函数：
+
+```json
+{"values":["example:on_block_placed"]}
+```
+
+放置事件结束后，运行时检查事件中的方块仍在原位置，再以该格中心和所在维度执行标签里的函数。函数权限与 `#minecraft:tick` 一致，执行源没有实体，可以用 `execute if block ~ ~ ~ …` 筛选方块。同一刻同一位置只处理一次。 `/setblock` 和 `/fill` 不产生放置事件。
+
 条件表达式复用脚本前端，只允许纯标量与内建数学函数，输入是封闭集合：
 
 ```text

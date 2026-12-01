@@ -330,7 +330,7 @@ internal object CommandLook {
                 }
                 field == "model" -> {
                     input.clientValues(CommandSuggestionCatalog.MODEL)
-                    values[field] = input.value(field, listOf("none", "particledrawing:builtin/octahedron"))
+                    values[field] = input.value(field, listOf("none", "particledrawing:builtin/octahedron", "particledrawing:builtin/cube"))
                 }
                 field == "light_falloff" -> values[field] = input.value(field, LightFalloff.entries.map { it.name.lowercase() })
                 field == "light" -> values[field] = input.value(field, listOf("0", "7", "15"))

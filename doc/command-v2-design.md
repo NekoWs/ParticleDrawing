@@ -82,7 +82,7 @@
 | `color` | `<颜色>` 或 `expr <vec3 公式>`。沿用现有具名颜色和 `#RRGGBB` / `#RRGGBBAA`，井号可省略 |
 | `gradient` | `<起色> <终色>`，用于 `draw`，沿用原图元渐变。与 `color` 互斥 |
 | `scale` | `<数>`，粒子倍率 |
-| `style` / `texture` / `model` | `square/soft_dot/line`、贴图引用、模型资源 ID。`style` 提供默认贴图，显式 `texture` 覆盖它。`model none` 清除模型 |
+| `style` / `texture` / `model` | `square/soft_dot/line`、贴图引用、模型资源 ID。内置网格为 `particledrawing:builtin/octahedron` 和 `particledrawing:builtin/cube`。`style` 提供默认贴图，显式 `texture` 覆盖它。`model none` 清除模型 |
 | `size` / `size_world` / `size_relative` | `size <边长>` 为世界等宽等高。`size_world <宽> <高>` 为世界尺寸。`size_relative <宽> <高>` 为相对尺寸。三者互斥 |
 | `uv` | `<u> <v> <宽> <高>` |
 | `spin` / `spin_space` | `<x> <y> <z>` 角度与 `world/local`，默认 `local`。`spin_space` 需要 `spin` |
@@ -299,7 +299,7 @@ orbit <vec3 公式>
 
 | 段 | 值域与默认 |
 | --- | --- |
-| `strand` | 爆发的光带分组长度。0 使用独立粒子，非零值须为 2..8192 且整除采样总数。可用 `burst`，或给带面设置 `glow additive` 后使用 `burst instanced` |
+| `strand` | 光带分组长度。0 使用独立粒子，非零值须为 2..8192 且整除采样总数。支持 `burst`，以及带 `window 0 until 1`、足够容纳全部样本的 `rate/max`、关闭距离发射与模拟范围的 `start`。实例化光带须设置 `glow additive`，光照等级为 0 |
 | `life` | `-1` 或 `1..1000000`。默认 80。`-1` 的粒子仍可被公式、碰撞或显式清理移除 |
 | `rate` | `1..65536`。默认 8。是每次发射最多尝试的样本数 |
 | `interval` | `1..1000000`。默认 1。按刻发射模式的间隔 |
@@ -312,6 +312,8 @@ orbit <vec3 公式>
 | `subemit` | `off` 或 `count <1..1024> [life <1..1000000>] [speed <0..64>] [scale <0.001..64>]`。默认 `off`，启用时省略的值使用 `SubEmit` 默认值 |
 
 `start` 持续遍历样本，`burst` 按当前节奏遍历一轮，可能跨多刻，受发射窗口和存活上限影响。`burst` 要求 `spacing` 和 `sim_range` 为 0。动作默认 `standard`。`gpu` 只用于 `burst`，继续使用现有的有限寿命、无实体锚点和弹道约束。三种特殊模式按下表选用。可以在执行前追加 `dryrun` 校验整条声明。
+
+常驻光带可用 `window 0 until 1 life -1 start instanced`。每位收到该来源的玩家只生成一轮样本，晚加入也能收到，直到来源被移除。
 
 | 模式 | 适用范围与主要限制 |
 | --- | --- |

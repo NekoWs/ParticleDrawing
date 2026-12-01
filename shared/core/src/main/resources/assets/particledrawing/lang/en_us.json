@@ -378,7 +378,7 @@
   "particledrawing.error.recipe.running": "Stop the ongoing sustained emission before starting it again.",
   "particledrawing.error.recipe.seed_color": "Use sample colors in 0..1.",
   "particledrawing.error.recipe.strand_appearance": "Strand samples must divide the total sample count. Strands cannot use models, trails, scene materials, light-only particles or child emitters.",
-  "particledrawing.error.recipe.strand_mode": "A strand requires a standard burst or a full-bright additive instanced burst.",
+  "particledrawing.error.recipe.strand_mode": "Strands require a burst or a start with window 0 until 1 and room for all samples. Instanced strands must be full-bright and additive.",
   "particledrawing.error.recipe.seed_count": "Use 1..%1$s spawn samples.",
   "particledrawing.error.recipe.seed_finite": "Use finite spawn coordinates and parameters.",
   "particledrawing.error.recipe.state_change": "Remove and restart to change state fields.",
