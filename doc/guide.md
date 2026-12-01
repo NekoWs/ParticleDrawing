@@ -523,6 +523,8 @@ val visual = ParticleVisual().apply {
 
 配方可通过 `ParticleSources.startInstanced` 批量绘制透明粒子和 `visual.model` 网格。绘制帧从相邻两刻的实例数据插值得到外观。
 
+动画同样可使用上例的 `visual.trailStyle`。在 `particle` 或 `function` 中设置 `renderOptions = ParticleRenderOptions(trailTicks = 24, trailStyle = visual.trailStyle)`，或在编辑器的拖尾设置里填写两端宽度、颜色与停留刻数。导出的 v21 动画会在粒子寿命结束或函数块结束时留下渐隐的尾迹。[动画播放与构建](animation.md)
+
 ### 原版与模组粒子贴图
 
 `particle:命名空间:粒子名称` 从客户端当前资源包的 `particles/<名称>.json` 中读取全部帧，

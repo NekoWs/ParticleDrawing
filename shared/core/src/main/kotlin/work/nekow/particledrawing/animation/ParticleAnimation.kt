@@ -183,12 +183,13 @@ fun ParticleAnimation.timelineLength(): Int {
     for (p in particles) {
         if (p.st > max) max = p.st.toDouble()
         if (p.life >= 0) {
-            val end = p.st.toLong() + p.life.toLong()
+            val end = p.st.toLong() + p.life + p.renderOptions.trailLingerMs
             if (end > max) max = end.toDouble()
         }
     }
     for (fx in functions) {
         var extent = fx.duration.toDouble()
+        if (fx.duration > 0) extent += fx.renderOptions.trailLingerMs
         for (v in fx.vars.values) {
             val kfMax = v.kf.maxOfOrNull { it.ms } ?: continue
             if (kfMax > extent) extent = kfMax

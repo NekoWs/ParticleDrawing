@@ -4,14 +4,16 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /** 依赖粒子运动或附近表面的外观设置。 */
-data class ParticleRenderOptions(
+data class ParticleRenderOptions @JvmOverloads constructor(
     val alignVelocity: Boolean = false,
     val stretch: Double = 0.6,
     val softFade: Double = 0.0,
     val trailTicks: Int = 0,
     val trailSides: Int = 0,
+    val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
 ) {
     val active: Boolean get() = alignVelocity || softFade > 0.0 || trailTicks > 0
+    val trailLingerMs: Int get() = if (trailTicks > 0) trailStyle.lingerTicks * 50 else 0
 
     init {
         validateStretch(stretch)

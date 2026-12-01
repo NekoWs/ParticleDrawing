@@ -33,5 +33,12 @@ data class ParticleTrailStyle @JvmOverloads constructor(
         @JvmField val DEFAULT = ParticleTrailStyle()
         const val MAX_LINGER_TICKS = 200
         const val MAX_WIDTH = 8f
+
+        internal fun readColor(r: Float, g: Float, b: Float, a: Float): Color {
+            requireLocalized(r in 0f..1f && g in 0f..1f && b in 0f..1f && a in 0f..1f) {
+                translation("error.visual.trail_color")
+            }
+            return Color.of(r, g, b, a)
+        }
     }
 }

@@ -111,11 +111,7 @@ internal object ParticleVisualCodec {
             buf.writeFloat(visual.sceneMaterial.distortion)
         }
         if (flags and FLAG_TRAIL_STYLE != 0) {
-            val style = visual.trailStyle
-            buf.writeVarInt(style.lingerTicks)
-            buf.writeFloat(style.tailWidth); buf.writeFloat(style.headWidth)
-            writeColor(buf, style.tailColor)
-            writeColor(buf, style.headColor)
+            writeTrailStyle(buf, visual.trailStyle)
         }
     }
 
@@ -179,10 +175,21 @@ internal object ParticleVisualCodec {
         if (flags and FLAG_MODEL != 0) visual.model = ResourceId.parse(buf.readUtf(ParticleVisual.MAX_MODEL_ID))
         if (flags and FLAG_SCENE_MATERIAL != 0) visual.sceneMaterial = ParticleSceneMaterial(buf.readFloat(), buf.readFloat())
         if (flags and FLAG_TRAIL_STYLE != 0) {
-            visual.trailStyle = ParticleTrailStyle(buf.readVarInt(), buf.readFloat(), buf.readFloat(), readColor(buf), readColor(buf))
+            visual.trailStyle = readTrailStyle(buf)
         }
         return visual
     }
+
+    fun writeTrailStyle(buf: FriendlyByteBuf, style: ParticleTrailStyle) {
+        buf.writeVarInt(style.lingerTicks)
+        buf.writeFloat(style.tailWidth)
+        buf.writeFloat(style.headWidth)
+        writeColor(buf, style.tailColor)
+        writeColor(buf, style.headColor)
+    }
+
+    fun readTrailStyle(buf: FriendlyByteBuf) =
+        ParticleTrailStyle(buf.readVarInt(), buf.readFloat(), buf.readFloat(), readColor(buf), readColor(buf))
 
     private fun writeColor(buf: FriendlyByteBuf, color: Color?) {
         buf.writeBoolean(color != null)
@@ -192,7 +199,7 @@ internal object ParticleVisualCodec {
     }
 
     private fun readColor(buf: FriendlyByteBuf): Color? =
-        if (buf.readBoolean()) Color.of(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat()) else null
+        if (buf.readBoolean()) ParticleTrailStyle.readColor(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat()) else null
 
     fun writeLightShape(buf: FriendlyByteBuf, shape: LightShape) {
         buf.writeDouble(shape.range)

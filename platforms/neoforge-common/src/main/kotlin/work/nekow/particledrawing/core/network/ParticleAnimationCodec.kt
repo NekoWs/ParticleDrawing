@@ -18,6 +18,7 @@ import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.platform.toCore
@@ -29,7 +30,7 @@ import work.nekow.particledrawing.platform.toCore
  */
 internal object ParticleAnimationCodec {
 
-    const val VERSION = 11
+    const val VERSION = 12
 
     // 载荷来自对端，所有计数/字节长度先卡上限，避免被伪造的 varint 骗出大分配。
     private const val MAX_PARTICLES = 131_072
@@ -314,17 +315,23 @@ internal object ParticleAnimationCodec {
     }
 
     private fun writeRenderOptions(buf: FriendlyByteBuf, options: ParticleRenderOptions) {
-        buf.writeBoolean(options.active)
-        if (!options.active) return
+        buf.writeBoolean(options != ParticleRenderOptions.DEFAULT)
+        if (options == ParticleRenderOptions.DEFAULT) return
         buf.writeBoolean(options.alignVelocity)
         buf.writeDouble(options.stretch)
         buf.writeDouble(options.softFade)
         buf.writeByte(options.trailTicks)
         buf.writeByte(options.trailSides)
+        val styled = options.trailStyle != ParticleTrailStyle.DEFAULT
+        buf.writeBoolean(styled)
+        if (styled) ParticleVisualCodec.writeTrailStyle(buf, options.trailStyle)
     }
 
     private fun readRenderOptions(buf: FriendlyByteBuf): ParticleRenderOptions =
-        if (buf.readBoolean()) ParticleRenderOptions(buf.readBoolean(), buf.readDouble(), buf.readDouble(), buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt())
+        if (buf.readBoolean()) ParticleRenderOptions(
+            buf.readBoolean(), buf.readDouble(), buf.readDouble(), buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt(),
+            if (buf.readBoolean()) ParticleVisualCodec.readTrailStyle(buf) else ParticleTrailStyle.DEFAULT,
+        )
         else ParticleRenderOptions.DEFAULT
 
     private fun writeCamera(buf: FriendlyByteBuf, cam: AnimCamera) {

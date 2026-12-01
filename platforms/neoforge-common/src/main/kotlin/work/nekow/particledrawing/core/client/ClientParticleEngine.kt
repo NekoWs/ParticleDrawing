@@ -10,6 +10,7 @@ import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.easing.EasingType
@@ -158,16 +159,16 @@ class ClientParticleEngine {
             if (model != null) bridge.model = model
             bridge.sceneMaterial = visual.sceneMaterial
             if (visual.sceneMaterial.active && !visual.lightOnly) sceneIds.add(id)
-            if (visual.renderOptions.active) configureRenderEffects(id, visual.renderOptions, prev, visual.trailStyle)
+            if (visual.renderOptions.active) configureRenderEffects(id, visual.renderOptions, prev)
         }
     }
 
     internal fun configureRenderEffects(id: UUID, options: ParticleRenderOptions, previous: Vec3? = null,
-                                        trailStyle: work.nekow.particledrawing.api.ParticleTrailStyle =
-                                            work.nekow.particledrawing.api.ParticleTrailStyle.DEFAULT) {
+                                        trailOwner: UUID? = null, clock: PlaybackClock? = null) {
         if (!options.active) return
         val bridge = bridges[id] ?: return
-        bridge.enableRenderEffects(options, previous, trailStyle)
+        bridge.enableRenderEffects(options, previous, clock)
+        if (options.trailLingerMs > 0) bridge.trailOwner = trailOwner
         if (options.trailTicks > 0) trailIds.add(id)
     }
 
@@ -451,23 +452,23 @@ class ClientParticleEngine {
     /**
      * 销毁指定粒子。
      */
-    fun destroyParticles(ids: Array<UUID>) = removeParticles(ids, keepTrails = false)
+    fun destroyParticles(ids: Array<UUID>) {
+        for (id in ids) removeOne(id)
+    }
 
-    internal fun finishParticles(ids: Array<UUID>) = removeParticles(ids, keepTrails = true)
-
-    private fun removeParticles(ids: Array<UUID>, keepTrails: Boolean) {
-        for (id in ids) removeOne(id, keepTrails)
+    internal fun finishParticles(ids: Array<UUID>, elapsedTicks: ((Float) -> Float)? = null) {
+        for (id in ids) removeOne(id, keepTrail = true, elapsedTicks = elapsedTicks)
     }
 
     /**
      * 摘掉一个粒子：桥接粒子、各索引与 track 缓冲一并清掉。
      */
-    private fun removeOne(id: UUID, keepTrail: Boolean = false) {
+    private fun removeOne(id: UUID, keepTrail: Boolean = false, elapsedTicks: ((Float) -> Float)? = null) {
         if (particles.remove(id) != null) particleVersion++
         ClientAnimationProgramManager.onParticleRemoved(id)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         bridges.remove(id)?.let { bridge ->
-            if (keepTrail && bridge.detachTrail()) detachedTrails[id] = bridge
+            if (keepTrail && bridge.detachTrail(elapsedTicks = elapsedTicks)) detachedTrails[id] = bridge
             else bridge.remove()
         }
         takeover.clear(id)

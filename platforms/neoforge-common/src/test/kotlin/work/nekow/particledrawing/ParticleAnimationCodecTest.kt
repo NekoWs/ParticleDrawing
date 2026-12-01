@@ -1,6 +1,7 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.platform.toMinecraft
+import work.nekow.particledrawing.platform.toCore
 
 
 import io.netty.buffer.Unpooled
@@ -21,6 +22,8 @@ import work.nekow.particledrawing.animation.TrackPr
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
+import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ParticleAnimationCodec
 import kotlin.test.Test
@@ -43,8 +46,8 @@ class ParticleAnimationCodecTest {
             scale = floatArrayOf(1f, 2f, 3f),
             glowing = true,
             lightLevel = 12,
-            pos = Vec3(1.0, 2.0, 3.0),
-            vel = Vec3(0.1, 0.2, 0.3),
+            pos = Vec3(1.0, 2.0, 3.0).toCore(),
+            vel = Vec3(0.1, 0.2, 0.3).toCore(),
             uv = UvData(
                 "tex", UvData.Mode.ANIMATED,
                 intArrayOf(16, 16), intArrayOf(0, 0), intArrayOf(8, 8), intArrayOf(8, 8),
@@ -55,6 +58,7 @@ class ParticleAnimationCodecTest {
             life = 20,
             billboard = false,     // v8
             spinLocal = false,     // v8
+            renderOptions = ParticleRenderOptions(trailTicks = 6, trailStyle = ParticleTrailStyle(2, 0.5f, 1.25f, Color.RED, null)),
         )
         val track = AnimTrack(
             pr = TrackPr.POS_X, ids = listOf("p0"),
@@ -83,6 +87,7 @@ class ParticleAnimationCodecTest {
             spinLocal = true,
             rotLocal = false,
             frameSync = true,
+            renderOptions = ParticleRenderOptions(trailTicks = 8, trailSides = 6, trailStyle = ParticleTrailStyle(12, headColor = Color.BLUE)),
         )
         val cam = AnimCamera("cam1", "Cam", doubleArrayOf(0.0, 10.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0), 0.0, 70.0, true)
         val text = TextObject(
@@ -152,6 +157,8 @@ class ParticleAnimationCodecTest {
         assertEquals(1, decoded.cameras.size)
 
         val p = decoded.particles[0]
+        assertEquals(original.particles[0].renderOptions, p.renderOptions)
+        assertEquals(original.functions[0].renderOptions, decoded.functions[0].renderOptions)
         assertEquals("p0", p.id)
         assertEquals(0.1f, p.color.r, 1e-6f)
         assertEquals(0.2f, p.color.g, 1e-6f)

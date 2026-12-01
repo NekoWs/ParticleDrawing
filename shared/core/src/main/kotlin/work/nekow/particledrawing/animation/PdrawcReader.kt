@@ -4,6 +4,7 @@ import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.core.easing.EasingType
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
@@ -34,7 +35,7 @@ object PdrawcReader {
 
     private val MAGIC = byteArrayOf(0x50, 0x44, 0x43, 0x31) // "PDC1"
     private const val MIN_VERSION = 18
-    private const val VERSION = 20
+    private const val VERSION = 21
     private const val PUB_LEN = 32
     private const val SIG_LEN = 64
 
@@ -389,7 +390,8 @@ object PdrawcReader {
 
     private fun readRenderOptions(r: Reader, version: Int): ParticleRenderOptions {
         val fields = r.u8()
-        requireLocalized(fields in 0..(if (version >= 20) 15 else 7)) {
+        val mask = when (version) { 19 -> 7; 20 -> 15; else -> 31 }
+        requireLocalized(fields in 0..mask) {
             translation("error.file.render_options", fields)
         }
         if (fields == 0) return ParticleRenderOptions.DEFAULT
@@ -399,6 +401,21 @@ object PdrawcReader {
             softFade = if (fields and 2 != 0) r.f32().toDouble() else 0.0,
             trailTicks = if (fields and 4 != 0) r.u8() else 0,
             trailSides = if (fields and 8 != 0) r.u8() else 0,
+            trailStyle = if (fields and 16 != 0) readTrailStyle(r) else ParticleTrailStyle.DEFAULT,
+        )
+    }
+
+    private fun readTrailStyle(r: Reader): ParticleTrailStyle {
+        val flags = r.u8()
+        requireLocalized(flags in 0..31) { translation("error.file.render_options", flags) }
+        if (flags == 0) return ParticleTrailStyle.DEFAULT
+        fun color() = ParticleTrailStyle.readColor(r.f32(), r.f32(), r.f32(), r.f32())
+        return ParticleTrailStyle(
+            lingerTicks = if (flags and 1 != 0) r.varint() else 0,
+            tailWidth = if (flags and 2 != 0) r.f32() else 0f,
+            headWidth = if (flags and 4 != 0) r.f32() else 1f,
+            tailColor = if (flags and 8 != 0) color() else null,
+            headColor = if (flags and 16 != 0) color() else null,
         )
     }
 

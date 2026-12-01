@@ -5,6 +5,8 @@ import net.minecraft.world.phys.Vec3
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Vector3f
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.ParticleTriangle
 import work.nekow.particledrawing.core.client.ClientParticleWorld
 import work.nekow.particledrawing.core.client.ParticleRenderEffects
@@ -18,6 +20,46 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PlatformParticleRenderEffectsTest {
+    @Test
+    fun `播放暂停超过拖尾长度后保留全部采样，再播放才继续推进`() {
+        val clock = PlaybackClock()
+        val effects = ParticleRenderEffects(ParticleRenderOptions(trailTicks = 4), Vec3.ZERO, clock)
+        for (x in 1..3) effects.record(x.toDouble(), 0.0, 0.0)
+        val trail = assertNotNull(effects.trail)
+        val moving = trail.oldestFirst()
+        effects.trailFrame(0.75f)
+        clock.playing = false
+        repeat(6) {
+            effects.record(3.0, 0.0, 0.0)
+            assertEquals(0.75f, effects.trailFrame(0.2f))
+        }
+        assertEquals(moving, trail.oldestFirst())
+        clock.playing = true
+        effects.record(4.0, 0.0, 0.0)
+        assertEquals(moving + CoreVec3(4.0, 0.0, 0.0), trail.oldestFirst())
+        assertEquals(0.25f, effects.trailFrame(0.25f))
+    }
+
+    @Test
+    fun `动画粒子结束后冻结路径并随播放时钟淡出`() {
+        val style = ParticleTrailStyle(4, 0.25f, 2f)
+        val effects = ParticleRenderEffects(ParticleRenderOptions(trailTicks = 8, trailStyle = style), Vec3.ZERO)
+        assertFalse(effects.detach())
+        effects.record(1.0, 0.0, 0.0)
+        var time = 0f
+        assertTrue(effects.detach { time + it })
+        assertEquals(style, effects.trailStyle)
+        assertEquals(1f, effects.trailOpacity(0f))
+        effects.record(8.0, 0.0, 0.0)
+        assertEquals(2, assertNotNull(effects.trail).size)
+        repeat(4) { assertTrue(effects.tickDetached()) }
+        assertEquals(1f, effects.trailOpacity(0f))
+        time = 2f
+        assertEquals(0.375f, effects.trailOpacity(0.5f))
+        time = 4f
+        assertFalse(effects.tickDetached())
+    }
+
     @Test
     fun `同刻重复同步仍按整刻位移定向拉长且瞬移重置`() {
         val options = ParticleRenderOptions(alignVelocity = true, stretch = 1.0, trailTicks = 4)

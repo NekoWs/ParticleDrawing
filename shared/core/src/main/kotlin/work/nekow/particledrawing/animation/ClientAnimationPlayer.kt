@@ -35,7 +35,10 @@ class ClientAnimationPlayer(
     currentGameTick: Long = 0L,
     // 显式起始毫秒（特效 API 使用；<0 时按 gameTime 时钟定位，>=0 时按 AnimationProgress.seekMs 钳制到时间轴内）
     initialMs: Int = -1,
+    private val loop: Boolean,
 ) {
+    constructor(animation: ParticleAnimation, origin: Vec3, startGameTick: Long = 0L, currentGameTick: Long = 0L, initialMs: Int = -1) :
+        this(animation, origin, startGameTick, currentGameTick, initialMs, animation.loop)
 
     data class ParticleState(
         val id: String,
@@ -154,6 +157,14 @@ class ClientAnimationPlayer(
     val maxMsValue: Int get() = maxMs
 
     private val maxMs: Int = animation.timelineLength()
+    private var previousClockMs = if (initialMs >= 0) initialMs.toLong() else (currentGameTick - startGameTick).coerceAtLeast(0L) * 50
+
+    private fun crossedLoop(clockMs: Long, target: Int): Boolean {
+        val previous = previousClockMs
+        previousClockMs = clockMs
+        return loop && maxMs > 0 && (target < currentMs ||
+            AnimationProgress.loopIndex(previous, maxMs) != AnimationProgress.loopIndex(clockMs, maxMs))
+    }
 
     /**
      * 按已过的 game tick 算播放头毫秒。
@@ -161,7 +172,7 @@ class ClientAnimationPlayer(
      * 时播放头照样随时间前进，钉在 0 会让传给脚本的时刻往回跳、函数对象运行时被反复重建。
      */
     private fun progressMsAt(elapsedTicks: Long): Int {
-        if (maxMs > 0) return AnimationProgress.msAt(elapsedTicks, maxMs, animation.loop)
+        if (maxMs > 0) return AnimationProgress.msAt(elapsedTicks, maxMs, loop)
         val ms = elapsedTicks.coerceAtLeast(0L) * 50L
         return ms.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
@@ -172,7 +183,7 @@ class ClientAnimationPlayer(
     // 延迟求值：判据要用 fxRuntimes 里解析好的脚本阶段，它在本字段之后才初始化。
     private val isStaticAnimation: Boolean by lazy {
         if (maxMs > 0) return@lazy false
-        if (animation.particles.any { it.st > 0 || it.ent != null }) return@lazy false
+        if (animation.particles.any { it.st > 0 || it.ent != null || it.vel != Vec3.ZERO } || velocityIntegrals.isNotEmpty()) return@lazy false
         if (animation.functions.any { it.st > 0 || it.ent != null }) return@lazy false
         if (animation.functions.any { hasTimePhase(it) }) return@lazy false
         // UV 表达式可以引用 this.time，判静态会把翻页 UV 冻在第一帧。
@@ -200,6 +211,17 @@ class ClientAnimationPlayer(
     // 预构建求值索引，避免每 tick 线性扫描轨道 / 组 / 粒子
     private val trackIndex: Map<TrackPr, Map<String, AnimTrack>> = buildTrackIndex()
     private val opTrackIndex: Map<TrackPr, Map<String, List<AnimTrack>>> = buildOpTrackIndex()
+    // 多目标 SET 被展开时共用同一份关键帧，同轨积分也只预计算一份。
+    private val velocityIntegrals = java.util.IdentityHashMap<List<AnimKeyframe>, VelocityIntegral>().apply {
+        for (tr in animation.tracks) {
+            if (tr.pr in TrackPr.VEL_X..TrackPr.VEL_Z && tr.keyframes.isNotEmpty()) {
+                getOrPut(tr.keyframes) { VelocityIntegral(tr.keyframes) }
+            }
+        }
+    }
+    private val velocityOpOrder = animation.tracks.withIndex()
+        .filter { (_, tr) -> tr.pr in TrackPr.VEL_X..TrackPr.VEL_Z && tr.mode == AnimTrack.Mode.OP }
+        .associate { (index, tr) -> tr to index }
     private val particleGroupIndex: Map<String, Set<String>> = buildParticleGroupIndex()
     private val groupCentroidCache: Map<String, Vec3> = buildGroupCentroids()
 
@@ -569,7 +591,7 @@ class ClientAnimationPlayer(
         val map = HashMap<TrackPr, HashMap<String, AnimTrack>>()
         for (tr in tracks) {
             // OP 轨道不是绝对值，不能进 SET 索引（否则 scalarAt 会把增量当绝对值返回）。
-            if (tr.mode == AnimTrack.Mode.OP) continue
+            if (tr.mode == AnimTrack.Mode.OP || tr.pr in TrackPr.VEL_X..TrackPr.VEL_Z && tr.keyframes.isEmpty()) continue
             if (tr.ids.size == 1) {
                 val byId = map.getOrPut(tr.pr) { HashMap() }
                 byId[tr.ids[0]] = tr
@@ -584,18 +606,18 @@ class ClientAnimationPlayer(
         for (tr in tracks) {
             if (tr.mode != AnimTrack.Mode.OP) continue
             val byId = map.getOrPut(tr.pr) { HashMap() }
-            for (id in tr.ids) byId.getOrPut(id) { ArrayList(1) }.add(tr)
+            for (id in tr.ids.distinct()) byId.getOrPut(id) { ArrayList(1) }.add(tr)
         }
         return map
     }
 
     private fun buildParticleGroupIndex(): Map<String, Set<String>> {
-        val map = HashMap<String, HashSet<String>>()
+        val map = HashMap<String, LinkedHashSet<String>>()
         for ((gname, members) in animation.groups) {
-            for (id in members) map.getOrPut(id) { HashSet() }.add("g:$gname")
+            for (id in members) map.getOrPut(id) { LinkedHashSet() }.add("g:$gname")
         }
         for (tx in animation.texts) {
-            for (id in tx.memberIds()) map.getOrPut(id) { HashSet() }.add("t:${tx.id}")
+            for (id in tx.memberIds()) map.getOrPut(id) { LinkedHashSet() }.add("t:${tx.id}")
         }
         return map
     }
@@ -686,7 +708,7 @@ class ClientAnimationPlayer(
         // reconcile 按当前存活粒子动态创建/更新/删除。
         // 按服务端权威进度定位到当前帧（elapsed = currentGameTick - startGameTick）；显式起始毫秒按 seekMs 同口径钳制。
         val initial = if (initialMs >= 0) {
-            AnimationProgress.seekMs(initialMs, maxMs, animation.loop)
+            AnimationProgress.seekMs(initialMs, maxMs, loop)
         } else {
             progressMsAt(currentGameTick - startGameTick)
         }
@@ -704,13 +726,14 @@ class ClientAnimationPlayer(
         if (finished) return false
         frameCount++
         val elapsedTicks = (gameTick - startGameTick).coerceAtLeast(0L)
-        if (AnimationProgress.isFinished(elapsedTicks, maxMs, animation.loop)) {
+        if (AnimationProgress.isFinished(elapsedTicks, maxMs, loop)) {
             finished = true
             return false
         }
         val target = progressMsAt(elapsedTicks)
-        if (target != currentMs) {
-            if (target < currentMs) {
+        val wrapped = crossedLoop(elapsedTicks * 50, target)
+        if (target != currentMs || wrapped) {
+            if (wrapped) {
                 justLooped = true // 循环回卷（st 门控粒子在 sync 中重新生成）
                 if (!isStaticAnimation) {
                     restoreLoopStart(target)
@@ -740,13 +763,14 @@ class ClientAnimationPlayer(
         if (finished) return false
         frameCount++
         val max = maxMs
-        if (!animation.loop && max > 0 && targetMs >= max) {
+        if (!loop && max > 0 && targetMs >= max) {
             finished = true
             return false
         }
-        val target = AnimationProgress.seekMs(targetMs, max, animation.loop)
-        if (target != currentMs) {
-            if (target < currentMs && animation.loop) {
+        val target = AnimationProgress.seekMs(targetMs, max, loop)
+        val wrapped = crossedLoop(targetMs.toLong(), target)
+        if (target != currentMs || wrapped) {
+            if (wrapped) {
                 justLooped = true
                 if (!isStaticAnimation) {
                     restoreLoopStart(target)
@@ -803,7 +827,7 @@ class ClientAnimationPlayer(
     fun isFrameSyncDerived(id: String): Boolean {
         val fx = particleFunction(id) ?: return false
         val runtime = fxRuntimes[fx.id]
-        return fx.frameSync || runtime?.frameSyncLight == true || runtime?.objState?.morph != null
+        return fx.frameSync || fx.renderOptions.trailLingerMs > 0 || runtime?.frameSyncLight == true || runtime?.objState?.morph != null
     }
 
     fun stop() { finished = true }
@@ -1067,7 +1091,7 @@ class ClientAnimationPlayer(
                     }
                 }
                 // 捕获循环起点快照：loop 动画首圈、首个 50ms 边界、process 执行前。
-                if (animation.loop && rt.loopSnapshot == null) {
+                if (loop && rt.loopSnapshot == null) {
                     rt.captureLoopSnapshot()
                 }
                 b += 50.0
@@ -1088,7 +1112,7 @@ class ClientAnimationPlayer(
                 }
             }
             // 捕获 process 后快照：loop 动画首圈、恰在 t == st、process 执行后。
-            if (animation.loop && rt.loopDoneSnapshot == null && t == st) {
+            if (loop && rt.loopDoneSnapshot == null && t == st) {
                 rt.captureLoopDoneSnapshot()
             }
         }
@@ -1368,11 +1392,31 @@ class ClientAnimationPlayer(
         pos = applySelfRotation(p, pos, t)
         pos = applyOrbitRotation(p, pos, t)
         pos = pos.add(
-            compOpDelta(p, TrackPr.POS_X, t),
-            compOpDelta(p, TrackPr.POS_Y, t),
-            compOpDelta(p, TrackPr.POS_Z, t),
+            compOpDelta(p, TrackPr.POS_X, t) + velocityOffset(p, TrackPr.VEL_X, p.vel.x, t),
+            compOpDelta(p, TrackPr.POS_Y, t) + velocityOffset(p, TrackPr.VEL_Y, p.vel.y, t),
+            compOpDelta(p, TrackPr.POS_Z, t) + velocityOffset(p, TrackPr.VEL_Z, p.vel.z, t),
         )
         return pos
+    }
+
+    private fun velocityOffset(p: AnimParticle, pr: TrackPr, base: Double, t: Double): Double {
+        if (velocityIntegrals.isEmpty()) return base * t
+        val set = findSetTrackFor(p.id, pr)
+        var displacement = set?.let { velocityIntegrals[it.keyframes]?.at(t) } ?: base * t
+        val ops = opTrackIndex[pr] ?: return displacement
+        val own = ops[p.id].orEmpty()
+        val owners = particleGroupIndex[p.id].orEmpty()
+        val matched = when {
+            owners.isEmpty() -> own
+            owners.size == 1 && own.isEmpty() -> ops[owners.first()].orEmpty()
+            else -> {
+                val unique = own.toMutableSet()
+                for (owner in owners) unique.addAll(ops[owner].orEmpty())
+                unique.sortedBy { velocityOpOrder.getValue(it) }
+            }
+        }
+        for (tr in matched) displacement += velocityIntegrals[tr.keyframes]?.at(t) ?: 0.0
+        return displacement
     }
 
     private fun setComponentValueAt(p: AnimParticle, pr: TrackPr, t: Double): Double {

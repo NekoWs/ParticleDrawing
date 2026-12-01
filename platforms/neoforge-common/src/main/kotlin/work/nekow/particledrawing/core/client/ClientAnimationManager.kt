@@ -8,13 +8,12 @@ import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.AnimationLoader
-import work.nekow.particledrawing.animation.AnimationProgress
 import work.nekow.particledrawing.animation.ClientAnimationPlayer
 import work.nekow.particledrawing.animation.ParticleAnimation
 import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.animation.ProcessClock
 import work.nekow.particledrawing.animation.TrackPr
-import work.nekow.particledrawing.animation.timelineLength
+import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EffectOptions
@@ -31,6 +30,7 @@ import kotlin.math.floor
 object ClientAnimationManager {
 
     private class Entry(
+        val id: UUID,
         val player: ClientAnimationPlayer,
         val particleUuids: MutableMap<String, UUID>,
         val animation: ParticleAnimation,
@@ -42,8 +42,6 @@ object ClientAnimationManager {
         val anchor: EffectAnchorResolver? = null,
         // 特效播放时钟（null = 按 gameTime 推进）
         val clock: PlaybackClock? = null,
-        // 生效的 loop（特效可覆盖动画自身 loop）
-        val loop: Boolean = true,
         // 音频资产 → 播放器（按资产 id 索引；播放头进出区间时出声/暂停）
         val audioPlayers: MutableMap<String, AudioStreamPlayer> = HashMap(),
         // 渲染帧 process 时刻的单调游标（防止 partialTick 与播放头口径不一致时往回跳）
@@ -51,10 +49,21 @@ object ClientAnimationManager {
     ) {
         var resetAtTick = false
         var resetAtFrame = false
+        var lastFrameMs = Double.NaN
 
         fun resetRenderHistory() {
             resetAtTick = true
             resetAtFrame = true
+            ClientParticleEngine.instance()?.clearDetachedTrails(id)
+        }
+
+        fun stepMs(): Double = if (clock?.playing == false) 0.0 else clock?.speed ?: 50.0
+
+        fun retire(engine: ClientParticleEngine, ids: Array<UUID>, atMs: Double, reset: Boolean) {
+            if (reset) engine.destroyParticles(ids)
+            else engine.finishParticles(ids) { partial ->
+                ((player.currentMsValue + partial.coerceIn(0f, 1f) * stepMs() - atMs) / 50.0).toFloat().coerceAtLeast(0f)
+            }
         }
     }
 
@@ -176,14 +185,14 @@ object ClientAnimationManager {
                 val uuid = UUID.randomUUID()
                 uuids[state.id] = uuid
                 liveIds.add(state.id)
-                ClientParticleEngine.instance()?.let { spawnState(it, uuid, state) }
+                ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, animationId) }
             }
         } catch (error: Exception) {
             // 脚本/资源字段异常（非 OOM）只在这一次播放里失败，不能让客户端主线程抛出。
             LOGGER.warn("[ParticleDrawing] failed to build animation {}: {}", animationId, error.message)
             return
         }
-        entries[animationId] = Entry(player, uuids, animation, origin, liveIds)
+        entries[animationId] = Entry(animationId, player, uuids, animation, origin, liveIds)
         initAudioPlayers(animationId, animation)
     }
 
@@ -315,12 +324,11 @@ object ClientAnimationManager {
         preloadTextures(animation)
 
         val loop = options.loop() ?: animation.loop
-        val maxMs = animation.timelineLength()
-        val initialMs = AnimationProgress.msAt(options.startTick().toLong(), maxMs, loop)
+        val initialMs = (options.startTick() * 50.0).toInt()
         val currentGameTick = Minecraft.getInstance().level?.gameTime ?: startGameTick
         val player: ClientAnimationPlayer
         try {
-            player = ClientAnimationPlayer(animation, Vec3.ZERO, startGameTick, currentGameTick, initialMs)
+            player = ClientAnimationPlayer(animation, CoreVec3.ZERO, startGameTick, currentGameTick, initialMs, loop)
         } catch (error: Exception) {
             LOGGER.warn("[ParticleDrawing] failed to build effect {}: {}", playbackId, error.message)
             return
@@ -336,9 +344,9 @@ object ClientAnimationManager {
             val uuid = UUID.randomUUID()
             uuids[state.id] = uuid
             liveIds.add(state.id)
-            ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, resolver) }
+            ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, playbackId, resolver, clock) }
         }
-        entries[playbackId] = Entry(player, uuids, animation, Vec3.ZERO, liveIds, resolver, clock, loop)
+        entries[playbackId] = Entry(playbackId, player, uuids, animation, Vec3.ZERO, liveIds, resolver, clock)
         initAudioPlayers(playbackId, animation)
     }
 
@@ -428,10 +436,12 @@ object ClientAnimationManager {
         for ((_, entry) in entries) {
             val player = entry.player
             if (player.isStatic() || player.isFinished()) continue
-            val step = entry.clock?.speed ?: 50.0
+            val step = entry.stepMs()
             val t = entry.processClock.next(player.currentMsValue, p, step, player.maxMsValue)
+            if (step == 0.0 && t == entry.lastFrameMs && !entry.resetAtFrame) continue
             player.advanceFrame(t)
-            syncDerivedFrame(entry)
+            entry.lastFrameMs = t
+            syncDerivedFrame(entry, t)
         }
     }
 
@@ -445,7 +455,7 @@ object ClientAnimationManager {
     fun snapDirectWrite(derived: Boolean): Boolean = derived
 
     /** 每渲染帧同步 frameSync=true 的派生粒子；其余粒子由 [sync] 按游戏 tick 同步。 */
-    private fun syncDerivedFrame(entry: Entry) {
+    private fun syncDerivedFrame(entry: Entry, atMs: Double) {
         val engine = ClientParticleEngine.instance() ?: return
         val currentIds = HashSet<String>()
         for (state in entry.player.currentStates()) {
@@ -458,16 +468,16 @@ object ClientAnimationManager {
                     if (state.visible) {
                         uuid = UUID.randomUUID()
                         entry.particleUuids[state.id] = uuid
-                        spawnState(engine, uuid, state, entry.anchor)
+                        spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
                         entry.liveIds.add(state.id)
                     }
                 }
                 !state.visible && live -> {
-                    engine.destroyParticles(arrayOf(uuid))
+                    entry.retire(engine, arrayOf(uuid), atMs, entry.resetAtFrame)
                     entry.liveIds.remove(state.id)
                 }
                 state.visible && !live -> {
-                    spawnState(engine, uuid, state, entry.anchor)
+                    spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
                     entry.liveIds.add(state.id)
                 }
                 state.visible && live -> {
@@ -482,16 +492,16 @@ object ClientAnimationManager {
                 }
             }
         }
-        entry.resetAtFrame = false
         // 已消失的帧级同步派生粒子：销毁桥接粒子并清理索引
         val deadIds = entry.particleUuids.keys.filter { entry.player.isFrameSyncDerived(it) && it !in currentIds }
         if (deadIds.isNotEmpty()) {
-            engine.destroyParticles(deadIds.map { entry.particleUuids[it]!! }.toTypedArray())
+            entry.retire(engine, deadIds.map { entry.particleUuids[it]!! }.toTypedArray(), atMs, entry.resetAtFrame)
             for (id in deadIds) {
                 entry.particleUuids.remove(id)
                 entry.liveIds.remove(id)
             }
         }
+        entry.resetAtFrame = false
     }
 
     /** 刷新「切换到摄像机」预览姿态；绑定的播放已不存在时自动退出预览。 */
@@ -525,6 +535,7 @@ object ClientAnimationManager {
         // （见 [snapDirectWrite]）；这里只处理未开启帧级同步的派生粒子。
         if (entry.player.consumeJustLooped()) entry.resetRenderHistory()
         val engine = ClientParticleEngine.instance() ?: return
+        val atMs = entry.player.currentMsValue.toDouble()
         val currentIds = HashSet<String>()
         for (state in entry.player.currentStates()) {
             if (state.derived && entry.player.isFrameSyncDerived(state.id)) continue
@@ -537,18 +548,18 @@ object ClientAnimationManager {
                     if (state.visible) {
                         uuid = UUID.randomUUID()
                         entry.particleUuids[state.id] = uuid
-                        spawnState(engine, uuid, state, entry.anchor)
+                        spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
                         entry.liveIds.add(state.id)
                     }
                 }
                 // 出场窗口结束 → 回收；循环回卷后再次满足 st 时重新生成
                 !state.visible && live -> {
-                    engine.destroyParticles(arrayOf(uuid))
+                    entry.retire(engine, arrayOf(uuid), atMs, entry.resetAtTick)
                     entry.liveIds.remove(state.id)
                 }
                 // 刚到达 st → 生成
                 state.visible && !live -> {
-                    spawnState(engine, uuid, state, entry.anchor)
+                    spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
                     entry.liveIds.add(state.id)
                 }
                 state.visible && live -> {
@@ -565,22 +576,25 @@ object ClientAnimationManager {
                 }
             }
         }
-        entry.resetAtTick = false
         // 已不在当前状态中的粒子：销毁桥接粒子并清理索引（帧级同步派生粒子除外）
         val deadIds = entry.particleUuids.keys.filter { !entry.player.isFrameSyncDerived(it) && it !in currentIds }
         if (deadIds.isNotEmpty()) {
-            engine.destroyParticles(deadIds.map { entry.particleUuids[it]!! }.toTypedArray())
+            entry.retire(engine, deadIds.map { entry.particleUuids[it]!! }.toTypedArray(), atMs, entry.resetAtTick)
             for (id in deadIds) {
                 entry.particleUuids.remove(id)
                 entry.liveIds.remove(id)
             }
         }
+        entry.resetAtTick = false
     }
 
     private fun stopInternal(animationId: UUID) {
         val entry = entries.remove(animationId) ?: return
         if (CameraController.activeAnimationId() == animationId) CameraController.detach()
-        ClientParticleEngine.instance()?.destroyParticles(entry.particleUuids.values.toTypedArray())
+        ClientParticleEngine.instance()?.let { engine ->
+            engine.destroyParticles(entry.particleUuids.values.toTypedArray())
+            engine.clearDetachedTrails(animationId)
+        }
         for (ap in entry.audioPlayers.values) ap.close()
     }
 
@@ -626,7 +640,9 @@ object ClientAnimationManager {
         engine: ClientParticleEngine,
         uuid: UUID,
         state: ClientAnimationPlayer.ParticleState,
+        owner: UUID,
         resolver: EffectAnchorResolver? = null,
+        clock: PlaybackClock? = null,
     ) {
         val pos = resolver?.apply(state.pos.toMinecraft()) ?: state.pos.toMinecraft()
         val emitsLight = state.lightShape != null || state.glowing && state.lightLevel > 0 ||
@@ -639,7 +655,7 @@ object ClientAnimationManager {
             lightIntensity = state.lightIntensity, lightShape = state.lightShape,
             emitsLight = emitsLight,
         )
-        engine.configureRenderEffects(uuid, state.renderOptions)
+        engine.configureRenderEffects(uuid, state.renderOptions, trailOwner = owner, clock = clock)
     }
 
     private fun preloadTextures(animation: ParticleAnimation) {

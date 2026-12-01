@@ -2,6 +2,8 @@ package work.nekow.particledrawing
 
 import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.animation.TrackPr
+import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailStyle
 import java.io.ByteArrayOutputStream
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -62,6 +64,42 @@ class PdrawcReaderV18Test {
         }
     }
 
+    @Test
+    fun `各版粒子的外观布局与缺省拖尾相容`() {
+        assertEquals(ParticleRenderOptions.DEFAULT, particleOptions(18) {})
+        assertEquals(ParticleRenderOptions(trailTicks = 8), particleOptions(19) { u8(4); u8(8) })
+        assertEquals(ParticleRenderOptions(trailTicks = 8, trailSides = 6), particleOptions(20) { u8(12); u8(8); u8(6) })
+        assertEquals(ParticleRenderOptions.DEFAULT, particleOptions(21) { u8(16); u8(0) })
+        assertEquals(ParticleTrailStyle(headWidth = 0f), particleOptions(21) { u8(16); u8(4); f32(0f) }.trailStyle)
+    }
+
+    @Test
+    fun `拒绝旧版的新增位和越界或截断的拖尾字段`() {
+        assertFailsWith<IllegalArgumentException> { particleOptions(19) { u8(8) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(20) { u8(16) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(32) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(32) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(1); varint(201) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(2); f32(Float.NaN) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(4); f32(9f) } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(8); repeat(4) { f32(2f) } } }
+        assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(16); f32(1f) } }
+    }
+
+    private fun particleOptions(version: Int, options: BodyWriter.() -> Unit): ParticleRenderOptions {
+        val body = BodyWriter().apply {
+            u8(0); varint(0); varint(1)
+            repeat(4) { u8(255) }
+            repeat(3) { f32(1f) }
+            u8(0); u8(0)
+            repeat(6) { f32(0f) }
+            varint(0)
+            options()
+            repeat(7) { varint(0) }
+        }
+        return PdrawcReader.parse(signedBody(version, body)).particles.single().renderOptions
+    }
+
     /** 最小 v18 .pdrawc：无贴图/粒子/组/函数对象，一条音频 + 一条指向它的 VOL 轨道。 */
     private fun buildV18(
         vol: Float,
@@ -119,10 +157,14 @@ class PdrawcReaderV18Test {
         body.f32(1.5f)
         body.u8(2)                    // 缓动 = none
 
+        return signedBody(18, body)
+    }
+
+    private fun signedBody(version: Int, body: BodyWriter): ByteArray {
         val (pub, priv) = keyPair()
         val unsigned = BodyWriter().apply {
             bytes(byteArrayOf(0x50, 0x44, 0x43, 0x31))
-            varint(18)
+            varint(version)
             bytes(pub)
             bytes(deflate(body.toByteArray()))
         }.toByteArray()

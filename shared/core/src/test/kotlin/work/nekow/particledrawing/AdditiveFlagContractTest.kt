@@ -1,7 +1,12 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.animation.PdrawcReader
+import work.nekow.particledrawing.animation.ClientAnimationPlayer
+import work.nekow.particledrawing.animation.timelineLength
+import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.math.Vec3
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -21,7 +26,22 @@ class AdditiveFlagContractTest {
         val anim = PdrawcReader.parse(bytes)
         assertEquals(1, anim.functions.size, "夹具应恰好一个函数对象，additive 挂在它的 flags 上")
         assertTrue(anim.functions[0].additive, "flags bit7 应映射为 additive=true")
-        assertEquals(ParticleRenderOptions(true, 1.25, 0.5, 12, 6), anim.functions[0].renderOptions)
+        val style = ParticleTrailStyle(140, 0.25f, 1.5f, Color.of(1f, 0.5f, 0f, 0f), Color.of(0f, 0.25f, 1f, 1f))
+        val options = ParticleRenderOptions(true, 1.25, 0.5, 12, 6, style)
+        assertEquals(options, anim.functions.single().renderOptions)
+        assertEquals(options, anim.particles.single().renderOptions)
+        val fx = anim.functions.single()
+        assertEquals(fx.st + fx.duration + 7000, anim.timelineLength())
+        val player = ClientAnimationPlayer(anim, Vec3.ZERO)
+        player.tickExternal(fx.st)
+        player.advanceFrame(fx.st.toDouble())
+        val states = player.currentStates()
+        assertTrue(states.any { !it.derived && it.renderOptions == options })
+        assertTrue(states.any { it.derived && it.visible && it.renderOptions == options })
+        assertTrue(player.isFrameSyncDerived(states.first { it.derived }.id))
+        assertTrue(player.tickExternal(fx.st + fx.duration))
+        player.advanceFrame((fx.st + fx.duration).toDouble())
+        assertTrue(player.currentStates().none { it.derived && it.visible })
     }
 
     @Test

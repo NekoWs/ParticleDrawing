@@ -41,4 +41,7 @@ object AnimationProgress {
 
     /** 循环长度下限：低于一个 game tick 的循环用 50ms 的 tick 量化会永远停在 0。 */
     private const val MIN_LOOP_MS = 100
+
+    internal fun loopIndex(clockMs: Long, maxMs: Int): Long =
+        Math.floorDiv(clockMs, maxMs.coerceAtLeast(MIN_LOOP_MS).toLong())
 }

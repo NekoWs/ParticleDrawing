@@ -42,7 +42,7 @@ internal class ResolvedVisual(
     val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
 ) {
     val renderOptions = if (alignVelocity || softFade > 0.0 || trailTicks > 0)
-        ParticleRenderOptions(alignVelocity, stretch, softFade, trailTicks, trailSides) else ParticleRenderOptions.DEFAULT
+        ParticleRenderOptions(alignVelocity, stretch, softFade, trailTicks, trailSides, trailStyle) else ParticleRenderOptions.DEFAULT
 
     companion object {
         /** 无外观规格：纯白方块、广告牌、无自转、原始光强、不独立投光。 */

@@ -15,7 +15,7 @@ import kotlin.test.assertEquals
  */
 class LoopWrapRestoreTest {
 
-    private fun animation(): ParticleAnimation {
+    private fun animation(loop: Boolean = true): ParticleAnimation {
         val fx = FunctionObject(
             id = "fx0",
             name = "fx0",
@@ -27,7 +27,7 @@ class LoopWrapRestoreTest {
             duration = 0,
         )
         return ParticleAnimation(
-            loop = true,
+            loop = loop,
             particles = emptyList(),
             tracks = emptyList(),
             groups = emptyMap(),
@@ -37,7 +37,7 @@ class LoopWrapRestoreTest {
 
     @Test
     fun loopWrapRestoresDeterministicRuntime() {
-        val player = ClientAnimationPlayer(animation(), Vec3.ZERO, startGameTick = 0L, currentGameTick = 0L)
+        val player = ClientAnimationPlayer(animation(loop = false), Vec3.ZERO, loop = true)
         val state = player.currentStates().first { it.id == "fx0:p0" }
         val first = state.pos.x
         val shape = state.lightShape

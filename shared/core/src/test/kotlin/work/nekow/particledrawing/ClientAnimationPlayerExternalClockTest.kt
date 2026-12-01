@@ -90,4 +90,18 @@ class ClientAnimationPlayerExternalClockTest {
         assertEquals(950, game.currentMsValue)
         assertFalse(game.tick(1020L))
     }
+
+    @Test
+    fun `锚定播放可覆盖文件的循环，跨越整圈时相同相位仍重置历史`() {
+        val once = ClientAnimationPlayer(animation(true), Vec3.ZERO, initialMs = 1200, loop = false)
+        assertEquals(950, once.currentMsValue)
+        assertFalse(once.tickExternal(1200))
+        val repeat = ClientAnimationPlayer(animation(false), Vec3.ZERO, initialMs = 1200, loop = true)
+        assertEquals(200, repeat.currentMsValue)
+        assertTrue(repeat.tickExternal(1250))
+        assertFalse(repeat.consumeJustLooped())
+        assertTrue(repeat.tickExternal(2250))
+        assertEquals(250, repeat.currentMsValue)
+        assertTrue(repeat.consumeJustLooped())
+    }
 }

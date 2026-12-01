@@ -11,7 +11,7 @@ import org.joml.Vector4f
 import org.joml.Vector3f
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.api.ParticleRenderOptions
-import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.animation.ParticleUvRegion
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.api.Color
@@ -186,8 +186,8 @@ class BridgeParticle(
     internal var model: ParticleModelRenderer.Model? = null
     internal var sceneMaterial = work.nekow.particledrawing.api.ParticleSceneMaterial.NONE
 
-    internal fun enableRenderEffects(visual: ParticleRenderOptions, previous: Vec3?, trailStyle: ParticleTrailStyle) {
-        val state = ParticleRenderEffects(visual, previous ?: Vec3(x, y, z), trailStyle)
+    internal fun enableRenderEffects(visual: ParticleRenderOptions, previous: Vec3?, clock: PlaybackClock?) {
+        val state = ParticleRenderEffects(visual, previous ?: Vec3(x, y, z), clock)
         effects = state
         if (previous != null) {
             state.syncPosition(previous.x, previous.y, previous.z, x, y, z, snap = false)
@@ -197,8 +197,8 @@ class BridgeParticle(
 
     internal var trailOwner: UUID? = null
 
-    internal fun detachTrail(age: Int = 0): Boolean {
-        if (effects?.detach(age) != true) return false
+    internal fun detachTrail(age: Int = 0, elapsedTicks: ((Float) -> Float)? = null): Boolean {
+        if (effects?.detach(age, elapsedTicks) != true) return false
         xo = x; yo = y; zo = z
         blend.hold()
         return true
@@ -444,7 +444,7 @@ class BridgeParticle(
                 ribbonVertices.clear()
                 ribbonVertices.append(
                     trail, CoreVec3(sampledX(f), sampledY(f), sampledZ(f)),
-                    CoreVec3(cam.x, cam.y, cam.z), frameHeight(f), if (trailOnly) 1f else f,
+                    CoreVec3(cam.x, cam.y, cam.z), frameHeight(f), effect.trailFrame(f),
                     getU0(), getU1(), getV0(), getV1(), RibbonVertices.color(rCol, gCol, bCol, alpha), getLightColor(f),
                     effect.trailSides, effect.trailStyle, effect.trailOpacity(if (recipeFrameHeld) 0f else partialTick),
                 )

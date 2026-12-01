@@ -4,7 +4,7 @@ import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import org.joml.Quaternionf
 import work.nekow.particledrawing.api.ParticleRenderOptions
-import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.SoftFade
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.api.VelocityStretch
@@ -20,18 +20,27 @@ import kotlin.math.sqrt
 internal class ParticleRenderEffects(
     private val visual: ParticleRenderOptions,
     start: Vec3,
-    val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
+    private val clock: PlaybackClock? = null,
 ) {
+    val trailStyle = visual.trailStyle
     val trailSides = visual.trailSides
     val trail = visual.trailTicks.takeIf { it > 0 }?.let { RibbonHistory(it, start.toCore()) }
     val translucent: Boolean get() = visual.softFade > 0.0 || trail != null
     private var afterlife: TrailAfterlife? = null
     val trailOnly get() = afterlife != null
     val trailPaused get() = afterlife?.paused == true
+    private var lastTrailFrame = 1f
+    private val clockHeld get() = clock != null && (!clock.playing || clock.speed == 0.0)
 
-    fun detach(age: Int = 0): Boolean {
+    fun trailFrame(partial: Float): Float {
+        if (trailOnly) return 1f
+        if (!clockHeld) lastTrailFrame = partial
+        return lastTrailFrame
+    }
+
+    fun detach(age: Int = 0, elapsedTicks: ((Float) -> Float)? = null): Boolean {
         if (trailStyle.lingerTicks <= 0 || trail?.hasPath() != true) return false
-        val clock = afterlife ?: TrailAfterlife(trailStyle.lingerTicks).also { afterlife = it }
+        val clock = afterlife ?: TrailAfterlife(trailStyle.lingerTicks, elapsedTicks).also { afterlife = it }
         clock.age = age
         return true
     }
@@ -87,7 +96,7 @@ internal class ParticleRenderEffects(
     }
 
     fun record(x: Double, y: Double, z: Double) {
-        if (!trailOnly) trail?.record(CoreVec3(x, y, z))
+        if (!trailOnly && !clockHeld) trail?.record(CoreVec3(x, y, z))
     }
 
     fun syncTrail(history: RibbonHistory) { trail?.copyFrom(history) }
