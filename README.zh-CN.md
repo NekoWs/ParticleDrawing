@@ -27,7 +27,7 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 
 1. 安装对应 Minecraft 版本的 NeoForge 或 Fabric Loader。Fabric 还需要 Fabric API。
 2. 将对应游戏版本和加载器的 ParticleDrawing JAR 放进 `mods/`。联机时，服务端与所有客户端使用同一构建。
-3. 进入游戏后，使用有命令权限的账号运行 `/pdraw help`。
+3. 进入游戏后，运行 `/pdraw` 打开绘图入门页。要实际绘制，请在单人世界开启命令，或在服务器使用有游戏管理员权限的账号。
 
 下载地址见 [Modrinth](https://modrinth.com/mod/particledrawing) 与 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
 
@@ -35,17 +35,17 @@ Fabric 同样支持表中的三个 Minecraft 版本。安装时选择带 `-fabri
 
 ## 命令
 
-从空目录制作效果时，可以复制完整的目录结构、版本元数据和启动、停止函数。 [数据包指南](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
+面向空地，把这条命令粘进聊天栏并回车。前方 4 格会出现一个水平圆环，约 5 秒后消失。
 
-分开执行下面两条命令，先绘制命名圆环，再删除它。聊天栏命令加上开头的 `/`。
-
-```mcfunction
-pdraw particle draw circle as ring at ~ ~1 ~ radius 3 count 96 look color aqua
-pdraw particle delete group ring
+```text
+/pdraw draw circle
 ```
+
+要调整半径、颜色或寿命，见[在聊天栏画圆](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md#在聊天栏画圆)。要用函数启动和停止效果，见[数据包指南](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)。
 
 | 命令 | 说明 |
 | --- | --- |
+| `/pdraw draw …` | 用默认位置、尺寸和寿命绘图，按 Tab 选择形状。 |
 | `/pdraw particle draw …` | 绘制一个或多个图元，命名粒子组，并追加 `then` 动作。 |
 | `/pdraw particle emitter …` | 设置采样方式、出生与运动公式、外观和发射时序。 |
 | `/pdraw particle template` / `use …` | 保存发射器声明，并在实例化时覆盖参数。 |

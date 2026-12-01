@@ -25,6 +25,7 @@ import work.nekow.particledrawing.core.client.ClientAnimationManager
 import work.nekow.particledrawing.core.client.ClientParticleEngine
 import work.nekow.particledrawing.command.help.HelpBook
 import work.nekow.particledrawing.command.runtime.RuntimeCommands
+import work.nekow.particledrawing.command.v2.ParticleCommandsV2
 import work.nekow.particledrawing.command.help.HelpCommands
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.Locale
@@ -107,8 +108,9 @@ object ParticleDrawCommands {
 
         dispatcher.register(
             Commands.literal("pdraw")
-                .safeExecutes("help") { HelpBook.open(it.source, 1) }
+                .safeExecutes("help quickstart") { HelpBook.quickstart(it.source) }
                 .then(ParticleDrawParticleCommands.tree())
+                .then(ParticleCommandsV2.quickDraw())
                 .then(RuntimeCommands.tree())
                 .then(Commands.literal("help")
                     .safeExecutes("help") { HelpBook.open(it.source, 1) }

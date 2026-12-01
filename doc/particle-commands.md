@@ -1,8 +1,40 @@
 # 粒子命令
 
-`/pdraw particle` 用于命令方块和数据包。聊天栏的命令带 `/`，`.mcfunction` 中省略。完整参数和迁移规则见[命令参考](command-v2-design.md)。需要准备 `pack.mcmeta`、函数目录和加载入口时，先读[编写数据包](datapacks.md)。
+## 在聊天栏画圆
+
+在单人世界开启命令，或使用有游戏管理员权限的服务器账号。输入 `/pdraw` 打开入门帮助。点选示例会将命令填入聊天栏，按回车执行。
+
+面向一片空地，在聊天栏执行下面这条命令。
+
+```text
+/pdraw draw circle
+```
+
+前方 4 格会出现一个由 48 颗粒子围成的水平圆环，半径 1.5 格。经过 100 个游戏刻（正常速度下约 5 秒），粒子会消失。要提前收掉这一圈，点击绘制回显中的「删除此组…」，再按回车执行填好的删除命令。输入 `/pdraw draw ` 后按 Tab 可以选其他形状。
+
+要反复调整同一个圆，可以用 `as my_ring` 给它起名，再指定想改的参数。
+
+```text
+/pdraw draw circle as my_ring radius 2 look color red life 200
+```
+
+这次圆变成红色，半径为 2 格，显示约 10 秒。按聊天栏的 ↑ 取回上一条命令，把 `red` 改为 `aqua` 再执行，同名圆环会被替换。下面这条命令可以提前移除它。
+
+```text
+/pdraw particle delete group my_ring
+```
+
+## 写一行粒子文字
+
+在聊天栏执行下面这条命令，前方会出现一行粒子组成的「HI」。文字像竖起的招牌一样，正面朝向你绘制时的位置。把引号里的内容换成你想写的文字即可。
+
+```text
+/pdraw draw text "HI"
+```
 
 ## 命令绘制与数据包
+
+下面的示例每行是一条命令。在聊天栏执行时加上开头的 `/`。从命令方块或函数执行时，`~ ~1 ~` 表示执行位置的上方一格。要以玩家为原点，可以用 `execute at @p run …`。完整语法和函数目录分别见[命令参考](command-v2-design.md)和[编写数据包](datapacks.md)。
 
 ```mcfunction
 pdraw particle draw circle as ring at ~ ~1 ~ radius 3 count 96 look color aqua
@@ -250,7 +282,7 @@ pdraw particle template arrow_impact sample count 16 spawn set velocity vec3(0.1
 
 ## 帮助
 
-`/pdraw help` 打开目录，`/pdraw help cmd draw` 或 `/pdraw help cmd emitter` 打开单条命令说明，`/pdraw help examples` 打开可执行示例。使用 Tab 查看当前位置支持的段和已有对象。`/pdraw particle field` 保留原来的程序化粒子场入口。
+`/pdraw` 或 `/pdraw help quickstart` 打开第一次绘图教程。`/pdraw help` 打开目录，`/pdraw help cmd draw` 或 `/pdraw help cmd emitter` 打开单条命令说明，`/pdraw help examples` 打开示例。使用 Tab 查看当前位置支持的段和已有对象。`/pdraw particle field` 保留原来的程序化粒子场入口。
 
 在参数后留一个空格，按 Tab 即可查看下一段。选择器内可继续补全，例如 `@e[ty`。`without look.` 会列出可清除的外观字段。`sample image file` 和 `sample mesh file` 补全服务端素材路径，`resource` 补全数据包中常用目录下的资源 ID，例如 `particle_images/` 和 `particle_meshes/`。有空格的素材路径需要双引号；粒子组等命名对象只接受字母、数字、下划线、点、冒号和连字符。
 

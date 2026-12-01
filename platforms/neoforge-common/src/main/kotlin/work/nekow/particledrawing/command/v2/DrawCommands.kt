@@ -2,6 +2,8 @@ package work.nekow.particledrawing.command.v2
 
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.arguments.coordinates.Coordinates
+import net.minecraft.commands.arguments.coordinates.LocalCoordinates
+import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.api.Color
@@ -16,6 +18,8 @@ import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.command.ParticleCommandOptionParser
+import work.nekow.particledrawing.command.help.HelpChat
+import work.nekow.particledrawing.command.help.HelpClick
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.AnimationProgramCodecs
@@ -26,6 +30,7 @@ import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 import kotlin.math.PI
@@ -36,10 +41,21 @@ internal object DrawCommands {
         val shape: String, val start: Coordinates?, val end: Coordinates?, val numbers: Map<String, Double>,
         val text: String?, val expression: String?, val look: Map<String, String>, val options: Map<String, String>,
         val life: Int, val stagger: Int, val velocity: Vec3?, val force: Vec3?, val forceTicks: Int,
-        val edgeGap: Int?, val entrance: ParticleLifeCurve?, val pointSet: String? = null,
+        val edgeGap: Int?, val entrance: ParticleLifeCurve?, val pointSet: String?, val textFacing: String,
     )
 
     private data class Particle(val placement: Draw.Placement, val velocity: Vec3?, val force: Vec3?, val forceTicks: Int)
+
+    /** 省略坐标时沿水平朝向绘图，使用命令源的 feet / eyes 锚点。 */
+    private class HorizontalOffset(private val local: LocalCoordinates) : Coordinates by local {
+        override fun getPosition(source: CommandSourceStack): Vec3 =
+            local.getPosition(source.withRotation(Vec2(0f, source.rotation.y)))
+    }
+
+    private val lowCenter = HorizontalOffset(LocalCoordinates(0.0, 0.3, 4.0))
+    private val raisedCenter = HorizontalOffset(LocalCoordinates(0.0, 1.6, 4.0))
+    private val lineStart = HorizontalOffset(LocalCoordinates(1.5, 1.0, 4.0))
+    private val lineEnd = HorizontalOffset(LocalCoordinates(-1.5, 1.0, 4.0))
 
     private val shapes = listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle", "hexagram",
         "rect", "sphere", "cuboid", "text", "sin", "expr", "pointset")
@@ -49,12 +65,12 @@ internal object DrawCommands {
         "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve")
     private const val MAX_MEMBERS = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
 
-    fun parse(input: CommandInput, source: CommandSourceStack): () -> Int {
+    fun parse(input: CommandInput, source: CommandSourceStack, quick: Boolean = false): () -> Int {
         val shape = input.choice(shapes)
         val dimension = ParticleUtils.dimensionUUID(source.level)
         val name = if (input.take("as")) input.name(CommandParticleGroups.names(dimension)) else null
         val anchor = if (input.take("group_pivot")) input.coordinates() else null
-        val figures = figures(input, figure(input, shape))
+        val figures = figures(input, shape, quick)
         val program = ProgramCommands.chain(input)
         val dryrun = input.end()
         return {
@@ -88,60 +104,65 @@ internal object DrawCommands {
         }
     }
 
-    private fun figures(input: CommandInput, initial: Figure): List<Figure> = buildList {
-        add(initial)
+    private fun figures(input: CommandInput, shape: String, quick: Boolean = false): List<Figure> = buildList {
+        add(figure(input, shape, quick))
         while (input.take("also")) {
             if (size == MAX_MEMBERS) input.invalid("figure count")
-            add(figure(input, input.choice(shapes)))
+            add(figure(input, input.choice(shapes), quick))
         }
     }
 
-    private fun figure(input: CommandInput, shape: String): Figure {
+    private fun figure(input: CommandInput, shape: String, quick: Boolean): Figure {
         val segment = shape in setOf("line", "beam")
         // 点集图元先读名字，`at` 决定这套相对坐标落在哪里。
         val pointSet = if (shape == "pointset") {
             val dimension = input.suggestionSource?.let { ParticleUtils.dimensionUUID(it.level) }
             input.name(dimension?.let { PointSets.names(it) }.orEmpty())
         } else null
-        input.expect(if (segment) "from" else "at")
-        val start = if (shape == "field" && input.take("anchor")) null else input.coordinates()
+        fun geometryField(key: String): Boolean {
+            if (quick) return input.take(key)
+            input.expect(key)
+            return true
+        }
+        val hasStart = geometryField(if (segment) "from" else "at")
+        val start = if (hasStart && !(shape == "field" && input.take("anchor"))) input.coordinates() else null
         val end = if (segment) {
-            input.expect("to")
-            input.coordinates()
+            if (geometryField("to")) input.coordinates() else lineEnd
         } else null
         val numbers = linkedMapOf<String, Double>()
         var text: String? = null
+        var textFacing = "south"
         var formula: String? = null
-        fun number(field: String, nonnegative: Boolean = true) {
-            input.expect(field)
-            val value = input.number(field)
+        fun number(field: String, default: Double, nonnegative: Boolean = true) {
+            val value = if (geometryField(field)) input.number(field) else default
             if (nonnegative && value < 0.0) input.invalid("nonnegative $field", value.toString())
             numbers[field] = value
         }
-        fun integer(field: String, min: Int = 1, max: Int = MAX_MEMBERS) {
-            input.expect(field)
-            numbers[field] = input.integer(field, min, max).toDouble()
+        fun integer(field: String, default: Int, min: Int = 1) {
+            val value = if (geometryField(field)) input.integer(field, min, MAX_MEMBERS) else default
+            numbers[field] = value.toDouble()
         }
         when (shape) {
-            "line", "field" -> integer("count")
+            "line" -> integer("count", 24)
+            "field" -> integer("count", 1)
             "helix" -> {
-                number("radius")
-                number("height")
-                number("turns", false)
-                integer("count")
+                number("radius", 1.0)
+                number("height", 2.0)
+                number("turns", 2.0, nonnegative = false)
+                integer("count", 64)
             }
             "circle", "sphere" -> {
-                number("radius")
-                integer("count")
+                number("radius", 1.5)
+                integer("count", if (shape == "circle") 48 else 128)
             }
             "disc" -> {
-                number("radius")
-                integer("perimeter")
-                integer("layers", max = MAX_MEMBERS)
+                number("radius", 1.5)
+                integer("perimeter", 48)
+                integer("layers", 6)
             }
             "triangle", "hexagram" -> {
-                number("radius")
-                integer("segments", max = MAX_MEMBERS)
+                number("radius", 1.5)
+                integer("segments", 12)
             }
             "rect", "cuboid" -> {
                 if (shape == "cuboid" && input.take("size")) {
@@ -151,27 +172,34 @@ internal object DrawCommands {
                     numbers["height"] = size
                     numbers["depth"] = size
                 } else {
-                    number("width")
-                    number("height")
-                    if (shape == "cuboid") number("depth")
+                    number("width", 2.0)
+                    number("height", 2.0)
+                    if (shape == "cuboid") number("depth", 2.0)
                 }
-                integer("density", 2, MAX_MEMBERS)
+                integer("density", if (shape == "rect") 10 else 5, min = 2)
                 if (numbers.values.take(if (shape == "cuboid") 3 else 2).all { it == 0.0 }) input.invalid("nonzero size")
             }
             "text" -> {
-                input.expect("text")
+                if (quick) {
+                    input.suggest(listOf("\"HI\""))
+                    if (!input.take("text") && input.peek().isNotEmpty()) input.invalid("text \"HI\"")
+                } else {
+                    input.expect("text")
+                }
                 text = input.value("text")
                 if (input.take("size")) numbers["height"] = input.number("size")
                 if (input.take("count")) numbers["count"] = input.integer("count", 1, MAX_MEMBERS).toDouble()
+                textFacing = if (input.take("facing")) input.choice(listOf("source", "north", "south", "east", "west"))
+                    else if (quick) "source" else "south"
             }
             "sin" -> {
-                number("width")
-                number("height")
-                number("cycles", false)
-                integer("count")
+                number("width", 3.0)
+                number("height", 0.75)
+                number("cycles", 1.0, nonnegative = false)
+                integer("count", 48)
             }
             "expr" -> {
-                integer("count")
+                integer("count", 48)
                 formula = input.formula("position")
             }
         }
@@ -195,12 +223,21 @@ internal object DrawCommands {
         val force = if (shape == "field" && input.take("force")) input.vector("force") else null
         val forceTicks = if (force != null && input.take("force_ticks")) input.integer("force_ticks", -1) else -1
         val look = if (input.take("look")) CommandLook.parse(input, if (shape == "beam") beamLook else CommandLook.fields) else emptyMap()
-        val life = if (input.take("life")) input.integer("life", -1) else -1
+        val life = if (input.take("life")) input.integer("life", -1) else if (quick) 100 else -1
         val stagger = if (input.take("stagger")) input.integer("stagger", 0, Int.MAX_VALUE - 1) else 0
         if (stagger != 0 && shape in setOf("field", "dot")) input.invalid("stagger 0 for $shape", stagger.toString())
         val entrance = if (input.take("enter")) entrance(input) else null
-        return Figure(shape, start, end, numbers, text, formula, look, options, life, stagger, velocity, force, forceTicks,
-            edgeGap, entrance, pointSet)
+        val appearance = if (quick && "glow" !in look) look + ("glow" to "true") else look
+        val origin = when {
+            hasStart -> start
+            segment -> lineStart
+            options["axis"] in setOf("xy", "yz") -> raisedCenter
+            shape == "sin" && options["axis"] != "xz" -> raisedCenter
+            shape in setOf("sphere", "cuboid", "helix", "text") -> raisedCenter
+            else -> lowCenter
+        }
+        return Figure(shape, origin, end, numbers, text, formula, appearance, options, life, stagger, velocity, force, forceTicks,
+            edgeGap, entrance, pointSet, textFacing)
     }
 
     private fun entrance(input: CommandInput): ParticleLifeCurve {
@@ -241,6 +278,8 @@ internal object DrawCommands {
             val edges = figure.edgeGap?.let { FigureDrawing.cuboidEdges(start, figure.numbers) }
             val custom = when (figure.shape) {
                 "sin", "expr" -> customPoints(figure, start)
+                "text" -> FigureDrawing.textPoints(figure.text.orEmpty(), start, figure.numbers["count"]?.toInt() ?: 1024,
+                    figure.numbers["height"] ?: 2.0, figure.textFacing, source.position, source.rotation.y)
                 "field" -> List(figure.numbers.getValue("count").toInt()) { start }
                 "pointset" -> pointSetPoints(figure, start, source.level)
                 else -> edges?.map { it.position }
@@ -250,7 +289,7 @@ internal object DrawCommands {
                     visual = options.visual, lifeCurve = options.lifeCurve, lifetime = figure.life)
             } else {
                 FigureDrawing.render(FigureDrawing.Plan(figure.shape, options, figure.life,
-                    positions, figure.numbers, figure.text), manager, scratch)
+                    positions, figure.numbers), manager, scratch)
             }
             requireLocalized(raw.isNotEmpty()) { translation("error.text.points") }
             val color = figure.look[CommandLook.COLOR_EXPRESSION]?.let { vectorExpression(it) }
@@ -328,7 +367,7 @@ internal object DrawCommands {
             if (!p.visual.isPristine()) builder.visual(p.visual).glowing(p.visual.glowing).lightLevel(p.visual.lightLevel)
             p.lifeCurve?.let(builder::lifeCurve)
             val handle = work.nekow.particledrawing.i18n.requireNotNullLocalized(builder.spawn()) {
-                translation("error.command.v2.draw_capacity")
+                translation("error.command.v2.spawn_capacity")
             }
             particle.velocity?.let(handle::setVelocity)
             particle.force?.let { handle.applyForce(it, particle.forceTicks) }
@@ -399,7 +438,7 @@ internal object DrawCommands {
                 }
             }
             "append" -> {
-                val figures = figures(input, figure(input, input.choice(shapes)))
+                val figures = figures(input, input.choice(shapes))
                 val dryrun = input.end()
                 command {
                     val entry = entry(dimension, name, source)
@@ -536,7 +575,14 @@ internal object DrawCommands {
         }
         val group = name ?: translation("command.v2.anonymous")
         source.reply({
-            translation(key, group, count, if (dryrun) translation("command.v2.dryrun") else "").component()
+            val message = translation(key, group, count, if (dryrun) translation("command.v2.dryrun") else "").component()
+            if (op == "draw" && !dryrun && name != null && source.player != null) {
+                val dimension = PlatformCompat.keyId(source.level.dimension())
+                message.copy().append(" ").append(HelpChat.button(
+                    translation("command.v2.remove_group"), "/execute in $dimension run pdraw particle delete group $name",
+                    kind = HelpClick.SUGGEST,
+                ))
+            } else message
         })
         return if (dryrun) 1 else count
     }

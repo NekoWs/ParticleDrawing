@@ -180,6 +180,11 @@ internal object HelpCommands {
 
     fun ids(): List<String> = entries.map(HelpCommand::id)
 
+    val firstDrawing = listOf(
+        HelpExample("command.help.quickstart.circle", "/pdraw draw circle"),
+        HelpExample("command.help.quickstart.customize", "/pdraw draw circle radius 2 look color gold life 200"),
+    )
+
     val exampleGroups: List<HelpExampleGroup> = listOf(
         HelpExampleGroup(
             "command.help.examples.section.instant",

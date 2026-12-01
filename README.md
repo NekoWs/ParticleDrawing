@@ -30,7 +30,7 @@ orientation, additive blending, and dynamic lighting.
 
 1. Install NeoForge or Fabric Loader for your Minecraft version. Fabric also requires Fabric API.
 2. Place the ParticleDrawing JAR for your Minecraft version and loader in `mods/`. In multiplayer, install the same build on the server and each client.
-3. In game, run `/pdraw help` with an account that has command permissions.
+3. In game, run `/pdraw` to open the drawing tutorial. To draw, enable cheats in singleplayer or use an account with game master permissions on the server.
 
 Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases).
 
@@ -38,17 +38,17 @@ Fabric builds support the same three Minecraft versions. See [Fabric builds](doc
 
 ## Commands
 
-To build a data pack from scratch, use the directory tree, versioned metadata, and start/stop functions in the [data pack guide](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md).
+Face an open area and paste this command into chat. A horizontal ring appears four blocks ahead at ankle height and lasts about five seconds.
 
-Run the commands separately to draw a named ring and then remove it. Add a leading `/` in chat.
-
-```mcfunction
-pdraw particle draw circle as ring at ~ ~1 ~ radius 3 count 96 look color aqua
-pdraw particle delete group ring
+```text
+/pdraw draw circle
 ```
+
+Try `/pdraw draw circle radius 2 look color red life 200` for a larger red ring that lasts ten seconds. To run effects from functions, see the [data pack guide](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md).
 
 | Command | Description |
 | --- | --- |
+| `/pdraw draw …` | Draw a shape with default placement, dimensions and lifetime. Press Tab to choose a shape. |
 | `/pdraw particle draw …` | Draw one or more shapes, name the group, and append `then` actions. |
 | `/pdraw particle emitter …` | Set sampling, spawn and motion formulas, appearance, and emission timing. |
 | `/pdraw particle template` / `use …` | Save an emitter declaration and instantiate it with overrides. |

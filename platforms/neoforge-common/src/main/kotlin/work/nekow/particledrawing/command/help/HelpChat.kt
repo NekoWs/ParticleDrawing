@@ -192,16 +192,20 @@ internal object HelpChat {
         return out
     }
 
-    fun button(label: LocalizedText, command: String, hover: LocalizedText? = null): Component =
+    fun button(
+        label: LocalizedText, command: String, hover: LocalizedText? = null, kind: HelpClick = HelpClick.RUN,
+    ): Component =
         Component.empty()
             .append(Component.literal("["))
             .append(label.component())
             .append(Component.literal("]"))
             .styled(
                 color = ChatFormatting.AQUA,
-                clickKind = HelpClick.RUN,
+                clickKind = kind,
                 command = command,
-                hover = (hover ?: translation("command.help.ui.click_run")).component(),
+                hover = (hover ?: translation(
+                    if (kind == HelpClick.SUGGEST) "command.help.ui.click_fill" else "command.help.ui.click_run",
+                )).component(),
             )
 
     fun disabled(label: Component, hover: Component?): Component =
@@ -242,7 +246,7 @@ internal object HelpChat {
     fun commandLine(command: String, indent: String = "  ", hovers: Map<String, Component> = emptyMap()): Component {
         val value = if (command.startsWith("pdraw ")) "/$command" else command
         val out = text(indent, color = ChatFormatting.GRAY)
-        command.split(' ').forEachIndexed { index, token ->
+        value.split(' ').forEachIndexed { index, token ->
             if (index > 0) out.append(text(" "))
             val hover = tokenHover(token, hovers)
             val color = when {

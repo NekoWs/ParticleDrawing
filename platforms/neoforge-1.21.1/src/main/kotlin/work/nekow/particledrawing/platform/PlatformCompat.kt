@@ -78,4 +78,5 @@ object PlatformCompat {
     /** 命令权限：只允许游戏管理员（等级 2）。 */
     fun gamemastersOnly(): Predicate<CommandSourceStack> = Predicate { it.hasPermission(2) }
 
+    fun withoutPermissions(source: CommandSourceStack): CommandSourceStack = source.withPermission(0)
 }

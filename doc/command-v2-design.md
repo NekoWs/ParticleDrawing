@@ -1,6 +1,6 @@
 # 粒子命令参考
 
-各 Minecraft 目标共用本页的粒子命令语法。首次制作请从[编写数据包](datapacks.md)或[粒子命令示例](particle-commands.md)开始。
+各 Minecraft 目标共用本页的粒子命令语法。在游戏里首次绘制可从[在聊天栏画圆](particle-commands.md#在聊天栏画圆)开始，制作函数请看[编写数据包](datapacks.md)。
 
 ## 1. 范围与命令入口
 
@@ -8,6 +8,7 @@
 
 | 入口 | 用途 |
 | --- | --- |
+| `draw` | 快速绘图，支持形状的默认几何和有限寿命 |
 | `particle draw` | 绘制一组图元，可附带编排 |
 | `particle emitter` | 定义发射器，可立即持续发射或爆发 |
 | `particle template` / `particle use` | 保存发射器模板、覆盖字段后实例化 |
@@ -17,7 +18,7 @@
 | `particle group` | 管理已有组，以及追加图元、编排和形变 |
 | `particle pointset` | 把采样结果存成命名点集，供形变等消费者复用 |
 
-命令均位于 `/pdraw` 下。`particle field`、`camera`、`animation`、`texture`、`light` 继续使用现有入口。`/pdraw help` 保留，粒子帮助改用 v2 语法。
+命令均位于 `/pdraw` 下。单独执行 `/pdraw` 打开第一次绘图教程，`/pdraw help` 打开帮助目录。`particle field`、`camera`、`animation`、`texture`、`light` 继续使用原有入口。
 
 旧版的 `particle batch`、`particle add` 及旧组操作、程序和分步发射器语法见第 9 节迁移表。各 Minecraft 目标共用命令语义和错误条件。公开 Kotlin/Java API 和编辑器文件格式沿用原契约。
 
@@ -32,6 +33,46 @@
 - 权限沿用现有粒子管理命令。建议由 Brigadier 注册固定入口和权限，共享段解析器负责声明尾部的解析与补全。构造坐标和实体参数时复用原版参数读取与建议，包括选择器内原版支持的引号。
 
 ## 3. 一次性绘制
+
+### 快捷绘图 `/pdraw draw`
+
+聊天栏、命令方块和函数均可使用这个入口，权限与 `/pdraw particle draw` 相同。单独执行 `/pdraw draw` 打开入门帮助。选择形状后可以省略坐标和数字几何参数，或按第 3.1 节图元表的顺序指定要改的字段。
+
+```text
+/pdraw draw circle
+/pdraw draw circle as ring at ~ ~1 ~ radius 2 look color aqua life 200
+```
+
+第一条命令生成匿名圆环。第二条把半径 2 格的青色圆环放在执行位置上方一格，命名为 `ring`，可用 `/pdraw particle delete group ring` 删除。
+
+省略坐标时，从执行锚点（默认为脚）沿水平朝向向前 4 格。低头和仰视时，默认落点的高度相同。显式写出的 `at`、`from` 和 `to` 均使用原版坐标，例如 `at ^ ^ ^4` 会沿当前视线方向定位。
+
+| 图元 | 默认落点相对执行锚点的高度 |
+| --- | --- |
+| `dot` / `field` / `expr` / `pointset` | 上方 0.3 格 |
+| 平面图元（含 `sin`） | `axis xz` 为上方 0.3 格，`axis xy` 和 `axis yz` 为上方 1.6 格；`sin` 默认 `xy`，其他默认 `xz` |
+| `sphere` / `cuboid` / `helix` / `text` | 上方 1.6 格 |
+| `line` / `beam` | 两端都在上方 1 格，起点向左 1.5 格，终点向右 1.5 格 |
+
+平面图元的 `axis` 按世界轴解释。每个图元默认全亮、寿命 100 刻，用 `look glow false` 或 `life <刻>` 可分别覆盖。全亮控制粒子自身的亮度。
+
+| 形状 | 省略几何参数时采用的值 |
+| --- | --- |
+| `dot` / `beam` | 单点 / 一条光束 |
+| `field` / `line` | `count 1` / `count 24` |
+| `circle` | `radius 1.5 count 48` |
+| `disc` | `radius 1.5 perimeter 48 layers 6` |
+| `sphere` | `radius 1.5 count 128` |
+| `helix` | `radius 1 height 2 turns 2 count 64` |
+| `triangle` / `hexagram` | `radius 1.5 segments 12` |
+| `rect` | `width 2 height 2 density 10` |
+| `cuboid` | `width 2 height 2 depth 2 density 5` |
+| `sin` | `width 3 height 0.75 cycles 1 count 48` |
+| `text` | `size 2 count 1024 facing source`。简写时用双引号包住文字，如 `/pdraw draw text "HI"`，也可使用完整的 `text <文字>` 字段 |
+| `expr` | `count 48`，需给出位置公式 |
+| `pointset` | 使用指定的命名点集，需给出点集名 |
+
+每个 `also` 图元独立应用上表默认值。两种绘图入口共用组、外观、`then` 编排和末尾的 `dryrun` 校验。下面的完整声明列出 `/pdraw particle draw` 的必填参数。
 
 ### 3.1 声明与几何
 
@@ -58,7 +99,7 @@
 | `rect` | `at <坐标> width <数> height <数> density <数量>` | `[axis <平面>] [hollow [true/false]]` |
 | `sphere` | `at <坐标> radius <数> count <数量>` | — |
 | `cuboid` | `at <坐标> width <数> height <数> depth <数> density <数量>` | `[hollow [true/false] \| edges [edge_gap <刻>]]` |
-| `text` | `at <坐标> text <文字> [size <字高>] [count <数量>]` | — |
+| `text` | `at <坐标> text <文字> [size <字高>] [count <数量>]` | `[facing source\|north\|south\|east\|west]` |
 | `sin` | `at <坐标> width <数> height <数> cycles <数> count <数量>` | `[axis <平面>]` |
 | `expr` | `at <坐标> count <数量> <vec3 公式>` | — |
 | `pointset` | `<名称> at <坐标>` | — |
@@ -66,7 +107,9 @@
 `pointset` 读取[第 6 节](#6-控制命令与对象生命周期)定义的点集，点序原样保留，`at` 是点集相对坐标的落点。点集为空或超过 8192 点时在准备阶段报错。
 
 - 平面可选 `xy`、`xz`、`yz`。现有平面图元默认 `xz`，`sin` 默认 `xy`。`sin` 在第一个轴上绘制 `(u - 0.5) * width`，第二个轴上绘制 `sin(u * 2 * PI * cycles) * height`，`at` 是波形中心。`expr` 的结果是相对 `at` 的世界轴偏移。
-- `sin`、`expr` 取 `i = 0..n-1`，`u = i/(n-1)`，单点时 `u = 0`。已有图元的点序、采样和默认几何选项沿用 `Draw`。文字采用旧文字点阵，默认字高 2、目标点数 1024，实际成员数以点阵结果为准。
+- `sin`、`expr` 取 `i = 0..n-1`，`u = i/(n-1)`，单点时 `u = 0`。已有图元的点序、采样和默认几何选项沿用 `Draw`。
+- `rect` 和普通 `cuboid` 的网格从负方向边界开始铺点，最后一排可能超出正方向边界一个采样间距。需要端点精确落在方体边界上时可用 `cuboid edges`。
+- 文字默认字高 2 格、目标点数 1024，实际成员数以字形采样结果为准。字面保持竖直，`facing` 指定从哪一侧阅读。快捷入口默认为 `source`，绘制时转向命令源所在位置；完整入口默认为 `south`（从 +Z 一侧阅读）。固定展示方向可选 `north`、`south`、`east` 或 `west`。
 - `life` 默认 `-1`，与旧绘图命令一致。显式寿命接受 `-1` 或非负 32 位整数。`0` 在首次寿命检查时过期。`stagger` 默认 0，按各图元内部点序安排出生。`field` 和 `dot` 不支持非零 `stagger`。`force_ticks` 缺省 `-1`，显式值为 `-1` 或非负整数。
 - `cuboid size` 用正数边长同时设置三轴。`cuboid edges` 要求三轴尺寸均为正。每条棱含端点均匀采样 `density` 个位置，共享角点只在第一次经过时生成。以底面最小 X/Z 角点为起点，依次画底边、同序竖边和顶边。第 `i` 颗粒子在 `i × stagger + e × edge_gap` 刻出生，`i` 是图元内从零开始的粒子序号，`e` 是从零开始计数的有新增粒子的棱序号。`edge_gap` 默认 0。仅设置 `edge_gap` 时每条棱的新增粒子同时出生。
 - `enter` 从每颗粒子出生开始播放。`fade` 将透明度乘数从 0 缓动到 1，`grow` 改变尺寸乘数，`fade_grow` 同时改变两者。时长必须为正整数，默认使用 `ease_out_quad`，结束后乘数保持 1。预设与 `look` 自定义寿命曲线相乘，有限寿命到期时粒子照常销毁。

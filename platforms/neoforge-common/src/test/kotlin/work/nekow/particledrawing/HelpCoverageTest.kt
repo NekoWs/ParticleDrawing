@@ -39,8 +39,17 @@ class HelpCoverageTest {
         for (command in HelpCommands.commands) {
             assertTrue(command.topic in topics, "command ${command.id} has unknown topic ${command.topic}")
         }
-        for (topic in topics - "examples") {
+        for (topic in topics - setOf("examples", "quickstart")) {
             assertTrue(HelpCommands.ofTopic(topic).isNotEmpty(), "topic $topic has no help command")
+        }
+    }
+
+    @Test
+    fun `入门命令可以放进聊天栏并有操作说明`() {
+        for (example in HelpCommands.firstDrawing) {
+            assertTrue(example.command.startsWith("/pdraw "))
+            assertTrue(example.command.length <= 256)
+            assertTrue(hasKey(example.noteKey), "missing ${example.noteKey}")
         }
     }
 

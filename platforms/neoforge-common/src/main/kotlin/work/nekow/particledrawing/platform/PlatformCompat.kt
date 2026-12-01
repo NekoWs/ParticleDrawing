@@ -78,4 +78,6 @@ object PlatformCompat {
     /** 命令权限：只允许游戏管理员。 */
     fun gamemastersOnly(): Predicate<CommandSourceStack> = Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)
 
+    fun withoutPermissions(source: CommandSourceStack): CommandSourceStack =
+        source.withPermission(net.minecraft.server.permissions.PermissionSet.NO_PERMISSIONS)
 }

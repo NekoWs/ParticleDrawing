@@ -8,10 +8,10 @@
 | 26.2 | 26.2.0.59 | 25 | `particledrawing-neoforge-26.2` |
 | 26.3 | 26.3.0.101 | 25 | `particledrawing-neoforge-26.3` |
 
-NeoForge 与 Fabric 均支持表中的三个 Minecraft 版本。Fabric 需要安装 Fabric API。选择对应游戏版本和加载器的 JAR 放入 `mods/`，联机时客户端与服务端安装相同构建。进游戏后，从有管理权限的聊天栏执行 `/pdraw help`。可以先播放一段无素材依赖的粒子效果：
+NeoForge 与 Fabric 均支持表中的三个 Minecraft 版本。Fabric 需要安装 Fabric API。选择对应游戏版本和加载器的 JAR 放入 `mods/`，联机时客户端与服务端安装相同构建。进游戏后执行 `/pdraw` 打开入门帮助。有命令权限时，面向空地，在聊天栏输入下面这条命令就能画一个圆。
 
 ```text
-/pdraw particle draw circle at ~ ~1 ~ radius 1.5 count 32 look color aqua style soft_dot size 0.12 life 80
+/pdraw draw circle
 ```
 
 下载入口见 [Modrinth](https://modrinth.com/mod/particledrawing) 或 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
@@ -20,7 +20,8 @@ NeoForge 与 Fabric 均支持表中的三个 Minecraft 版本。Fabric 需要安
 
 | 想做的事 | 入口 |
 | --- | --- |
-| 用聊天命令或命令方块制作效果 | [粒子命令](particle-commands.md) |
+| 用聊天命令给圆环改色、调整半径和寿命 | [在聊天栏画圆](particle-commands.md#在聊天栏画圆) |
+| 用命令方块制作效果 | [命令绘制与数据包](particle-commands.md#命令绘制与数据包) |
 | 用 `.mcfunction` 部署可重复调用的效果 | [从空目录编写数据包](datapacks.md) |
 | 在模组中用 Kotlin 或 Java 调用 | [在模组中调用 API](#在模组中调用-api) |
 | 播放编辑器导出的时间轴动画 | [播放动画文件](animation.md#播放动画文件) |

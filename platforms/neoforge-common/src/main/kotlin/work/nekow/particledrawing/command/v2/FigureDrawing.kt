@@ -4,11 +4,13 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Draw
 import work.nekow.particledrawing.api.ParticleGroup
 import work.nekow.particledrawing.api.ParticleManager
+import work.nekow.particledrawing.api.ParticleTextSampler
 import work.nekow.particledrawing.command.ParticleCommandOptions
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.translation
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 internal object FigureDrawing {
@@ -20,8 +22,33 @@ internal object FigureDrawing {
         val lifetime: Int,
         val positions: Map<String, Vec3>,
         val numbers: Map<String, Double>,
-        val text: String? = null,
     )
+
+    /** 字形的局部 +X 指向读者右侧，+Y 始终朝上。 */
+    fun textPoints(
+        text: String, center: Vec3, count: Int, height: Double, facing: String, source: Vec3, yaw: Float,
+    ): List<Vec3> {
+        if (facing == "south") return Draw.textPoints(text, center, count, height)
+        val right = when (facing) {
+            "north" -> Vec3(-1.0, 0.0, 0.0)
+            "east" -> Vec3(0.0, 0.0, -1.0)
+            "west" -> Vec3(0.0, 0.0, 1.0)
+            "source" -> {
+                val dx = source.x - center.x
+                val dz = source.z - center.z
+                val distance = hypot(dx, dz)
+                if (distance > 1e-7) Vec3(dz / distance, 0.0, -dx / distance)
+                else {
+                    val radians = Math.toRadians(yaw.toDouble())
+                    Vec3(-cos(radians), 0.0, -sin(radians))
+                }
+            }
+            else -> error("Unknown text facing: $facing")
+        }
+        return ParticleTextSampler.sample(text, count, height).map { point ->
+            center.add(right.x * point.x, point.y, right.z * point.x)
+        }
+    }
 
     internal fun cuboidEdges(center: Vec3, numbers: Map<String, Double>): List<EdgePoint> {
         val x = numbers.getValue("width") / 2.0
@@ -101,13 +128,6 @@ internal object FigureDrawing {
                 m, plan.positions.getValue("center"), plan.numbers.getValue("radius"),
                 plan.numbers.getValue("count").toInt(), o.color, o.scale, 0, group, o.visual, o.lifeCurve, plan.lifetime,
             )
-            "text" -> {
-                val center = plan.positions.getValue("center")
-                val count = plan.numbers["count"]?.toInt() ?: 1024
-                val height = plan.numbers["height"] ?: 2.0
-                val points = Draw.textPoints(plan.text.orEmpty(), center, count, height)
-                Draw.points(m, center, points, o.color, o.scale, 0, group, o.visual, o.lifeCurve, plan.lifetime)
-            }
             "cuboid" -> Draw.cuboid(
                 m, plan.positions.getValue("center"), plan.numbers.getValue("width"), plan.numbers.getValue("height"),
                 plan.numbers.getValue("depth"), plan.numbers.getValue("density").toInt(), o.hollow,

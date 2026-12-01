@@ -4,10 +4,12 @@ import com.mojang.brigadier.StringReader
 import net.minecraft.commands.CommandSource
 import net.minecraft.network.chat.Component
 import net.minecraft.commands.arguments.EntityArgument
+import net.minecraft.commands.arguments.coordinates.LocalCoordinates
 import net.minecraft.core.BlockPos
 import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.EntityHitResult
+import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.morph.MorphOptions
 import work.nekow.particledrawing.animation.morph.MorphParticle
@@ -28,6 +30,7 @@ import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.api.EntityParticleEffects
 import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.light.LightFalloff
 import work.nekow.particledrawing.light.LightMath
 import work.nekow.particledrawing.light.LightShape
@@ -203,6 +206,91 @@ object RuntimeSelfTest {
             }
 
             val name = "v2_check"
+            check("普通玩家可读入门页，绘图仍需游戏管理员权限") {
+                val visitor = PlatformCompat.withoutPermissions(source)
+                run("pdraw", visitor) > 0 && run("pdraw help quickstart", visitor) > 0 &&
+                    run("pdraw draw circle as forbidden", visitor) == 0 &&
+                    CommandParticleGroups.get(dimension, "forbidden") == null
+            }
+            check("快捷绘图沿水平朝向生成，支持覆盖和逐图元寿命") {
+                val groupName = "quick_circle"
+                val draw = "pdraw draw circle as $groupName"
+                val engine = manager.getEngine()
+                val tilted = source.withPosition(Vec3(10.0, 70.0, 20.0)).withRotation(Vec2(65f, 90f))
+                fun group() = requireNotNull(CommandParticleGroups.get(dimension, groupName)).group
+                fun particles() = requireNotNull(engine.getGroup(group().id)).memberIds().map { requireNotNull(engine.getParticle(it)) }
+                try {
+                    if (run(draw, tilted) != 48) return@check false
+                    val center = Vec3(6.0, 70.3, 20.0)
+                    if (!particles().all { p ->
+                            p.lifetime() == 100 && p.glowing() && kotlin.math.abs(p.position().y - center.y) < 1e-5 &&
+                                kotlin.math.abs(p.position().distanceTo(center) - 1.5) < 1e-5
+                        }) return@check false
+                    if (run("$draw axis yz", tilted) != 48 ||
+                        group().pivot.distanceTo(Vec3(6.0, 71.6, 20.0)) > 1e-5
+                    ) return@check false
+                    if (run("$draw at ^ ^ ^4", tilted) != 48 ||
+                        group().pivot != LocalCoordinates(0.0, 0.0, 4.0).getPosition(tilted)
+                    ) return@check false
+                    if (run("$draw at ~ ~1 ~ count 7 look color red glow false life 12 also dot", tilted) != 8 ||
+                        group().pivot != Vec3(10.0, 71.0, 20.0)
+                    ) return@check false
+                    val result = particles()
+                    result.count { it.lifetime() == 12 && !it.glowing() } == 7 &&
+                        result.count { it.lifetime() == 100 && it.glowing() } == 1 &&
+                        run("$draw count 0") == 0 && particles().size == 8 &&
+                        run("pdraw particle draw circle as $groupName at ~ ~ ~ radius 1") == 0 &&
+                        run("pdraw particle draw dot as $groupName at ~ ~ ~") == 1 &&
+                        particles().single().lifetime() == -1
+                } finally {
+                    run("pdraw particle delete group $groupName")
+                }
+            }
+            check("文字简写、朝向与阅读方向") {
+                val groupName = "quick_text"
+                val center = Vec3(10.0, 70.0, 20.0)
+                val observer = source.withPosition(center.add(3.0, 0.0, 4.0)).withRotation(Vec2(45f, 90f))
+                val quick = "pdraw draw text as $groupName at 10.0 70 20.0"
+                val full = "pdraw particle draw text as $groupName at 10.0 70 20.0"
+                val baseline = work.nekow.particledrawing.api.Draw.textPoints("FR", Vec3.ZERO, 16, 2.0)
+                fun matches(command: String, rightX: Double, rightZ: Double, coincident: Boolean = false): Boolean {
+                    val viewer = if (coincident) observer.withPosition(center) else observer
+                    if (run(command, viewer) != baseline.size) return false
+                    val entry = CommandParticleGroups.get(dimension, groupName) ?: return false
+                    val engine = manager.getEngine()
+                    val members = engine.getGroup(entry.group.id)?.memberIds() ?: return false
+                    return members.size == baseline.size && members.zip(baseline).all { (id, point) ->
+                        val actual = engine.getParticle(id)?.position() ?: return@all false
+                        actual.distanceTo(center.add(point.x * rightX, point.y, point.x * rightZ)) < 1e-6
+                    }
+                }
+                try {
+                    matches("$full text \"FR\" count 16", 1.0, 0.0) &&
+                        matches("$quick \"FR\" count 16", 0.8, -0.6) &&
+                        matches("$quick text \"FR\" count 16 facing south", 1.0, 0.0) &&
+                        matches("$full text \"FR\" count 16 facing north", -1.0, 0.0) &&
+                        matches("$quick \"FR\" count 16 facing east", 0.0, -1.0) &&
+                        matches("$quick \"FR\" count 16 facing west", 0.0, 1.0) &&
+                        matches("$full text \"FR\" count 16 facing source", 0.0, -1.0, coincident = true) &&
+                        run("$quick dryrun", observer) == 0 &&
+                        run("$quick \"dryrun\" count 1", observer) == 1 &&
+                        suggest("pdraw draw text ").contains("\"HI\"") &&
+                        suggest("pdraw draw text \"FR\" facing ").containsAll(listOf("source", "north", "south", "east", "west")) &&
+                        run("$full \"FR\" count 16", observer) == 0
+                } finally {
+                    CommandParticleGroups.delete(dimension, groupName)
+                }
+            }
+            check("快捷图元默认值、必填内容和可选字段补全") {
+                val shapes = listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle",
+                    "hexagram", "rect", "sphere", "cuboid", "sin")
+                shapes.all { run("pdraw draw $it dryrun") == 1 } &&
+                    run("pdraw draw expr vec3(u,0,0) dryrun") == 1 &&
+                    listOf("expr", "text", "pointset").all { run("pdraw draw $it") == 0 } &&
+                    suggest("pdraw draw ").containsAll(shapes) &&
+                    suggest("pdraw draw circle ").containsAll(listOf("as", "at", "radius", "count", "look", "life")) &&
+                    suggest("pdraw draw circle radius 2 ").contains("count")
+            }
             check("立方体按棱逐颗入场、角点去重") {
                 val draw = "pdraw particle draw cuboid as cube at 0 60 0 size 2 density 7 edges"
                 if (run("$draw edge_gap 2 stagger 1 enter fade_grow 8") != 68) return@check false
@@ -555,7 +643,10 @@ object RuntimeSelfTest {
                     suggest("pdraw help cmd bi").contains("bind")
             }
             check("v2 帮助和可运行示例") {
-                run("pdraw help") > 0 && run("pdraw help particle") > 0 && run("pdraw help cmd draw") > 0 &&
+                run("pdraw") > 0 && run("pdraw draw") > 0 && run("pdraw help quickstart") > 0 &&
+                    suggest("pdraw help qu").contains("quickstart") &&
+                    HelpCommands.firstDrawing.all { run(it.command.removePrefix("/")) > 0 } &&
+                    run("pdraw help") > 0 && run("pdraw help particle") > 0 && run("pdraw help cmd draw") > 0 &&
                     run("pdraw help page 2") > 0 && HelpCommands.exampleGroups.all { group ->
                         group.entries.all { example -> run(example.command.removePrefix("/")) > 0 }
                     }

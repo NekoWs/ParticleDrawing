@@ -6,6 +6,8 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import work.nekow.particledrawing.command.CommandFailureReporter
+import work.nekow.particledrawing.command.help.HelpBook
+import work.nekow.particledrawing.platform.PlatformCompat
 
 internal object ParticleCommandsV2 {
     private const val INPUT = "declaration"
@@ -28,33 +30,41 @@ internal object ParticleCommandsV2 {
 
     fun register(root: LiteralArgumentBuilder<CommandSourceStack>): LiteralArgumentBuilder<CommandSourceStack> {
         for (verb in usages.keys) {
+            val path = "particle $verb"
             root.then(Commands.literal(verb)
                 .executes { ctx ->
-                    CommandFailureReporter.execute(ctx, "particle $verb") {
+                    CommandFailureReporter.execute(ctx, path) {
                         parse(verb, CommandInput(""), ctx.source)()
                     }
                 }
-                .then(Commands.argument(INPUT, StringArgumentType.greedyString())
-                .suggests { ctx, builder ->
-                    val input = CommandInput(builder.remaining, suggesting = true, suggestionSource = ctx.source)
-                    try {
-                        parse(verb, input, ctx.source)
-                    } catch (_: CommandSyntaxException) {
-                        // 不完整的参数由同一解析器给出候选。
-                    } catch (_: RuntimeException) {
-                        // 保留出错位置之前的候选。
-                    }
-                    input.buildSuggestions(builder, ctx)
-                }
-                .executes { ctx ->
-                    CommandFailureReporter.execute(ctx, "particle $verb") {
-                        parse(verb, CommandInput(StringArgumentType.getString(ctx, INPUT)), ctx.source)()
-                    }
-                }))
+                .then(declaration(path) { input, source -> parse(verb, input, source) }))
         }
         return root
     }
 
+    fun quickDraw(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("draw")
+        .requires(PlatformCompat.gamemastersOnly())
+        .executes { HelpBook.quickstart(it.source) }
+        .then(declaration("draw") { input, source -> DrawCommands.parse(input, source, quick = true) })
+
+    private fun declaration(path: String, parse: (CommandInput, CommandSourceStack) -> () -> Int) =
+        Commands.argument(INPUT, StringArgumentType.greedyString())
+            .suggests { ctx, builder ->
+                val input = CommandInput(builder.remaining, suggesting = true, suggestionSource = ctx.source)
+                try {
+                    parse(input, ctx.source)
+                } catch (_: CommandSyntaxException) {
+                    // 不完整的参数由同一解析器给出候选。
+                } catch (_: RuntimeException) {
+                    // 保留出错位置之前的候选。
+                }
+                input.buildSuggestions(builder, ctx)
+            }
+            .executes { ctx ->
+                CommandFailureReporter.execute(ctx, path) {
+                    parse(CommandInput(StringArgumentType.getString(ctx, INPUT)), ctx.source)()
+                }
+            }
 
     private fun parse(verb: String, input: CommandInput, source: CommandSourceStack): () -> Int =
         when (verb) {

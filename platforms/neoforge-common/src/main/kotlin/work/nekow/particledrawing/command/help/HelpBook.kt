@@ -5,6 +5,7 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.network.chat.Component
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.platform.PlatformCompat
 
 /**
  * `/pdraw help` 的交互式聊天帮助。
@@ -15,8 +16,7 @@ import work.nekow.particledrawing.i18n.translation
 internal object HelpBook {
     private const val PAGE_SIZE = 6
 
-    /** 目录页的主题顺序；`examples` 是单独的示例页。 */
-    private val topics = listOf("particle", "emitter", "animation", "camera", "texture", "light", "runtime", "field", "examples")
+    private val topics = listOf("quickstart", "particle", "emitter", "animation", "camera", "texture", "light", "runtime", "field", "examples")
 
     fun ids(): List<String> = topics
     internal fun topicIds(): List<String> = topics
@@ -66,6 +66,7 @@ internal object HelpBook {
     }
 
     fun topic(source: CommandSourceStack, id: String): Int {
+        if (id == "quickstart") return quickstart(source)
         if (id == "examples") return examples(source)
         if (id !in topics) {
             HelpChat.plain(source, HelpChat.translated("command.help.topic_missing", id))
@@ -91,6 +92,26 @@ internal object HelpBook {
         return HelpChat.message(source, lines)
     }
 
+    fun quickstart(source: CommandSourceStack): Int {
+        val lines = buildList {
+            add(HelpChat.header(HelpChat.translated("command.help.quickstart.title")))
+            if (!PlatformCompat.gamemastersOnly().test(source)) {
+                add(HelpChat.translated("command.help.quickstart.permission"))
+            }
+            add(HelpChat.translated("command.help.quickstart.fill"))
+            for (example in HelpCommands.firstDrawing) {
+                add(HelpChat.translated(example.noteKey))
+                add(HelpChat.commandLine(example.command))
+            }
+            add(HelpChat.nav(listOf(
+                HelpChat.button(translation("command.help.ui.index"), "/pdraw help"),
+                HelpChat.button(translation("command.help.cmd.draw.title"), "/pdraw help cmd draw"),
+                HelpChat.button(translation("command.help.examples.title"), "/pdraw help examples"),
+            )))
+        }
+        return HelpChat.message(source, lines)
+    }
+
     fun command(source: CommandSourceStack, id: String): Int {
         val command = HelpCommands.get(id)
         if (command == null) {
@@ -111,6 +132,9 @@ internal object HelpBook {
             buildList {
                 add(HelpChat.button(translation("command.help.ui.index"), "/pdraw help"))
                 add(HelpChat.button(translation("command.help.ui.topic"), "/pdraw help ${command.topic}"))
+                if (command.id == "draw") {
+                    add(HelpChat.button(translation("command.help.quickstart.title"), "/pdraw help quickstart"))
+                }
                 if (position > 0) {
                     add(HelpChat.button(translation("command.help.ui.prev_cmd"), "/pdraw help cmd ${siblings[position - 1].id}"))
                 }
