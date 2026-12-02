@@ -89,9 +89,9 @@ pdraw particle draw text as hello at ~ ~2 ~ text "HELLO" size 2 count 512 look s
 
 ```mcfunction
 pdraw particle pointset define word_b text "WORLD" size 2 count 512
-pdraw particle pointset transform word_b scale 1.5 rotate y 20 as word_b_tilt
-pdraw particle pointset combine word_b_tilt merge word_b as word_b_pair
-pdraw particle pointset filter word_b_pair "x > 0" as word_b_right
+pdraw particle pointset transform word_b scale 1.5 rotate y 20 into word_b_tilt
+pdraw particle pointset combine word_b_tilt merge word_b into word_b_pair
+pdraw particle pointset filter word_b_pair "x > 0" into word_b_right
 pdraw particle pointset inspect word_b_right
 ```
 

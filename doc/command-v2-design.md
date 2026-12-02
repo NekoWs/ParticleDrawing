@@ -9,7 +9,7 @@
 | 入口 | 用途 |
 | --- | --- |
 | `draw` | 快速绘图，支持形状的默认几何和有限寿命 |
-| `particle draw` | 绘制一组图元，可附带编排 |
+| `particle draw` | 使用显式几何绘制一组图元，默认无限寿命，可附带编排 |
 | `particle emitter` | 定义发射器，可立即持续发射或爆发 |
 | `particle template` / `particle use` | 保存发射器模板、覆盖字段后实例化 |
 | `particle start` / `particle burst` / `particle stop` | 控制已有发射器 |
@@ -34,9 +34,11 @@
 
 ## 3. 一次性绘制
 
+`/pdraw draw` 面向即时试画。默认落点、全亮和朝向命令源的文字让预览容易看清，100 刻寿命让粒子自动消失。`/pdraw particle draw` 面向命令方块和数据包中的完整声明，坐标和必填几何由作者给出，文字默认朝南，粒子默认无限寿命，可以用编排或清理命令决定效果何时结束。两种入口都可以在聊天栏、命令方块和函数中使用，所需权限相同。
+
 ### 快捷绘图 `/pdraw draw`
 
-聊天栏、命令方块和函数均可使用这个入口，权限与 `/pdraw particle draw` 相同。单独执行 `/pdraw draw` 打开入门帮助。选择形状后可以省略坐标和数字几何参数，或按第 3.1 节图元表的顺序指定要改的字段。
+单独执行 `/pdraw draw` 打开入门帮助。选择形状后可以省略坐标和数字几何参数，或按第 3.1 节图元表的顺序指定要改的字段。
 
 ```text
 /pdraw draw circle
@@ -237,6 +239,8 @@ then call <模板> [<参数> <值>]…
 
 - `if` 条件在**服务端展开时**求值一次，可用程序参数、成员数 `n` 与 `repeat` 的序号 `r`，条件直接写到 `then` 前。未选中的分支仍做结构校验，语法错误在解析阶段就报出。客户端只收到展开后的线性指令，网络协议不变。
 - `repeat` 次数 `1..256`，展开后总指令数上限 4096；`call` 嵌套上限 4 层，超出明确报错。`repeat` 体内可用 `{r}` 引用当前轮次（从 0 开始）。
+- 顶层、分支和循环中的动作都以 `then` 开始，同一段动作可以直接移入分支、循环或程序模板。`else` 开始备选分支，每个 `end` 结束当前最内层的 `if` 或 `repeat`。
+- 在 `then` 后输入空格，补全会提供 `call` 和带配对 `end` 的 `if`、`repeat` 示例。可以插入示例后再改条件、次数和动作，嵌套处也可使用。定义程序模板时，`then delay {ticks}` 这类数字占位符可能会让后续补全停在该参数处。
 - `call` 的参数用 `{参数}` 文本替换，可出现在公式、文字、数字与点源名称里；数字参数在 `if` 条件里直接参与运算。模板按维度保存在内存里，最多 256 个，关卡卸载与停服时丢弃。
 - `program define` 在定义时按缺省参数校验动作语法；实参不同导致的展开错误在绘制/追加时报告。`dryrun` 会完整走展开、采样与校验，但不会创建组。
 
@@ -429,12 +433,12 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 
 ```text
 /pdraw particle pointset define <名称> <点源>
-/pdraw particle pointset copy <源> as <名称>
-/pdraw particle pointset transform <源> <变换>… as <名称>
-/pdraw particle pointset combine <源> merge|sequence <另一个> as <名称>
-/pdraw particle pointset filter <源> <公式> as <名称>
-/pdraw particle pointset sort <源> x|y|z|index as <名称>
-/pdraw particle pointset shuffle <源> [seed <整数>] as <名称>
+/pdraw particle pointset copy <源> into <名称>
+/pdraw particle pointset transform <源> <变换>… into <名称>
+/pdraw particle pointset combine <源> merge|sequence <另一个> into <名称>
+/pdraw particle pointset filter <源> <公式> into <名称>
+/pdraw particle pointset sort <源> x|y|z|index into <名称>
+/pdraw particle pointset shuffle <源> [seed <整数>] into <名称>
 /pdraw particle pointset list
 /pdraw particle pointset inspect <名称>
 /pdraw particle pointset delete <名称或模式>
@@ -443,7 +447,8 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 - `define` 的点源写法和形变目标相同（`text` / `image` / `mesh` / `formula` / `group` / `pointset`），其中 `group` 取该组相对自己轴心的形状，`pointset` 复制现有点集。点集存相对坐标，被消费时才落锚点，所以同一份点集可以在不同位置复用。数量省略时，`text` 取 1024 点、`mesh` 取 256 点；公式必须写数量。
 - `transform` 的变换按顺序应用：`translate <向量>`、`rotate x|y|z <角度>`、`scale <倍率>`、`mirror x|y|z`；旋转与缩放相对原点。
 - `combine` 的 `merge` 与 `sequence` 都按顺序拼接，`sequence` 供光带/路径消费；`filter` 的公式可用 `x` / `y` / `z` / `i` / `n` / `u`，布尔 true 或非 0 保留；`sort` 影响 `allocation index` 的配对顺序，`shuffle` 用固定种子可复现。
-- 写操作一律写到 `as` 指定的点集，源点集不变；写成同名即原地更新。`inspect` 显示来源、点数与 revision。最多 256 个点集，每个最多 8192 点，超出在准备阶段报错。
+- 点集操作用 `into <名称>` 标出结果写入的目标，目标与源同名时即原地更新。`draw … as <组名>` 和 `particle use <模板> as <名称>` 中的 `as` 用于给创建的组或发射器命名。为兼容已有数据包，点集操作也接受旧写法 `as <名称>`，补全只提供 `into`。
+- `inspect` 显示来源、点数与 revision。最多 256 个点集，每个最多 8192 点，超出在准备阶段报错。
 - 消费端共用同一份相对坐标与点序：`draw pointset <名称> at <坐标>` 直接铺成粒子，`emitter … sample pointset <名称>` 当出生样本，`then morph target pointset <名称>` 当形变目标。
 
 程序模板（`program`）与 `then if/else`、`then repeat`、`then call` 见 3.5；模板和点集一样是维度内内存对象，随关卡卸载与停服清理。

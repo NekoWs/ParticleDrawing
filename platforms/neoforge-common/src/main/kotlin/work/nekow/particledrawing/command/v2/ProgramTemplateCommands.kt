@@ -39,6 +39,12 @@ internal object ProgramTemplateCommands {
             if (key in parameters) input.invalid("distinct parameter", key)
             parameters[key] = input.value("default")
         }
+        if (input.suggesting) {
+            // 在原始命令上补全，避免参数替换导致候选位置偏移。
+            ProgramCommands.chain(input)
+            input.finish()
+            return { 0 }
+        }
         val body = input.consumeRemaining()
         if (body.isBlank()) input.invalid("then")
         if (!body.startsWith("then")) input.invalid("then", body.take(16))

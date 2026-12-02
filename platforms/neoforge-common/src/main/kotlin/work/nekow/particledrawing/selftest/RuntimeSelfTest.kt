@@ -535,14 +535,15 @@ object RuntimeSelfTest {
             check("点集与形变目标源") {
                 run("pdraw particle pointset define v2_word text \"AB\" size 1 count 32") == 1 &&
                     PointSets.find(dimension, "v2_word")?.points?.size == 32 &&
-                    run("pdraw particle pointset copy v2_word as v2_word_copy") == 1 &&
-                    run("pdraw particle pointset transform v2_word_copy translate 1 0 0 scale 2 rotate y 90 mirror x as v2_word_t") == 1 &&
+                    run("pdraw particle pointset copy v2_word into v2_word_copy") == 1 &&
+                    run("pdraw particle pointset transform v2_word_copy translate 1 0 0 scale 2 rotate y 90 mirror x into v2_word_t") == 1 &&
                     PointSets.find(dimension, "v2_word_t")?.points?.size == 32 &&
-                    run("pdraw particle pointset combine v2_word_t merge v2_word as v2_word_all") == 1 &&
+                    run("pdraw particle pointset combine v2_word_t merge v2_word into v2_word_all") == 1 &&
                     PointSets.find(dimension, "v2_word_all")?.points?.size == 64 &&
-                    run("pdraw particle pointset filter v2_word_all \"x > 0\" as v2_word_pos") == 1 &&
-                    run("pdraw particle pointset sort v2_word_pos x as v2_word_sorted") == 1 &&
-                    run("pdraw particle pointset shuffle v2_word_sorted seed 7 as v2_word_shuffled") == 1 &&
+                    run("pdraw particle pointset filter v2_word_all \"x > 0\" into v2_word_pos") == 1 &&
+                    run("pdraw particle pointset sort v2_word_pos x into v2_word_sorted") == 1 &&
+                    run("pdraw particle pointset shuffle v2_word_sorted seed 7 into v2_word_shuffled") == 1 &&
+                    run("pdraw particle pointset copy v2_word as v2_word_copy dryrun") == 1 &&
                     run("pdraw particle pointset inspect v2_word_shuffled") == 1 &&
                     run("pdraw particle draw pointset v2_word at 0 70 0 look color aqua") == 32 &&
                     run("pdraw particle emitter v2_ps sample pointset v2_word life 20 rate 1") == 1 &&
@@ -645,6 +646,20 @@ object RuntimeSelfTest {
                     suggest("pdraw particle emitter $name look glow ").contains("start") &&
                     suggest("pdraw particle start ").contains(name) &&
                     suggest("pdraw particle delete template ").contains(name)
+            }
+            check("控制流示例与点集输出补全") {
+                val draw = "pdraw draw dot then "
+                val template = "pdraw particle program define ex_branch then "
+                val branch = "if n > 4 then delay 2 else then delay 4 end"
+                val repeat = "repeat 2 then delay 2 end"
+                val copy = "pdraw particle pointset copy ex_pts "
+                suggest(draw).containsAll(listOf(branch, repeat, "delay", "call")) &&
+                    suggest("${draw}if n > 4 then rep") == listOf(repeat) &&
+                    suggest(template).containsAll(listOf(branch, repeat)) &&
+                    run("$draw$branch dryrun") == 1 &&
+                    run("$draw$repeat dryrun") == 1 &&
+                    suggest(copy) == listOf("into") &&
+                    suggest("${copy}into ").contains("ex_pts")
             }
             check("外观、资源、模板覆盖与实体选择器补全") {
                 val draw = "pdraw particle draw dot at ~ ~ ~"

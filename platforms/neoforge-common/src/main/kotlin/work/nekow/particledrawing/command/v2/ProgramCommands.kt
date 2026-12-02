@@ -45,6 +45,9 @@ internal object ProgramCommands {
 
     private val terminators = setOf("then", "else", "end", "dryrun")
     private val placeholder = Regex("\\{([A-Za-z0-9_.:-]+)\\}")
+    private const val IF_EXAMPLE = "n > 4 then delay 2 else then delay 4 end"
+    private const val REPEAT_EXAMPLE = "2 then delay 2 end"
+    private val compositionSuggestions = listOf("if $IF_EXAMPLE", "repeat $REPEAT_EXAMPLE", "call")
 
     fun chain(input: CommandInput): List<Node> = block(input)
 
@@ -52,6 +55,7 @@ internal object ProgramCommands {
     private fun block(input: CommandInput): List<Node> = buildList {
         while (input.take("then")) {
             if (size == MAX_CHAIN) input.invalid("up to $MAX_CHAIN actions")
+            input.suggest(compositionSuggestions)
             add(node(input))
         }
     }
@@ -59,6 +63,7 @@ internal object ProgramCommands {
     private fun node(input: CommandInput): Node = when (input.peek()) {
         "if" -> {
             input.take("if")
+            input.suggest(listOf(IF_EXAMPLE))
             // 条件不需要引号：一直读到 then/else/end，写成带引号的整串也接受。
             val condition = buildList {
                 while (input.peek().isNotEmpty() && input.peek() !in terminators) add(input.value("condition"))
@@ -77,6 +82,7 @@ internal object ProgramCommands {
         }
         "repeat" -> {
             input.take("repeat")
+            input.suggest(listOf(REPEAT_EXAMPLE))
             val times = input.integer("times", 1, MAX_REPEAT)
             val bodyMark = input.mark()
             block(input)

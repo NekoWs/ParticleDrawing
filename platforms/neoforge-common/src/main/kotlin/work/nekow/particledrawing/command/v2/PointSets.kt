@@ -20,7 +20,7 @@ import java.util.UUID
  * `/pdraw particle pointset`：定义、组合与删除命名点集。
  *
  * 变换、合并、筛选、排序都在核心 `PointSet` 上完成，注册表在 API `PointSets`；
- * 这里只解析语法与写回结果。所有变换都写进 `as <名称>` 指定的点集，源点集不变（写成同名即原地更新）。
+ * 这里只解析语法与写回结果。变换结果写入 `into <名称>` 指定的点集，写成同名即可原地更新。
  */
 internal object PointSetCommands {
     fun parse(input: CommandInput, source: CommandSourceStack): () -> Int {
@@ -58,8 +58,7 @@ internal object PointSetCommands {
 
     private fun copy(input: CommandInput, source: CommandSourceStack, dimension: UUID): () -> Int {
         val from = input.name(PointSets.names(dimension))
-        input.expect("as")
-        val to = input.name(PointSets.names(dimension))
+        val to = destination(input, dimension)
         val dryrun = input.end()
         return {
             val entry = PointSets.get(source.level, from)
@@ -72,8 +71,7 @@ internal object PointSetCommands {
         val transforms = parseTransforms(input).also {
             requireLocalized(it.isNotEmpty()) { translation("error.pointset.transform") }
         }
-        input.expect("as")
-        val to = input.name(PointSets.names(dimension))
+        val to = destination(input, dimension)
         val dryrun = input.end()
         return {
             val entry = PointSets.get(source.level, from)
@@ -113,8 +111,7 @@ internal object PointSetCommands {
         val first = input.name(PointSets.names(dimension))
         val mode = input.choice(listOf("merge", "sequence"))
         val second = input.name(PointSets.names(dimension))
-        input.expect("as")
-        val to = input.name(PointSets.names(dimension))
+        val to = destination(input, dimension)
         val dryrun = input.end()
         return {
             val a = PointSets.get(source.level, first)
@@ -126,8 +123,7 @@ internal object PointSetCommands {
     private fun filter(input: CommandInput, source: CommandSourceStack, dimension: UUID): () -> Int {
         val from = input.name(PointSets.names(dimension))
         val formula = input.formula("filter")
-        input.expect("as")
-        val to = input.name(PointSets.names(dimension))
+        val to = destination(input, dimension)
         val dryrun = input.end()
         return {
             val entry = PointSets.get(source.level, from)
@@ -138,8 +134,7 @@ internal object PointSetCommands {
     private fun sort(input: CommandInput, source: CommandSourceStack, dimension: UUID): () -> Int {
         val from = input.name(PointSets.names(dimension))
         val key = input.choice(listOf("x", "y", "z", "index"))
-        input.expect("as")
-        val to = input.name(PointSets.names(dimension))
+        val to = destination(input, dimension)
         val dryrun = input.end()
         return {
             val entry = PointSets.get(source.level, from)
@@ -156,13 +151,17 @@ internal object PointSetCommands {
     private fun shuffle(input: CommandInput, source: CommandSourceStack, dimension: UUID): () -> Int {
         val from = input.name(PointSets.names(dimension))
         val seed = if (input.take("seed")) input.integer("seed") else 0
-        input.expect("as")
-        val to = input.name(PointSets.names(dimension))
+        val to = destination(input, dimension)
         val dryrun = input.end()
         return {
             val entry = PointSets.get(source.level, from)
             write(source, to, entry.points.shuffled(seed.toLong()), "shuffle $from", dryrun)
         }
+    }
+
+    private fun destination(input: CommandInput, dimension: UUID): String {
+        input.choice(listOf("into", "as"), "into", candidates = listOf("into"))
+        return input.name(PointSets.names(dimension))
     }
 
     private fun write(source: CommandSourceStack, name: String, points: PointSet, label: String, dryrun: Boolean): Int {
