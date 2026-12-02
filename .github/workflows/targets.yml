@@ -2,11 +2,16 @@ name: Platform targets
 
 on:
   workflow_call:
+    inputs:
+      ref:
+        type: string
     outputs:
       neoforge:
         value: ${{ jobs.targets.outputs.neoforge }}
       fabric:
         value: ${{ jobs.targets.outputs.fabric }}
+      release:
+        value: ${{ jobs.targets.outputs.release }}
 
 jobs:
   targets:
@@ -14,8 +19,11 @@ jobs:
     outputs:
       neoforge: ${{ steps.targets.outputs.neoforge }}
       fabric: ${{ steps.targets.outputs.fabric }}
+      release: ${{ steps.targets.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - id: targets
         shell: python
         run: |
@@ -25,15 +33,28 @@ jobs:
 
           platforms = Path('platforms')
           neoforge = []
+          release = []
           for descriptor in sorted(platforms.glob('neoforge-*/target.properties')):
               properties = dict(
                   line.split('=', 1) for line in descriptor.read_text().splitlines()
                   if line.strip() and not line.startswith('#')
               )
               neoforge.append({'target': descriptor.parent.name, 'java': properties['java_version']})
+              release.append({
+                  'project': descriptor.parent.as_posix(),
+                  'loader': 'neoforge',
+                  'minecraft': properties['minecraft_version'],
+              })
           fabric = [
               path.parent.name for path in sorted(platforms.glob('fabric/targets/*/target.properties'))
           ]
+          release.extend(
+              {'project': 'platforms/fabric', 'loader': 'fabric', 'minecraft': version}
+              for version in fabric
+          )
+          if not release:
+              release.append({'project': '.', 'loader': 'legacy', 'minecraft': ''})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
               print('neoforge=' + json.dumps(neoforge), file=outputs)
               print('fabric=' + json.dumps(fabric), file=outputs)
+              print('release=' + json.dumps(release), file=outputs)
