@@ -165,7 +165,8 @@ sourceSets {
         if (project.hasProperty('pdCaptureDir')) {
             def captureSources = new File(repositoryRoot, 'tools/framebuffer-capture')
             java.srcDir(new File(captureSources, 'common'))
-            java.srcDir(new File(captureSources, legacyClient ? 'legacy' : 'modern'))
+            def captureAdapter = legacyClient ? 'legacy' : minecraft121 ? 'gpu-121' : 'modern'
+            java.srcDir(new File(captureSources, captureAdapter))
         }
         resources.srcDir(generatedResources)
         resources.exclude 'fabric.mod.json', 'particledrawing.fabric*.mixins.json'
@@ -314,18 +315,14 @@ configurations {
     runtimeClasspath.extendsFrom localRuntime
 }
 
-// 1.21.1 把 Kotlin 标准库并入模组类输出，见 compileKotlin 的 doLast。
 def bundleKotlin = targetProperties.getProperty('bundle_kotlin', '') == 'true'
+def jarJarKotlin = targetProperties.getProperty('jarjar_kotlin', '') == 'true'
+if (bundleKotlin == jarJarKotlin) {
+    throw new GradleException('在 target.properties 选择一种 Kotlin 标准库打包方式：bundle_kotlin 或 jarjar_kotlin')
+}
 if (bundleKotlin) {
     configurations { kotlinStdlib121 { transitive = false } }
     dependencies { kotlinStdlib121 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10' }
-}
-
-def jarJarKotlin = targetProperties.getProperty('jarjar_kotlin', '') == 'true'
-
-// 26.x 的 FML 不自带 Kotlin 运行时：漏掉内嵌标记会打出启动即 NoClassDefFoundError 的 JAR。
-if (!jarJarKotlin && !bundleKotlin && (targetProperties.getProperty('minecraft_version', '') ?: '').startsWith('26.')) {
-    throw new GradleException("26.x 目标必须在 target.properties 声明 jarjar_kotlin=true（缺少 Kotlin 运行时会启动崩溃）")
 }
 
 dependencies {
