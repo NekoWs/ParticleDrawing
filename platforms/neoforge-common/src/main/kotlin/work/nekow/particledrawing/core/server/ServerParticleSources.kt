@@ -7,6 +7,7 @@ import work.nekow.particledrawing.platform.LoaderPlatform
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
@@ -108,7 +109,7 @@ internal object ServerParticleSources {
         RecipeRuntime.requireCadence(recipe, entry.burst)
         ParticleRecipeExecution.validate(recipe, anchor, entry.burst, entry.mode)
         requireLocalized(entry.recipe.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
-        requireLocalized(entry.recipe.seeds == recipe.seeds) { translation("error.command.v2.live_sample") }
+        requireLocalized(ProceduralSamples.same(entry.recipe.seeds, recipe.seeds)) { translation("error.command.v2.live_sample") }
         if (entry.synced != null) SyncedRecipe.validate(recipe)
     }
 
@@ -224,6 +225,21 @@ internal object ServerParticleSources {
         send(e, level, ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = predicate, changes = changes, deleteSelected = remove))
     }
 
+    internal fun prepareMotion(id: UUID, predicate: String, motion: Map<String, String>?, level: ServerLevel): () -> Unit {
+        val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
+        requireMutable(entry)
+        val runtime = entry.synced?.simulation?.runtime
+        if (runtime != null) {
+            val apply = runtime.prepareMotionWhere(predicate, motion)
+            return { apply() }
+        }
+        val changes = motion?.toMap()
+        RecipeRuntime.motionSelection(entry.recipe, predicate, changes).validate()
+        val op = if (changes == null) RecipeOperation.RESET_MOTION else RecipeOperation.MOTION
+        val packet = ParticleRecipePayload(id, op, predicate = predicate, changes = changes.orEmpty())
+        return { send(entry, level, packet) }
+    }
+
     /** 对外 `ParticleSourceHandle.isActive` 表示“来源条目仍登记”，停止但保留清理能力的条目也为 true。 */
     fun active(id: UUID) = id in entries
 
@@ -328,7 +344,7 @@ internal object ServerParticleSources {
     private fun requireMutable(entry: Entry) =
         requireLocalized(entry.mode != ParticleRecipeMode.GPU) { translation("error.recipe.gpu_immutable") }
 
-    internal fun freeze(r: ParticleRecipe): ParticleRecipe = r.copy(seeds = r.seeds.toList(), visual = r.visual.copy(),
+    internal fun freeze(r: ParticleRecipe): ParticleRecipe = r.copy(seeds = if (r.seeds is ProceduralSamples) r.seeds else r.seeds.toList(), visual = r.visual.copy(),
         variables = LinkedHashMap(r.variables), state = LinkedHashMap(r.state), lets = LinkedHashMap(r.lets),
         birth = LinkedHashMap(r.birth), motion = LinkedHashMap(r.motion),
         probes = r.probes.toList(), emissions = r.emissions.map { it.copy(child = freeze(it.child)) })

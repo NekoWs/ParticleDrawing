@@ -45,6 +45,7 @@ internal object ParticleRecipeExecution {
             recipe.collision == RecipeCollision.NONE && recipe.probes.isEmpty() && recipe.emissions.isEmpty() &&
             recipe.subEmit == null && recipe.state.isEmpty() && recipe.kill.trim() == "false" &&
             recipe.simulationRange == 0.0 && recipe.lifetime > 0 && recipe.maxAlive >= recipe.seeds.size &&
+            recipe.seeds.size <= ParticleRecipe.MAX_SEEDS &&
             (recipe.seeds.size - 1L) / recipe.rate * recipe.interval + recipe.lifetime <= 1_000_000 &&
             unlit(recipe) && gpuAppearance(recipe) &&
             recipe.lifeCurve == null && !unsupportedInput &&

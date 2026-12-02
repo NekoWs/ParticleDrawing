@@ -464,6 +464,7 @@ internal object RuntimeInstances {
     ): RuntimeError? {
         val seedSet = memberSeeds(instance, level, member, recipe, claimed = claimed)
         if (seedSet.truncated) reportSampleTruncation(instance)
+        if (seedSet.seeds.size > ParticleRecipe.MAX_SEEDS) return RuntimeError.limit("member seeds")
         val seeds = seedSet.seeds.map { seed -> seed.copy(member = memberIndex) }
         if (seeds.isEmpty()) return RuntimeError.invalid("samples")
         if (RuntimeServer.requestBirths(seeds.size.toLong()) <= 0) return RuntimeError.limit("births")
@@ -546,12 +547,12 @@ internal object RuntimeInstances {
         for ((index, member) in memberList.withIndex()) {
             val seedSet = memberSeeds(instance, level, member, recipe, origin, claimed)
             if (seedSet.truncated) reportSampleTruncation(instance)
-            counts[member.key] = seedSet.seeds.size
-            seedSet.seeds.forEach { seed -> seeds += seed.copy(member = index) }
-            if (seeds.size > ParticleRecipe.MAX_SEEDS) {
+            if (seedSet.seeds.size > ParticleRecipe.MAX_SEEDS - seeds.size) {
                 instance.lastError = RuntimeError.limit("merged seeds")
                 return 0 to 0
             }
+            counts[member.key] = seedSet.seeds.size
+            seedSet.seeds.forEach { seed -> seeds += seed.copy(member = index) }
         }
         if (seeds.isEmpty()) {
             instance.lastError = RuntimeError.invalid("samples")

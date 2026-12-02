@@ -13,3 +13,5 @@ fun RecipeAnchor(position: Vec3, entity: UUID? = null, entityId: Int = -1, offse
 fun ParticleVisual.alignTo(from: Vec3, to: Vec3): ParticleVisual = alignTo(from.toCore(), to.toCore())
 
 fun ParticleSampling.grid(min: Vec3, max: Vec3, step: Double) = grid(min.toCore(), max.toCore(), step)
+
+fun ParticleSampling.gridSequence(min: Vec3, max: Vec3, step: Double) = gridSequence(min.toCore(), max.toCore(), step)

@@ -102,12 +102,14 @@
 | 调用 | 参数与返回值 |
 | --- | --- |
 | `ParticleSampling.count(count: Int): List<ParticleSeed>` | 1..8192 个归一化采样，公式可用 `i`、`n`、`u`。`range(begin, end, step)` 和 `grid(min, max, step)` 可生成区间或网格 |
+| `ParticleSampling.countSequence` / `rangeSequence` / `gridSequence` | 按索引生成样本，联机只发送采样参数。把返回值直接传给 `ParticleRecipe` 可使用大范围采样 |
 | `ParticleRecipe(seeds, rate = 8, interval = 1, lifetime = 80, maxAlive = 4096, …)` | Kotlin 用命名参数设置 `birth`、`motion`、`lets`、`variables`、`state`、`where`、`kill` 等。`birth/motion/lets` 使用 `Map<String, String>`，`where/kill` 是独立表达式字符串，状态和变量用 `Map<String, Double>` |
 | `RecipeAnchor(position: CoreVec3, entity: UUID? = null, entityId: Int = -1, offset: CoreVec3 = ZERO, local: Boolean = false)` | 固定锚点只给位置。实体锚点使用 UUID，数字 ID 为客户端查找提示。游戏坐标可先 `toCore()` |
 | `ParticleSources.start(level, recipe, anchor, burst: Boolean = false): ParticleSourceHandle` | 客户端本地推进。`burst = true` 消费一轮采样。Java 可用三参或四参静态重载 |
 | `ParticleSources.startSynced(level, recipe, anchor, burst = false)` | 服务端推进并补发当前状态。它和 `startInstanced(level, recipe, anchor, burst = false)` 都有三参和四参 Java 静态重载 |
 | `ParticleSources.burstGpu(level, recipe, anchor)` | 固定坐标、有限寿命的 GPU 弹道爆发 |
 | `source.update(recipe)` / `source.variable(name, value)` / `source.anchor(anchor)` | 热更新声明、已声明变量或锚点。GPU 模式有更新限制。更改既有状态字段的名称集合会被拒绝 |
+| `source.motionWhere(predicate, motion)` | 替换满足条件的现有粒子的逐刻公式。传空映射保留物理积分，传 `null` 恢复来源当前公式 |
 | `source.changeWhere(predicate, changes)` / `source.removeWhere(predicate)` | 对匹配的当前粒子应用公式或移除 |
 | `source.stop()` / `source.remove()` / `source.isActive()` | 停止新生、立即移除和检查句柄登记。已停发但还在扫尾时，句柄仍可有效 |
 

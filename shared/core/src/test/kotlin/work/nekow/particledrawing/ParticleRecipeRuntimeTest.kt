@@ -14,6 +14,50 @@ import kotlin.test.*
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
 
+    @Test fun `过程网格按刻筛选超过显式样本表的候选点`() {
+        val seeds = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(99.0, 0.0, 99.0), 1.0)
+        val spec = ParticleRecipe(seeds, rate = 128, lifetime = -1, maxAlive = 8, where = "x == 0 && z % 25 == 0")
+        spec.validate()
+        val runtime = RecipeRuntime(spec, burst = true)
+        runtime.tick()
+        assertEquals(128L, runtime.cursor)
+        assertEquals(1, runtime.particles.size)
+        repeat(78) { runtime.tick() }
+        assertFalse(runtime.emitting)
+        assertEquals(10_000L, runtime.cursor)
+        assertEquals(listOf(0L, 2_500L, 5_000L, 7_500L), runtime.particles.map { it.index })
+        assertEquals(Vec3(99.0, 0.0, 99.0), seeds.last().position)
+        assertFailsWith<IllegalArgumentException> {
+            ParticleSampling.gridSequence(Vec3.ZERO, Vec3(50_000.0, 50_000.0, 50_000.0), 1.0)
+        }
+    }
+
+    @Test fun `运动覆盖只命中当前粒子并可恢复热更新后的来源公式`() {
+        val spec = recipe(count = 2, rate = 2).copy(
+            variables = mapOf("gain" to 2.0), state = mapOf("steps" to 0.0),
+            motion = mapOf("vx" to "1"), kill = "age >= 4",
+        )
+        for (fast in listOf(true, false)) {
+            val runtime = RecipeRuntime(spec, burst = false, preferFast = fast)
+            runtime.tick()
+            val (first, second) = runtime.particles
+            assertEquals(1, runtime.motionWhere("i == 0", mapOf("position" to "vec3(x, y + gain, z)", "steps" to "steps + 1")))
+            runtime.update(spec.copy(variables = mapOf("gain" to 3.0), motion = mapOf("vx" to "4")))
+            runtime.tick()
+            assertEquals(Vec3(0.0, 2.0, 0.0), first.position)
+            assertEquals(1.0, first.value("steps"))
+            assertEquals(4.0, second.x)
+            runtime.tick()
+            assertEquals(4.0, runtime.particles.first { it.index == 2L }.x)
+            assertEquals(1, runtime.motionWhere("i == 0", null))
+            runtime.tick()
+            assertEquals(Vec3(4.0, 4.0, 0.0), first.position)
+            runtime.motionWhere("i == 0", emptyMap())
+            runtime.tick()
+            assertTrue(runtime.particles.none { it.index == 0L })
+        }
+    }
+
     @Test fun `声明冲突指出变量名称和两个来源`() {
         val ex = assertFailsWith<IllegalArgumentException> {
             recipe().copy(variables = mapOf("gain" to 1.0), lets = mapOf("gain" to "2")).validate()

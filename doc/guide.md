@@ -770,6 +770,10 @@ trail.isActive()
 进入视距的客户端从当前状态开始显示。配方的 `rate` 和 `maxAlive` 均须不超过 64。
 返回的句柄支持停止出生、更新变量与移除实例。详细限制见[服务端同步](particle-commands.md#服务端同步)。
 
+大范围网格可把 `ParticleSampling.gridSequence(min, max, step)` 直接作为 `ParticleRecipe` 的 `seeds`。配方按 `rate` 取样并运行 `where`，联机只发送网格参数。`rangeSequence` 和 `countSequence` 采用同样的调度。
+
+用 `source.motionWhere("age > 10", mapOf("vy" to "0.2"))` 替换当前选中粒子的后续运动公式，后续出生仍使用配方的 `motion`。传 `null` 恢复当前配方的运动公式。
+
 下面的函数用 32 个样本一次发出圆周状的点。出生位置相对锚点，`vy` 让粒子出生后向上漂移。
 寿命单位为游戏刻。调用方可以保存返回的句柄，用 `remove()` 提前移除。
 

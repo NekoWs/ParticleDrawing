@@ -300,7 +300,7 @@ sample pointset <名称>
 
 - `at` 省略时使用命令源的精确位置。显式坐标或选择器在执行定义时解析并绑定。固定锚点偏移使用世界轴。实体锚点绑定 UUID，`local` 使偏移和局部坐标随实体朝向变换，`offset` 省略时为零。
 - `at emitter` 使用同维度目标发射器的锚点绑定，允许链接到只保存配置的对象。名称链接保持到以后解析，目标换锚点时更新依赖者。拒绝未知对象、自引用和环。目标锚点变化若与正在运行的依赖者模式冲突，整次修改失败。被引用的锚点须先解除引用才能删除。
-- 省略 `sample` 使用 `count 1`。各路径最多 8192 个样本。`range` 的 `u` 是采样值，起点包含在内，终点在步长能到达时包含。步长为正，起点不大于终点。`grid` 的坐标是采样空间，各轴的下界不能大于上界，固定正步长作用于三个轴。其他采样的点序和属性沿用现有采样器。
+- 省略 `sample` 使用 `count 1`。`count`、`range`、`grid` 仅保存采样参数，逐刻按 `rate` 尝试候选点，联机传输参数即可。候选点总数最多 2,147,483,647，`n` 是筛选前的候选点总数。`range` 的 `u` 是采样值，起点包含在内，终点在步长能到达时包含。步长为正，起点不大于终点。`grid` 的坐标是采样空间，各轴的下界不能大于上界，固定正步长作用于三个轴。其他采样的点序和属性沿用现有采样器，样本表最多 8192 点。
 - 文件从 `particleImages` 或 `particleMeshes` 读取，资源走当前服务端资源管理器。大小、路径、图片帧数和点数走现有读取上限。超限或读取失败会报错。图片默认 `pixel_spacing 0.05`、`alpha 0`、`stride 1`、`plane xy`。模型表面默认 `count 256`、`seed 0`。文字默认 `count 1024`、`height 2`。`sample pointset` 原样沿用命名点集的点与顺序，点数上限同样是 8192。
 - `pixel_spacing` 是图像像素间距。外层 `spacing` 只控制按距离发射。资源名、选择器和公式内部的字符不会被解析成段关键字。
 
@@ -361,7 +361,7 @@ orbit <vec3 公式>
 | --- | --- |
 | `synced` | 服务端计算粒子和事件，晚进入视距可收到已有状态。每个来源的 `rate`、`max` 均不超过 64，全服最多 64 个活跃同步源 |
 | `instanced` | 客户端模拟并复用实例绘制，支持四边形和网格。配方不能使用场景折射、深度淡出、仅光源模式或印记，子配方遵循同样限制。传统 `subemit` 不可用。实例光带须全亮加色 |
-| `gpu` | 一次爆发、固定锚点、有限寿命。使用 `look glow additive` 的广告牌，不投光，无拖尾、网格和寿命曲线。运动段只支持常量 `ax/ay/az`，可另给出生速度。碰撞、事件、世界查询、逐刻状态和发射窗口需改用其他模式 |
+| `gpu` | 一次爆发、固定锚点、有限寿命，最多 8192 个候选点。使用 `look glow additive` 的广告牌，不投光，无拖尾、网格和寿命曲线。运动段只支持常量 `ax/ay/az`，可另给出生速度。碰撞、事件、世界查询、逐刻状态和发射窗口需改用其他模式 |
 
 各平台的显示限制见 [已知限制](known-issues.md)。
 
@@ -390,6 +390,7 @@ pdraw particle emitter image at ~ ~2 ~ sample image file "example.png" stride 2 
 | 覆盖项 | 合并规则 |
 | --- | --- |
 | `at/sample/filter/kill/orbit/window/collide/subemit/sim_range` | 整段替换。段内省略的参数用新段默认值 |
+| `with group` | 每次增加一个发射器分组。`without group.<名称>` 移除一组，`without group` 清空分组 |
 | `look` | 字段级替换。别名归一化。颜色与渐变、世界与相对尺寸分别作为一项替换 |
 | `life/rate/interval/max/spacing/follow` | 对应标量替换 |
 | `let`、`with variable/state/change` | 按名称替换，保留旧项位置。新项按声明顺序追加 |
@@ -471,11 +472,16 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 /pdraw particle emitter list
 /pdraw particle emitter inspect <名字>
 /pdraw particle emitter edit <名字> {without <路径>} <声明> [dryrun]
-/pdraw particle emitter apply <名字> [where <条件>]
-/pdraw particle emitter remove_selected <名字> [where <条件>]
+/pdraw particle emitter apply <名字|group <分组>> [where <条件>]
+/pdraw particle emitter remove_selected <名字|group <分组>> [where <条件>]
+/pdraw particle emitter motion <名字|group <分组>> (set <属性> <公式> [set <属性> <公式> …] | none | reset) [where <条件>]
 ```
 
 `edit` 至少提供一个配置变更，覆盖规则与 `use` 一致。它保留实例 ID、已有粒子、当前发射进度和运行时状态。采样布局、状态字段集合等不支持热更新的改动，要在实例停止并完全回收后执行，或用完整声明重建。校验需覆盖目标配置及该名称下所有活跃实例。`apply` 使用配置中已保存的 `with change`，只改已有粒子。`remove_selected` 删除选中的已有粒子。省略 `where` 时使用已保存的 `with select`，默认 `true`。模式不支持运行期编辑时返回错误。
+
+`motion` 在模拟端收到操作时筛选已有粒子，从下一刻起替换其整套 `move` 公式。`none` 停用公式，保留当前速度、加速度和物理积分。`reset` 恢复发射器当前的 `move`。粒子的寿命、`kill` 和碰撞仍按发射器推进。覆盖公式使用选中时的变量值、`let` 和查询配置，以及执行时的粒子和世界状态。后续出生的粒子使用发射器的 `move`。`standard` 和 `instanced` 由各客户端筛选，`synced` 由服务端统一筛选。
+
+`with group` 可写多次。`group <分组>` 操作该维度下所有加入此分组的发射器及其现存实例。分组随配置继承和编辑，编辑分组会立即改变这些实例的可选范围。`apply` 对每个发射器读取各自保存的 `with change`。发射器名为 `group` 时，可用双引号选择该发射器。`inspect` 会显示其所属分组。
 
 `with` 段可以随完整声明提交，公式可以引用同一条命令所配置的变量、状态与探测。`edit` 也可使用这些段。
 
@@ -484,6 +490,7 @@ with variable <名字> <数>
 with state <名字> <数>
 with select <条件>
 with change <属性> <公式>
+with group <分组>
 
 with environment entity_radius <0..1024>
 with environment entity_type any|<实体类型>

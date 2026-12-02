@@ -10,35 +10,104 @@ object ParticleSampling {
     @JvmStatic
     fun count(count: Int): List<ParticleSeed> {
         requireLocalized(count in 1..ParticleRecipe.MAX_SEEDS) { translation("error.sampling.count", ParticleRecipe.MAX_SEEDS) }
-        return List(count) { ParticleSeed(Vec3.ZERO, u = if (count == 1) 0.0 else it.toDouble() / (count - 1), localIndex = it) }
+        return countSequence(count).toList()
     }
 
     @JvmStatic
     fun range(begin: Double, end: Double, step: Double): List<ParticleSeed> {
-        requireLocalized(listOf(begin, end, step).all(Double::isFinite) && step > 0.0 && end >= begin) { translation("error.sampling.range") }
-        val count = floor((end - begin) / step + 1e-9) + 1.0
-        requireLocalized(count in 1.0..ParticleRecipe.MAX_SEEDS.toDouble()) { translation("error.sampling.step_limit") }
-        return List(count.toInt()) { ParticleSeed(Vec3.ZERO, u = begin + it * step, localIndex = it) }
+        val samples = rangeSequence(begin, end, step)
+        requireLocalized(samples.size <= ParticleRecipe.MAX_SEEDS) { translation("error.sampling.step_limit") }
+        return samples.toList()
     }
 
     @JvmStatic
     fun grid(min: Vec3, max: Vec3, step: Double): List<ParticleSeed> {
-        requireLocalized(step.isFinite() && step > 0.0) { translation("error.sampling.grid_step") }
-        fun count(a: Double, b: Double): Int {
-            requireLocalized(a.isFinite() && b.isFinite() && b >= a) { translation("error.sampling.grid_bounds") }
-            val n = floor((b - a) / step + 1e-9) + 1.0
-            requireLocalized(n in 1.0..ParticleRecipe.MAX_SEEDS.toDouble()) { translation("error.sampling.step_limit") }
-            return n.toInt()
+        val samples = gridSequence(min, max, step)
+        requireLocalized(samples.size <= ParticleRecipe.MAX_SEEDS) {
+            translation("error.sampling.grid_limit", samples.size, ParticleRecipe.MAX_SEEDS)
         }
-        val nx = count(min.x, max.x); val ny = count(min.y, max.y); val nz = count(min.z, max.z)
-        val total = nx.toLong() * ny * nz
-        requireLocalized(total <= ParticleRecipe.MAX_SEEDS) { translation("error.sampling.grid_limit", total, ParticleRecipe.MAX_SEEDS) }
-        return List(total.toInt()) { i ->
-            ParticleSeed(
-                Vec3(min.x + (i % nx) * step, min.y + ((i / nx) % ny) * step, min.z + (i / (nx * ny)) * step),
-                u = if (total == 1L) 0.0 else i.toDouble() / (total - 1),
-                localIndex = i.toInt(),
+        return samples.toList()
+    }
+
+    /** 由配方按需取样，联机只传采样参数。适合超过显式样本表上限的来源。 */
+    @JvmStatic
+    fun countSequence(count: Int): List<ParticleSeed> = ProceduralSamples.Count(count)
+
+    @JvmStatic
+    fun rangeSequence(begin: Double, end: Double, step: Double): List<ParticleSeed> =
+        ProceduralSamples.Range(begin, end, step)
+
+    @JvmStatic
+    fun gridSequence(min: Vec3, max: Vec3, step: Double): List<ParticleSeed> =
+        ProceduralSamples.Grid(min, max, step)
+}
+
+/** 不可变、可索引的采样声明。样本在调度器取用时才生成。 */
+internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAccess {
+    abstract val descriptor: List<Any>
+
+    protected fun checkIndex(index: Int) {
+        if (index !in indices) throw IndexOutOfBoundsException("$index / $size")
+    }
+
+    protected fun fraction(index: Int): Double = if (size == 1) 0.0 else index.toDouble() / (size - 1)
+
+    class Count(override val size: Int) : ProceduralSamples() {
+        init { requireLocalized(size > 0) { translation("error.sampling.count", Int.MAX_VALUE) } }
+        override val descriptor = listOf(size)
+        override fun get(index: Int): ParticleSeed {
+            checkIndex(index)
+            return ParticleSeed(Vec3.ZERO, u = fraction(index), localIndex = index)
+        }
+    }
+
+    class Range(val begin: Double, val end: Double, val step: Double) : ProceduralSamples() {
+        override val size = axisSize(begin, end, step, "error.sampling.range")
+        override val descriptor = listOf(begin, end, step)
+        override fun get(index: Int): ParticleSeed {
+            checkIndex(index)
+            return ParticleSeed(Vec3.ZERO, u = begin + index * step, localIndex = index)
+        }
+    }
+
+    class Grid(val min: Vec3, val max: Vec3, val step: Double) : ProceduralSamples() {
+        init { requireLocalized(step.isFinite() && step > 0.0) { translation("error.sampling.grid_step") } }
+        private val nx = axisSize(min.x, max.x, step, "error.sampling.grid_bounds")
+        private val ny = axisSize(min.y, max.y, step, "error.sampling.grid_bounds")
+        private val nz = axisSize(min.z, max.z, step, "error.sampling.grid_bounds")
+        private val plane = nx.toLong() * ny
+        override val size: Int
+        override val descriptor = listOf(min, max, step)
+
+        init {
+            requireLocalized(plane <= Int.MAX_VALUE.toLong() / nz) { translation("error.sampling.sequence_limit", Int.MAX_VALUE) }
+            size = (plane * nz).toInt()
+        }
+
+        override fun get(index: Int): ParticleSeed {
+            checkIndex(index)
+            return ParticleSeed(
+                Vec3(min.x + (index % nx) * step, min.y + ((index / nx) % ny) * step, min.z + (index / plane) * step),
+                u = fraction(index), localIndex = index,
             )
+        }
+    }
+
+    companion object {
+        fun same(left: List<ParticleSeed>, right: List<ParticleSeed>): Boolean = when {
+            left === right -> true
+            left is ProceduralSamples && right is ProceduralSamples && left.descriptor == right.descriptor -> true
+            left.size > ParticleRecipe.MAX_SEEDS || right.size > ParticleRecipe.MAX_SEEDS -> false
+            else -> left == right
+        }
+
+        private fun axisSize(begin: Double, end: Double, step: Double, error: String): Int {
+            requireLocalized(begin.isFinite() && end.isFinite() && step.isFinite() && step > 0.0 && end >= begin) { translation(error) }
+            val count = floor((end - begin) / step + 1e-9) + 1.0
+            requireLocalized(count in 1.0..Int.MAX_VALUE.toDouble() && (begin + (count - 1.0) * step).isFinite()) {
+                translation("error.sampling.sequence_limit", Int.MAX_VALUE)
+            }
+            return count.toInt()
         }
     }
 }

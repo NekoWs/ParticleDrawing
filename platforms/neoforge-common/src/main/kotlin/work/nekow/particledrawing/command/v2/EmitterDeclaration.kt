@@ -187,6 +187,19 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             if (!identifier.matches(it) || it == "color") invalid("output", it)
         }
 
+        fun selectedMotion(input: CommandInput): Map<String, String>? {
+            if (input.take("reset")) return null
+            if (input.take("none")) return emptyMap()
+            val outputs = linkedMapOf<String, String>()
+            input.expect("set")
+            do {
+                val name = input.output()
+                if (name in outputs) input.invalid("distinct output", name)
+                outputs[name] = input.formula(name)
+            } while (input.take("set"))
+            return outputs
+        }
+
         private fun CommandInput.collision() = collisions.getValue(choice(collisions.keys))
 
         private fun anchor(input: CommandInput, names: List<String>): Draft.(Binding) -> Unit {
@@ -219,7 +232,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         private fun sampling(input: CommandInput): Draft.(Binding) -> Unit =
             when (input.choice(listOf("count", "range", "grid", "image", "mesh", "text", "pointset"))) {
                 "count" -> {
-                    val count = input.integer("count", 1, ParticleRecipe.MAX_SEEDS)
+                    val count = input.integer("count", 1, Int.MAX_VALUE)
                     sampleChange { range = null; this.count = count; sampling = Sampling.PARAMETER }
                 }
                 "range" -> {
@@ -272,7 +285,12 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             PointTargets.asset(input, directory, suffix)
 
         private fun advanced(input: CommandInput, names: List<String>): Change =
-            when (val kind = input.choice(listOf("variable", "state", "select", "change", "environment", "probe", "on"))) {
+            when (val kind = input.choice(listOf("variable", "state", "select", "change", "group", "environment", "probe", "on"))) {
+                "group" -> {
+                    val dimension = input.suggestionSource?.let { ParticleUtils.dimensionUUID(it.level) }
+                    val name = input.name(dimension?.let(CommandParticleRecipes::groups).orEmpty())
+                    Change("group.$name") { groups = groups + name }
+                }
                 "variable", "state" -> {
                     val name = input.identifier()
                     val value = input.number(kind)
@@ -372,7 +390,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             val seen = hashSetOf<String>()
             while (input.take("without")) {
                 input.valueSuggestions {
-                    ((scalarSections + namedSections + setOf("look", "spawn", "move", "environment")) +
+                    ((scalarSections + namedSections + setOf("look", "spawn", "move", "environment", "group")) +
                         CommandLook.fields.map { "look.$it" } + environmentFields.map { "environment.$it" } +
                         outputFields.flatMap { listOf("spawn.$it", "move.$it") }).filterNot {
                         val section = it.substringBefore('.')
@@ -388,6 +406,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     "look" -> field.isEmpty() || CommandLook.key(field) in CommandLook.fields
                     "spawn", "move" -> field.isEmpty() || identifier.matches(field)
                     "environment" -> field.isEmpty() || field in environmentFields
+                    "group" -> field.isEmpty() || field.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))
                     in namedSections -> field.isEmpty() || identifier.matches(field)
                     else -> section in scalarSections && field.isEmpty()
                 }
@@ -417,6 +436,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 "change" -> {
                     if (field.isEmpty()) changes.clear() else changes.remove(field)
                 }
+                "group" -> groups = if (field.isEmpty()) emptySet() else groups - field
                 "select" -> selector = "true"
                 else -> recipe = when (section) {
                     "let" -> recipe.copy(lets = recipe.lets.omit())

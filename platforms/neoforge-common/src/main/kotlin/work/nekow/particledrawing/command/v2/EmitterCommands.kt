@@ -1,9 +1,11 @@
 package work.nekow.particledrawing.command.v2
 
 import net.minecraft.commands.CommandSourceStack
+import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ParticleSourceHandle
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.command.CommandNamePattern
 import work.nekow.particledrawing.command.CommandParticleRecipes
@@ -22,7 +24,7 @@ import java.util.UUID
 internal object EmitterCommands {
     private data class Template(val declaration: EmitterDeclaration?, val snapshot: Draft?)
     private val templates = hashMapOf<UUID, LinkedHashMap<String, Template>>()
-    private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected")
+    private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected", "motion")
     private val startModes = setOf("standard", "instanced", "synced")
     private val burstModes = startModes + "gpu"
 
@@ -216,6 +218,7 @@ internal object EmitterCommands {
             input.finish()
             return { list(source, names, "command.v2.list_empty.emitter") }
         }
+        if (op in setOf("apply", "remove_selected", "motion")) return selectParticles(input, source, dimension, names, op)
         val name = input.name(names)
         return when (op) {
             "inspect" -> {
@@ -226,6 +229,9 @@ internal object EmitterCommands {
                         translation("command.v2.inspect", name, draft.sampling.name.lowercase(), draft.recipe.seeds.size,
                             draft.recipe.lifetime, draft.recipe.rate, draft.recipe.maxAlive, draft.activeHandles().size,
                             draft.anchorLink ?: draft.anchor.position).component()
+                    })
+                    if (draft.groups.isNotEmpty()) source.reply({
+                        translation("command.v2.emitter_groups", draft.groups.joinToString(", ")).component()
                     })
                     1
                 }
@@ -247,11 +253,13 @@ internal object EmitterCommands {
                     }
                     draft.prepareRecipe()
                     val handles = existing.activeHandles()
-                    if (draft.recipe != existing.recipe) handles.forEach { ServerParticleSources.checkUpdate(it.id, draft.recipe, draft.anchor) }
+                    val recipeChanged = !ProceduralSamples.same(draft.recipe.seeds, existing.recipe.seeds) ||
+                        draft.recipe.copy(seeds = existing.recipe.seeds) != existing.recipe
+                    if (recipeChanged) handles.forEach { ServerParticleSources.checkUpdate(it.id, draft.recipe, draft.anchor) }
                     if (draft.anchor != existing.anchor) handles.forEach { ServerParticleSources.checkAnchor(it.id, draft.anchor) }
                     if (!dryrun) {
                         for (handle in handles) {
-                            if (draft.recipe != existing.recipe) handle.update(draft.recipe)
+                            if (recipeChanged) handle.update(draft.recipe)
                             if (draft.anchor != existing.anchor) handle.anchor(draft.anchor)
                             draft.record(handle)
                         }
@@ -261,23 +269,41 @@ internal object EmitterCommands {
                     result(source, name, draft, null, dryrun, "command.v2.action.edit")
                 }
             }
-            else -> {
-                val formula = if (input.take("where")) input.formula("where") else null
-                input.finish()
-                command {
-                    val draft = CommandParticleRecipes.get(dimension, name)
-                    val predicate = formula ?: draft.selector
+            else -> error("Unknown emitter operation $op")
+        }
+    }
+
+    private fun selectParticles(
+        input: CommandInput, source: CommandSourceStack, dimension: UUID, names: List<String>, op: String,
+    ): () -> Int {
+        val grouped = input.take("group")
+        val name = input.name(if (grouped) CommandParticleRecipes.groups(dimension) else names)
+        val motion = if (op == "motion") EmitterDeclaration.selectedMotion(input) else null
+        val formula = if (input.take("where")) input.formula("where") else null
+        input.finish()
+        return command {
+            val drafts = if (grouped) CommandParticleRecipes.group(dimension, name) else listOf(CommandParticleRecipes.get(dimension, name))
+            val operations = drafts.flatMap { draft ->
+                val predicate = formula ?: draft.selector
+                val handles = draft.activeHandles()
+                if (op == "motion") {
+                    RecipeRuntime.motionSelection(draft.recipe, predicate, motion).validate()
+                    handles.map { ServerParticleSources.prepareMotion(it.id, predicate, motion, source.level) }
+                } else {
                     val remove = op == "remove_selected"
                     val edits = if (remove) emptyMap() else draft.changes
                     draft.recipe.copy(birth = edits, where = predicate).validate()
-                    val handles = draft.activeHandles()
-                    handles.forEach { ServerParticleSources.checkEdit(it.id, predicate, edits) }
-                    for (handle in handles) {
-                        if (remove) handle.removeWhere(predicate) else handle.changeWhere(predicate, edits)
+                    handles.map { handle ->
+                        ServerParticleSources.checkEdit(handle.id, predicate, edits)
+                        val apply: () -> Unit = {
+                            if (remove) handle.removeWhere(predicate) else handle.changeWhere(predicate, edits)
+                        }
+                        apply
                     }
-                    success(source, name, op)
                 }
             }
+            operations.forEach { it() }
+            success(source, name, op)
         }
     }
 
@@ -340,6 +366,7 @@ internal object EmitterCommands {
             "edit" -> "command.v2.op.edit"
             "apply" -> "command.v2.op.apply"
             "remove_selected" -> "command.v2.op.remove_selected"
+            "motion" -> "command.v2.op.motion"
             "dryrun" -> "command.v2.op.dryrun"
             "define" -> "command.v2.op.define"
             "copy" -> "command.v2.op.copy"

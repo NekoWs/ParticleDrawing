@@ -374,6 +374,25 @@ object RuntimeSelfTest {
                     run("pdraw particle emitter remove_selected list where true") == 1 &&
                     run("pdraw particle delete emitter list") == 1
             }
+            check("大网格和多组发射器支持运行时运动覆盖") {
+                val first = "v2_grid_groups"
+                val second = "v2_small_groups"
+                try {
+                    run("pdraw particle emitter $first sample grid from 0 0 0 to 99 0 99 step 1 filter x==0 rate 64 " +
+                        "with group scene with group outline burst") == 1 &&
+                        run("pdraw particle emitter $second with group scene start") == 1 &&
+                        CommandParticleRecipes.get(dimension, first).let { it.recipe.seeds.size == 10_000 && it.handle?.isActive() == true } &&
+                        CommandParticleRecipes.group(dimension, "scene").size == 2 &&
+                        run("pdraw particle emitter motion group scene set vx 0.2 set vy age/100 where age>0") == 1 &&
+                        run("pdraw particle emitter motion $first reset") == 1 &&
+                        run("pdraw particle emitter remove_selected group outline where x>0") == 1 &&
+                        run("pdraw particle emitter edit $first without group.outline") == 1 &&
+                        CommandParticleRecipes.get(dimension, first).groups == setOf("scene")
+                } finally {
+                    run("pdraw particle delete emitter $first")
+                    run("pdraw particle delete emitter $second")
+                }
+            }
             check("不兼容模式和错误外观保留原配置与句柄") {
                 val before = CommandParticleRecipes.get(dimension, name)
                 run("pdraw particle emitter $name look color zz") == 0 &&

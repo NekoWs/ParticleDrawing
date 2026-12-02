@@ -13,7 +13,7 @@ internal object ParticleCommandsV2 {
     private const val INPUT = "declaration"
     val usages = linkedMapOf(
         "draw" to "draw <shape> [as <group>] [group_pivot <pos>] <geometry/options> [look ...] [life <ticks>] [stagger <ticks>] [enter <style> <ticks>] [also <shape> ...] [then <action> ...] [dryrun]",
-        "emitter" to "emitter <name> [declaration] [start|burst [mode]] [dryrun] | emitter list|inspect|edit|apply|remove_selected ...",
+        "emitter" to "emitter <name> [declaration] [start|burst [mode]] [dryrun] | emitter list|inspect|edit|apply|remove_selected|motion ...",
         "group" to "group list|clear_all | group <name> status|create|reset|append|program|morph ...",
         "pointset" to "pointset define|copy|transform|combine|filter|sort|shuffle|list|inspect|delete ...",
         "program" to "program define <name> [with <param> <default> ...] [then <action> ...] | program list|inspect|delete ...",

@@ -173,9 +173,18 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 
 ### 采样与发射窗口
 
-`sample count` 在 0 到 1 之间取参数，`sample range` 以指定步长取值，`sample grid` 以给定边界和步长取点。图片和 OBJ 可从工作目录的 `particleImages`、`particleMeshes` 读取，也可用 `resource` 引用数据包资源。每个发射器最多 8192 个样本，超限会报错。图片用 `pixel_spacing` 调整像素间距，独立的 `spacing` 控制按锚点移动距离发射。
+`sample count` 在 0 到 1 之间取参数，`sample range` 以指定步长取值，`sample grid` 以给定边界和步长取点。这三种采样按发射预算生成候选点，超过 8192 点的网格也能在一条命令内提交。图片和 OBJ 可从工作目录的 `particleImages`、`particleMeshes` 读取，也可用 `resource` 引用数据包资源。图片、模型等显式样本表最多 8192 点。图片用 `pixel_spacing` 调整像素间距，独立的 `spacing` 控制按锚点移动距离发射。
 
 `window 10 until 240` 在第 10 刻开始发射，第 240 刻停止。`interval` 设按刻发射的间隔，`rate` 控制每次最多尝试的样本数。样本量大于 `max` 时满额等待空位。`burst` 遍历一轮采样，可以跨多刻。
+
+### 分组修改现存粒子
+
+```mcfunction
+pdraw particle emitter sparks sample count 32 with group scene with group warm move vec3(0,0.05,0) start
+pdraw particle emitter motion group scene set velocity vec3(0,0.2,0) where "age > 10"
+```
+
+同一个发射器可加入多个分组。第二条只改变当时已经出生且满足条件的粒子。用 `motion group scene reset` 恢复发射器当前的运动公式，也可用 `remove_selected group scene where "age > 10"` 删除命中的粒子。详见[原地修改](command-v2-design.md#71-配方配置和原地修改)。
 
 ### 连续光带
 

@@ -14,6 +14,28 @@ import java.util.UUID
 import kotlin.test.*
 
 class ParticleRecipeCodecTest {
+    @Test fun `大采样序列的三种描述保持常量大小并可索引取样`() {
+        val sequences = listOf(
+            ParticleSampling.countSequence(Int.MAX_VALUE),
+            ParticleSampling.rangeSequence(-1.0, 99_999.0, 0.5),
+            ParticleSampling.gridSequence(CoreVec3.ZERO, CoreVec3(99.0, 0.0, 99.0), 1.0),
+        )
+        for (seeds in sequences) {
+            val recipe = ParticleRecipe(seeds)
+            val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe, RecipeAnchor(Vec3.ZERO))
+            val buf = FriendlyByteBuf(Unpooled.buffer())
+            try {
+                ParticleRecipePayload.STREAM_CODEC.encode(buf, payload)
+                assertTrue(buf.readableBytes() < 256)
+                val decoded = assertNotNull(ParticleRecipePayload.STREAM_CODEC.decode(buf).recipe)
+                assertEquals(0, buf.readableBytes())
+                decoded.validate()
+                assertEquals(seeds.size, decoded.seeds.size)
+                assertEquals(seeds.last(), decoded.seeds.last())
+            } finally { buf.release() }
+        }
+    }
+
     @Test fun `光带分组随声明往返并拒绝不完整的分组`() {
         val source = ParticleRecipe(ParticleSampling.count(12), strandSamples = 4)
         val payload = roundTrip(ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, source,
@@ -68,6 +90,10 @@ class ParticleRecipeCodecTest {
         val edit = roundTrip(ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = "age>20", changes = linkedMapOf("vx" to "-x", "vy" to "-y")))
         assertEquals("age>20", edit.predicate); assertEquals(listOf("vx", "vy"), edit.changes.keys.toList())
         assertTrue(roundTrip(ParticleRecipePayload(id, RecipeOperation.EDIT, deleteSelected = true)).deleteSelected)
+        val motion = ParticleRecipePayload(id, RecipeOperation.MOTION, predicate = "age>5", changes = mapOf("vy" to "0.5"))
+        assertEquals(motion, roundTrip(motion))
+        val reset = ParticleRecipePayload(id, RecipeOperation.RESET_MOTION, predicate = "age>5")
+        assertEquals(reset, roundTrip(reset))
         val anchor = RecipeAnchor(Vec3(40.0, -58.0, 20.0))
         assertEquals(anchor, roundTrip(ParticleRecipePayload(id, RecipeOperation.ANCHOR, anchor = anchor)).anchor)
     }

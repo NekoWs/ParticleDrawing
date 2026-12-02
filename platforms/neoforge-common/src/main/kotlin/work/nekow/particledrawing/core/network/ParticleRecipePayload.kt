@@ -17,7 +17,7 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /** 命令生成器的声明、锚点更新和现存成员操作。操作码只追加。 */
-enum class RecipeOperation { START, UPDATE, ANCHOR, STOP, REMOVE, EDIT, VARIABLE }
+enum class RecipeOperation { START, UPDATE, ANCHOR, STOP, REMOVE, EDIT, VARIABLE, MOTION, RESET_MOTION }
 
 data class ParticleRecipePayload(
     val id: UUID,
@@ -48,6 +48,10 @@ data class ParticleRecipePayload(
                     RecipeOperation.UPDATE -> RecipeCodec.write(buf, requireNotNull(p.recipe))
                     RecipeOperation.ANCHOR -> RecipeCodec.writeAnchor(buf, requireNotNull(p.anchor))
                     RecipeOperation.EDIT -> { buf.writeUtf(p.predicate, ParticleRecipe.MAX_EXPRESSION); RecipeCodec.writeStrings(buf, p.changes); buf.writeBoolean(p.deleteSelected) }
+                    RecipeOperation.MOTION, RecipeOperation.RESET_MOTION -> {
+                        buf.writeUtf(p.predicate, ParticleRecipe.MAX_EXPRESSION)
+                        if (p.operation == RecipeOperation.MOTION) RecipeCodec.writeStrings(buf, p.changes)
+                    }
                     RecipeOperation.VARIABLE -> RecipeCodec.writeNumbers(buf, p.variables)
                     RecipeOperation.STOP, RecipeOperation.REMOVE -> Unit
                 }
@@ -68,6 +72,10 @@ data class ParticleRecipePayload(
                     RecipeOperation.UPDATE -> ParticleRecipePayload(id, operation, recipe = RecipeCodec.read(buf))
                     RecipeOperation.ANCHOR -> ParticleRecipePayload(id, operation, anchor = RecipeCodec.readAnchor(buf))
                     RecipeOperation.EDIT -> ParticleRecipePayload(id, operation, predicate = buf.readUtf(ParticleRecipe.MAX_EXPRESSION), changes = RecipeCodec.readStrings(buf), deleteSelected = buf.readBoolean())
+                    RecipeOperation.MOTION, RecipeOperation.RESET_MOTION -> ParticleRecipePayload(
+                        id, operation, predicate = buf.readUtf(ParticleRecipe.MAX_EXPRESSION),
+                        changes = if (operation == RecipeOperation.MOTION) RecipeCodec.readStrings(buf) else emptyMap(),
+                    )
                     RecipeOperation.VARIABLE -> ParticleRecipePayload(id, operation, variables = RecipeCodec.readNumbers(buf))
                     RecipeOperation.STOP, RecipeOperation.REMOVE -> ParticleRecipePayload(id, operation)
                 }
@@ -79,9 +87,22 @@ data class ParticleRecipePayload(
 internal object RecipeCodec {
     fun write(buf: FriendlyByteBuf, r: ParticleRecipe) = writeLevel(buf, r, allowChildren = true)
 
-    private fun writeLevel(buf: FriendlyByteBuf, r: ParticleRecipe, allowChildren: Boolean) {
-        buf.writeVarInt(r.seeds.size)
-        for (seed in r.seeds) {
+    private fun writeSeeds(buf: FriendlyByteBuf, seeds: List<ParticleSeed>) {
+        when (seeds) {
+            is ProceduralSamples.Count -> { buf.writeVarInt(COUNT_SEQUENCE); buf.writeVarInt(seeds.size); return }
+            is ProceduralSamples.Range -> {
+                buf.writeVarInt(RANGE_SEQUENCE)
+                buf.writeDouble(seeds.begin); buf.writeDouble(seeds.end); buf.writeDouble(seeds.step)
+                return
+            }
+            is ProceduralSamples.Grid -> {
+                buf.writeVarInt(GRID_SEQUENCE)
+                StreamCodecs.writeVec(buf, seeds.min); StreamCodecs.writeVec(buf, seeds.max); buf.writeDouble(seeds.step)
+                return
+            }
+        }
+        buf.writeVarInt(seeds.size)
+        for (seed in seeds) {
             StreamCodecs.writeVec(buf, seed.position)
             buf.writeFloat(seed.color.r); buf.writeFloat(seed.color.g); buf.writeFloat(seed.color.b); buf.writeFloat(seed.color.a)
             buf.writeDouble(seed.u)
@@ -100,6 +121,10 @@ internal object RecipeCodec {
             if (metadata and 8 != 0) buf.writeDouble(seed.area)
             if (metadata and 16 != 0) buf.writeVarInt(seed.member)
         }
+    }
+
+    private fun writeLevel(buf: FriendlyByteBuf, r: ParticleRecipe, allowChildren: Boolean) {
+        writeSeeds(buf, r.seeds)
         buf.writeVarInt(r.rate); buf.writeVarInt(r.interval); buf.writeVarInt(r.lifetime); buf.writeVarInt(r.maxAlive)
         buf.writeVarInt(r.emitFromTick); buf.writeVarInt(r.emitUntilTick)
         buf.writeBoolean(r.follow)
@@ -154,8 +179,21 @@ internal object RecipeCodec {
 
     fun read(buf: FriendlyByteBuf): ParticleRecipe = readLevel(buf, allowChildren = true)
 
-    private fun readLevel(buf: FriendlyByteBuf, allowChildren: Boolean): ParticleRecipe {
-        val seeds = List(count(buf, if (allowChildren) ParticleRecipe.MAX_SEEDS else RecipeEmission.MAX_CHILD_SEEDS)) {
+    private fun readSeeds(buf: FriendlyByteBuf, allowChildren: Boolean): List<ParticleSeed> {
+        val kind = buf.readVarInt()
+        val max = if (allowChildren) ParticleRecipe.MAX_SEEDS else RecipeEmission.MAX_CHILD_SEEDS
+        val sequence = when (kind) {
+            COUNT_SEQUENCE -> ParticleSampling.countSequence(buf.readVarInt())
+            RANGE_SEQUENCE -> ParticleSampling.rangeSequence(buf.readDouble(), buf.readDouble(), buf.readDouble())
+            GRID_SEQUENCE -> ParticleSampling.gridSequence(StreamCodecs.readVec(buf).toCore(), StreamCodecs.readVec(buf).toCore(), buf.readDouble())
+            else -> null
+        }
+        if (sequence != null) {
+            requireLocalized(allowChildren || sequence.size <= max) { translation("error.packet.recipe_size") }
+            return sequence
+        }
+        requireLocalized(kind in 0..max) { translation("error.packet.recipe_size") }
+        return List(kind) {
             val position = StreamCodecs.readVec(buf).toCore()
             val color = Color.of(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat())
             val u = buf.readDouble()
@@ -169,6 +207,10 @@ internal object RecipeCodec {
             val member = if (metadata and 16 != 0) buf.readVarInt() else -1
             ParticleSeed(position, color, u, normal, uv, localIndex, face, boundary, area, member)
         }
+    }
+
+    private fun readLevel(buf: FriendlyByteBuf, allowChildren: Boolean): ParticleRecipe {
+        val seeds = readSeeds(buf, allowChildren)
         val rate = buf.readVarInt()
         val interval = buf.readVarInt()
         val lifetime = buf.readVarInt()
@@ -271,6 +313,9 @@ internal object RecipeCodec {
     }
 
     private const val MAX_MATERIAL_LENGTH = 256
+    private const val COUNT_SEQUENCE = -1
+    private const val RANGE_SEQUENCE = -2
+    private const val GRID_SEQUENCE = -3
 
     private fun count(buf: FriendlyByteBuf, max: Int) = buf.readVarInt().also { requireLocalized(it in 0..max) { translation("error.packet.recipe_size") } }
 }

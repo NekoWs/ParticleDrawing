@@ -74,6 +74,8 @@ internal object ClientParticleSources {
                         ClientParticleEngine.instance()?.let { engine -> removeDead(engine, it, keepTrails = false) }
                     } else sync(it, emitChildren = false)
                 }
+                RecipeOperation.MOTION -> sources[p.id]?.runtime?.motionWhere(p.predicate, p.changes)
+                RecipeOperation.RESET_MOTION -> sources[p.id]?.runtime?.motionWhere(p.predicate, null)
             }
         } catch (e: RuntimeException) { remove(p.id); error(p.id, e) }
     }

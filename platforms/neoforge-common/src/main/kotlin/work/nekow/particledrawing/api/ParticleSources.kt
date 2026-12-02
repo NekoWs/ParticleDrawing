@@ -44,5 +44,9 @@ class ParticleSourceHandle internal constructor(val id: UUID, private val level:
     fun remove() = apply { ServerParticleSources.stop(id, level, true) }
     fun removeWhere(predicate: String) = apply { ServerParticleSources.edit(id, predicate, emptyMap(), true, level) }
     fun changeWhere(predicate: String, changes: Map<String, String>) = apply { ServerParticleSources.edit(id, predicate, changes, false, level) }
+    /** 用新的逐刻输出替换选中存活粒子的运动。空映射保留物理积分，null 恢复来源运动。 */
+    fun motionWhere(predicate: String, motion: Map<String, String>?) = apply {
+        ServerParticleSources.prepareMotion(id, predicate, motion, level)()
+    }
     fun isActive() = ServerParticleSources.active(id)
 }

@@ -155,7 +155,7 @@ data class ParticleRecipe(
     val strandSamples: Int = 0,
 ) {
     fun validate() {
-        requireLocalized(seeds.isNotEmpty() && seeds.size <= MAX_SEEDS) { translation("error.recipe.seed_count", MAX_SEEDS) }
+        requireLocalized(seeds is ProceduralSamples || seeds.size in 1..MAX_SEEDS) { translation("error.recipe.seed_count", MAX_SEEDS) }
         requireLocalized(rate in 1..MAX_RATE && interval in 1..MAX_EMIT_TICK) { translation("error.recipe.cadence", MAX_RATE) }
         requireLocalized(spacing == 0.0 || spacing in MIN_SPACING..MAX_SPACING) {
             translation("error.recipe.spacing", MIN_SPACING, MAX_SPACING)
@@ -182,7 +182,7 @@ data class ParticleRecipe(
         }
         requireLocalized(bounce in 0.0..1.0) { translation("error.recipe.bounce") }
         requireLocalized(friction in 0.0..1.0) { translation("error.recipe.friction") }
-        for (s in seeds) {
+        for (s in if (seeds is ProceduralSamples) emptyList() else seeds) {
             requireLocalized(listOf(s.position.x, s.position.y, s.position.z, s.u).all(Double::isFinite)) { translation("error.recipe.seed_finite") }
             s.normal?.let { normal ->
                 requireLocalized(listOf(normal.x, normal.y, normal.z).all(Double::isFinite)) { translation("error.mesh.finite") }

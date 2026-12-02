@@ -33,6 +33,7 @@ internal object CommandParticleRecipes {
         var pointSet: String? = null,
         var recipe: ParticleRecipe = ParticleRecipe(ParticleSampling.count(1)),
         var selector: String = "true",
+        var groups: Set<String> = emptySet(),
         val changes: MutableMap<String, String> = linkedMapOf(),
         val appearance: MutableMap<String, String> = linkedMapOf(),
         var rawBirth: Map<String, String>? = null,
@@ -40,8 +41,8 @@ internal object CommandParticleRecipes {
         val previousBursts: MutableList<ParticleSourceHandle> = arrayListOf(),
     ) {
         fun samples(level: ServerLevel): List<ParticleSeed> = when (sampling) {
-            Sampling.PARAMETER -> range?.let { ParticleSampling.range(it.first, it.second, it.third) } ?: ParticleSampling.count(count)
-            Sampling.GRID -> ParticleSampling.grid(min, max, step)
+            Sampling.PARAMETER -> range?.let { ParticleSampling.rangeSequence(it.first, it.second, it.third) } ?: ParticleSampling.countSequence(count)
+            Sampling.GRID -> ParticleSampling.gridSequence(min, max, step)
             Sampling.IMAGE -> {
                 val source = requireNotNullLocalized(image) { translation("error.recipe.image_source") }
                 source.open(level, "particleImages", "error.image.missing").use { ParticleImageSampler.sample(it, imageOptions) }
@@ -77,6 +78,12 @@ internal object CommandParticleRecipes {
     private val dimensions = hashMapOf<UUID, LinkedHashMap<String, Draft>>()
     fun get(dimension: UUID, name: String) = dimensions[dimension]?.get(name) ?: throw LocalizedArgumentException(translation("error.recipe.not_found", name))
     fun names(dimension: UUID) = dimensions[dimension]?.keys?.toList() ?: emptyList()
+
+    fun groups(dimension: UUID): Set<String> = snapshot(dimension).values.flatMapTo(linkedSetOf()) { it.groups }
+
+    fun group(dimension: UUID, name: String): List<Draft> = snapshot(dimension).values.filter { name in it.groups }.also {
+        requireLocalized(it.isNotEmpty()) { translation("error.command.v2.emitter_group_missing", name) }
+    }
 
     fun find(dimension: UUID, name: String): Draft? = dimensions[dimension]?.get(name)
 

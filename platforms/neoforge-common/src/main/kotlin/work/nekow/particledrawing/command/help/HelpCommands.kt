@@ -46,6 +46,7 @@ internal object HelpCommands {
             HelpParam("move", "command.help.cmd.emitter.p4"),
             HelpParam("look", "command.help.cmd.emitter.p5"),
             HelpParam("list / inspect / edit / apply / remove_selected", "command.help.cmd.emitter.operations"),
+            HelpParam("motion", "command.help.cmd.emitter.motion"),
         )),
         "template" to ("emitter" to listOf(
             HelpParam("from emitter", "command.help.cmd.template.p1"),
