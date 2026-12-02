@@ -17,7 +17,7 @@ import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 
-/** 在地形与普通透明合成后提交使用场景纹理的粒子。 */
+/** 在世界合成后绘制场景材质与穿透方块的粒子。 */
 object SceneParticlePass {
     private val format = VertexFormat.builder()
         .add("Position", VertexFormatElement.POSITION)
@@ -34,7 +34,7 @@ object SceneParticlePass {
         shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format)
     }
 
-    private data class Batch(val texture: Identifier, val additive: Boolean)
+    private data class Batch(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean)
 
     @JvmStatic fun render(camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture) {
         // 调试旧管线时由普通粒子路径接管。
@@ -43,22 +43,23 @@ object SceneParticlePass {
         ParticleOitPass.render(camera, partialTick, frustum, lightmap)
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
         val postShader = ShaderCompat.postShaderParticles()
-        if (!sceneMaterials && !postShader) return
         val activeShader = shader?.get() ?: return
         val engine = ClientParticleEngine.instance() ?: return
         val batches = linkedMapOf<Batch, MutableList<BridgeParticle>>()
         fun collect(particle: BridgeParticle) {
             if (frustum.isVisible(particle.getRenderBoundingBox(partialTick))) {
-                val batch = Batch(particle.sceneTexture(), particle.sceneAdditive)
+                val batch = Batch(particle.sceneTexture(), particle.sceneAdditive, particle.throughBlocks)
                 batches.getOrPut(batch) { arrayListOf() }.add(particle)
             }
         }
         if (postShader) {
             engine.forEachBridgeParticle { particle ->
-                if (particle.deferredSceneMaterial() || particle.postShaderAdditive()) collect(particle)
+                if (particle.throughBlocks || particle.deferredSceneMaterial() || particle.postShaderAdditive()) collect(particle)
             }
-        } else if (sceneMaterials) {
-            engine.forEachSceneParticle(::collect)
+        } else {
+            engine.forEachSceneParticle { particle ->
+                if (particle.throughBlocks || sceneMaterials) collect(particle)
+            }
         }
         if (batches.isEmpty()) return
         scene.capture(Minecraft.getInstance().mainRenderTarget)
@@ -71,17 +72,17 @@ object SceneParticlePass {
         scene.bind(activeShader)
         RenderSystem.enableBlend()
         RenderSystem.disableCull()
-        RenderSystem.enableDepthTest()
         RenderSystem.depthMask(false)
         try {
-            for ((batch, particles) in batches) {
+            for ((batch, particles) in batches.entries.sortedBy { it.key.throughBlocks }) {
+                if (batch.throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
                 if (batch.additive) RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE)
                 else RenderSystem.defaultBlendFunc()
                 RenderSystem.setShaderTexture(0, batch.texture)
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, format)
                 for (particle in particles) {
                     val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
-                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, partialTick)
+                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, partialTick, scenePass = true)
                 }
                 val mesh = builder.build() ?: continue
                 mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
@@ -91,6 +92,7 @@ object SceneParticlePass {
             setLegacyShader(previousShader)
             RenderSystem.setShaderTexture(0, previousTexture)
             RenderSystem.setShaderTexture(2, previousLightmap)
+            RenderSystem.enableDepthTest()
             RenderSystem.depthMask(true)
             RenderSystem.defaultBlendFunc()
             RenderSystem.disableBlend()

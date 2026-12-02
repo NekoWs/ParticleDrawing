@@ -24,7 +24,9 @@ internal data class GlParticleFrame(
     val fog: GlParticleFog, val reversedDepth: Boolean = false,
 )
 
-internal data class GlParticleBatch(val texture: Int, val mesh: MeshData, val additive: Boolean = false)
+internal data class GlParticleBatch(
+    val texture: Int, val mesh: MeshData, val additive: Boolean = false, val throughBlocks: Boolean = false,
+)
 
 /** OIT uses a float target on hosts whose vanilla TextureFormat only exposes RGBA8. */
 internal object GlParticlePasses {
@@ -138,7 +140,8 @@ internal object GlParticlePasses {
         bindGlParticleTexture(3, snapshot.first.id)
         bindGlParticleTexture(4, snapshot.second.id)
         val renderer = mesh ?: GlParticleMesh().also { mesh = it }
-        for (batch in batches) {
+        for (batch in batches.sortedBy { it.throughBlocks }) {
+            if (batch.throughBlocks) glDisable(GL_DEPTH_TEST)
             if (batch.additive) additiveBlend() else alphaBlend()
             renderer.draw(listOf(batch), sceneVertexFormat)
         }

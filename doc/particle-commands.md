@@ -208,6 +208,12 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 `look depth_fade <0..16>` 按深度距离淡出。`look distortion <0..32>` 在支持的平台使用场景折射。`look soft <0..4>` 按附近方块表面淡出。各平台限制见 [已知限制](known-issues.md)。
 
+`look through_blocks` 让方块后方的粒子透过遮挡显示。`look through_blocks false` 恢复深度遮挡。开启时跳过 `soft` 与 `depth_fade`，配方碰撞仍按 `collide` 计算。
+
+```mcfunction
+pdraw particle draw dot at ~ ~2 ~ look through_blocks glow size 0.4 life 100
+```
+
 ### 世界输入、碰撞和事件
 
 `collide …` 设置碰撞类别及反弹、摩擦。`subemit …` 可配置死亡后释放的子粒子。`with environment …` 和 `with probe …` 为公式提供世界输入，`with on …` 可在出生、碰撞或死亡时运行子配方。查看[高级配置](command-v2-design.md#71-配方配置和原地修改)。

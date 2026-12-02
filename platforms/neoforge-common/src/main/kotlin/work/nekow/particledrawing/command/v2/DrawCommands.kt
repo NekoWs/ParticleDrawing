@@ -61,7 +61,7 @@ internal object DrawCommands {
         "rect", "sphere", "cuboid", "text", "sin", "expr", "pointset")
     private val planes = listOf("xy", "xz", "yz")
     private val planeFigures = setOf("circle", "disc", "triangle", "hexagram", "rect", "sin")
-    private val beamLook = setOf("color", "gradient", CommandLook.COLOR_EXPRESSION, "texture", "additive", "glow",
+    private val beamLook = setOf("color", "gradient", CommandLook.COLOR_EXPRESSION, "texture", "additive", "glow", "through_blocks",
         "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve")
     private const val MAX_MEMBERS = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
 

@@ -173,6 +173,8 @@ class EmitterHandle internal constructor(
     /** 加法混合开关。 */
     fun additive(enabled: Boolean): EmitterHandle = params { it.additive(enabled) }
 
+    fun throughBlocks(enabled: Boolean): EmitterHandle = params { it.throughBlocks(enabled) }
+
     // 生命周期
 
     /** 停止发射；已生成的粒子各自走完寿命。 */

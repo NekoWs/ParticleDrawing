@@ -185,6 +185,7 @@ class BridgeParticle(
 
     internal var model: ParticleModelRenderer.Model? = null
     internal var sceneMaterial = work.nekow.particledrawing.api.ParticleSceneMaterial.NONE
+    internal var throughBlocks = false
 
     internal fun enableRenderEffects(visual: ParticleRenderOptions, previous: Vec3?, clock: PlaybackClock?) {
         val state = ParticleRenderEffects(visual, previous ?: Vec3(x, y, z), clock)
@@ -303,9 +304,10 @@ class BridgeParticle(
         color(end, out.color1)
         out.texture = entry.id
         out.model = model
+        out.throughBlocks = throughBlocks
         out.blend = when {
             additive -> ParticleInstanceDraws.Blend.ADDITIVE
-            !entry.translucent && out.color0.w >= 1f && out.color1.w >= 1f -> ParticleInstanceDraws.Blend.OPAQUE
+            !throughBlocks && !entry.translucent && out.color0.w >= 1f && out.color1.w >= 1f -> ParticleInstanceDraws.Blend.OPAQUE
             else -> ParticleInstanceDraws.Blend.ALPHA
         }
         out.from.set(sampledX(0f), sampledY(0f), sampledZ(0f))
@@ -369,9 +371,12 @@ class BridgeParticle(
      * 原版在 `renderRotatedQuad` 里直接读 `rCol/alpha`，没有 partialTick 口，只能临时替换、读完还原。
      */
     override fun render(consumer: VertexConsumer, camera: Camera, partialTick: Float) {
-        if (deferredSceneMaterial() || postShaderAdditive() || (ParticleOitPass.enabled() && weightedAlpha(partialTick))) return
-        renderGeometry(consumer, camera, partialTick)
+        if (deferredSceneMaterial() || postShaderAdditive() ||
+            (ParticleOitPass.enabled() && weightedAlpha(partialTick))) return
+        if (!deferredThroughBlocks() || usesInstancePipeline()) renderGeometry(consumer, camera, partialTick)
     }
+
+    internal fun deferredThroughBlocks(): Boolean = throughBlocks && !ShaderCompat.legacyPipelines()
 
     internal fun deferredSceneMaterial(): Boolean = sceneMaterial.active &&
         ParticleDrawingConfig.CLIENT.sceneMaterials.get() && !ShaderCompat.legacyPipelines()
@@ -380,14 +385,14 @@ class BridgeParticle(
         ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !usesInstancePipeline()
 
     internal fun weightedAlpha(partialTick: Float): Boolean {
-        if (additive || usesInstancePipeline() || deferredSceneMaterial()) return false
+        if (additive || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
         refreshTextureIfStale()
         return sampledAlpha(partialTick) < 1f || texEntry?.translucent == true || effects?.translucent == true
     }
 
     private fun usesInstancePipeline(): Boolean = instanced && !ShaderCompat.legacyPipelines()
 
-    internal fun renderGeometry(consumer: VertexConsumer, camera: Camera, partialTick: Float) {
+    internal fun renderGeometry(consumer: VertexConsumer, camera: Camera, partialTick: Float, scenePass: Boolean = false) {
         if (lightOnly || textureClock?.recipeSuspended == true || effects?.trailPaused == true) return
         val f = frameFactor(partialTick)
         val cam = camera.position
@@ -408,7 +413,7 @@ class BridgeParticle(
         val trail = effect?.trail
         val trailOnly = effect?.trailOnly == true
         val submitInstances = usesInstancePipeline()
-        if (submitInstances && !trailOnly) {
+        if (submitInstances && !trailOnly && !scenePass) {
             var uvChanged = false
             val animated = entry != null && (entry.animation != null || uv?.mode == UvData.Mode.ANIMATED)
             if (animated) {
@@ -419,8 +424,9 @@ class BridgeParticle(
             }
             val curved = textureClock?.hasAppearanceCurve() == true
             ParticleInstanceDraws.offer(this, animated || curved, uvChanged || curved)
-            if (trail == null) return
         }
+        // 实例主体由粒子通道登记，穿透拖尾由世界合成后的场景通道提交。
+        if (submitInstances && (trail == null || !scenePass && deferredThroughBlocks())) return
         entry?.let { uvRegion.updateFromTexture(it, uv, animStartNanos, textureClock, age, f) }
         val cr = rCol
         val cg = gCol

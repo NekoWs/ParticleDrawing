@@ -106,6 +106,8 @@ class ParticleSpawnSpec {
     fun lightOnly(enabled: Boolean): ParticleSpawnSpec = apply { spec().lightOnly(enabled) }
 
     /** 外观规格（贴图 / UV / 各向异性 / 朝向 / 加色）；按拷贝存。 */
+    fun throughBlocks(enabled: Boolean): ParticleSpawnSpec = apply { spec().throughBlocks(enabled) }
+
     fun visual(visual: ParticleVisual): ParticleSpawnSpec = apply {
         this.visual = visual.copy()
         this.glowing = visual.glowing

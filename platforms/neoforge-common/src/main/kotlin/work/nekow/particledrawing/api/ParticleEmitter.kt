@@ -173,6 +173,8 @@ class ParticleEmitter internal constructor(
     /** 加法混合开关。 */
     fun additive(enabled: Boolean): ParticleEmitter = apply { spec().additive(enabled) }
 
+    fun throughBlocks(enabled: Boolean): ParticleEmitter = apply { spec().throughBlocks(enabled) }
+
     /** 整条寿命曲线的乘数，同 spawn 的 [ParticleHandle.Builder.curve]。 */
     fun curve(channel: CurveChannel, keys: List<CurveKey>): ParticleEmitter =
         apply { lifeCurve = (lifeCurve ?: ParticleLifeCurve.EMPTY).plus(ParticleCurve(channel, keys)) }

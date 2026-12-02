@@ -90,7 +90,7 @@ internal object FigureDrawing {
             )
             "beam" -> Draw.polyline(
                 m, listOf(plan.positions.getValue("start"), plan.positions.getValue("end")),
-                o.thickness, o.taper, o.visual.texture, o.visual.additive, o.visual.glowing, o.color, 0,
+                o.thickness, o.taper, o.visual, o.color, 0,
                 group, o.lifeCurve, plan.lifetime,
             )
             "helix" -> {

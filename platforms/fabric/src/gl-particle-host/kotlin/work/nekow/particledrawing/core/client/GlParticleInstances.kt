@@ -29,8 +29,13 @@ internal class GlParticleInstances : AutoCloseable {
             val uniforms = stack.calloc(ParticleInstanceDraws.FRAME_BYTES)
             var texture: Identifier? = null
             var previousBlend: ParticleInstanceDraws.Blend? = null
+            var throughBlocks = false
             var previousFrame: ParticleInstanceDraws.Frame? = null
             ParticleInstanceDraws.forEach(frame.camera, frame.view) { material, block, state, order, count ->
+                if (throughBlocks != material.throughBlocks) {
+                    throughBlocks = material.throughBlocks
+                    if (throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
+                }
                 if (texture != material.texture) {
                     texture = material.texture
                     val textureId = checkNotNull(textures.getTexture(material.texture).texture.glTextureIdOrNull())
@@ -55,6 +60,7 @@ internal class GlParticleInstances : AutoCloseable {
                 val mode = if (model == null) GL_TRIANGLE_STRIP else GL_TRIANGLES
                 glDrawArraysInstanced(mode, 0, ParticleInstanceGeometry.count(model), count)
             }
+            if (throughBlocks) glEnable(GL_DEPTH_TEST)
         }
     }
 

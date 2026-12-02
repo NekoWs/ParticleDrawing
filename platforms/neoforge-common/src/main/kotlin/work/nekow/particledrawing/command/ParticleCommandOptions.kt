@@ -32,7 +32,7 @@ internal data class ParticleCommandOptions(
 internal object ParticleCommandOptionParser {
     val appearanceKeys = setOf(
         "color", "gradient", "scale", "style", "texture", "uv", "size", "size_world", "size_relative", "billboard", "spin",
-        "spin_space", "additive", "glow", "light", "light_only", "light_intensity", "alpha_curve",
+        "spin_space", "additive", "through_blocks", "glow", "light", "light_only", "light_intensity", "alpha_curve",
         "size_curve", "red_curve", "green_curve", "blue_curve", "light_curve", "spot",
         "light_dir", "light_range", "light_falloff", "align_velocity", "stretch", "soft", "trail", "trail_sides",
         "trail_linger", "trail_width", "trail_color", "model",
@@ -70,6 +70,7 @@ internal object ParticleCommandOptionParser {
             visual.spin(Math.toRadians(n[0].toDouble()), Math.toRadians(n[1].toDouble()), Math.toRadians(n[2].toDouble()), spinLocal)
         }
         values["additive"]?.let { visual.additive(bool(it, "additive")) }
+        values["through_blocks"]?.let { visual.throughBlocks(bool(it, "through_blocks")) }
         values["glow"]?.let { visual.glowing(bool(it, "glow")) }
         values["light"]?.let {
             val level = int(it, "light")

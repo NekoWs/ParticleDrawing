@@ -40,6 +40,7 @@ internal class ResolvedVisual(
     val model: ResourceId? = null,
     val sceneMaterial: ParticleSceneMaterial = ParticleSceneMaterial.NONE,
     val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
+    val throughBlocks: Boolean = false,
 ) {
     val renderOptions = if (alignVelocity || softFade > 0.0 || trailTicks > 0)
         ParticleRenderOptions(alignVelocity, stretch, softFade, trailTicks, trailSides, trailStyle) else ParticleRenderOptions.DEFAULT
@@ -58,6 +59,8 @@ internal class ResolvedVisual(
                 ClientParticleEngine.ZERO_SPIN
             }
 
+            val scene = visual.sceneMaterial
+            val sceneMaterial = if (visual.throughBlocks && scene.depthFade > 0f) scene.copy(depthFade = 0f) else scene
             return ResolvedVisual(
                 uv,
                 visual.billboard,
@@ -71,12 +74,13 @@ internal class ResolvedVisual(
                 visual.lightShape,
                 visual.alignVelocity,
                 visual.stretch,
-                visual.softFade,
+                if (visual.throughBlocks) 0.0 else visual.softFade,
                 visual.trailTicks,
                 visual.trailSides,
                 visual.model,
-                visual.sceneMaterial,
+                sceneMaterial,
                 visual.trailStyle,
+                visual.throughBlocks,
             )
         }
     }

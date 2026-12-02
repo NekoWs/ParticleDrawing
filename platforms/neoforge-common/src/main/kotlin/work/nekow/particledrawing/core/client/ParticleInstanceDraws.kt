@@ -20,12 +20,16 @@ internal object ParticleInstanceDraws {
     const val FRAME_BYTES = 2 * 16 + CAPACITY * Int.SIZE_BYTES
 
     enum class Blend { OPAQUE, ALPHA, ADDITIVE }
-    data class Material(val texture: Identifier, val model: ParticleModelRenderer.Model?, val blend: Blend, val strand: Boolean = false)
+    data class Material(
+        val texture: Identifier, val model: ParticleModelRenderer.Model?, val blend: Blend,
+        val strand: Boolean = false, val throughBlocks: Boolean = false,
+    )
 
     class Sample {
         lateinit var texture: Identifier
         var model: ParticleModelRenderer.Model? = null
         var blend = Blend.OPAQUE
+        var throughBlocks = false
         val from = Vector3d()
         val to = Vector3d()
         var width0 = 0f
@@ -222,8 +226,9 @@ internal object ParticleInstanceDraws {
             val prior = lastKey
             val key = if (prior != null && prior.origin.x == x && prior.origin.y == y && prior.origin.z == z &&
                 prior.material.texture == sample.texture && prior.material.model === sample.model &&
-                prior.material.blend == sample.blend && prior.material.strand == strand
-            ) prior else Key(Material(sample.texture, sample.model, sample.blend, strand), Vec3(x, y, z))
+                prior.material.blend == sample.blend && prior.material.strand == strand &&
+                prior.material.throughBlocks == sample.throughBlocks
+            ) prior else Key(Material(sample.texture, sample.model, sample.blend, strand, sample.throughBlocks), Vec3(x, y, z))
             val group = if (key === prior) checkNotNull(lastGroup) else batch.pages.getOrPut(key) { arrayListOf() }
             lastKey = key
             lastGroup = group
@@ -282,8 +287,8 @@ internal object ParticleInstanceDraws {
             submit(page, order, count)
         }
         submitUnordered(Blend.ADDITIVE)
-        ClientGpuParticles.forEach(camera) { texture, blocks, frame ->
-            val material = Material(texture, null, Blend.ADDITIVE)
+        ClientGpuParticles.forEach(camera) { texture, blocks, frame, throughBlocks ->
+            val material = Material(texture, null, Blend.ADDITIVE, throughBlocks = throughBlocks)
             for (block in blocks) draw(material, block, frame, null, block.count)
         }
     }

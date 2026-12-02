@@ -46,6 +46,13 @@ class ParticleCommandOptionsTest {
     }
 
     @Test
+    fun `穿透方块显示可以单独启用或关闭`() {
+        assertTrue(lookOptions("through_blocks").visual.throughBlocks)
+        assertFalse(lookOptions("through_blocks false glow").visual.throughBlocks)
+        assertFalse(lookOptions("glow").visual.throughBlocks)
+    }
+
+    @Test
     fun `light_only 是开关参数并自动打开向外照明`() {
         val on = lookOptions("light 15 light_only")
         assertTrue(on.visual.lightOnly)

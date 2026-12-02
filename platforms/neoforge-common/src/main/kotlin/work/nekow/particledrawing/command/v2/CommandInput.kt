@@ -290,7 +290,7 @@ internal class CommandInput(
 internal fun EntitySelector.resolve(source: CommandSourceStack) = findSingleEntity(source)
 
 internal object CommandLook {
-    private val toggles = setOf("glow", "additive", "billboard", "light_only", "align_velocity")
+    private val toggles = setOf("glow", "additive", "through_blocks", "billboard", "light_only", "align_velocity")
     private val widths = mapOf("uv" to 4, "spin" to 3, "light_dir" to 2, "trail_width" to 2)
     private val aliases = mapOf("glowing" to "glow", "intensity" to "light_intensity")
     val fields = ParticleCommandOptionParser.appearanceKeys

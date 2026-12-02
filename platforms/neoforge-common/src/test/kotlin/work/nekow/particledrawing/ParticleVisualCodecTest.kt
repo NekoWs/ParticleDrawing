@@ -59,6 +59,17 @@ class ParticleVisualCodecTest {
     }
 
     @Test
+    fun `穿透方块标记独立复制和同步`() {
+        val visual = ParticleVisual().throughBlocks(true)
+        assertFalse(visual.isPristine())
+        val decoded = assertNotNull(roundTrip(visual.copy()).visual)
+        assertTrue(decoded.throughBlocks)
+        assertFalse(decoded.additive)
+        assertFalse(roundTrip(ParticleVisual().additive(true)).visual!!.throughBlocks)
+        assertNull(roundTrip(visual.throughBlocks(false)).visual)
+    }
+
+    @Test
     fun `场景材质与 CPU 表面淡出可独立复制和同步`() {
         val original = ParticleVisual().apply {
             sceneMaterial = ParticleSceneMaterial(1.25f, 16.5f)

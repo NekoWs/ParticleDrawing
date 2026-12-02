@@ -41,6 +41,7 @@ internal object ParticleVisualCodec {
     private const val FLAG_MODEL = 1 shl 17
     private const val FLAG_SCENE_MATERIAL = 1 shl 18
     private const val FLAG_TRAIL_STYLE = 1 shl 19
+    private const val FLAG_THROUGH_BLOCKS = 1 shl 20
 
     fun write(buf: FriendlyByteBuf, visual: ParticleVisual?) {
         if (visual == null) {
@@ -68,6 +69,7 @@ internal object ParticleVisualCodec {
             if (!visual.spinLocal) flags = flags or FLAG_SPIN_WORLD
         }
         if (visual.additive) flags = flags or FLAG_ADDITIVE
+        if (visual.throughBlocks) flags = flags or FLAG_THROUGH_BLOCKS
         if (visual.lightIntensity != 1f) flags = flags or FLAG_LIGHT_INTENSITY
         if (visual.emitsLight) flags = flags or FLAG_EMITS_LIGHT
         if (visual.lightOnly) flags = flags or FLAG_LIGHT_ONLY
@@ -144,6 +146,7 @@ internal object ParticleVisualCodec {
             visual.spinLocal = flags and FLAG_SPIN_WORLD == 0
         }
         visual.additive = flags and FLAG_ADDITIVE != 0
+        visual.throughBlocks = flags and FLAG_THROUGH_BLOCKS != 0
         if (flags and FLAG_LIGHT_INTENSITY != 0) {
             val intensity = buf.readFloat()
             visual.lightIntensity = if (intensity.isFinite() && intensity >= 0f) intensity else 1f

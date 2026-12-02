@@ -57,12 +57,12 @@ object SceneParticlePass {
                         val texture = checkNotNull(minecraft.textureManager.getTexture(layer.textureAtlasLocation()).texture.glTextureIdOrNull())
                         builder.build()?.let { weighted += GlParticleBatch(texture, it) }
                     }
-                    for ((material, state) in materials) for (layer in state.layers()) {
+                    for ((batch, state) in materials) for (layer in state.layers()) {
                         val builder = BufferBuilder(storage, VertexFormat.Mode.QUADS, GlParticlePasses.sceneVertexFormat)
-                        state.buildLayer(layer, SceneParticleVertices(builder, material))
+                        state.buildLayer(layer, SceneParticleVertices(builder, batch.material))
                         val texture = checkNotNull(minecraft.textureManager.getTexture(layer.textureAtlasLocation()).texture.glTextureIdOrNull())
                         builder.build()?.let { mesh ->
-                            scene += GlParticleBatch(texture, mesh, layer.pipeline() === ADDITIVE_PARTICLE)
+                            scene += GlParticleBatch(texture, mesh, layer.pipeline() === ADDITIVE_PARTICLE, batch.throughBlocks)
                             mesh.sortQuads(storage, VertexSorting.DISTANCE_TO_ORIGIN)
                         }
                     }

@@ -96,8 +96,13 @@ internal object ParticleInstancePass {
                 val uniforms = stack.calloc(ParticleInstanceDraws.FRAME_BYTES)
                 var texture: Identifier? = null
                 var blendMode: ParticleInstanceDraws.Blend? = null
+                var throughBlocks = false
                 var previousFrameData: ParticleInstanceDraws.Frame? = null
                 ParticleInstanceDraws.forEach(camera, view) { material, block, state, order, count ->
+                    if (throughBlocks != material.throughBlocks) {
+                        throughBlocks = material.throughBlocks
+                        if (throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
+                    }
                     if (texture != material.texture) {
                         texture = material.texture
                         RenderSystem.setShaderTexture(0, material.texture)
@@ -157,7 +162,7 @@ internal object ParticleInstancePass {
             glBindBuffer(GL_UNIFORM_BUFFER, previousUniform)
             GlStateManager._blendFuncSeparate(src, dst, srcAlpha, dstAlpha)
             RenderSystem.depthMask(writeDepth)
-            if (!depth) RenderSystem.disableDepthTest()
+            if (depth) RenderSystem.enableDepthTest() else RenderSystem.disableDepthTest()
             if (!blend) RenderSystem.disableBlend()
             if (cull) RenderSystem.enableCull()
         }

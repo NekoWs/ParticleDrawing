@@ -10,7 +10,7 @@ import net.minecraft.resources.Identifier
 import java.util.Optional
 import java.util.OptionalDouble
 
-/** 在地形与普通透明合成后提交使用场景纹理的粒子。 */
+/** 在世界合成后绘制场景材质与穿透方块的粒子。 */
 object SceneParticlePass {
     private val vertexFormat = SceneVertexFormat.builder(0)
         .addAttribute("Position", SceneGpuFormat.RGB32_FLOAT)
@@ -21,12 +21,15 @@ object SceneParticlePass {
         .build()
     private val sceneLayout = sceneSamplerLayout()
     private val shader = Identifier.fromNamespaceAndPath("particledrawing", "core/scene_particle")
-    private fun buildPipeline(additive: Boolean, zeroToOne: Boolean): SceneRenderPipeline = SceneRenderPipeline.builder()
+    private data class PipelineKey(val additive: Boolean, val zeroToOne: Boolean, val throughBlocks: Boolean)
+
+    private fun buildPipeline(key: PipelineKey): SceneRenderPipeline = SceneRenderPipeline.builder()
         .withLocation(Identifier.fromNamespaceAndPath("particledrawing",
-            "scene_particle_${if (additive) "additive" else "alpha"}_${if (zeroToOne) "zo" else "no"}"))
+            "scene_particle_${if (key.additive) "additive" else "alpha"}_${if (key.zeroToOne) "zo" else "no"}" +
+                if (key.throughBlocks) "_through_blocks" else ""))
         .withVertexShader(shader)
         .withFragmentShader(shader)
-        .withShaderDefine("PD_ZERO_TO_ONE", if (zeroToOne) 1 else 0)
+        .withShaderDefine("PD_ZERO_TO_ONE", if (key.zeroToOne) 1 else 0)
         .withBindGroupLayout(BindGroupLayouts.GLOBALS)
         .withBindGroupLayout(BindGroupLayouts.PROJECTION)
         .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
@@ -35,15 +38,18 @@ object SceneParticlePass {
         .withBindGroupLayout(sceneLayout)
         .withVertexBinding(0, vertexFormat)
         .withPrimitiveTopology(SceneTopology.QUADS)
-        .withDepthStencilState(SceneDepthStencilState(SceneCompareOp.GREATER_THAN_OR_EQUAL, false))
-        .withColorTargetState(SceneColorTargetState(if (additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT))
+        .withDepthStencilState(SceneDepthStencilState(
+            if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL, false,
+        ))
+        .withColorTargetState(SceneColorTargetState(if (key.additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT))
         .withCull(false)
         .build()
 
-    private val pipelines = hashMapOf<Pair<Boolean, Boolean>, SceneRenderPipeline>()
+    private val pipelines = hashMapOf<PipelineKey, SceneRenderPipeline>()
 
-    private fun pipeline(additive: Boolean, zeroToOne: Boolean): SceneRenderPipeline =
-        pipelines.getOrPut(additive to zeroToOne) { buildPipeline(additive, zeroToOne) }
+    private data class Draw(
+        val layer: SingleQuadParticle.Layer, val vertices: StagedVertexBuffer.Draw, val throughBlocks: Boolean,
+    )
     private val scene = ParticleSceneBuffers()
     private var vertices: StagedVertexBuffer? = null
 
@@ -55,13 +61,13 @@ object SceneParticlePass {
         val mc = Minecraft.getInstance()
         val target = mc.gameRenderer.mainRenderTarget()
         val staged = vertices ?: StagedVertexBuffer({ "Particle scene vertices" }, 16384).also { vertices = it }
-        val draws = arrayListOf<Pair<SingleQuadParticle.Layer, StagedVertexBuffer.Draw>>()
-        for ((material, state) in batches) {
+        val draws = arrayListOf<Draw>()
+        for ((batch, state) in batches.entries.sortedBy { it.key.throughBlocks }) {
             if (state.isEmpty) continue
             for (layer in state.layers()) {
                 val draw = staged.appendDraw(vertexFormat, SceneTopology.QUADS, VertexSorting.DISTANCE_TO_ORIGIN)
-                state.buildLayer(layer, SceneParticleVertices(staged.getVertexBuilder(draw), material))
-                draws += layer to draw
+                state.buildLayer(layer, SceneParticleVertices(staged.getVertexBuilder(draw), batch.material))
+                draws += Draw(layer, draw, batch.throughBlocks)
             }
         }
         if (draws.isEmpty()) return
@@ -78,9 +84,10 @@ object SceneParticlePass {
             pass.setUniform("DynamicTransforms", transforms)
             pass.bindSceneTexture("Sampler2", mc.gameRenderer.lightmap(), sampler)
             scene.bind(pass)
-            for ((layer, draw) in draws) {
+            for ((layer, draw, throughBlocks) in draws) {
                 val info = staged.getExecuteInfo(draw) ?: continue
-                val pipeline = pipeline(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne)
+                val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks)
+                val pipeline = pipelines.getOrPut(key) { buildPipeline(key) }
                 val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
                 pass.useScenePipeline(pipeline)
                 pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)

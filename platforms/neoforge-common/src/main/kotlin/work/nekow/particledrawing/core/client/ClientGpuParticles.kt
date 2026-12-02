@@ -20,7 +20,7 @@ import java.util.UUID
 internal object ClientGpuParticles {
     private class Burst(
         val texture: Identifier, val origin: Vec3, val lifetime: Int, var lastBirth: Long,
-        val blocks: List<ParticleInstanceDraws.Block>, val count: Int,
+        val blocks: List<ParticleInstanceDraws.Block>, val count: Int, val throughBlocks: Boolean,
     ) {
         var tick = -1L
     }
@@ -58,7 +58,7 @@ internal object ClientGpuParticles {
             }
         }
         bursts[id] = Burst(texture.id, anchor.position.add(anchor.offset).toMinecraft(), recipe.lifetime,
-            shots.last().birthTick, blocks, shots.size)
+            shots.last().birthTick, blocks, shots.size, look.throughBlocks)
         reserved += shots.size
     }
 
@@ -88,11 +88,11 @@ internal object ClientGpuParticles {
 
     fun hasDraws() = bursts.isNotEmpty()
 
-    fun forEach(camera: Vec3, draw: (Identifier, List<ParticleInstanceDraws.Block>, ParticleInstanceDraws.Frame) -> Unit) {
+    fun forEach(camera: Vec3, draw: (Identifier, List<ParticleInstanceDraws.Block>, ParticleInstanceDraws.Frame, Boolean) -> Unit) {
         for (burst in bursts.values) {
             if (burst.tick < 0) continue
             draw(burst.texture, burst.blocks, ParticleInstanceDraws.Frame(burst.origin.subtract(camera),
-                burst.tick.toFloat(), burst.lifetime.toFloat(), burst.lastBirth.toFloat(), partialTick))
+                burst.tick.toFloat(), burst.lifetime.toFloat(), burst.lastBirth.toFloat(), partialTick), burst.throughBlocks)
         }
     }
 }

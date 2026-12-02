@@ -4,11 +4,13 @@ import work.nekow.particledrawing.api.ParticleSceneMaterial
 
 /** 场景材质沿用同一模型、四边形与拖尾顶点生成。 */
 internal object SceneParticleQuads {
-    val batches = linkedMapOf<ParticleSceneMaterial, OrientedQuadRenderState>()
+    data class Batch(val material: ParticleSceneMaterial, val throughBlocks: Boolean)
+
+    val batches = linkedMapOf<Batch, OrientedQuadRenderState>()
     private val spare = ArrayDeque<OrientedQuadRenderState>()
 
-    fun forMaterial(material: ParticleSceneMaterial): OrientedQuadRenderState =
-        batches.getOrPut(material) { spare.removeFirstOrNull() ?: OrientedQuadRenderState() }
+    fun forMaterial(material: ParticleSceneMaterial, throughBlocks: Boolean = false): OrientedQuadRenderState =
+        batches.getOrPut(Batch(material, throughBlocks)) { spare.removeFirstOrNull() ?: OrientedQuadRenderState() }
 
     fun reset() {
         for (state in batches.values) {

@@ -113,7 +113,7 @@
 - `life` 默认 `-1`，与旧绘图命令一致。显式寿命接受 `-1` 或非负 32 位整数。`0` 在首次寿命检查时过期。`stagger` 默认 0，按各图元内部点序安排出生。`field` 和 `dot` 不支持非零 `stagger`。`force_ticks` 缺省 `-1`，显式值为 `-1` 或非负整数。
 - `cuboid size` 用正数边长同时设置三轴。`cuboid edges` 要求三轴尺寸均为正。每条棱含端点均匀采样 `density` 个位置，共享角点只在第一次经过时生成。以底面最小 X/Z 角点为起点，依次画底边、同序竖边和顶边。第 `i` 颗粒子在 `i × stagger + e × edge_gap` 刻出生，`i` 是图元内从零开始的粒子序号，`e` 是从零开始计数的有新增粒子的棱序号。`edge_gap` 默认 0。仅设置 `edge_gap` 时每条棱的新增粒子同时出生。
 - `enter` 从每颗粒子出生开始播放。`fade` 将透明度乘数从 0 缓动到 1，`grow` 改变尺寸乘数，`fade_grow` 同时改变两者。时长必须为正整数，默认使用 `ease_out_quad`，结束后乘数保持 1。预设与 `look` 自定义寿命曲线相乘，有限寿命到期时粒子照常销毁。
-- 普通 `count` 为 `1..8192`，`text` 为 `1..8192`。分段、密度和层数沿用现有图元的上下限。在准备阶段按实际生成数校验整组最多 8192 个成员，包含待出生的成员。创建结果要么足额，要么失败。`beam` 的 `look` 只接受色源、`texture`、`additive`、`glow` 和寿命曲线。`thickness` 默认 0.1 格，`taper` 默认开启。两端太近、无法形成条带时报错。
+- 普通 `count` 为 `1..8192`，`text` 为 `1..8192`。分段、密度和层数沿用现有图元的上下限。在准备阶段按实际生成数校验整组最多 8192 个成员，包含待出生的成员。创建结果要么足额，要么失败。`beam` 的 `look` 接受色源、`texture`、`additive`、`glow`、`through_blocks` 和寿命曲线。`thickness` 默认 0.1 格，`taper` 默认开启。两端太近、无法形成条带时报错。
 - 所有命令绘制的组可接受后续 `group` 操作。显式命名组在成员自然过期后保留组名。匿名绘制登记为 `anon:<组 UUID>`，可列出、清理或删除，无成员和待出生任务时自动回收。覆盖或清理组时，旧成员、待出生任务、编排和形变草稿一起清理。
 
 ### 3.2 外观 `look`
@@ -130,6 +130,7 @@
 | `uv` | `<u> <v> <宽> <高>` |
 | `spin` / `spin_space` | `<x> <y> <z>` 角度与 `world/local`，默认 `local`。`spin_space` 需要 `spin` |
 | `glow` / `additive` / `billboard` / `light_only` / `align_velocity` | `[true/false]`，只写键表示 `true`。`glowing` 是 `glow` 的别名；`glow` 只让片元免光照，不会向外投光 |
+| `through_blocks` | `[true/false]`，默认 `false`，只写键表示 `true`。开启时忽略场景深度、`soft` 和 `depth_fade`，方块碰撞规则照常 |
 | `light` / `light_intensity` | `<0..15>` 与 `<强度倍数>`。`light` 显式设置向外照明等级（默认 0 = 不投光）；`intensity` 是 `light_intensity` 的别名 |
 | `spot` / `light_dir` / `light_range` / `light_falloff` | `<外角[,内角[,边缘]]>`、`<偏航> <俯仰>`、`<距离>`、`<衰减曲线>` |
 | `alpha_curve` / `size_curve` / `red_curve` / `green_curve` / `blue_curve` / `light_curve` | 一个曲线参数，`刻:值[:缓动],刻:值[:缓动],…` |

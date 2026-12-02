@@ -191,6 +191,7 @@ class BridgeParticle(
 
     internal var model: ParticleModelRenderer.Model? = null
     internal var sceneMaterial = work.nekow.particledrawing.api.ParticleSceneMaterial.NONE
+    internal var throughBlocks = false
 
     internal fun enableRenderEffects(visual: ParticleRenderOptions, previous: Vec3?, clock: PlaybackClock?) {
         val state = ParticleRenderEffects(visual, previous ?: Vec3(x, y, z), clock)
@@ -333,9 +334,10 @@ class BridgeParticle(
         color(end, out.color1)
         out.texture = entry.id
         out.model = model
+        out.throughBlocks = throughBlocks
         out.blend = when {
             additive -> ParticleInstanceDraws.Blend.ADDITIVE
-            !entry.translucent && out.color0.w >= 1f && out.color1.w >= 1f -> ParticleInstanceDraws.Blend.OPAQUE
+            !throughBlocks && !entry.translucent && out.color0.w >= 1f && out.color1.w >= 1f -> ParticleInstanceDraws.Blend.OPAQUE
             else -> ParticleInstanceDraws.Blend.ALPHA
         }
         out.from.set(sampledX(0f), sampledY(0f), sampledZ(0f))

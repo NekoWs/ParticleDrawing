@@ -511,6 +511,8 @@ ParticleManager.registerTexture("mymod:glow", pngBytes)   // 幂等，字节上�
 
 `ParticleVisual` 是可变的链式对象，多颗粒子想共用一份外观再各改一点时用 `copy()`。
 
+需要让墙后的粒子可见时，用 `ParticleVisual().throughBlocks(true)`，或在 `particleVisual { throughBlocks = true }` 中设置。该外观会忽略场景深度及表面淡出，碰撞规则照常计算。
+
 为已启用的拖尾设置颜色、粗细和独立淡出时间，可在 Kotlin 或 Java 中使用
 `ParticleVisual.trailStyle(ParticleTrailStyle(...))`。两端颜色和宽度按实际路径长度插值。
 

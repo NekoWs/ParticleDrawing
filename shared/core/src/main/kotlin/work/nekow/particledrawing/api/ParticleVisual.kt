@@ -61,6 +61,9 @@ class ParticleVisual {
     /** 加法混合：亮部叠亮、有溢出感。与 [glowing] 不同，后者只免光照。 */
     var additive: Boolean = false
 
+    /** 忽略场景深度，允许从方块后方看到粒子。 */
+    var throughBlocks: Boolean = false
+
     /** 免光照（全亮，不受世界光照影响）。只影响片元，不会自动向外投光。 */
     var glowing: Boolean = false
 
@@ -275,6 +278,8 @@ class ParticleVisual {
         return this
     }
 
+    fun throughBlocks(enabled: Boolean): ParticleVisual = apply { throughBlocks = enabled }
+
     /** 免光照开关（只让片元全亮，不改变是否向外投光）。 */
     fun glowing(enabled: Boolean): ParticleVisual {
         glowing = enabled
@@ -330,6 +335,7 @@ class ParticleVisual {
         c.spinZDeg = spinZDeg
         c.spinLocal = spinLocal
         c.additive = additive
+        c.throughBlocks = throughBlocks
         c.glowing = glowing
         c.lightLevel = lightLevel
         c.emitsLight = emitsLight
@@ -356,7 +362,7 @@ class ParticleVisual {
      */
     fun isPristine(): Boolean = texture == null && uvRect == null && !hasAniso() &&
         billboard && spinXDeg == 0.0 && spinYDeg == 0.0 && spinZDeg == 0.0 && spinLocal &&
-        !additive && !glowing && !emitsLight && !lightOnly && lightIntensity == 1f && lightShape == null &&
+        !additive && !throughBlocks && !glowing && !emitsLight && !lightOnly && lightIntensity == 1f && lightShape == null &&
         !alignVelocity && softFade == 0.0 && !sceneMaterial.active && trailTicks == 0 && trailSides == 0 &&
         trailStyle == ParticleTrailStyle.DEFAULT && model == null
 

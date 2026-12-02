@@ -15,7 +15,7 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 
 /** Collects the legacy bridge quads and delegates custom passes to the shared OpenGL host. */
 object SceneParticlePass {
-    private data class Layer(val texture: Identifier, val additive: Boolean)
+    private data class Layer(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean = false)
     private var vertices: ByteBufferBuilder? = null
 
     @JvmStatic
@@ -30,8 +30,8 @@ object SceneParticlePass {
         ClientParticleEngine.instance()?.forEachBridgeParticle { particle ->
             if (!frustum.isVisible(particle.getRenderBoundingBox(tick))) return@forEachBridgeParticle
             when {
-                sceneMaterials && particle.deferredSceneMaterial() || postShader && particle.postShaderAdditive() -> {
-                    val layer = Layer(particle.sceneTexture(), particle.sceneAdditive)
+                particle.throughBlocks || sceneMaterials && particle.deferredSceneMaterial() || postShader && particle.postShaderAdditive() -> {
+                    val layer = Layer(particle.sceneTexture(), particle.sceneAdditive, particle.throughBlocks)
                     sceneParticles.getOrPut(layer, ::arrayListOf).add(particle)
                 }
                 useOit && particle.weightedAlpha(tick) -> {
@@ -63,10 +63,10 @@ object SceneParticlePass {
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, GlParticlePasses.sceneVertexFormat)
                 particles.forEach { particle ->
                     val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
-                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick)
+                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick, scenePass = true)
                 }
                 builder.build()?.let { mesh ->
-                    scene += GlParticleBatch(texture, mesh, layer.additive)
+                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks)
                     mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
                 }
             }

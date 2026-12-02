@@ -577,6 +577,8 @@ class ParticleHandle(
         /** 加法混合开关：亮部叠亮，有溢出感。 */
         fun additive(enabled: Boolean) = apply { spec().additive(enabled) }
 
+        fun throughBlocks(enabled: Boolean) = apply { spec().throughBlocks(enabled) }
+
         /** 直接给一整份外观规格；外观里的全亮/照明标记一并采用（之后改原对象不影响这颗粒子）。 */
         fun visual(visual: ParticleVisual) = apply {
             this.visualSpec = visual.copy()

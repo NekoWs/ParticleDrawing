@@ -31,12 +31,16 @@ class BatchedQuadParticleGroup(
     override fun extractRenderState(frustum: Frustum, camera: Camera, partialTickTime: Float): ParticleGroupRenderState {
         SceneParticleQuads.reset()
         val weighted = ParticleOitPass.beginFrame()
-        val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get() && !ShaderCompat.legacyPipelines()
+        val customPipelines = !ShaderCompat.legacyPipelines()
+        val sceneMaterials = customPipelines && ParticleDrawingConfig.CLIENT.sceneMaterials.get()
         for (particle in particles) {
             val bridge = particle as BridgeParticle
             if (bridge.inFrustum(frustum, partialTickTime)) {
                 try {
                     val destination = when {
+                        customPipelines && bridge.throughBlocks -> SceneParticleQuads.forMaterial(
+                            if (sceneMaterials) bridge.sceneMaterial else ParticleSceneMaterial.NONE, throughBlocks = true,
+                        )
                         sceneMaterials && bridge.sceneMaterial.active -> SceneParticleQuads.forMaterial(bridge.sceneMaterial)
                         bridge.postShaderAdditive() -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
                         weighted != null && bridge.weightedAlpha(partialTickTime) -> weighted

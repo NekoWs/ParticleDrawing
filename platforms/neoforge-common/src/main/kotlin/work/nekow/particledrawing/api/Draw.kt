@@ -146,6 +146,16 @@ object Draw {
         stagger: Int = 0, group: ParticleGroup? = null,
         lifeCurve: ParticleLifeCurve? = null, lifetime: Int = -1
     ): ParticleGroup {
+        val visual = ParticleVisual().additive(additive).glowing(glowing)
+        texture?.let { visual.texture(it) }
+        return polyline(manager, points, thickness, taper, visual, colorFn, stagger, group, lifeCurve, lifetime)
+    }
+
+    internal fun polyline(
+        manager: ParticleManager, points: List<Vec3>, thickness: Float, taper: Boolean,
+        visual: ParticleVisual, colorFn: ColorSource, stagger: Int, group: ParticleGroup?,
+        lifeCurve: ParticleLifeCurve?, lifetime: Int,
+    ): ParticleGroup {
         val first = points.firstOrNull() ?: return manager.createGroup(Vec3.ZERO)
         val last = points.last()
         val g = group ?: manager.createGroup(first.add(last).scale(0.5))
@@ -167,12 +177,10 @@ object Draw {
             arc += len
 
             val width = (thickness * taperFactor(taper, sin(PI * t.coerceIn(0.0, 1.0)))).toFloat()
-            val look = ParticleVisual()
-            if (texture != null) look.texture(texture) else if (taper) look.style(ParticleStyle.LINE)
+            val look = visual.copy()
+            if (look.texture == null && taper) look.style(ParticleStyle.LINE)
             look.anisoWorld(len.toFloat(), width)
             look.alignTo(a, b)
-            look.additive(additive)
-            look.glowing(glowing)
 
             placeVisual(manager, g, a.add(b).scale(0.5), colorFn.colorAt(t), look, index++, stagger, lifeCurve, lifetime)
         }

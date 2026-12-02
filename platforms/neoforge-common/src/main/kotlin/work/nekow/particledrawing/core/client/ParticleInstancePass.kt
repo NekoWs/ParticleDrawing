@@ -11,7 +11,7 @@ import java.util.OptionalDouble
 
 internal object ParticleInstancePass {
     private val shader = Identifier.fromNamespaceAndPath("particledrawing", "core/particle_instances")
-    private fun pipeline(name: String, blend: SceneBlendFunction, topology: SceneTopology, writeDepth: Boolean) =
+    private fun pipeline(name: String, blend: SceneBlendFunction, topology: SceneTopology, depth: SceneDepthStencilState) =
         SceneRenderPipeline.builder()
             .withLocation(Identifier.fromNamespaceAndPath("particledrawing", name))
             .withVertexShader(shader)
@@ -26,22 +26,27 @@ internal object ParticleInstancePass {
                 .addAttribute("FaceNormal", SceneGpuFormat.RGB32_FLOAT)
                 .addAttribute("ModelUV", SceneGpuFormat.RG32_FLOAT).build())
             .withPrimitiveTopology(topology)
-            .withDepthStencilState(SceneDepthStencilState(SceneCompareOp.GREATER_THAN_OR_EQUAL, writeDepth))
+            .withDepthStencilState(depth)
             .withColorTargetState(SceneColorTargetState(blend))
             .withCull(false)
             .build()
-    private data class PipelineKey(val blend: ParticleInstanceDraws.Blend, val mesh: Boolean)
+    private data class PipelineKey(val blend: ParticleInstanceDraws.Blend, val mesh: Boolean, val throughBlocks: Boolean)
     private val pipelines = hashMapOf<PipelineKey, SceneRenderPipeline>()
 
     private fun pipeline(material: ParticleInstanceDraws.Material): SceneRenderPipeline {
-        val key = PipelineKey(material.blend, material.model != null)
+        val key = PipelineKey(material.blend, material.model != null, material.throughBlocks)
         return pipelines.getOrPut(key) {
             val additive = key.blend == ParticleInstanceDraws.Blend.ADDITIVE
             val topology = if (key.mesh) SceneTopology.TRIANGLES else SceneTopology.TRIANGLE_STRIP
             val shape = if (key.mesh) "mesh" else "quad"
-            pipeline("particle_instances_${key.blend.name.lowercase()}_$shape",
+            val suffix = if (key.throughBlocks) "_through_blocks" else ""
+            val depth = SceneDepthStencilState(
+                if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL,
+                !key.throughBlocks && key.blend == ParticleInstanceDraws.Blend.OPAQUE,
+            )
+            pipeline("particle_instances_${key.blend.name.lowercase()}_$shape$suffix",
                 if (additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT,
-                topology, writeDepth = key.blend == ParticleInstanceDraws.Blend.OPAQUE)
+                topology, depth)
         }
     }
     private class Arena {
