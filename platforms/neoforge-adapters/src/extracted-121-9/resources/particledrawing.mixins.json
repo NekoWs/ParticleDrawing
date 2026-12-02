@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "package": "work.nekow.particledrawing.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BrightnessGetterMixin",
+    "ClientLightOcclusionMixin",
+    "TerrainLightMixin",
+    "CameraMixin",
+    "EntityRendererMixin",
+    "ClientSuggestionProviderMixin",
+    "SceneParticlePassMixin",
+    "BackgroundMouseMixin",
+    "fabric.GlBufferHandleAccessor",
+    "fabric.ParticleEngineMixin"
+  ],
+  "injectors": {"defaultRequire": 1},
+  "overwrites": {"requireAnnotations": true}
+}

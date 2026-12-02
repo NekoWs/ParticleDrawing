@@ -1,7 +1,9 @@
 package work.nekow.particledrawing
 
-import net.minecraft.resources.Identifier
+import com.mojang.blaze3d.pipeline.RenderPipeline
 import work.nekow.particledrawing.core.client.particleLayer
+import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.platform.toMinecraft
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -17,7 +19,7 @@ import kotlin.test.assertTrue
  */
 class ParticleLayerContractTest {
 
-    private val texture = Identifier.fromNamespaceAndPath("particledrawing", "test_particle")
+    private val texture = ResourceId("particledrawing", "test_particle").toMinecraft()
 
     @Test
     fun `加色层按半透明粒子参与排序`() {
@@ -27,7 +29,7 @@ class ParticleLayerContractTest {
     @Test
     fun `加色层只测试深度，不遮挡后方粒子`() {
         val additive = particleLayer(texture, translucent = true, additive = true)
-        assertFalse(assertNotNull(additive.pipeline().depthStencilState).writeDepth)
+        assertFalse(writesDepth(additive.pipeline()))
     }
 
     @Test
@@ -47,5 +49,13 @@ class ParticleLayerContractTest {
                 assertEquals(texture, particleLayer(texture, translucent, additive).textureAtlasLocation)
             }
         }
+    }
+
+    private fun writesDepth(pipeline: RenderPipeline): Boolean {
+        val type = RenderPipeline::class.java
+        val legacy = type.methods.firstOrNull { it.name == "isWriteDepth" && it.parameterCount == 0 }
+        if (legacy != null) return legacy.invoke(pipeline) as Boolean
+        val depthState = assertNotNull(type.getMethod("getDepthStencilState").invoke(pipeline))
+        return depthState.javaClass.getMethod("writeDepth").invoke(depthState) as Boolean
     }
 }

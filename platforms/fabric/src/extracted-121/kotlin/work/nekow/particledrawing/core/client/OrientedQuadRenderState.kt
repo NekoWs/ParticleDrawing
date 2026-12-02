@@ -106,17 +106,22 @@ class OrientedQuadRenderState : QuadParticleRenderState() {
             if (model != null) {
                 ParticleModelRenderer.draw(model, builder, position, rotation, width, height, u0, u1, v0, v1, color, light)
             } else {
-                vertex(builder, width, -height, u1, v1, color, light)
-                vertex(builder, width, height, u1, v0, color, light)
-                vertex(builder, -width, height, u0, v0, color, light)
-                vertex(builder, -width, -height, u0, v1, color, light)
+                vertex(builder, 1f, -1f, width, height, u1, v1, color, light)
+                vertex(builder, 1f, 1f, width, height, u1, v0, color, light)
+                vertex(builder, -1f, 1f, width, height, u0, v0, color, light)
+                vertex(builder, -1f, -1f, width, height, u0, v1, color, light)
             }
         }
         ribbons[layer]?.writeTo(builder)
     }
 
-    private fun vertex(builder: VertexConsumer, dx: Float, dy: Float, u: Float, v: Float, color: Int, light: Int) {
-        offset.set(dx, dy, 0f).rotate(rotation).add(position)
+    private fun vertex(
+        builder: VertexConsumer,
+        nx: Float, ny: Float, width: Float, height: Float,
+        u: Float, v: Float, color: Int, light: Int,
+    ) {
+        cornerOffset(nx, ny, width, height, rotation, offset)
+        offset.add(position)
         builder.addVertex(offset.x, offset.y, offset.z).setUv(u, v).setColor(color).setLight(light)
     }
 
@@ -161,5 +166,10 @@ class OrientedQuadRenderState : QuadParticleRenderState() {
 
     companion object {
         private const val STRIDE = 13
+
+        @JvmStatic
+        fun cornerOffset(nx: Float, ny: Float, width: Float, height: Float, rotation: Quaternionf, out: Vector3f) {
+            out.set(nx * width, ny * height, 0f).rotate(rotation)
+        }
     }
 }
