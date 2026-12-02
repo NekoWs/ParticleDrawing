@@ -12,8 +12,8 @@ import work.nekow.particledrawing.ParticleDrawing
  *
  * 1.21.1 的注册事件是 `RegisterClientReloadListenersEvent`，监听器不带名字参数。
  */
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
-@Suppress("unused")
+@Suppress("DEPRECATION", "unused")
+@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT], bus = EventBusSubscriber.Bus.MOD)
 object ParticleTextureReloadListener {
     @SubscribeEvent
     @JvmStatic

@@ -1,0 +1,5 @@
+{
+  "vertex": "particledrawing:core/oit_composite",
+  "fragment": "particledrawing:core/oit_composite",
+  "samplers": [{ "name": "Sampler0" }]
+}

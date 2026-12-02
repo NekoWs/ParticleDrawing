@@ -41,7 +41,7 @@ fun particleRenderType(texture: Identifier, translucent: Boolean, additive: Bool
             .setTransparencyState(transparency)
             .setWriteMaskState(if (translucent) RenderStateShard.COLOR_WRITE else RenderStateShard.COLOR_DEPTH_WRITE)
             .createCompositeState(false)
-        val type = RenderType.create(key, DefaultVertexFormat.PARTICLE, VertexFormat.Mode.QUADS, 1536, false, translucent, state)
+        val type: RenderType = RenderType.create(key, DefaultVertexFormat.PARTICLE, VertexFormat.Mode.QUADS, 1536, false, translucent, state)
         ParticleRenderType(key, type)
     }
 }

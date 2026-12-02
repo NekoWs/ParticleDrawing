@@ -7,7 +7,8 @@ import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.RegisterShadersEvent
 import work.nekow.particledrawing.ParticleDrawing
 
-@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
+@Suppress("DEPRECATION")
+@EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT], bus = EventBusSubscriber.Bus.MOD)
 object NeoForgeLegacyShaders {
     @SubscribeEvent @JvmStatic
     fun register(event: RegisterShadersEvent) {

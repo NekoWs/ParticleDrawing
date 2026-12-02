@@ -109,13 +109,25 @@ def excludeSource = { File file, List<java.nio.file.Path> roots, String sourceSe
     }
 }
 
-// 1.21.1 用类型别名桥接两代 API 的命名（Identifier / BlockAndLightGetter）。
+def bundleKotlin = targetProperties.getProperty('bundle_kotlin', '') == 'true'
+def jarJarKotlin = targetProperties.getProperty('jarjar_kotlin', '') == 'true'
+if (bundleKotlin == jarJarKotlin) {
+    throw new GradleException('在 target.properties 选择一种 Kotlin 标准库打包方式：bundle_kotlin 或 jarjar_kotlin')
+}
+def bundledStdlib = bundleKotlin ? configurations.create('kotlinStdlib121') { transitive = false } : null
+if (bundledStdlib != null) {
+    dependencies.add(bundledStdlib.name, 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10')
+}
+
+// 1.21 系列用类型别名桥接两代 API 的命名（Identifier / BlockAndLightGetter）。
 // 别名在使用点就被擦除，没有运行期引用，但 Kotlin 仍会为别名文件生成空 facade 类，
 // 这些类会把 net.minecraft.* 包带进模组模块，FML 解析模块层时会报包冲突。编译后删掉即可。
 if (targetProperties.getProperty('drop_alias_facades', '') == 'true') {
     tasks.named('compileKotlin').configure {
         // 编译后会删掉别名 facade，增量编译不能复用这份输出。
         incremental = false
+        inputs.property('pdrawBundleKotlin', bundleKotlin)
+        if (bundledStdlib != null) inputs.files(bundledStdlib).withNormalizer(ClasspathNormalizer)
         doFirst {
             // 上一轮拷进输出目录的标准库类会被下一次增量编译当成类路径来源，先清掉保证编译起点干净。
             def stale = new File(destinationDirectory.get().asFile, 'kotlin')
@@ -127,8 +139,7 @@ if (targetProperties.getProperty('drop_alias_facades', '') == 'true') {
             if (facades.exists()) delete facades
             // 标准库并入同一个类目录：开发运行的模组文件就是这个目录，kotlin 包因此属于模组自己的模块，
             // 不依赖模块层对 classpath 的可见性；打包时同样随 classes 进 JAR。
-            def stdlib = project.configurations.findByName('kotlinStdlib121')
-            stdlib?.files?.each { zipFile ->
+            bundledStdlib?.files?.each { zipFile ->
                 // 直接读 ZIP：Gradle 的 zipTree 在 doLast 里展开缓存中的 jar 会报 Cannot expand ZIP
                 new java.util.zip.ZipFile(zipFile).withCloseable { zip ->
                     zip.entries().each { entry ->
@@ -313,16 +324,6 @@ runs {
 
 configurations {
     runtimeClasspath.extendsFrom localRuntime
-}
-
-def bundleKotlin = targetProperties.getProperty('bundle_kotlin', '') == 'true'
-def jarJarKotlin = targetProperties.getProperty('jarjar_kotlin', '') == 'true'
-if (bundleKotlin == jarJarKotlin) {
-    throw new GradleException('在 target.properties 选择一种 Kotlin 标准库打包方式：bundle_kotlin 或 jarjar_kotlin')
-}
-if (bundleKotlin) {
-    configurations { kotlinStdlib121 { transitive = false } }
-    dependencies { kotlinStdlib121 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10' }
 }
 
 dependencies {

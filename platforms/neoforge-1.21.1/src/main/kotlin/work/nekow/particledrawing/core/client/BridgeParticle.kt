@@ -479,7 +479,8 @@ class BridgeParticle(
                 getU0(), getU1(), getV0(), getV1(), RibbonVertices.color(rCol, gCol, bCol, alpha), getLightColor(partialTick))
             return
         }
-        if (w == h) {
+        // 场景缓冲需要自定义顶点字段，Sodium 的原版快路径只接受其批量写入接口。
+        if (w == h && consumer !is SceneParticleVertices) {
             super.renderRotatedQuad(consumer, camera, q, partialTick)
             return
         }

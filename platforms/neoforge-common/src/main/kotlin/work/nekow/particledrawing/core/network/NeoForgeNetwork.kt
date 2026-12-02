@@ -4,18 +4,12 @@ import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.level.ServerPlayer
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
 import net.neoforged.neoforge.network.handling.IPayloadContext
 import net.neoforged.neoforge.network.registration.PayloadRegistrar
-import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.core.server.AnimationSyncConfigTask
 
-@EventBusSubscriber(modid = ParticleDrawing.MODID)
-@Suppress("unused")
 internal object NeoForgeNetwork {
-    @SubscribeEvent @JvmStatic
     fun register(event: RegisterPayloadHandlersEvent) {
         NetworkHandler.register(Registry(event.registrar(NetworkHandler.PROTOCOL)))
     }

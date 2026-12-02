@@ -20,7 +20,8 @@ import org.lwjgl.opengl.GL11;
 import work.nekow.particledrawing.core.client.SceneParticlePass;
 import work.nekow.particledrawing.core.client.ShaderCompat;
 
-@Mixin(LevelRenderer.class)
+// Iris 在同一个返回点合成场景，较低的优先级让粒子随后提交。
+@Mixin(value = LevelRenderer.class, priority = 900)
 abstract class SceneParticlePassMixin {
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lorg/joml/Matrix4fStack;popMatrix()Lorg/joml/Matrix4fStack;", remap = false))
     private void pd$renderSceneParticles(DeltaTracker time, boolean outline, Camera camera, GameRenderer renderer,
@@ -31,7 +32,7 @@ abstract class SceneParticlePassMixin {
     }
 
     // Iris 1.21.1 finishes its composite at RETURN, after vanilla has already popped the world view.
-    @Inject(method = "renderLevel", order = 1100, at = @At("RETURN"))
+    @Inject(method = "renderLevel", at = @At("RETURN"))
     private void pd$renderAfterIris(DeltaTracker time, boolean outline, Camera camera, GameRenderer renderer,
         LightTexture light, Matrix4f view, Matrix4f projection, CallbackInfo ci, @Local Frustum frustum) {
         if (!ShaderCompat.INSTANCE.postShaderParticles()) return;
