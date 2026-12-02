@@ -178,12 +178,16 @@ to build a specific 26.x target. The Minecraft 1.21.1 target
 ## Releasing
 
 Set `mod_version` in `gradle.properties` and tag the same commit `v<mod_version>`. Pushing the tag
-triggers Maven Central publication (`publish.yml`), Modrinth publication (`modrinth.yml`), and the
-GitHub Release (`release.yml`). Each release workflow checks that the tag matches `mod_version`.
+triggers Maven Central publication (`publish.yml`) and the GitHub Release (`release.yml`).
+After GitHub publishes the artifacts, `modrinth.yml` verifies their checksums and uploads the
+NeoForge and Fabric mod JARs to Modrinth. Each release workflow checks that the tag matches `mod_version`.
 
 To publish a GitHub Release for an existing tag, open **Actions → Publish GitHub Release → Run workflow**
 and enter `v<version>`. The workflow uses the built-in `GITHUB_TOKEN` with `contents: write`.
 Rerunning it replaces same-named attachments and preserves the release notes.
+
+To backfill Modrinth from an existing GitHub Release, open **Actions → Publish to Modrinth → Run workflow**.
+Enter `v<version>` and select the loader. The workflow skips versions already listed on Modrinth.
 
 ## License
 

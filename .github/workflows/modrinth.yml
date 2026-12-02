@@ -1,107 +1,159 @@
 name: Publish to Modrinth
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      MODRINTH_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing GitHub Release tag (v<mod_version>)'
+        required: true
+        type: string
+      loader:
+        description: 'Loader to publish'
+        type: choice
+        default: all
+        options: [all, fabric, neoforge]
 
 permissions:
   contents: read
 
+concurrency:
+  group: modrinth-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  MODRINTH_PROJECT: particledrawing
+
 jobs:
   targets:
     uses: ./.github/workflows/targets.yml
+    with:
+      ref: refs/tags/${{ inputs.tag }}
+      release_loader: ${{ inputs.loader || 'all' }}
 
   modrinth:
+    name: Publish ${{ matrix.loader }} for Minecraft ${{ matrix.minecraft }}
     needs: targets
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        include: ${{ fromJSON(needs.targets.outputs.neoforge) }}
+        include: ${{ fromJSON(needs.targets.outputs.release) }}
     steps:
-      - name: Checkout repository
+      - name: Checkout tagged source
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: refs/tags/${{ inputs.tag }}
 
-      - name: Set up JDK ${{ matrix.java }}
-        uses: actions/setup-java@v4
-        with:
-          java-version: ${{ matrix.java }}
-          distribution: 'temurin'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
-
-      # tag 名就是发布版本号；与 publish.yml 用同一条守卫，写错就别发
-      - name: Read version metadata
+      - name: Check Modrinth version
         id: meta
+        shell: bash
         env:
-          TARGET: ${{ matrix.target }}
+          LOADER: ${{ matrix.loader }}
+          MINECRAFT: ${{ matrix.minecraft }}
         run: |
-          set -e
-          VERSION="${GITHUB_REF_NAME#v}"
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
           PROP_VERSION="$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '[:space:]')"
-          if [ "$VERSION" != "$PROP_VERSION" ]; then
-            echo "ERROR: 标签名与 mod_version 不一致（tag=$VERSION, mod_version=$PROP_VERSION）：请在改版本号的那个提交上打 v<mod_version> 标签。" >&2
+          MOD_ID="$(sed -n 's/^mod_id=//p' gradle.properties | tr -d '[:space:]')"
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]*$ || "$VERSION" != "$PROP_VERSION" ]]; then
+            echo "ERROR: tag=$RELEASE_TAG does not match mod_version=$PROP_VERSION" >&2
             exit 1
           fi
-          case "$VERSION" in
-            *ALPHA*) TYPE=alpha ;;
-            *BETA*)  TYPE=beta ;;
-            *)       TYPE=release ;;
+          case "$LOADER" in
+            fabric) LOADER_NAME=Fabric ;;
+            neoforge) LOADER_NAME=NeoForge ;;
+            *) echo "ERROR: unsupported Modrinth loader: $LOADER" >&2; exit 1 ;;
           esac
-          PREV_TAG="$(git describe --tags --abbrev=0 --exclude "$GITHUB_REF_NAME" "$GITHUB_REF_NAME^" 2>/dev/null || true)"
-          if [ -n "$PREV_TAG" ]; then
-            git log --no-merges --pretty=format:'- %s' "$PREV_TAG..$GITHUB_REF_NAME" > changelog.md
-          else
-            git log --no-merges --pretty=format:'- %s' -20 > changelog.md
+          case "${VERSION^^}" in
+            *ALPHA*) TYPE=alpha ;;
+            *BETA*|*RC*) TYPE=beta ;;
+            *) TYPE=release ;;
+          esac
+          NUMBER="$VERSION+mc$MINECRAFT-$LOADER"
+          EXISTING="$(curl -fsS --retry 3 -H 'User-Agent: NekoWs/ParticleDrawing (GitHub Actions)' \
+            -H 'Cache-Control: no-cache' "https://api.modrinth.com/v2/project/$MODRINTH_PROJECT/version" |
+            jq -r --arg number "$NUMBER" --arg loader "$LOADER" --arg minecraft "$MINECRAFT" \
+              '.[] | select(.version_number == $number and .loaders == [$loader] and .game_versions == [$minecraft]) | .id')"
+          if [[ -n "$EXISTING" ]]; then
+            echo "Already published: $NUMBER"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo >> changelog.md
           {
-            echo "version=$VERSION"
+            echo "publish=true"
+            echo "name=ParticleDrawing $VERSION ($LOADER_NAME, Minecraft $MINECRAFT)"
+            echo "number=$NUMBER"
             echo "type=$TYPE"
-            MC_VERSION="$(sed -n 's/^minecraft_version=//p' "platforms/$TARGET/target.properties" | tr -d '[:space:]')"
-            MOD_ID="$(sed -n 's/^mod_id=//p' gradle.properties | tr -d '[:space:]')"
-            echo "game_version=$MC_VERSION"
-            echo "artifact=$MOD_ID-$MC_VERSION-neoforge-$VERSION"
+            echo "artifact=$MOD_ID-$MINECRAFT-$LOADER-$VERSION.jar"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build jar
-        run: ./gradlew -p platforms/${{ matrix.target }} build --console=plain
+      - name: Download and verify GitHub Release asset
+        if: steps.meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ steps.meta.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --pattern "$ARTIFACT" --pattern SHA256SUMS --dir release-assets
+          (
+            cd release-assets
+            awk -v file="$ARTIFACT" '$2 == file { print; found = 1 } END { if (!found) exit 1 }' SHA256SUMS |
+              sha256sum -c -
+          )
+          gh release view "$RELEASE_TAG" --json body --jq '.body' > changelog.md
 
       - name: Publish to Modrinth
+        id: publish
+        if: steps.meta.outputs.publish == 'true'
         uses: Kira-NT/mc-publish@v3
         with:
-          files: platforms/${{ matrix.target }}/build/libs/${{ steps.meta.outputs.artifact }}.jar
-          name: ParticleDrawing ${{ steps.meta.outputs.version }} (Minecraft ${{ steps.meta.outputs.game_version }})
-          version: ${{ steps.meta.outputs.version }}+mc${{ steps.meta.outputs.game_version }}-neoforge
+          files: release-assets/${{ steps.meta.outputs.artifact }}
+          name: ${{ steps.meta.outputs.name }}
+          version: ${{ steps.meta.outputs.number }}
           version-type: ${{ steps.meta.outputs.type }}
           changelog-file: changelog.md
-          loaders: neoforge
-          game-versions: ${{ steps.meta.outputs.game_version }}
-          modrinth-id: particledrawing
+          loaders: ${{ matrix.loader }}
+          game-versions: ${{ matrix.minecraft }}
+          modrinth-id: ${{ env.MODRINTH_PROJECT }}
           modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
+          modrinth-dependencies: ${{ matrix.loader == 'fabric' && 'P7dR8mSH(required)' || '' }}
           modrinth-unfeature-mode: none
+          retry-attempts: 1
           fail-mode: fail
 
+      - name: Record published version
+        if: steps.publish.outcome == 'success'
+        env:
+          URL: ${{ steps.publish.outputs.modrinth-url }}
+        run: echo "$URL" >> "$GITHUB_STEP_SUMMARY"
+
   readme:
+    if: github.event_name == 'push'
     needs: modrinth
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
       - name: Sync README to project body
         run: |
-          set -e
+          set -euo pipefail
           jq -Rs '{body: .}' README.md > body.json
-          curl -fsS -X PATCH "https://api.modrinth.com/v2/project/particledrawing" \
+          curl -fsS -X PATCH "https://api.modrinth.com/v2/project/$MODRINTH_PROJECT" \
             -H "Authorization: $MODRINTH_TOKEN" \
             -H "Content-Type: application/json" \
+            -H 'User-Agent: NekoWs/ParticleDrawing (GitHub Actions)' \
             --data-binary @body.json > /dev/null
-          echo "已把 README 同步到 Modrinth 项目正文"
         env:
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}

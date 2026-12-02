@@ -5,6 +5,9 @@ on:
     inputs:
       ref:
         type: string
+      release_loader:
+        type: string
+        default: all
     outputs:
       neoforge:
         value: ${{ jobs.targets.outputs.neoforge }}
@@ -26,6 +29,8 @@ jobs:
           ref: ${{ inputs.ref }}
       - id: targets
         shell: python
+        env:
+          RELEASE_LOADER: ${{ inputs.release_loader }}
         run: |
           import json
           import os
@@ -54,6 +59,11 @@ jobs:
           )
           if not release:
               release.append({'project': '.', 'loader': 'legacy', 'minecraft': ''})
+          loader = os.environ['RELEASE_LOADER']
+          if loader != 'all':
+              release = [target for target in release if target['loader'] == loader]
+              if not release:
+                  raise SystemExit(f'No release targets for {loader}')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
               print('neoforge=' + json.dumps(neoforge), file=outputs)
               print('fabric=' + json.dumps(fabric), file=outputs)

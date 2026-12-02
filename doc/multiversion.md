@@ -141,4 +141,5 @@ Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>
 `verifyPublishedDependencies` 检查 POM 对独立核心的引用。
 
 一个 `v<version>` 标签对应所有目标。GitHub Release 汇集 NeoForge 与 Fabric 的主 JAR、源码 JAR 和校验文件。
-NeoForge 在 Maven Central 和 Modrinth 按游戏版本发布。
+Modrinth 校验 GitHub Release 的主 JAR 后，按加载器和游戏版本发布。Maven Central 发布 NeoForge 制品。
+已有 GitHub Release 的标签可从 Actions 的 **Publish to Modrinth** 按加载器补发。
