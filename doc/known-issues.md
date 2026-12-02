@@ -30,7 +30,7 @@
 ## 动态光照
 
 地形按网格的顶点采样光照、色调和可选的方块阴影，较窄的锥光和阴影边缘受网格分辨率限制。
-Fabric 的 Indigo、Sodium，以及 NeoForge 1.21 系列的 Sodium 都按地形顶点采样。NeoForge 26.3 的 Sodium
+Fabric 的 Indigo、Sodium，以及 NeoForge 1.21 系列和 26.2 的 Sodium 都按地形顶点采样。NeoForge 26.3 的 Sodium
 适配将动态光并进方块光采样，地形色调按方块中心采样。方块自发光面沿用材质亮度，流体使用单独的渲染路径。
 可选光束沿轴线在首次碰撞处收短。采用独立光照模型的光影包可通过
 [动态光源快照](lighting.md#客户端配置与光影)读取光源。
@@ -44,6 +44,8 @@ Fabric 的 Indigo、Sodium，以及 NeoForge 1.21 系列的 Sodium 都按地形�
 单声道用 OpenAL 的位置声像。
 
 ## 光影包
+
+光影包的实测版本、同装的大型模组和已知的加载器版本冲突见[光影与渲染模组兼容性](shader-compatibility.md)。
 
 启用 Iris 光影包且保留 `[compatibility].shaderCompat`（默认开）时，ParticleDrawing 在 Iris
 合成世界后绘制自定义粒子。加法混合、加权 OIT、`depth_fade`、`distortion`、CPU 实例化和

@@ -1,0 +1,52 @@
+# 光影与渲染模组兼容性
+
+## 渲染路径
+
+| 能力 | 与光影共用的部分 |
+| --- | --- |
+| 普通四边形、自定义贴图、UV、世界尺寸和朝向 | Fabric 跟随 Iris 实际选取的不透明与半透明阶段追加绘制组。需要与远景做遮挡时，不透明粒子先写入私有深度，再绘制透明粒子。 |
+| 颜色与尺寸曲线、旋转、速度拉丝、`soft` 和贴图拖尾 | 客户端先计算当帧的外观和几何。`soft` 查询世界中的方块碰撞面来调整整颗粒子的透明度，拖尾按采样位置生成带纹理的条带。 |
+| 半透明叠色、加法混合 | 启用加权 OIT 时，普通半透明粒子写入独立累积缓冲。两层粒子交换生成顺序后应得到相同颜色。加色使用单独的混合方式。 |
+| 场景淡出、折射、穿墙 | Iris 完成世界合成后，材质读取合成后的颜色。26.x 在调试覆盖层清空世界深度前保存粒子所需的深度。Distant Horizons 绘制了远景时，再把它的深度换算到游戏相机的投影。`through_blocks` 仅让指定粒子穿墙。 |
+| CPU 实例、GPU 弹道 | 两者均保留各自的实例提交。普通、实例和 GPU 模式分别检查墙前可见、墙后遮挡与显式穿墙。 |
+| 点光、射灯、实体光照 | Sodium 建区块网格时合并粒子灯。实体光照以已有光图为输入，提高方块光分量，保留天空光和其他光源提供的亮度。 |
+| 自由镜头、动画镜头、截图和录制 | 镜头先确定游戏相机位置、旋转和视野。帧缓冲录制读取已合成的画面，本次固定相机对照使用该入口。 |
+| 动画、编排、配方、命令和网络同步 | 这些入口产生粒子状态，经相同的客户端绘制路径显示。脚本求值、音频播放和服务端调度独立于光影包。 |
+
+光影包的曝光、泛光和水面折射发生在世界合成阶段。后画的粒子使用合成后的场景，水和玻璃的遮挡取决于光影包提供的深度。远景模组可以有自己的深度纹理和投影矩阵。[Iris 世界合成阶段](https://shaders.properties/current/reference/programs/final/) · [Distant Horizons 深度纹理](https://shaders.properties/current/reference/mod-support/distant_horizons/#depth-textures)
+
+## 客户端实测
+
+NeoForge 26.2 的正式客户端使用固定相机，比较同一房间产生粒子前后的帧缓冲。房间内有遮挡墙、半透明重叠区、贴图、实例、两种光源和场景材质。光影包按 Modrinth 的 Iris 下载榜选择，版本记录对应实际加载的文件。[Modrinth 光影包下载榜](https://modrinth.com/shaders?g=categories%3Airis&s=downloads)
+
+| 光影包 | 通过近场遮挡、穿墙、透明叠色、加色、贴图和实例测试的版本 |
+| --- | --- |
+| Complementary Reimagined / Unbound | [Reimagined r5.10](https://modrinth.com/shader/complementary-reimagined/version/RKfUB9VC) · [Unbound r5.10](https://modrinth.com/shader/complementary-unbound/version/QJiYQisE) |
+| BSL / Photon | [BSL 10.1.8](https://modrinth.com/shader/bsl-shaders/version/Y68yiql9) · [Photon 1.4](https://modrinth.com/shader/photon-shader/version/BnGklH5y) |
+| Solas / Bliss | [Solas 3.9](https://modrinth.com/shader/solas-shader/version/IsqhVpb8) · [Bliss 2.1.2](https://modrinth.com/shader/bliss-shader/version/kC2Y8q1P) |
+| MakeUp Ultra Fast / Rethinking Voxels | [MakeUp 9.6b](https://modrinth.com/shader/makeup-ultra-fast-shaders/version/lmC9ppNR) · [Rethinking Voxels r0.1-beta9](https://modrinth.com/shader/rethinking-voxels/version/cpD4esk9)，该发布页未标注 26.2。 |
+
+在 BSL 10.1.8、Complementary Reimagined r5.10 和 Photon 1.4 下，原先几乎没有明暗变化的地面都能看到灯光。以固定地面区域内任一 RGB 通道相差至少 10 的像素计数，BSL 从 0 变为 36,800，Reimagined 从 20 变为 28,636，Photon 从 11 变为 42,006。使用默认地形照明，关闭表面软光斑。另用 BSL 的条纹墙验证了贴墙淡出、背景折射与软边拖尾。[BSL](https://modrinth.com/shader/bsl-shaders/version/Y68yiql9) · [Reimagined](https://modrinth.com/shader/complementary-reimagined/version/RKfUB9VC) · [Photon](https://modrinth.com/shader/photon-shader/version/BnGklH5y)
+
+单独开启 BSL 的两项 ParticleDrawing 可视化选项也做了对照。在有屋顶的房间里启用 `shaderLightPools` 后，修复前地板的变化像素为 0，修复后为 42,473，红色点光与青色射灯的光斑都在地板上。对着暗墙水平投射时，开启 `showSpotlightBeams` 的光锥在选定区域内产生 7,293 个变化像素，关闭后为 0。
+
+NeoForge 1.21.1 的同一客户端加载了 Create 6.0.10、内置 Flywheel 1.0.6、Iris & Oculus Flywheel Compat 2.4.0、Applied Energistics 2 19.2.20、ImmediatelyFast 1.6.15、EntityCulling 1.12.2、Distant Horizons 3.3.3，以及 Iris 1.8.12、Sodium 0.6.13 和 Complementary Reimagined r5.9.2。场景里有动力马达、齿轮和通电的 ME 控制器，验证了点光、射灯、透明叠色、加色、墙后遮挡、场景淡出、CPU 实例与自由镜头。Flywheel 日志记录的后端是 `flywheel:indirect`。[Create](https://modrinth.com/mod/create/version/UjX6dr61) · [AE2](https://modrinth.com/mod/ae2/version/7Ac6mXbf) · [ImmediatelyFast](https://github.com/RaphiMC/ImmediatelyFast) · [Flywheel 光影适配](https://modrinth.com/mod/iris-flw-compat/version/6ZQz5Ow2)
+
+AsyncParticles 26.2.2.13 在一帧补跑多个游戏刻时会清空中间刻的待加队列。装有该模组时，ParticleDrawing 将仍存活的桥接粒子保留到粒子引擎实际消费队列时，再通过游戏的 `add` 提交。在 BSL 下将帧率限制为约 10 FPS，每个服务端刻发一颗，共 40 颗。修复前两组均显示 0 颗，修复后开启和关闭 AsyncParticles 自身的 GPU 加速均显示 40 颗。ParticleDrawing 的实例、GPU 弹道和灯光也在同一场景中检查。[AsyncParticles 的追帧处理](https://github.com/Harveykang/AsyncParticles/blob/26.2/common/src/main/java/fun/qu_an/minecraft/asyncparticles/client/core/particle/tick/AsyncTickBehavior.java)
+
+Fabric 1.21.1、1.21.8、1.21.11 使用 Iris、Sodium 和 Complementary 验证了深度淡出、折射、穿墙、CPU 实例和 GPU 弹道。1.21.1 分别加入 ImmediatelyFast 和 AsyncParticles 复测。移动实体锚点拖尾、贴图文字，以及带脚本派生拖尾的签名动画也通过了固定相机的画面对照。
+
+Fabric 26.3 使用 Iris 1.11.7、Sodium 0.9.2、Complementary Reimagined r5.9.2。打开 F3+G 区块边界后，修复前后同一区域内，墙后半透明粒子的洋红像素从 1,800 减至 0，墙后深度淡出粒子从 870 减至 0。显式穿墙粒子的绿色像素保持 121，墙前的透明叠层、加色、CPU 实例和 GPU 弹道均可见。
+
+NeoForge 26.2 同时加载 LambDynamicLights 4.12.4、Particle Core 0.3.3+fix1、Iris 1.11.4、Sodium 0.9.2 和 BSL 10.1.8。房间内放置了一盏掉落物灯笼，随后加入 ParticleDrawing 的两盏灯和粒子。固定相机下，墙后普通粒子、显式穿墙粒子、叠色、加色、实例、GPU 弹道和受光地面均通过画面对照。[LambDynamicLights](https://modrinth.com/mod/lambdynamiclights) · [Particle Core](https://modrinth.com/mod/particle-core)
+
+## Distant Horizons 的远景遮挡
+
+把原版视距设为 3 个区块，固定相机面对远处一堵 6 格厚的金墙。NeoForge 26.2 在同一存档中对比了三种画面。关闭 DH 时远墙消失，开启 DH 时远墙出现，单独把原版视距改为 8 时也能看到墙。修复前只有 DH 画出的墙会漏出墙后的普通粒子。修复后，在 DH 3.3.3 配 Iris、Sodium 和 Complementary Reimagined 的组合，以及 DH 单独配 Sodium 的组合中，墙后普通粒子的中心区域均由 81 个粉色像素降至 0。前景绿色、显式穿墙蓝色在相同大小的采样区域内均保持 81 个像素。[DH 公共渲染 API](https://distant-horizons-team.gitlab.io/distant-horizons/com/seibel/distanthorizons/api/interfaces/render/IDhApiRenderProxy.html)
+
+深度合并只写 ParticleDrawing 自己的附件。Fabric 1.21.1 在启用和关闭 Iris 时都验证了不透明与半透明粒子的远景遮挡。26.3 分别在 Fabric 的 Iris 光影和 NeoForge 的原版改进透明度下通过远墙测试，CPU 实例、GPU 粒子与显式穿墙均保留。Fabric 的实机测试还覆盖了窗口缩放。Insanity 1.650 本身没有 DH 地形程序，同一金墙场景在该包下显示远空，普通粒子仍然可见。[Insanity 1.650](https://modrinth.com/shader/insanity-shader/version/TK0ZSsk0)
+
+## 版本组合
+
+- NeoForge 26.2 使用 Distant Horizons 3.3.3 时，Iris 1.11.2 缺少 DH 调用的 `IrisApi.isReverseZDuringShaders()`。Iris 1.11.4、Sodium 0.9.2 的组合成功进入世界，通过了同一套近场粒子检查。[Distant Horizons 3.3.3](https://modrinth.com/mod/distanthorizons/version/3.3.3-26.2) · [Iris 1.11.4](https://modrinth.com/mod/iris/version/k55HdONq)
+- NeoForge 26.3.0.101 上，Iris 1.11.7 要求的 Sodium 0.9.2 在注入 `LevelExtractor` 时启动失败。Sodium 0.9.3 修正了该挂点，其发布元数据要求搭配 Iris 1.12.1 或以上。此次已在 Sodium 0.9.3 单独运行时验证地形照明、实例、墙后遮挡和穿墙。[Iris 1.11.7](https://modrinth.com/mod/iris/version/Ag5S66CF) · [Sodium 修复](https://github.com/CaffeineMC/sodium/pull/3948) · [Sodium 0.9.3](https://modrinth.com/mod/sodium/version/2R9btaY6)

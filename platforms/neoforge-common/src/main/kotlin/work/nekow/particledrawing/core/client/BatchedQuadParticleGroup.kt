@@ -33,6 +33,7 @@ class BatchedQuadParticleGroup(
         val weighted = ParticleOitPass.beginFrame()
         val customPipelines = !ShaderCompat.legacyPipelines()
         val sceneMaterials = customPipelines && ParticleDrawingConfig.CLIENT.sceneMaterials.get()
+        val distantTerrain = customPipelines && DistantTerrainDepth.enabled
         for (particle in particles) {
             val bridge = particle as BridgeParticle
             if (bridge.inFrustum(frustum, partialTickTime)) {
@@ -44,6 +45,9 @@ class BatchedQuadParticleGroup(
                         sceneMaterials && bridge.sceneMaterial.active -> SceneParticleQuads.forMaterial(bridge.sceneMaterial)
                         bridge.postShaderAdditive() -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
                         weighted != null && bridge.weightedAlpha(partialTickTime) -> weighted
+                        distantTerrain && bridge.opaqueWorld(partialTickTime) ->
+                            SceneParticleQuads.opaqueWorld
+                        distantTerrain -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
                         else -> renderState
                     }
                     bridge.extract(destination, camera, partialTickTime)

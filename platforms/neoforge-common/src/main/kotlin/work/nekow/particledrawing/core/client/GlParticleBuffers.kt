@@ -12,6 +12,17 @@ internal fun bindGlParticleTexture(unit: Int, texture: Int) {
 
 internal fun glParticleSamplerObjects(): Boolean = GL.getCapabilities().let { it.OpenGL33 || it.GL_ARB_sampler_objects }
 
+internal fun allocateMatchingGlDepth(source: Int, width: Int, height: Int): GlParticleTexture {
+    bindGlParticleTexture(0, source)
+    val format = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT)
+    return when (format) {
+        GL_DEPTH24_STENCIL8 -> GlParticleTexture(width, height, format, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8)
+        GL_DEPTH32F_STENCIL8 -> GlParticleTexture(width, height, format, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV)
+        GL_DEPTH_COMPONENT32F -> GlParticleTexture(width, height, format, GL_DEPTH_COMPONENT, GL_FLOAT)
+        else -> GlParticleTexture(width, height, format, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT)
+    }
+}
+
 internal class GlParticleTexture(width: Int, height: Int, internalFormat: Int, format: Int, type: Int) : AutoCloseable {
     val id = glGenTextures()
 
@@ -29,7 +40,7 @@ internal class GlParticleTexture(width: Int, height: Int, internalFormat: Int, f
 }
 
 internal class GlParticleFramebuffer : AutoCloseable {
-    private val id = glGenFramebuffers()
+    val id = glGenFramebuffers()
     private var color = -1
     private var depth = -1
 

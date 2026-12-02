@@ -32,12 +32,12 @@ internal object ParticleInstancePass {
         boundShader = null
     }
 
-    fun render(camera: Vec3, lightmap: LightTexture) {
-        // 光影包生效时实例化粒子的管线不被识别，整批跳过；新生成的配方已按普通粒子降级。
+    fun render(camera: Vec3, lightmap: LightTexture, prepare: () -> Unit) {
         if (ShaderCompat.legacyPipelines()) return
         try {
             if (!ParticleInstanceDraws.hasDraws()) return
             val active = shader?.get() ?: return
+            prepare()
             if (boundShader !== active) {
                 val id = active.legacyId()
                 glUniformBlockBinding(id, glGetUniformBlockIndex(id, "PDInstances"), 0)

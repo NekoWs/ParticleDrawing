@@ -136,12 +136,14 @@ func process() {
 读取时可复用目标列表，按自己的渲染预算选取光源。[渲染限制](known-issues.md#动态光照)
 
 客户端配置 `[compatibility]` 段的 `terrainDynamicLights`（默认 `true`）单独控制动态光是否烘进地形。
-Fabric 在 Indigo 和 Sodium 提交地形网格前，按顶点的世界坐标补入同一套亮度与色调。
-NeoForge 的 Sodium 适配先补入方块光采样，再按方块位置给顶点上色。`terrainDynamicLights` 控制这些路径。
+Fabric 的 Indigo、Sodium 和 NeoForge 1.21 系列、26.2 的 Sodium 都在提交地形网格前，
+按顶点的世界坐标补入亮度与色调。NeoForge 26.3 的 Sodium 让方块光参与环境遮蔽计算，
+再对每个非自发光面的最终顶点颜色叠一次粒子灯色调。
 光影包自己计算地形光照、地面被粒子灯照得过曝时关掉它，实体和粒子仍然通过光图接收动态光。
 启用 Iris 光影包后，客户端配置 `shaderCompat`（默认开）会把自定义粒子的绘制安排在 Iris
 合成世界之后，保留加法混合、实例化和场景材质。如果光影包忽略原版光图，可以开启
 `shaderLightPools`（默认关），用表面软光斑替换 ParticleDrawing 的地形顶点动态光。
+光斑采样相机四周、光源下方的表面。室内可以照到地板，同一列不同楼层的光源各自落在所在楼层。
 其余兼容开关见[光影包](known-issues.md#光影包)。
 
 

@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import work.nekow.particledrawing.platform.PlatformCompat
+import work.nekow.particledrawing.platform.LoaderPlatform
 import net.minecraft.client.Minecraft
 import net.minecraft.client.particle.ParticleEngine
 import net.minecraft.world.phys.Vec3
@@ -27,6 +28,8 @@ import work.nekow.particledrawing.i18n.translation
  */
 @Suppress("unused")
 class ClientParticleEngine {
+    private val deferBridgeAdmission by lazy { LoaderPlatform.isModLoaded("asyncparticles") }
+    private val pendingBridges = ArrayDeque<BridgeParticle>()
 
     private val particles: MutableMap<UUID, RenderParticle> = ConcurrentHashMap()
     private val bridges: MutableMap<UUID, BridgeParticle> = ConcurrentHashMap()
@@ -124,7 +127,7 @@ class ClientParticleEngine {
             if (scaleArray != null) bp.syncScaleArray(scaleArray)
             bp.syncOrientation(billboard, spin, spinLocal)
             if (prev != null) bp.syncPosition(x, y, z, snap = false)
-            pe.add(bp)
+            if (deferBridgeAdmission) pendingBridges.addLast(bp) else pe.add(bp)
             bridges[id] = bp
         }
     }
@@ -139,6 +142,14 @@ class ClientParticleEngine {
         val rp = particles[id] ?: return
         rp.markBorn(tickSequence - 1)
         rp.markSpawnedDuringRender(partialTick)
+    }
+
+    /** AsyncParticles 会丢弃追帧期间的待加队列。等粒子引擎实际消费队列的那一刻再交付。 */
+    fun submitPendingBridges(engine: ParticleEngine) {
+        while (pendingBridges.isNotEmpty()) {
+            val bridge = pendingBridges.removeFirst()
+            if (bridge.isAlive) engine.add(bridge)
+        }
     }
 
     /** [spawnParticle] 的外观规格版本：网络 spawn 包与客户端本地发射器都走这里。 */
@@ -802,6 +813,7 @@ class ClientParticleEngine {
         ClientParticleFields.clear()
         particleVersion++
         particles.clear()
+        pendingBridges.clear()
         bridges.clear()
         deadIds.clear()
         takeover.clearAll()

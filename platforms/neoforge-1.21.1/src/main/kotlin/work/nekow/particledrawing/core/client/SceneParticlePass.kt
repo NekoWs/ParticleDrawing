@@ -13,6 +13,9 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
+import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL33C.*
+import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.config.ParticleDrawingConfig
@@ -28,54 +31,103 @@ object SceneParticlePass {
         .build()
     private var shader: LegacyShaderProvider? = null
     private val scene = ParticleSceneBuffers()
+    private val distantDepth = GlDistantDepth()
     private var vertices: ByteBufferBuilder? = null
 
     internal fun registerShaders(register: LegacyShaderRegistrar) {
         shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format)
     }
 
-    private data class Batch(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean)
+    private data class Batch(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean, val opaque: Boolean)
 
-    @JvmStatic fun render(camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture) {
+    @JvmStatic
+    @JvmOverloads
+    fun render(
+        camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture,
+        applyView: Runnable? = null, restoreView: Runnable? = null,
+    ) {
         // 调试旧管线时由普通粒子路径接管。
         if (ShaderCompat.legacyPipelines()) return
-        ParticleInstancePass.render(camera.position, lightmap)
-        ParticleOitPass.render(camera, partialTick, frustum, lightmap)
+        val target = LegacyParticleTarget(Minecraft.getInstance().mainRenderTarget)
+        var state: LegacySceneState? = null
+        try {
+            renderPasses(camera, partialTick, frustum, lightmap, target) {
+                if (state == null) {
+                    val previous = LegacySceneState()
+                    state = previous
+                    applyView?.run()
+                    previous.bindScene()
+                    target.mergeDistantDepth(distantDepth, RenderSystem.getProjectionMatrix())
+                }
+            }
+        } finally {
+            state?.use { restoreView?.run() }
+        }
+    }
+
+    private fun renderPasses(
+        camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture,
+        target: LegacyParticleTarget, prepare: () -> Unit,
+    ) {
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
         val postShader = ShaderCompat.postShaderParticles()
-        val activeShader = shader?.get() ?: return
-        val engine = ClientParticleEngine.instance() ?: return
+        val useOit = ParticleOitPass.enabled()
+        val withDistantDepth = deferredLegacyDistantDepth()
+        val activeShader = shader?.get()
         val batches = linkedMapOf<Batch, MutableList<BridgeParticle>>()
-        fun collect(particle: BridgeParticle) {
+        val opaque = linkedMapOf<Batch, MutableList<BridgeParticle>>()
+        fun collect(particle: BridgeParticle, ordinary: Boolean = false) {
             if (frustum.isVisible(particle.getRenderBoundingBox(partialTick))) {
-                val batch = Batch(particle.sceneTexture(), particle.sceneAdditive, particle.throughBlocks)
-                batches.getOrPut(batch) { arrayListOf() }.add(particle)
+                val solid = ordinary && !particle.sceneAdditive && !particle.weightedAlpha(partialTick)
+                val additive = particle.sceneAdditive && (!ordinary || ParticleDrawingConfig.CLIENT.customAdditivePipeline.get())
+                val batch = Batch(particle.sceneTexture(), additive, particle.throughBlocks, solid)
+                (if (solid) opaque else batches).getOrPut(batch) { arrayListOf() }.add(particle)
             }
         }
-        if (postShader) {
-            engine.forEachBridgeParticle { particle ->
-                if (particle.throughBlocks || particle.deferredSceneMaterial() || particle.postShaderAdditive()) collect(particle)
-            }
-        } else {
-            engine.forEachSceneParticle { particle ->
-                if (particle.throughBlocks || sceneMaterials) collect(particle)
+        if (activeShader != null) ClientParticleEngine.instance()?.let { engine ->
+            if (postShader || withDistantDepth) {
+                engine.forEachBridgeParticle { particle ->
+                    when {
+                        particle.throughBlocks || particle.deferredSceneMaterial() || particle.postShaderAdditive() -> collect(particle)
+                        particle.deferredDistantDepth() && !(useOit && particle.weightedAlpha(partialTick)) -> collect(particle, ordinary = true)
+                    }
+                }
+            } else {
+                engine.forEachSceneParticle { particle ->
+                    if (particle.throughBlocks || sceneMaterials) collect(particle)
+                }
             }
         }
-        if (batches.isEmpty()) return
-        scene.capture(Minecraft.getInstance().mainRenderTarget)
+        if (activeShader != null && opaque.isNotEmpty()) {
+            prepare()
+            drawBatches(opaque, camera, partialTick, lightmap, activeShader, false, target, captureScene = false)
+        }
+        ParticleInstancePass.render(camera.position, lightmap, prepare)
+        ParticleOitPass.render(camera, partialTick, frustum, lightmap, target, prepare)
+        if (activeShader != null && batches.isNotEmpty()) {
+            prepare()
+            drawBatches(batches, camera, partialTick, lightmap, activeShader, sceneMaterials, target)
+        }
+    }
+
+    private fun drawBatches(
+        batches: Map<Batch, List<BridgeParticle>>, camera: Camera, partialTick: Float, lightmap: LightTexture,
+        activeShader: LegacyShader, sceneMaterials: Boolean, target: LegacyParticleTarget, captureScene: Boolean = true,
+    ) {
+        if (captureScene) scene.capture(target)
         val buffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
         val previousShader = RenderSystem.getShader()
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
         setLegacyShader(activeShader)
         lightmap.turnOnLightLayer()
-        scene.bind(activeShader)
-        RenderSystem.enableBlend()
+        if (captureScene) scene.bind(activeShader)
         RenderSystem.disableCull()
-        RenderSystem.depthMask(false)
         try {
             for ((batch, particles) in batches.entries.sortedBy { it.key.throughBlocks }) {
                 if (batch.throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
+                if (batch.opaque) RenderSystem.disableBlend() else RenderSystem.enableBlend()
+                RenderSystem.depthMask(batch.opaque)
                 if (batch.additive) RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE)
                 else RenderSystem.defaultBlendFunc()
                 RenderSystem.setShaderTexture(0, batch.texture)
@@ -85,7 +137,7 @@ object SceneParticlePass {
                     particle.renderGeometry(SceneParticleVertices(builder, material), camera, partialTick, scenePass = true)
                 }
                 val mesh = builder.build() ?: continue
-                mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
+                if (!batch.opaque) mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
                 BufferUploader.drawWithShader(mesh)
             }
         } finally {
@@ -106,5 +158,90 @@ object SceneParticlePass {
         vertices?.close()
         vertices = null
         scene.close()
+        distantDepth.close()
+    }
+}
+
+/** Preserve the caller's framebuffer and OpenGL state around the legacy particle passes. */
+private class LegacySceneState : AutoCloseable {
+    private val readFramebuffer = glGetInteger(GL_READ_FRAMEBUFFER_BINDING)
+    private val drawFramebuffer = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING)
+    private val viewport = IntArray(4).also { glGetIntegerv(GL_VIEWPORT, it) }
+    private val program = glGetInteger(GL_CURRENT_PROGRAM)
+    private val shader = RenderSystem.getShader()
+    private val colorTexture = RenderSystem.getShaderTexture(0)
+    private val lightmapTexture = RenderSystem.getShaderTexture(2)
+    private val vao = glGetInteger(GL_VERTEX_ARRAY_BINDING)
+    private val array = glGetInteger(GL_ARRAY_BUFFER_BINDING)
+    private val unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING)
+    private val activeTexture = glGetInteger(GL_ACTIVE_TEXTURE)
+    private val textures = IntArray(4)
+    private val samplerObjects = GL.getCapabilities().let { it.OpenGL33 || it.GL_ARB_sampler_objects }
+    private val samplers = IntArray(textures.size)
+    private val blend = glIsEnabled(GL_BLEND)
+    private val cull = glIsEnabled(GL_CULL_FACE)
+    private val depth = glIsEnabled(GL_DEPTH_TEST)
+    private val scissor = glIsEnabled(GL_SCISSOR_TEST)
+    private val depthFunc = glGetInteger(GL_DEPTH_FUNC)
+    private val writeDepth = glGetBoolean(GL_DEPTH_WRITEMASK)
+    private val blendSrc = glGetInteger(GL_BLEND_SRC_RGB)
+    private val blendDst = glGetInteger(GL_BLEND_DST_RGB)
+    private val blendSrcAlpha = glGetInteger(GL_BLEND_SRC_ALPHA)
+    private val blendDstAlpha = glGetInteger(GL_BLEND_DST_ALPHA)
+    private val blendEquation = glGetInteger(GL_BLEND_EQUATION_RGB)
+    private val blendEquationAlpha = glGetInteger(GL_BLEND_EQUATION_ALPHA)
+    private val colorMask = MemoryStack.stackPush().use { stack ->
+        val flags = stack.malloc(4)
+        glGetBooleanv(GL_COLOR_WRITEMASK, flags)
+        BooleanArray(4) { flags[it].toInt() != 0 }
+    }
+
+    init {
+        for (unit in textures.indices) {
+            glActiveTexture(GL_TEXTURE0 + unit)
+            textures[unit] = glGetInteger(GL_TEXTURE_BINDING_2D)
+            if (samplerObjects) samplers[unit] = glGetInteger(GL_SAMPLER_BINDING)
+        }
+        glActiveTexture(activeTexture)
+    }
+
+    fun bindScene() {
+        Minecraft.getInstance().mainRenderTarget.bindWrite(true)
+        GlStateManager._activeTexture(GL_TEXTURE0)
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
+        if (samplerObjects) for (unit in samplers.indices) glBindSampler(unit, 0)
+        GlStateManager._disableScissorTest()
+        RenderSystem.depthFunc(GL_LEQUAL)
+        RenderSystem.colorMask(true, true, true, true)
+        glBlendEquation(GL_FUNC_ADD)
+    }
+
+    override fun close() {
+        GlStateManager._glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer)
+        GlStateManager._glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer)
+        GlStateManager._viewport(viewport[0], viewport[1], viewport[2], viewport[3])
+        setLegacyShader(shader)
+        RenderSystem.setShaderTexture(0, colorTexture)
+        RenderSystem.setShaderTexture(2, lightmapTexture)
+        GlStateManager._glUseProgram(program)
+        BufferUploader.invalidate()
+        GlStateManager._glBindVertexArray(vao)
+        GlStateManager._glBindBuffer(GL_ARRAY_BUFFER, array)
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack)
+        for (unit in textures.indices) {
+            GlStateManager._activeTexture(GL_TEXTURE0 + unit)
+            GlStateManager._bindTexture(textures[unit])
+            if (samplerObjects) glBindSampler(unit, samplers[unit])
+        }
+        GlStateManager._activeTexture(activeTexture)
+        if (blend) RenderSystem.enableBlend() else RenderSystem.disableBlend()
+        if (cull) RenderSystem.enableCull() else RenderSystem.disableCull()
+        if (depth) RenderSystem.enableDepthTest() else RenderSystem.disableDepthTest()
+        if (scissor) GlStateManager._enableScissorTest() else GlStateManager._disableScissorTest()
+        RenderSystem.depthFunc(depthFunc)
+        RenderSystem.depthMask(writeDepth)
+        GlStateManager._blendFuncSeparate(blendSrc, blendDst, blendSrcAlpha, blendDstAlpha)
+        glBlendEquationSeparate(blendEquation, blendEquationAlpha)
+        RenderSystem.colorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3])
     }
 }

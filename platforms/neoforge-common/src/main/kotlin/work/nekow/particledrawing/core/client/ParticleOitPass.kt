@@ -57,16 +57,17 @@ internal object ParticleOitPass {
         }
     }
 
-    fun render() {
+    fun hasDraws(): Boolean = !quads.isEmpty
+
+    fun render(color: SceneTextureView, depth: SceneTextureView) {
         if (quads.isEmpty) return
         val minecraft = Minecraft.getInstance()
-        val target = minecraft.gameRenderer.mainRenderTarget()
-        val color = requireNotNull(target.colorTextureView)
-        val depth = requireNotNull(target.depthTextureView)
+        val width = color.getWidth(0)
+        val height = color.getHeight(0)
         val current = accumulation
-        val buffer = if (current?.width == target.width && current.height == target.height) current else {
+        val buffer = if (current?.width == width && current.height == height) current else {
             current?.destroyBuffers()
-            createOitTexture(target.width, target.height, format).also { accumulation = it }
+            createOitTexture(width, height, format).also { accumulation = it }
         }
         val accum = requireNotNull(buffer.colorTextureView)
         val staged = vertices ?: StagedVertexBuffer({ "Particle OIT vertices" }, 16384).also { vertices = it }

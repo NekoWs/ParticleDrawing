@@ -1,6 +1,7 @@
 
 // 模组属性与目标版本分开维护，各适配器共用这一份构建规则。
 def repositoryRoot = project.ext.pdrawRepositoryRoot as File
+apply from: new File(repositoryRoot, 'gradle/distant-horizons-api.gradle')
 def targetName = project.ext.pdrawTarget as String
 def modProperties = new Properties()
 file("$repositoryRoot/gradle.properties").withInputStream { modProperties.load(it) }
@@ -41,6 +42,9 @@ def overlays = listProperty(targetProperties, 'source_overlays').collect { relat
 def minecraft121 = minecraft_version == '1.21' || minecraft_version.startsWith('1.21.')
 if (minecraft121) {
     overlays.add(new File(repositoryRoot, 'platforms/neoforge-adapters/src/events-121'))
+}
+def sodiumTerrainVertices = minecraft121 || minecraft_version == '26.2'
+if (sodiumTerrainVertices) {
     overlays.add(new File(repositoryRoot, 'platforms/render-adapters/src/sodium-terrain'))
 }
 def legacyClient = minecraft_version in ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4']
@@ -357,7 +361,7 @@ tasks.withType(ProcessResources).configureEach {
             mod_name               : mod_name,
             mod_license            : mod_license,
             mod_version            : mod_version,
-            sodium_terrain_config  : minecraft121 ? '\n[[mixins]]\nconfig="particledrawing.sodium-terrain.mixins.json"' : '',
+            sodium_terrain_config  : sodiumTerrainVertices ? '\n[[mixins]]\nconfig="particledrawing.sodium-terrain.mixins.json"' : '',
     ]
     inputs.properties replaceProperties
 

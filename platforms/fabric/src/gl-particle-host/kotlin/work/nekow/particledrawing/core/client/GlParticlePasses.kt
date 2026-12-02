@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.core.client
 
+import com.mojang.blaze3d.textures.GpuTexture
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.MeshData
 import com.mojang.blaze3d.vertex.VertexFormat
@@ -26,6 +27,7 @@ internal data class GlParticleFrame(
 
 internal data class GlParticleBatch(
     val texture: Int, val mesh: MeshData, val additive: Boolean = false, val throughBlocks: Boolean = false,
+    val opaque: Boolean = false,
 )
 
 /** OIT uses a float target on hosts whose vanilla TextureFormat only exposes RGBA8. */
@@ -42,11 +44,12 @@ internal object GlParticlePasses {
     private var targets: Targets? = null
     private var mesh: GlParticleMesh? = null
     private var instances: GlParticleInstances? = null
+    private val distantDepth = GlDistantDepth()
     @Volatile private var reload = false
 
     fun reloadShaders() { reload = true }
 
-    fun render(frame: GlParticleFrame, weighted: List<GlParticleBatch>, scene: List<GlParticleBatch>) {
+    fun render(world: GlParticleFrame, weighted: List<GlParticleBatch>, scene: List<GlParticleBatch>) {
         try {
             if (reload) {
                 programs.values.forEach(GlParticleProgram::close)
@@ -56,6 +59,15 @@ internal object GlParticlePasses {
             val drawInstances = ParticleInstanceDraws.hasDraws()
             if (!drawInstances && weighted.isEmpty() && scene.isEmpty()) return
             GlParticleState().use {
+                val merged = DistantTerrainDepth.current()?.let { distant ->
+                    val texture = if (distant.textureId > 0) distant.textureId
+                    else (distant.textureObject as? GpuTexture).glTextureIdOrNull() ?: 0
+                    distantDepth.merge(
+                        world.colorTexture, world.depthTexture, world.width, world.height,
+                        world.projection, world.reversedDepth, distant, texture,
+                    )
+                }
+                val frame = if (merged == null) world else world.copy(depthTexture = merged.textureId)
                 val current = targets?.takeIf { it.width == frame.width && it.height == frame.height } ?: run {
                     targets?.close()
                     targets = null
@@ -71,6 +83,15 @@ internal object GlParticlePasses {
                 glColorMask(true, true, true, true)
                 bindGlParticleTexture(2, frame.lightmap)
                 current.scene.bind(GL_DRAW_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
+                val opaque = scene.filter { it.opaque }
+                if (opaque.isNotEmpty()) {
+                    glDisable(GL_BLEND)
+                    glDepthMask(true)
+                    sceneProgram(frame).applyFrame(frame)
+                    val renderer = mesh ?: GlParticleMesh().also { mesh = it }
+                    renderer.draw(opaque, sceneVertexFormat)
+                    glEnable(GL_BLEND)
+                }
                 if (drawInstances) {
                     val renderer = instances ?: GlParticleInstances().also { instances = it }
                     val program = program("particle_instances", frame, "particle_instances", "Corner", "FaceNormal", "ModelUV")
@@ -81,7 +102,8 @@ internal object GlParticlePasses {
                 }
                 glDepthMask(false)
                 if (weighted.isNotEmpty()) renderWeighted(frame, current, weighted)
-                if (scene.isNotEmpty()) renderMaterials(frame, current, scene)
+                val materials = if (opaque.isEmpty()) scene else scene.filterNot { it.opaque }
+                if (materials.isNotEmpty()) renderMaterials(frame, current, materials)
             }
         } finally {
             weighted.forEach { it.mesh.close() }
@@ -100,6 +122,7 @@ internal object GlParticlePasses {
         mesh = null
         instances?.close()
         instances = null
+        distantDepth.close()
         ParticleInstanceDraws.close()
     }
 
@@ -132,7 +155,7 @@ internal object GlParticlePasses {
         targets.copy.bind(GL_DRAW_FRAMEBUFFER, snapshot.first.id, snapshot.second.id)
         glBlitFramebuffer(0, 0, frame.width, frame.height, 0, 0, frame.width, frame.height, GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT, GL_NEAREST)
         targets.scene.bind(GL_DRAW_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
-        program("bounds", frame, "scene_particle", "Position", "UV0", "Color", "UV2", "UV1").also {
+        sceneProgram(frame).also {
             it.applyFrame(frame)
             it.int("SceneColor", 3)
             it.int("SceneDepth", 4)
@@ -146,6 +169,8 @@ internal object GlParticlePasses {
             renderer.draw(listOf(batch), sceneVertexFormat)
         }
     }
+
+    private fun sceneProgram(frame: GlParticleFrame) = program("bounds", frame, "scene_particle", "Position", "UV0", "Color", "UV2", "UV1")
 
     private fun program(vertex: String, frame: GlParticleFrame, fragment: String, vararg attributes: String): GlParticleProgram {
         val buffered = frame.fog is GlParticleFog.Buffer
@@ -208,14 +233,7 @@ internal object GlParticlePasses {
         fun snapshot(sourceDepth: Int): Pair<GlParticleTexture, GlParticleTexture> {
             val snapshotColor = color ?: GlParticleTexture(width, height, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE).also { color = it }
             if (copiedDepthSource != sourceDepth) {
-                bindGlParticleTexture(0, sourceDepth)
-                val format = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT)
-                val replacement = when (format) {
-                    GL_DEPTH24_STENCIL8 -> GlParticleTexture(width, height, format, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8)
-                    GL_DEPTH32F_STENCIL8 -> GlParticleTexture(width, height, format, GL_DEPTH_STENCIL, GL_FLOAT_32_UNSIGNED_INT_24_8_REV)
-                    GL_DEPTH_COMPONENT32F -> GlParticleTexture(width, height, format, GL_DEPTH_COMPONENT, GL_FLOAT)
-                    else -> GlParticleTexture(width, height, format, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT)
-                }
+                val replacement = allocateMatchingGlDepth(sourceDepth, width, height)
                 depth?.close()
                 depth = replacement
                 copiedDepthSource = sourceDepth

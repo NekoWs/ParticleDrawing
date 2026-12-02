@@ -10,6 +10,7 @@ ParticleDrawing 是 NeoForge 的粒子绘制、编排和动画播放模组。选
 | 在 NeoForge 模组里调用 API | [Gradle、Kotlin 和 Java 的完整入口](getting-started.md#在模组中调用-api) | [API 签名、类型、默认值和返回值](api-reference.md) · [使用指南](guide.md) |
 | 播放编辑器动画或用代码创建时间轴 | [动画播放与构建](animation.md) | [动画与特效类型](api-reference.md#动画与特效) |
 | 做点光、射灯、地形或粒子光效 | [动态光照](lighting.md) | [命令外观字段](command-v2-design.md#32-外观-look) |
+| 核对光影包和渲染模组组合 | [光影与渲染模组兼容性](shader-compatibility.md) | [光影配置](known-issues.md#光影包) |
 | 让效果具备成员身份、守卫、持久化和预算 | [原子运行时](atomic-runtime.md) | [一组完整命令](atomic-runtime.md#9-为方块表面生成粒子) · [运行时 API](atomic-runtime.md#8-api) |
 | 录制效果 | [后台截图与录像](background-capture.md) | [自由镜头命令](particle-commands.md#自由镜头-pdraw-camera) |
 | 确认平台和效果边界 | [能力速览](particle-gaps.md) | [已知限制](known-issues.md) |

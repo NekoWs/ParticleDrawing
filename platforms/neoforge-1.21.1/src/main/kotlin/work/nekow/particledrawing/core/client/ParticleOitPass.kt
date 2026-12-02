@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.core.client
 
-import com.mojang.blaze3d.pipeline.RenderTarget
 import com.mojang.blaze3d.pipeline.TextureTarget
 import com.mojang.blaze3d.platform.GlStateManager
 import com.mojang.blaze3d.systems.RenderSystem
@@ -10,7 +9,6 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.Camera
-import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
@@ -34,7 +32,10 @@ internal object ParticleOitPass {
     fun enabled(): Boolean = ParticleDrawingConfig.CLIENT.weightedParticleTransparency.get() &&
         !ShaderCompat.legacyPipelines() && accumulate?.get() != null && composite?.get() != null
 
-    fun render(camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture) {
+    fun render(
+        camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture,
+        source: LegacyParticleTarget, prepare: () -> Unit,
+    ) {
         if (!enabled()) return
         val accumulateShader = accumulate?.get() ?: return
         val compositeShader = composite?.get() ?: return
@@ -47,7 +48,7 @@ internal object ParticleOitPass {
         }
         if (batches.isEmpty()) return
 
-        val source = Minecraft.getInstance().mainRenderTarget
+        prepare()
         val previousShader = RenderSystem.getShader()
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
@@ -93,7 +94,7 @@ internal object ParticleOitPass {
         }
     }
 
-    private fun bindAccumulation(source: RenderTarget): TextureTarget {
+    private fun bindAccumulation(source: LegacyParticleTarget): TextureTarget {
         val current = accumulation
         val target = if (current?.width == source.width && current.height == source.height) current else {
             current?.destroyBuffers()

@@ -523,6 +523,9 @@ class BridgeParticle(
         return sampledAlpha(partialTick) < 1f || texEntry?.translucent == true || effects?.translucent == true
     }
 
+    internal fun opaqueWorld(partialTick: Float): Boolean =
+        !getLayer().translucent() && !weightedAlpha(partialTick)
+
     override fun getLayer(): Layer {
         refreshTextureIfStale()
         val translucent = additive || alpha < 1.0f || texEntry?.translucent == true || effects?.translucent == true

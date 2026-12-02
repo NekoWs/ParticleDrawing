@@ -5,7 +5,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
@@ -16,11 +15,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.lwjgl.opengl.GL11;
 import work.nekow.particledrawing.core.client.SceneParticlePass;
 import work.nekow.particledrawing.core.client.ShaderCompat;
 
-// Iris 在同一个返回点合成场景，较低的优先级让粒子随后提交。
+// Iris finalizes at RETURN with the default priority. Mixin 0.8.6 orders these callbacks by mixin priority.
 @Mixin(value = LevelRenderer.class, priority = 900)
 abstract class SceneParticlePassMixin {
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = "Lorg/joml/Matrix4fStack;popMatrix()Lorg/joml/Matrix4fStack;", remap = false))
@@ -39,19 +37,15 @@ abstract class SceneParticlePassMixin {
         Matrix4fStack modelView = RenderSystem.getModelViewStack();
         Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
         VertexSorting previousSorting = RenderSystem.getVertexSorting();
-        modelView.pushMatrix();
-        modelView.mul(view);
-        RenderSystem.applyModelViewMatrix();
-        RenderSystem.setProjectionMatrix(projection, VertexSorting.DISTANCE_TO_ORIGIN);
-        Minecraft.getInstance().getMainRenderTarget().bindWrite(true);
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        try {
-            SceneParticlePass.render(camera, time.getGameTimeDeltaPartialTick(false), frustum, light);
-        } finally {
+        SceneParticlePass.render(camera, time.getGameTimeDeltaPartialTick(false), frustum, light, () -> {
+            modelView.pushMatrix().mul(view);
+            RenderSystem.applyModelViewMatrix();
+            RenderSystem.setProjectionMatrix(projection, VertexSorting.DISTANCE_TO_ORIGIN);
+        }, () -> {
             modelView.popMatrix();
             RenderSystem.applyModelViewMatrix();
             RenderSystem.setProjectionMatrix(previousProjection, previousSorting);
-        }
+        });
     }
 
     @Inject(method = "close", at = @At("HEAD"))

@@ -1,9 +1,8 @@
 package work.nekow.particledrawing.mixin.sodium;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import work.nekow.particledrawing.lighting.DynamicLightManager;
 
 /**
@@ -14,10 +13,8 @@ import work.nekow.particledrawing.lighting.DynamicLightManager;
  */
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.model.light.data.ArrayLightDataCache", remap = false)
 public abstract class SodiumArrayLightDataCacheMixin {
-    @Inject(method = "get(III)I", at = @At("RETURN"), cancellable = true, remap = false)
-    private void particleDrawing$raiseBlockLight(int x, int y, int z, CallbackInfoReturnable<Integer> cir) {
-        int lightData = cir.getReturnValueI();
-        int lit = DynamicLightManager.lightDataWithDynamicLight(lightData, x, y, z);
-        if (lit != lightData) cir.setReturnValue(lit);
+    @ModifyReturnValue(method = "get(III)I", at = @At("RETURN"))
+    private int particleDrawing$raiseBlockLight(int lightData, int x, int y, int z) {
+        return DynamicLightManager.lightDataWithDynamicLight(lightData, x, y, z);
     }
 }

@@ -1,0 +1,13 @@
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven { url = 'https://api.modrinth.com/maven' }
+        }
+        filter { includeModule 'maven.modrinth', 'distanthorizonsapi' }
+    }
+}
+
+// The optional client integration only needs DH's public API at compile time.
+dependencies {
+    compileOnly 'maven.modrinth:distanthorizonsapi:7.2.0'
+}

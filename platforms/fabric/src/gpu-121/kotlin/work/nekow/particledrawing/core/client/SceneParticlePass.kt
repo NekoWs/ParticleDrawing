@@ -15,7 +15,7 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 
 /** Collects the legacy bridge quads and delegates custom passes to the shared OpenGL host. */
 object SceneParticlePass {
-    private data class Layer(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean = false)
+    private data class Layer(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean = false, val opaque: Boolean = false)
     private var vertices: ByteBufferBuilder? = null
 
     @JvmStatic
@@ -37,6 +37,12 @@ object SceneParticlePass {
                 useOit && particle.weightedAlpha(tick) -> {
                     val layer = Layer(particle.sceneTexture(), false)
                     oitParticles.getOrPut(layer, ::arrayListOf).add(particle)
+                }
+                particle.deferredDistantDepth() -> {
+                    val additive = particle.sceneAdditive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
+                    val opaque = !particle.sceneAdditive && !particle.weightedAlpha(tick)
+                    val layer = Layer(particle.sceneTexture(), additive, opaque = opaque)
+                    sceneParticles.getOrPut(layer, ::arrayListOf).add(particle)
                 }
             }
         }
@@ -66,8 +72,8 @@ object SceneParticlePass {
                     particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick, scenePass = true)
                 }
                 builder.build()?.let { mesh ->
-                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks)
-                    mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
+                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks, layer.opaque)
+                    if (!layer.opaque) mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
                 }
             }
             submitted = true

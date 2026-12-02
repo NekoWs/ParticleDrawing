@@ -7,12 +7,14 @@ internal object SceneParticleQuads {
     data class Batch(val material: ParticleSceneMaterial, val throughBlocks: Boolean)
 
     val batches = linkedMapOf<Batch, OrientedQuadRenderState>()
+    val opaqueWorld = OrientedQuadRenderState()
     private val spare = ArrayDeque<OrientedQuadRenderState>()
 
     fun forMaterial(material: ParticleSceneMaterial, throughBlocks: Boolean = false): OrientedQuadRenderState =
         batches.getOrPut(Batch(material, throughBlocks)) { spare.removeFirstOrNull() ?: OrientedQuadRenderState() }
 
     fun reset() {
+        opaqueWorld.clear()
         for (state in batches.values) {
             state.clear()
             if (spare.size < 16) spare.addLast(state)

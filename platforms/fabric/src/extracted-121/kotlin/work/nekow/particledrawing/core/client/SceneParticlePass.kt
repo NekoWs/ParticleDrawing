@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.state.LevelRenderState
 import org.joml.Matrix4f
+import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.lighting.LightPools
 import work.nekow.particledrawing.lighting.SpotlightBeams
 import work.nekow.particledrawing.mixin.fabric.GlBufferHandleAccessor
@@ -34,8 +35,9 @@ object SceneParticlePass {
     fun render(camera: Camera, view: Matrix4f, projection: Matrix4f, fog: GpuBufferSlice) {
         val quads = ParticleOitPass.quads
         val materials = SceneParticleQuads.batches
+        val opaque = SceneParticleQuads.opaqueWorld
         try {
-            if (quads.isEmpty() && materials.isEmpty() && !ParticleInstanceDraws.hasDraws()) return
+            if (quads.isEmpty() && materials.isEmpty() && opaque.isEmpty() && !ParticleInstanceDraws.hasDraws()) return
             val minecraft = Minecraft.getInstance()
             val target = minecraft.mainRenderTarget
             val color = target.colorTexture.glTextureIdOrNull() ?: return
@@ -56,6 +58,12 @@ object SceneParticlePass {
                         quads.buildLayer(layer, builder)
                         val texture = checkNotNull(minecraft.textureManager.getTexture(layer.textureAtlasLocation()).texture.glTextureIdOrNull())
                         builder.build()?.let { weighted += GlParticleBatch(texture, it) }
+                    }
+                    for (layer in opaque.layers()) {
+                        val builder = BufferBuilder(storage, VertexFormat.Mode.QUADS, GlParticlePasses.sceneVertexFormat)
+                        opaque.buildLayer(layer, SceneParticleVertices(builder, ParticleSceneMaterial.NONE))
+                        val texture = checkNotNull(minecraft.textureManager.getTexture(layer.textureAtlasLocation()).texture.glTextureIdOrNull())
+                        builder.build()?.let { scene += GlParticleBatch(texture, it, opaque = true) }
                     }
                     for ((batch, state) in materials) for (layer in state.layers()) {
                         val builder = BufferBuilder(storage, VertexFormat.Mode.QUADS, GlParticlePasses.sceneVertexFormat)

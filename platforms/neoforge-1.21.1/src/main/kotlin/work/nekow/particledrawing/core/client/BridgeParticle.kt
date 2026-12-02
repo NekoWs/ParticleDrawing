@@ -371,7 +371,7 @@ class BridgeParticle(
      * 原版在 `renderRotatedQuad` 里直接读 `rCol/alpha`，没有 partialTick 口，只能临时替换、读完还原。
      */
     override fun render(consumer: VertexConsumer, camera: Camera, partialTick: Float) {
-        if (deferredSceneMaterial() || postShaderAdditive() ||
+        if (deferredSceneMaterial() || postShaderAdditive() || deferredDistantDepth() ||
             (ParticleOitPass.enabled() && weightedAlpha(partialTick))) return
         if (!deferredThroughBlocks() || usesInstancePipeline()) renderGeometry(consumer, camera, partialTick)
     }
@@ -383,6 +383,8 @@ class BridgeParticle(
 
     internal fun postShaderAdditive(): Boolean = additive && ShaderCompat.postShaderParticles() &&
         ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !usesInstancePipeline()
+
+    internal fun deferredDistantDepth(): Boolean = deferredLegacyDistantDepth() && !usesInstancePipeline()
 
     internal fun weightedAlpha(partialTick: Float): Boolean {
         if (additive || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
@@ -602,3 +604,6 @@ class BridgeParticle(
             particleOrientationQuaternion(spinDeg, spinLocal, out)
     }
 }
+
+internal fun deferredLegacyDistantDepth(): Boolean = DistantTerrainDepth.enabled && !ShaderCompat.legacyPipelines() &&
+    (!ShaderCompat.shaderpackActive() || ShaderCompat.postShaderParticles())

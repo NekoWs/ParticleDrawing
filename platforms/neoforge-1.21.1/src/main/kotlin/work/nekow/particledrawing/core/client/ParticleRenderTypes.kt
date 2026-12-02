@@ -3,9 +3,7 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.platform.GlStateManager
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.BufferBuilder
-import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.Tesselator
-import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.particle.ParticleRenderType
 import net.minecraft.client.renderer.texture.TextureManager
 import net.minecraft.resources.Identifier
@@ -36,14 +34,25 @@ fun particleRenderType(texture: Identifier, translucent: Boolean, additive: Bool
 
 fun isParticleDrawingRenderType(type: ParticleRenderType): Boolean = type is PdParticleRenderType
 
+fun isTranslucentParticleDrawingRenderType(type: ParticleRenderType): Boolean =
+    type is PdParticleRenderType && type.isTranslucent()
+
+// NeoForge queries this method itself; Fabric uses the same value for its render order.
+private interface LegacyParticleRenderPhase {
+    fun isTranslucent(): Boolean
+}
+
 private class PdParticleRenderType(
     private val texture: Identifier,
     private val translucent: Boolean,
     private val additive: Boolean,
-) : ParticleRenderType {
+) : ParticleRenderType, LegacyParticleRenderPhase {
+
+    override fun isTranslucent(): Boolean = translucent
 
     override fun begin(tesselator: Tesselator, textureManager: TextureManager): BufferBuilder {
-        setLegacyParticleShader()
+        val sheet = if (translucent) ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT else ParticleRenderType.PARTICLE_SHEET_OPAQUE
+        val vertices = checkNotNull(sheet.begin(tesselator, textureManager))
         RenderSystem.setShaderTexture(0, texture)
         if (additive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !ShaderCompat.legacyPipelines()) {
             RenderSystem.enableBlend()
@@ -57,7 +66,7 @@ private class PdParticleRenderType(
             RenderSystem.disableBlend()
             RenderSystem.depthMask(true)
         }
-        return tesselator.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE)
+        return vertices
     }
 
     override fun toString(): String = "particledrawing:$texture"

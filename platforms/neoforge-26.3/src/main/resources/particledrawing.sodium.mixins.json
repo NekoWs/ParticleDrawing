@@ -7,8 +7,7 @@
   "client": [
     "SodiumArrayLightDataCacheMixin",
     "SodiumSingleBlockLightDataCacheMixin",
-    "SodiumBlockRendererMixin",
-    "SodiumMutableQuadMixin"
+    "SodiumBlockRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

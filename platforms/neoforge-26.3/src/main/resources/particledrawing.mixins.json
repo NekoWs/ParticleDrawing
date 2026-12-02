@@ -10,6 +10,7 @@
     "CameraMixin",
     "EntityRendererMixin",
     "ClientSuggestionProviderMixin",
+    "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
     "BackgroundMouseMixin"
   ],

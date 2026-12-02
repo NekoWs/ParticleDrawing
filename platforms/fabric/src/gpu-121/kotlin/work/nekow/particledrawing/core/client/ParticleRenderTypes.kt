@@ -42,3 +42,5 @@ fun particleRenderType(texture: Identifier, translucent: Boolean, additive: Bool
 }
 
 fun isParticleDrawingRenderType(type: ParticleRenderType): Boolean = type.name() == TYPE_NAME
+
+fun isTranslucentParticleDrawingRenderType(type: ParticleRenderType): Boolean = type.renderType()?.sortOnUpload() == true

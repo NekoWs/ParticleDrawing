@@ -5,6 +5,7 @@ plugins {
 }
 
 def repositoryRoot = rootDir.parentFile.parentFile
+apply from: new File(repositoryRoot, 'gradle/distant-horizons-api.gradle')
 def minecraftVersion = providers.gradleProperty('minecraftVersion').getOrElse('26.3')
 def targetDir = file("targets/${minecraftVersion}")
 def targetFile = new File(targetDir, 'target.properties')

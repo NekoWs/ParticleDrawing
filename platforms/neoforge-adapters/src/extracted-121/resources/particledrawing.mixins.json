@@ -9,6 +9,7 @@
     "CameraMixin",
     "EntityRendererMixin",
     "ClientSuggestionProviderMixin",
+    "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
     "BackgroundMouseMixin",
     "fabric.GlBufferHandleAccessor"

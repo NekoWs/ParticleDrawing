@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.systems.RenderSystem
+import net.minecraft.client.Minecraft
 import work.nekow.particledrawing.platform.LoaderPlatform
 
 internal typealias SceneGpuFormat = com.mojang.renderpearl.api.GpuFormat
@@ -14,6 +15,11 @@ internal typealias SceneRenderPipeline = com.mojang.renderpearl.api.pipeline.Ren
 internal typealias SceneFilterMode = com.mojang.renderpearl.api.textures.FilterMode
 internal typealias SceneVertexFormat = com.mojang.renderpearl.api.vertex.VertexFormat
 internal typealias SceneRenderPass = com.mojang.renderpearl.api.commands.RenderPass
+internal typealias SceneCommandEncoder = com.mojang.renderpearl.api.commands.CommandEncoder
+internal typealias SceneUniformType = com.mojang.renderpearl.api.pipeline.UniformType
+internal typealias SceneGlTexture = com.mojang.renderpearl.backend.opengl.GlTexture
+internal typealias SceneGlFramebufferCache = com.mojang.renderpearl.backend.opengl.FrameBufferCache
+internal typealias SceneGpuTexture = com.mojang.renderpearl.api.textures.GpuTexture
 internal typealias SceneTextureView = com.mojang.renderpearl.api.textures.GpuTextureView
 internal typealias SceneSampler = com.mojang.renderpearl.api.textures.GpuSampler
 internal typealias SceneGpuBuffer = com.mojang.renderpearl.api.buffers.GpuBuffer
@@ -37,8 +43,20 @@ internal fun SceneRenderPass.useScenePipeline(pipeline: SceneRenderPipeline) =
 internal fun SceneRenderPass.bindSceneTexture(name: String, texture: SceneTextureView, sampler: SceneSampler) =
     setUniform(name, texture, sampler)
 
+@Suppress("UNUSED_PARAMETER")
+internal fun SceneCommandEncoder.particleDepthPass(color: SceneTextureView, depth: SceneTextureView): SceneRenderPass =
+    createRenderPass(com.mojang.renderpearl.api.commands.RenderPassDescriptor.builder { "Distant Horizons particle depth" }
+        .withDepthAttachment(depth)
+        .withRenderArea(com.mojang.renderpearl.api.commands.RenderPass.RenderArea(0, 0, depth.getWidth(0), depth.getHeight(0)))
+        .build())
+
+@Suppress("UNUSED_PARAMETER")
+internal fun distantDepthPipeline(format: SceneGpuFormat) = SceneRenderPipeline.builder()
+
 internal fun useWeightedParticleTransparency(): Boolean =
-    LoaderPlatform.preferWeightedParticleTransparency || ShaderCompat.postShaderParticles()
+    !ShaderCompat.legacyPipelines() &&
+        (LoaderPlatform.preferWeightedParticleTransparency || ShaderCompat.postShaderParticles() ||
+            (DistantTerrainDepth.enabled && Minecraft.getInstance().gameRenderer.useImprovedTransparency()))
 
 internal fun createOitTexture(width: Int, height: Int, format: SceneGpuFormat) =
     com.mojang.blaze3d.pipeline.TextureTarget("Particle OIT", width, height, format, null)

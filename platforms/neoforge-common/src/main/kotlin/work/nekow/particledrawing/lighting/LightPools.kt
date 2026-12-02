@@ -3,12 +3,16 @@ package work.nekow.particledrawing.lighting
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.Minecraft
+import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
 import net.minecraft.world.level.levelgen.Heightmap
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.LightSample
 import work.nekow.particledrawing.core.client.ShaderCompat
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
@@ -20,7 +24,8 @@ import kotlin.math.sqrt
  */
 internal object LightPools {
     private const val RADIUS = 24
-    private const val CELL = 1.0
+    private val cornerX = intArrayOf(0, 0, 1, 1)
+    private val cornerZ = intArrayOf(0, 1, 1, 0)
     private const val MAX_LIGHTS = 24
     private const val MIN_SUM = 0.015
     private const val REBUILD_NANOS = 100_000_000L
@@ -42,12 +47,13 @@ internal object LightPools {
     fun build(camera: Vec3): Mesh? {
         if (!enabled()) {
             mesh = null
+            builtCamera = null
             return null
         }
         val now = System.nanoTime()
         val cached = mesh
         val moved = builtCamera?.let { it.distanceToSqr(camera) > CAMERA_MOVE_SQR } ?: true
-        if (cached != null && !moved && builtVersion == DynamicLightManager.version() &&
+        if (!moved && builtVersion == DynamicLightManager.version() &&
             now - builtNanos < REBUILD_NANOS
         ) {
             return cached
@@ -65,63 +71,61 @@ internal object LightPools {
             .filter { it.range > 0.05 && it.intensity > 0.0 }
             .sortedBy { camera.distanceToSqr(it.x, it.y, it.z) }
             .take(MAX_LIGHTS)
+            .sortedByDescending { it.y }
         if (lights.isEmpty()) return null
 
-        val centerX = Math.floor(camera.x).toInt()
-        val centerZ = Math.floor(camera.z).toInt()
-        val steps = (RADIUS / CELL).toInt()
-        val side = steps + 1
-        val heights = IntArray(side * side)
-        val sums = FloatArray(side * side * 3)
-        for (sx in 0..steps) {
-            val worldX = centerX + (sx * CELL).toInt()
-            for (sz in 0..steps) {
-                val worldZ = centerZ + (sz * CELL).toInt()
-                val index = sx * side + sz
-                val height = level.getHeight(Heightmap.Types.MOTION_BLOCKING, worldX, worldZ)
-                heights[index] = height
-                val sampleY = height + SURFACE_OFFSET
-                if (kotlin.math.abs(sampleY - camera.y) > MAX_HEIGHT_DELTA) continue
-                var red = 0.0
-                var green = 0.0
-                var blue = 0.0
+        val centerX = floor(camera.x).toInt()
+        val centerZ = floor(camera.z).toInt()
+        val minY = floor(camera.y - MAX_HEIGHT_DELTA).toInt() - 1
+        val probe = BlockPos.MutableBlockPos()
+        val positions = ArrayList<Float>()
+        val colors = ArrayList<Int>()
+        // Lights above and below a ceiling can project onto different surfaces in the same column.
+        val surfaces = HashMap<Double, FloatArray>()
+        for (x in centerX - RADIUS until centerX + RADIUS) {
+            for (z in centerZ - RADIUS until centerZ + RADIUS) {
+                surfaces.clear()
+                var top = Int.MAX_VALUE
+                var surface = Double.POSITIVE_INFINITY
                 for (light in lights) {
-                    val contribution = contribution(light, worldX + 0.5, sampleY, worldZ + 0.5)
-                    if (contribution <= 0.0) continue
-                    red += contribution * ((light.rgb shr 16) and 0xFF) / 255.0
-                    green += contribution * ((light.rgb shr 8) and 0xFF) / 255.0
-                    blue += contribution * (light.rgb and 0xFF) / 255.0
-                }
-                // 网格边缘淡出，避免在采样范围边界出现一条硬边。
-                val edgeX = kotlin.math.abs(worldX + 0.5 - camera.x)
-                val edgeZ = kotlin.math.abs(worldZ + 0.5 - camera.z)
-                val edge = ((RADIUS - kotlin.math.max(edgeX, edgeZ)) / 6.0).coerceIn(0.0, 1.0)
-                sums[index * 3] = (red * edge).toFloat()
-                sums[index * 3 + 1] = (green * edge).toFloat()
-                sums[index * 3 + 2] = (blue * edge).toFloat()
-            }
-        }
-
-        val positions = ArrayList<Float>(steps * steps * 12)
-        val colors = ArrayList<Int>(steps * steps * 4)
-        for (sx in 0 until steps) {
-            for (sz in 0 until steps) {
-                // 逆时针绕序让法线朝上，避免渲染类型按剔除方向把整片网格剔掉。
-                val columns = intArrayOf(sx * side + sz, sx * side + sz + 1, (sx + 1) * side + sz + 1, (sx + 1) * side + sz)
-                var lit = false
-                for (column in columns) {
-                    val sum = sums[column * 3] + sums[column * 3 + 1] + sums[column * 3 + 2]
-                    if (sum > MIN_SUM) {
-                        lit = true
-                        break
+                    if (abs(x + 0.5 - light.x) > light.range + 0.5 ||
+                        abs(z + 0.5 - light.z) > light.range + 0.5) continue
+                    if (top == Int.MAX_VALUE) top = level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z) - 1
+                    if (light.y < surface) {
+                        surface = Double.NEGATIVE_INFINITY
+                        for (y in minOf(top, floor(light.y).toInt()) downTo minY) {
+                            probe.set(x, y, z)
+                            val state = level.getBlockState(probe)
+                            if (state.isAir) continue
+                            val shape = state.getCollisionShape(level, probe)
+                            val fluid = state.fluidState
+                            if (shape.isEmpty && fluid.isEmpty) continue
+                            val solidTop = if (shape.isEmpty) 0.0 else shape.max(Direction.Axis.Y)
+                            val fluidTop = if (fluid.isEmpty) 0.0 else fluid.getHeight(level, probe).toDouble()
+                            surface = y + maxOf(solidTop, fluidTop)
+                            break
+                        }
+                    }
+                    if (surface > light.y || abs(surface - camera.y) > MAX_HEIGHT_DELTA) continue
+                    val sums = surfaces.getOrPut(surface) { FloatArray(12) }
+                    for (corner in 0..3) {
+                        val vx = (x + cornerX[corner]).toDouble()
+                        val vz = (z + cornerZ[corner]).toDouble()
+                        val edge = ((RADIUS - maxOf(abs(vx - camera.x), abs(vz - camera.z))) / 6.0).coerceIn(0.0, 1.0)
+                        val amount = contribution(light, vx, surface + SURFACE_OFFSET, vz) * edge / 255.0
+                        sums[corner * 3] += (amount * ((light.rgb shr 16) and 255)).toFloat()
+                        sums[corner * 3 + 1] += (amount * ((light.rgb shr 8) and 255)).toFloat()
+                        sums[corner * 3 + 2] += (amount * (light.rgb and 255)).toFloat()
                     }
                 }
-                if (!lit) continue
-                for (column in columns) {
-                    positions.add(centerX + (column / side) * CELL.toFloat())
-                    positions.add(heights[column] + SURFACE_OFFSET.toFloat())
-                    positions.add(centerZ + (column % side) * CELL.toFloat())
-                    colors.add(colorOf(sums[column * 3], sums[column * 3 + 1], sums[column * 3 + 2]))
+                for ((y, sums) in surfaces) {
+                    if ((0..3).none { sums[it * 3] + sums[it * 3 + 1] + sums[it * 3 + 2] > MIN_SUM }) continue
+                    for (corner in 0..3) {
+                        positions.add((x + cornerX[corner]).toFloat())
+                        positions.add((y + SURFACE_OFFSET).toFloat())
+                        positions.add((z + cornerZ[corner]).toFloat())
+                        colors.add(colorOf(sums[corner * 3], sums[corner * 3 + 1], sums[corner * 3 + 2]))
+                    }
                 }
             }
         }

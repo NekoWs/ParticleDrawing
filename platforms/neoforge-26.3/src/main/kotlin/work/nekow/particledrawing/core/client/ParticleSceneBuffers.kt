@@ -10,9 +10,8 @@ import com.mojang.blaze3d.systems.RenderSystem
 internal class ParticleSceneBuffers : AutoCloseable {
     private var snapshot: TextureTarget? = null
 
-    fun capture(source: RenderTarget) {
+    fun capture(source: RenderTarget, depth: SceneGpuTexture) {
         val color = requireNotNull(source.colorTexture)
-        val depth = requireNotNull(source.depthTexture)
         val current = snapshot
         val target = if (current != null && current.width == source.width && current.height == source.height &&
             current.colorTexture?.format == color.format && current.depthTexture?.format == depth.format
@@ -21,7 +20,9 @@ internal class ParticleSceneBuffers : AutoCloseable {
             TextureTarget("Particle scene", source.width, source.height, color.format, depth.format).also { snapshot = it }
         }
         target.copyColorFrom(source)
-        target.copyDepthFrom(source)
+        RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
+            depth, requireNotNull(target.depthTexture), 0, 0, 0, 0, 0, source.width, source.height,
+        )
     }
 
     fun bind(pass: RenderPass) {

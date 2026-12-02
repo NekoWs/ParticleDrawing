@@ -10,6 +10,10 @@ float particleViewDepth(float depth, mat4 projection, bool zeroToOne) {
 }
 
 vec4 sampleParticleScene(vec4 mask, vec4 color, vec2 material, mat4 projection, bool zeroToOne) {
+    if (material.x <= 0.0 && material.y <= 0.0) {
+        if (color.a <= 0.003) discard;
+        return color;
+    }
     vec2 size = vec2(textureSize(SceneDepth, 0));
     vec2 uv = gl_FragCoord.xy / size;
     if (material.x > 0.0) {

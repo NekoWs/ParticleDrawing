@@ -5,12 +5,10 @@ import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.culling.Frustum;
 import org.joml.Matrix4f;
-import org.lwjgl.opengl.GL11;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -30,19 +28,14 @@ abstract class SceneParticlePassMixin {
         var modelView = RenderSystem.getModelViewStack();
         var previousProjection = RenderSystem.getProjectionMatrix();
         var previousProjectionType = RenderSystem.getProjectionType();
-        int previousDepthFunc = GL11.glGetInteger(GL11.GL_DEPTH_FUNC);
-        modelView.pushMatrix().mul(view);
-        RenderSystem.setProjectionMatrix(projection, ProjectionType.PERSPECTIVE);
-        Minecraft.getInstance().getMainRenderTarget().bindWrite(true);
-        RenderSystem.depthFunc(GL11.GL_LEQUAL);
-        try {
-            SceneParticlePass.render(camera, time.getGameTimeDeltaPartialTick(false),
-                    capturedFrustum != null ? capturedFrustum : cullingFrustum, renderer.lightTexture());
-        } finally {
-            modelView.popMatrix();
-            RenderSystem.setProjectionMatrix(previousProjection, previousProjectionType);
-            RenderSystem.depthFunc(previousDepthFunc);
-        }
+        SceneParticlePass.render(camera, time.getGameTimeDeltaPartialTick(false),
+                capturedFrustum != null ? capturedFrustum : cullingFrustum, renderer.lightTexture(), () -> {
+                    modelView.pushMatrix().mul(view);
+                    RenderSystem.setProjectionMatrix(projection, ProjectionType.PERSPECTIVE);
+                }, () -> {
+                    modelView.popMatrix();
+                    RenderSystem.setProjectionMatrix(previousProjection, previousProjectionType);
+                });
     }
 
     @Inject(method = "close", at = @At("HEAD"))

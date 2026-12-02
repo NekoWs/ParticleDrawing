@@ -65,12 +65,11 @@ internal object ParticleInstancePass {
     private data class Draw(val material: ParticleInstanceDraws.Material, val vertices: SceneGpuBufferSlice,
                             val frame: SceneGpuBufferSlice, val data: SceneGpuBufferSlice, val count: Int)
 
-    fun render() {
+    fun render(color: SceneTextureView, depth: SceneTextureView) {
         // 调试旧管线时，桥接粒子由普通绘制提交。
         if (ShaderCompat.legacyPipelines()) return
         if (!ParticleInstanceDraws.hasDraws()) return
         val mc = Minecraft.getInstance()
-        val target = mc.gameRenderer.mainRenderTarget()
         val device = RenderSystem.getDevice()
         val encoder = device.createCommandEncoder()
         val memory = encoder.transientMemory()
@@ -127,8 +126,8 @@ internal object ParticleInstancePass {
         if (draws.isEmpty()) return
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(view)
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
-        encoder.createRenderPass({ "Particle instances" }, requireNotNull(target.colorTextureView), Optional.empty(),
-            requireNotNull(target.depthTextureView), OptionalDouble.empty()).use { pass ->
+        encoder.createRenderPass({ "Particle instances" }, color, Optional.empty(),
+            depth, OptionalDouble.empty()).use { pass ->
             var currentPipeline: SceneRenderPipeline? = null
             var textureId: Identifier? = null
             var vertices: SceneGpuBufferSlice? = null
