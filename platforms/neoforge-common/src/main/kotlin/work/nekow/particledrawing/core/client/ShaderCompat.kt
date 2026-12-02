@@ -38,6 +38,7 @@ object ShaderCompat {
         active = current
         legacyFrame = config.forceLegacyPipelines.get()
         postShaderFrame = config.shaderCompat.get() && !legacyFrame && current
+        IrisParticlePrograms.refresh(postShaderFrame)
         DistantTerrainDepth.beginFrame()
     }
 

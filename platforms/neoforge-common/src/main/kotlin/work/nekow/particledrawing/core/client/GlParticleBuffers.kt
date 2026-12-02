@@ -12,6 +12,18 @@ internal fun bindGlParticleTexture(unit: Int, texture: Int) {
 
 internal fun glParticleSamplerObjects(): Boolean = GL.getCapabilities().let { it.OpenGL33 || it.GL_ARB_sampler_objects }
 
+internal fun glParticleTextureFits(texture: Int, width: Int, height: Int): Boolean {
+    if (texture <= 0 || !glIsTexture(texture)) return false
+    val previous = glGetInteger(GL_TEXTURE_BINDING_2D)
+    glBindTexture(GL_TEXTURE_2D, texture)
+    return try {
+        glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH) == width &&
+            glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT) == height
+    } finally {
+        glBindTexture(GL_TEXTURE_2D, previous)
+    }
+}
+
 internal fun allocateMatchingGlDepth(source: Int, width: Int, height: Int): GlParticleTexture {
     bindGlParticleTexture(0, source)
     val format = glGetTexLevelParameteri(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT)

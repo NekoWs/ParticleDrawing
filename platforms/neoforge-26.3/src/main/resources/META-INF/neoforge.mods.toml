@@ -40,7 +40,7 @@ config="${mod_id}.sodium.mixins.json"
 [[dependencies.${mod_id}]] #optional
     modId="neoforge" #mandatory
     type="required" #mandatory
-    versionRange="[${neo_version},)" #mandatory
+    versionRange="[${neo_min_version},)"
     ordering="NONE"
     side="BOTH"
 

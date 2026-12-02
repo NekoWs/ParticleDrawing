@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import work.nekow.particledrawing.core.client.DistantTerrainDepth;
+import work.nekow.particledrawing.core.client.IrisFinalParticles;
 import work.nekow.particledrawing.core.client.SceneParticlePass;
 import work.nekow.particledrawing.core.client.ShaderCompat;
 
@@ -20,6 +21,7 @@ abstract class SceneParticlePassMixin {
     @Inject(method = "render", at = @At("HEAD"))
     private void pd$beginSceneParticles(CallbackInfo ci) {
         pd$sceneParticlesDrawn = false;
+        IrisFinalParticles.arm(IrisFinalParticles.enabled() ? SceneParticlePass::renderIrisFinal : null);
     }
 
     // 26.2 把置顶绘制作为单独的帧图阶段。
@@ -60,12 +62,13 @@ abstract class SceneParticlePassMixin {
     private void pd$drawSceneParticles() {
         if (!pd$sceneParticlesDrawn) {
             pd$sceneParticlesDrawn = true;
-            SceneParticlePass.render();
+            if (!IrisFinalParticles.drawn()) SceneParticlePass.render();
         }
     }
 
     @Inject(method = "endFrame", at = @At("TAIL"))
     private void pd$endSceneParticleFrame(CallbackInfo ci) {
+        IrisFinalParticles.arm(null);
         SceneParticlePass.endFrame();
     }
 

@@ -21,6 +21,23 @@ object SceneParticlePass {
     @JvmStatic
     @JvmName("render")
     internal fun render(camera: Camera, tick: Float, frustum: Frustum, view: Matrix4f, projection: Matrix4f, fog: GlParticleFog) {
+        renderOnTarget(camera, tick, frustum, view, projection, fog, null)
+    }
+
+    @JvmStatic
+    @JvmName("renderIrisFinal")
+    internal fun renderIrisFinal(
+        camera: Camera, tick: Float, frustum: Frustum, view: Matrix4f, projection: Matrix4f, fog: GlParticleFog, color: Int,
+    ): Boolean {
+        val main = Minecraft.getInstance().mainRenderTarget
+        if (!glParticleTextureFits(color, main.width, main.height)) return false
+        renderOnTarget(camera, tick, frustum, view, projection, fog, color)
+        return true
+    }
+
+    private fun renderOnTarget(
+        camera: Camera, tick: Float, frustum: Frustum, view: Matrix4f, projection: Matrix4f, fog: GlParticleFog, color: Int?,
+    ) {
         if (ShaderCompat.legacyPipelines()) return
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
         val postShader = ShaderCompat.postShaderParticles()
@@ -48,10 +65,10 @@ object SceneParticlePass {
         }
         val mc = Minecraft.getInstance()
         val target = mc.mainRenderTarget
-        val color = target.colorTexture.glTextureIdOrNull() ?: return
+        val sceneColor = color ?: target.colorTexture.glTextureIdOrNull() ?: return
         val depth = target.depthTexture.glTextureIdOrNull() ?: return
         val lightmap = gpuLightmapId(mc) ?: return
-        val frame = GlParticleFrame(color, depth, target.width, target.height,
+        val frame = GlParticleFrame(sceneColor, depth, target.width, target.height,
             lightmap, view, projection, camera.position, fog)
         val oit = arrayListOf<GlParticleBatch>()
         val scene = arrayListOf<GlParticleBatch>()

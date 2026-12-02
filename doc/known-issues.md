@@ -47,14 +47,23 @@ Fabric 的 Indigo、Sodium，以及 NeoForge 1.21 系列和 26.2 的 Sodium 都�
 
 光影包的实测版本、同装的大型模组和已知的加载器版本冲突见[光影与渲染模组兼容性](shader-compatibility.md)。
 
+在 NeoForge 26.3.0.101 上，Iris 1.11.7 与 Sodium 0.9.3-beta.1 通过了进世界和粒子实测。使用
+Sodium 0.9.3-beta.3 时，Photon 的地形会出现黑色方格。需要正式版 Sodium 0.9.2 时，可使用
+NeoForge 26.3.0.64-beta 与 Iris 1.11.7。[Sodium 上游记录](https://github.com/CaffeineMC/sodium/issues/3984)
+
 启用 Iris 光影包且保留 `[compatibility].shaderCompat`（默认开）时，ParticleDrawing 在 Iris
 合成世界后绘制自定义粒子。加法混合、加权 OIT、`depth_fade`、`distortion`、CPU 实例化和
 GPU 弹道继续使用各自的效果与执行模式。折射从光影包合成后的画面采样，场景深度负责遮挡与淡出。
 
-自定义粒子在光影包的后处理之后绘制，因此包内的雾、曝光、泛光等后处理不会作用在这些粒子上。
+默认路径在光影包后处理之后绘制粒子，包内的雾、曝光和泛光只作用于此前提交的内容。
+Body Camera 1.6.2 的粒子与场景共用最终镜头，鱼眼、晃动、调色和画幅裁剪同时作用于两者。
 水和玻璃对粒子的遮挡取决于光影包写入的深度。光影包忽略原版光图时，地面可能看不到粒子照明；
 可启用 `shaderLightPools`（默认关），用表面软光斑替换 ParticleDrawing 的地形顶点动态光。
 光影包也可以通过[动态光源快照](lighting.md#客户端配置与光影)把粒子灯纳入自己的光照模型。
+
+Nostalgia、Kappa 和 Chocapic13 在低内部分辨率下保留了裁剪后的世界深度，ParticleDrawing
+按当前维度的地形程序恢复采样区域，粒子仍按窗口分辨率绘制。Immersive Portals 的内层视图由传送门
+控制相机，外层视图可使用 ParticleDrawing 自由镜头。兼容的光影和对应选项见[传送门作者说明](https://qouteall.fun/immptl/wiki/Miscellaneous.html)。
 
 `[debug].forceLegacyPipelines` 用于对照测试旧绘制路径。加色、场景材质和地形动态照明仍可
 分别通过 `customAdditivePipeline`、`sceneMaterials` 和 `terrainDynamicLights` 单独控制。

@@ -37,25 +37,34 @@ internal class ParticleSceneBuffers : AutoCloseable {
     }
 }
 
-internal class LegacyParticleTarget(private val main: RenderTarget) {
-    private var merged: GlDistantDepth.Attachment? = null
+internal class LegacyParticleTarget(
+    private val main: RenderTarget,
+    private val color: Int = main.colorTextureId,
+    private val framebuffer: GlParticleFramebuffer? = null,
+) {
+    private var preparedDepth: GlSceneDepth.Attachment? = null
     val width: Int get() = main.width
     val height: Int get() = main.height
-    val frameBufferId: Int get() = merged?.framebufferId ?: main.frameBufferId
-    val depthTextureId: Int get() = merged?.textureId ?: main.depthTextureId
+    val frameBufferId: Int get() = preparedDepth?.framebufferId ?: framebuffer?.id ?: main.frameBufferId
+    val depthTextureId: Int get() = preparedDepth?.textureId ?: main.depthTextureId
 
-    fun mergeDistantDepth(merger: GlDistantDepth, projection: Matrix4f) {
-        val distant = DistantTerrainDepth.current() ?: return
-        merged = merger.merge(main.colorTextureId, main.depthTextureId, width, height, projection, false, distant)
-        if (merged != null) bindWrite(false)
+    fun prepareDepth(sceneDepth: GlSceneDepth, projection: Matrix4f) {
+        preparedDepth = sceneDepth.prepare(
+            color, main.depthTextureId, width, height,
+            projection, false, DistantTerrainDepth.current(),
+        )
     }
 
     fun bindWrite(viewport: Boolean) {
-        if (merged == null) {
+        if (preparedDepth == null && framebuffer == null) {
             main.bindWrite(viewport)
-        } else {
-            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, frameBufferId)
-            if (viewport) GlStateManager._viewport(0, 0, width, height)
+            return
         }
+        if (preparedDepth != null) {
+            GlStateManager._glBindFramebuffer(GL30.GL_FRAMEBUFFER, frameBufferId)
+        } else {
+            checkNotNull(framebuffer).bind(GL30.GL_FRAMEBUFFER, color, depthTextureId)
+        }
+        if (viewport) GlStateManager._viewport(0, 0, width, height)
     }
 }

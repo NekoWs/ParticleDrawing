@@ -12,6 +12,7 @@
     "ClientSuggestionProviderMixin",
     "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
+    "IrisFinalPassMixin",
     "BackgroundMouseMixin"
   ],
   "injectors": {

@@ -33,6 +33,20 @@ object SceneParticlePass {
 
     @JvmStatic
     fun render(camera: Camera, view: Matrix4f, projection: Matrix4f, fog: GpuBufferSlice) {
+        renderOnTarget(camera, view, projection, fog, null)
+    }
+
+    @JvmStatic
+    fun renderIrisFinal(camera: Camera, view: Matrix4f, projection: Matrix4f, fog: GpuBufferSlice, color: Int): Boolean {
+        if (ParticleOitPass.quads.isEmpty() && SceneParticleQuads.opaqueWorld.isEmpty() &&
+            SceneParticleQuads.batches.values.all { it.isEmpty() } && !ParticleInstanceDraws.hasDraws()) return false
+        val main = Minecraft.getInstance().mainRenderTarget
+        if (!glParticleTextureFits(color, main.width, main.height)) return false
+        renderOnTarget(camera, view, projection, fog, color)
+        return true
+    }
+
+    private fun renderOnTarget(camera: Camera, view: Matrix4f, projection: Matrix4f, fog: GpuBufferSlice, color: Int?) {
         val quads = ParticleOitPass.quads
         val materials = SceneParticleQuads.batches
         val opaque = SceneParticleQuads.opaqueWorld
@@ -40,12 +54,12 @@ object SceneParticlePass {
             if (quads.isEmpty() && materials.isEmpty() && opaque.isEmpty() && !ParticleInstanceDraws.hasDraws()) return
             val minecraft = Minecraft.getInstance()
             val target = minecraft.mainRenderTarget
-            val color = target.colorTexture.glTextureIdOrNull() ?: return
+            val sceneColor = color ?: target.colorTexture.glTextureIdOrNull() ?: return
             val depth = target.depthTexture.glTextureIdOrNull() ?: return
             val lightmap = minecraft.gameRenderer.lightTexture().textureView.texture().glTextureIdOrNull() ?: return
             val fogBuffer = (fog.buffer() as GlBufferHandleAccessor).pdrawGetHandle()
             val frame = GlParticleFrame(
-                color, depth, target.width, target.height, lightmap, view, projection, camera.position(),
+                sceneColor, depth, target.width, target.height, lightmap, view, projection, camera.position(),
                 GlParticleFog.Buffer(fogBuffer, fog.offset().toLong(), fog.length().toLong()),
             )
             ByteBufferBuilder(16384).use { storage ->

@@ -10,8 +10,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 internal class ParticleSceneBuffers : AutoCloseable {
     private var snapshot: TextureTarget? = null
 
-    fun capture(source: RenderTarget, depth: SceneGpuTexture) {
-        val color = requireNotNull(source.colorTexture)
+    fun capture(source: RenderTarget, color: SceneGpuTexture, depth: SceneGpuTexture) {
         val current = snapshot
         val target = if (current != null && current.width == source.width && current.height == source.height &&
             current.colorTexture?.format == color.format && current.depthTexture?.format == depth.format

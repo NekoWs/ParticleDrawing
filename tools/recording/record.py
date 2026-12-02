@@ -103,6 +103,13 @@ def wait_for(process, capture, marker, timeout):
     raise RuntimeError(f"Timed out waiting for {marker or 'shutdown'}")
 
 
+def signal_capture(capture, name):
+    # Windows 客户端消费标记时会立即删除它，先关闭写入句柄再发布。
+    pending = capture / (name + ".pending")
+    pending.write_bytes(b"")
+    pending.replace(capture / name)
+
+
 def record(args, profile, capture, log):
     from hidden_desktop import launch
 
@@ -122,20 +129,20 @@ def record(args, profile, capture, log):
             if args.instance:
                 print(f"Iris is active with {args.shader_pack}", flush=True)
             time.sleep(args.warmup)
-            (capture / "capture.start").touch()
+            signal_capture(capture, "capture.start")
             wait_for(process, capture, "capture.active", 30)
             print("Recording every rendered frame...", flush=True)
             if args.scene:
                 time.sleep(args.preroll)
-                (capture / "capture.scene").touch()
+                signal_capture(capture, "capture.scene")
                 wait_for(process, capture, "capture.scene-done", 30)
             time.sleep(args.seconds)
-            (capture / "capture.stop").touch()
+            signal_capture(capture, "capture.stop")
             wait_for(process, capture, "frames.meta", 30)
             wait_for(process, capture, None, 45)
         finally:
             if process.poll() is None and (capture / "capture.active").exists():
-                (capture / "capture.stop").touch()
+                signal_capture(capture, "capture.stop")
                 deadline = time.monotonic() + 10
                 while process.poll() is None and time.monotonic() < deadline:
                     time.sleep(0.05)

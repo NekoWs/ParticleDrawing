@@ -19,6 +19,7 @@ internal typealias SceneCommandEncoder = com.mojang.renderpearl.api.commands.Com
 internal typealias SceneUniformType = com.mojang.renderpearl.api.pipeline.UniformType
 internal typealias SceneGlTexture = com.mojang.renderpearl.backend.opengl.GlTexture
 internal typealias SceneGlFramebufferCache = com.mojang.renderpearl.backend.opengl.FrameBufferCache
+internal typealias SceneGlFramebufferKey = com.mojang.renderpearl.backend.opengl.FrameBufferCache.CacheKey
 internal typealias SceneGpuTexture = com.mojang.renderpearl.api.textures.GpuTexture
 internal typealias SceneTextureView = com.mojang.renderpearl.api.textures.GpuTextureView
 internal typealias SceneSampler = com.mojang.renderpearl.api.textures.GpuSampler
@@ -43,15 +44,19 @@ internal fun SceneRenderPass.useScenePipeline(pipeline: SceneRenderPipeline) =
 internal fun SceneRenderPass.bindSceneTexture(name: String, texture: SceneTextureView, sampler: SceneSampler) =
     setUniform(name, texture, sampler)
 
+internal fun sceneGlInternalFormat(format: SceneGpuFormat): Int = com.mojang.renderpearl.backend.opengl.GlConst.toGlInternalId(format)
+
+internal fun SceneRenderPipeline.particleColorState(): SceneColorTargetState = requireNotNull(colorTargetStates.single())
+
 @Suppress("UNUSED_PARAMETER")
 internal fun SceneCommandEncoder.particleDepthPass(color: SceneTextureView, depth: SceneTextureView): SceneRenderPass =
-    createRenderPass(com.mojang.renderpearl.api.commands.RenderPassDescriptor.builder { "Distant Horizons particle depth" }
+    createRenderPass(com.mojang.renderpearl.api.commands.RenderPassDescriptor.builder { "Particle world depth" }
         .withDepthAttachment(depth)
         .withRenderArea(com.mojang.renderpearl.api.commands.RenderPass.RenderArea(0, 0, depth.getWidth(0), depth.getHeight(0)))
         .build())
 
 @Suppress("UNUSED_PARAMETER")
-internal fun distantDepthPipeline(format: SceneGpuFormat) = SceneRenderPipeline.builder()
+internal fun particleDepthPipeline(format: SceneGpuFormat) = SceneRenderPipeline.builder()
 
 internal fun useWeightedParticleTransparency(): Boolean =
     !ShaderCompat.legacyPipelines() &&

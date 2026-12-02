@@ -7,13 +7,13 @@
 | 普通四边形、自定义贴图、UV、世界尺寸和朝向 | Fabric 跟随 Iris 实际选取的不透明与半透明阶段追加绘制组。需要与远景做遮挡时，不透明粒子先写入私有深度，再绘制透明粒子。 |
 | 颜色与尺寸曲线、旋转、速度拉丝、`soft` 和贴图拖尾 | 客户端先计算当帧的外观和几何。`soft` 查询世界中的方块碰撞面来调整整颗粒子的透明度，拖尾按采样位置生成带纹理的条带。 |
 | 半透明叠色、加法混合 | 启用加权 OIT 时，普通半透明粒子写入独立累积缓冲。两层粒子交换生成顺序后应得到相同颜色。加色使用单独的混合方式。 |
-| 场景淡出、折射、穿墙 | Iris 完成世界合成后，材质读取合成后的颜色。26.x 在调试覆盖层清空世界深度前保存粒子所需的深度。Distant Horizons 绘制了远景时，再把它的深度换算到游戏相机的投影。`through_blocks` 仅让指定粒子穿墙。 |
+| 场景淡出、折射、穿墙 | 材质读取当前绘制阶段的场景颜色。默认使用 Iris 合成后的画面，鱼眼镜头使用镜头变形之前的场景。26.x 在调试覆盖层清空世界深度前保存粒子所需的深度。Distant Horizons 绘制了远景时，再把它的深度换算到游戏相机的投影。`through_blocks` 仅让指定粒子穿墙。 |
 | CPU 实例、GPU 弹道 | 两者均保留各自的实例提交。普通、实例和 GPU 模式分别检查墙前可见、墙后遮挡与显式穿墙。 |
 | 点光、射灯、实体光照 | Sodium 建区块网格时合并粒子灯。实体光照以已有光图为输入，提高方块光分量，保留天空光和其他光源提供的亮度。 |
 | 自由镜头、动画镜头、截图和录制 | 镜头先确定游戏相机位置、旋转和视野。帧缓冲录制读取已合成的画面，本次固定相机对照使用该入口。 |
 | 动画、编排、配方、命令和网络同步 | 这些入口产生粒子状态，经相同的客户端绘制路径显示。脚本求值、音频播放和服务端调度独立于光影包。 |
 
-光影包的曝光、泛光和水面折射发生在世界合成阶段。后画的粒子使用合成后的场景，水和玻璃的遮挡取决于光影包提供的深度。远景模组可以有自己的深度纹理和投影矩阵。[Iris 世界合成阶段](https://shaders.properties/current/reference/programs/final/) · [Distant Horizons 深度纹理](https://shaders.properties/current/reference/mod-support/distant_horizons/#depth-textures)
+光影包的曝光、泛光和水面折射发生在世界合成阶段。水和玻璃的遮挡取决于光影包提供的深度。远景模组可以有自己的深度纹理和投影矩阵。[Iris 世界合成阶段](https://shaders.properties/current/reference/programs/final/) · [Distant Horizons 深度纹理](https://shaders.properties/current/reference/mod-support/distant_horizons/#depth-textures)
 
 ## 客户端实测
 
@@ -26,6 +26,29 @@ NeoForge 26.2 的正式客户端使用固定相机，比较同一房间产生粒
 | Solas / Bliss | [Solas 3.9](https://modrinth.com/shader/solas-shader/version/IsqhVpb8) · [Bliss 2.1.2](https://modrinth.com/shader/bliss-shader/version/kC2Y8q1P) |
 | MakeUp Ultra Fast / Rethinking Voxels | [MakeUp 9.6b](https://modrinth.com/shader/makeup-ultra-fast-shaders/version/lmC9ppNR) · [Rethinking Voxels r0.1-beta9](https://modrinth.com/shader/rethinking-voxels/version/cpD4esk9)，该发布页未标注 26.2。 |
 
+2026-12-03 的样本取 Modrinth 带 Iris 标签的下载榜前 30 名，再补测 CurseForge 下载榜中的 Sildur's Vibrant、Sildur's Enhanced Default 和 Chocapic13，以及 Sildur's Basic。合计 34 个项目，覆盖当日 CurseForge 下载榜前 20 名。34 个包逐个使用同一份 ParticleDrawing 构建，在 NeoForge 26.2.0.79、Iris 1.11.4、Sodium 0.9.2 的安装版客户端启用，全部通过近场粒子检查。Modrinth 收录的 1,052 个相关项目合计 377,441,986 次下载，前 30 名占 337,472,355 次（89.41%）。两站均按项目累计下载量排序，活跃玩家占比没有公开测量值。[Modrinth 下载榜](https://modrinth.com/shaders?g=categories%3Airis&s=downloads) · [CurseForge 下载榜](https://www.curseforge.com/minecraft/search?class=shaders&page=1&pageSize=20&sortBy=total+downloads)
+
+| Modrinth 名次 | 补测的具体发行文件 |
+| --- | --- |
+| 9–11 | [Mellow 3.5](https://modrinth.com/shader/mellow/version/DmXr7SxM) · [Super Duper Vanilla 1.3.9](https://modrinth.com/shader/super-duper-vanilla/version/Xi4wesfD) · [Insanity Shader 1.650](https://modrinth.com/shader/insanity-shader/version/TK0ZSsk0) |
+| 12–14 | [AstraLex Shaders 93.0](https://modrinth.com/shader/astralex/version/qSbtQS2o) · [Miniature Shader 2.19](https://modrinth.com/shader/miniature-shader/version/LWmZ94RG) · [Pastel Shaders 1.200](https://modrinth.com/shader/pastel-shaders/version/w3Pxx3b4) |
+| 15–17 | [Nostalgia Shader 5.1](https://modrinth.com/shader/nostalgia-shader/version/fzxeGgx7) · [Hysteria Shaders 1.2.1](https://modrinth.com/shader/hysteria-shaders/version/u7oNAXa5) · [Kappa Shader 5.3](https://modrinth.com/shader/kappa-shader/version/8p4viq8V) |
+| 18–20 | [Potato Shaders 1.0d](https://modrinth.com/shader/potato-shaders/version/eFL8xOji) · [VanillAA 1.3](https://modrinth.com/shader/vanillaa/version/CgdY86YT) · [Spooklementary v2.0.4](https://modrinth.com/shader/spooklementary/version/rcr90eRP) |
+| 21–23 | [I Like Vanilla v1.5.0b](https://modrinth.com/shader/i-like-vanilla/version/lrndU3YJ) · [Vanilla Plus Shader 3.3](https://modrinth.com/shader/vanilla-plus-shader/version/U3rhmRqW) · [Visual Vibrance 0.3.5a](https://modrinth.com/shader/visual-vibrance/version/zGC385Y8) |
+| 24–26 | [Noble Shaders 1.9.9](https://modrinth.com/shader/noble/version/5g32dX2k) · [BSL Shaders - Classic 10.0](https://modrinth.com/shader/bsl-shaders-classic/version/a05qYRrG) · [Shrimple v0.12](https://modrinth.com/shader/shrimple/version/tAx0UOBX) |
+| 27–29 | [Bloop Shaders 1.8.0-Alpha-3](https://modrinth.com/shader/bloop-shaders/version/WvrEQHFq) · [FastPBR 2.0](https://modrinth.com/shader/fastpbr/version/3MU1pMJY) · [E-LITE shaders (MakeUp edit) ELT515](https://modrinth.com/shader/lite-shaders/version/gfNItgXw) |
+| 30 | [Body Camera 1.6.2](https://modrinth.com/shader/body-camera-shader/version/5iEu1h6y) |
+
+Sildur's Vibrant 2.02 High、Enhanced Default 1.20 Fancy 和 Basic 2.7 Fancy 都通过遮挡与显式穿墙、透明叠层、加色、贴图和实例检查。[Vibrant](https://modrinth.com/shader/sildurs-vibrant-shaders/version/U71uLBqm) · [Enhanced Default](https://modrinth.com/shader/sildurs-enhanced-default-shaders/version/va1R00mK) · [Basic](https://modrinth.com/shader/sildurs-basic-shaders/version/fgt6eoLP)
+
+Body Camera 1.6.2 会在最后一步改变画幅、晃动镜头并做鱼眼变形。ParticleDrawing 把粒子提交到该维度镜头实际采样的颜色纹理，再由光影包统一处理。主世界使用 `colortex0`，下界使用 `colortex4`。在 26.2 的 900 × 540 固定视图里，修复前左右黑边各出现 441 个洋红像素，修复后都为 0。Fabric 1.21.1 的另一组方块标记上，实例、加权透明和场景材质的粒子像素全部落入了各自的标记。[Body Camera 1.6.2](https://modrinth.com/shader/body-camera-shader/version/5iEu1h6y) · [Iris 最终绘制阶段](https://github.com/IrisShaders/Iris/blob/26.3/common/src/main/java/net/irisshaders/iris/pipeline/FinalPassRenderer.java)
+
+同一 26.2 客户端从 Body Camera 切至 Mellow 3.5 再切回，随后把窗口从 900 × 540 放大到 1050 × 630 再恢复。粒子贴在两盏灯朝向镜头的一面。四个 Body Camera 取样时刻的两侧位置误差为 0.83–1.20 像素，粒子像素全部落在灯面内，左右黑边保持全黑。在 Mellow 下，原本被 4:3 画幅裁掉的两颗边缘粒子均重新可见。[Mellow 3.5](https://modrinth.com/shader/mellow/version/DmXr7SxM)
+
+另在没有 Iris 的 26.2 客户端分别使用原版渲染和只安装 Sodium。两组的墙后普通粒子采样区均为 0 个变化像素，显式穿墙为 676，透明重叠为 720，前景 CPU 实例与 GPU 弹道分别为 702 和 182。
+
+Nostalgia 5.1 和 Kappa 5.3 默认把地形深度写在纹理左下角的 75% 宽高区域，Chocapic13 V9 High 默认使用 70%。ParticleDrawing 读取 Iris 当前维度实际启用的地形程序，把对应区域映射到自己的全尺寸深度附件。26.2 的 Nostalgia 墙后采样区漏出的 384 个洋红像素降至 0。Chocapic13 的三个透明采样区从 0 恢复到 680、720、792 个变化像素，墙后四组特征色均为 0。Chocapic13 另外实测了横向 57%、纵向 83% 和关闭内部分辨率缩放。Fabric 1.21.1 的 Nostalgia 中，墙后场景材质和实例漏出的 1,980 和 1,600 个像素也都降至 0，显式穿墙保留 1,936 个像素。[Nostalgia](https://modrinth.com/shader/nostalgia-shader/version/fzxeGgx7) · [Kappa](https://modrinth.com/shader/kappa-shader/version/8p4viq8V) · [Chocapic13 V9](https://www.curseforge.com/minecraft/shaders/chocapic13-shaders/files/3059792)
+
 在 BSL 10.1.8、Complementary Reimagined r5.10 和 Photon 1.4 下，原先几乎没有明暗变化的地面都能看到灯光。以固定地面区域内任一 RGB 通道相差至少 10 的像素计数，BSL 从 0 变为 36,800，Reimagined 从 20 变为 28,636，Photon 从 11 变为 42,006。使用默认地形照明，关闭表面软光斑。另用 BSL 的条纹墙验证了贴墙淡出、背景折射与软边拖尾。[BSL](https://modrinth.com/shader/bsl-shaders/version/Y68yiql9) · [Reimagined](https://modrinth.com/shader/complementary-reimagined/version/RKfUB9VC) · [Photon](https://modrinth.com/shader/photon-shader/version/BnGklH5y)
 
 单独开启 BSL 的两项 ParticleDrawing 可视化选项也做了对照。在有屋顶的房间里启用 `shaderLightPools` 后，修复前地板的变化像素为 0，修复后为 42,473，红色点光与青色射灯的光斑都在地板上。对着暗墙水平投射时，开启 `showSpotlightBeams` 的光锥在选定区域内产生 7,293 个变化像素，关闭后为 0。
@@ -36,9 +59,19 @@ AsyncParticles 26.2.2.13 在一帧补跑多个游戏刻时会清空中间刻的�
 
 Fabric 1.21.1、1.21.8、1.21.11 使用 Iris、Sodium 和 Complementary 验证了深度淡出、折射、穿墙、CPU 实例和 GPU 弹道。1.21.1 分别加入 ImmediatelyFast 和 AsyncParticles 复测。移动实体锚点拖尾、贴图文字，以及带脚本派生拖尾的签名动画也通过了固定相机的画面对照。
 
+Fabric 1.21.1 的 Body Camera 在主世界和下界都验证了镜头对齐。1.21.5 和 1.21.8 中，实例、加权透明与场景材质的粒子像素也都落在各自的方块标记内。1.21.11 另用实墙开孔做了对照。在同一孔位中，CPU 实例覆盖率从 15.8% 提高到 96.5%，透明粒子从 15.6% 提高到 96.7%，未开孔的墙面保持遮挡，黑边漏出的 324 个粒子像素降至 0。
+
 Fabric 26.3 使用 Iris 1.11.7、Sodium 0.9.2、Complementary Reimagined r5.9.2。打开 F3+G 区块边界后，修复前后同一区域内，墙后半透明粒子的洋红像素从 1,800 减至 0，墙后深度淡出粒子从 870 减至 0。显式穿墙粒子的绿色像素保持 121，墙前的透明叠层、加色、CPU 实例和 GPU 弹道均可见。
 
 NeoForge 26.2 同时加载 LambDynamicLights 4.12.4、Particle Core 0.3.3+fix1、Iris 1.11.4、Sodium 0.9.2 和 BSL 10.1.8。房间内放置了一盏掉落物灯笼，随后加入 ParticleDrawing 的两盏灯和粒子。固定相机下，墙后普通粒子、显式穿墙粒子、叠色、加色、实例、GPU 弹道和受光地面均通过画面对照。[LambDynamicLights](https://modrinth.com/mod/lambdynamiclights) · [Particle Core](https://modrinth.com/mod/particle-core)
+
+| 追加实测的组合 | 同一世界中实际显示的内容 |
+| --- | --- |
+| NeoForge 1.21.1 · Mekanism 10.7.19.85、Immersive Engineering 12.4.2-194、Iris 1.8.12、Sodium 0.6.13 | 工作中的风车、创造能量立方、化学品储罐和红石警报器，与 ParticleDrawing 的粒子对照同屏。[Mekanism](https://modrinth.com/mod/mekanism/version/5KzzycBT) · [Immersive Engineering](https://modrinth.com/mod/immersiveengineering/version/uNRARSH2) |
+| Fabric 1.21.1 · Immersive Portals 6.0.6、Iris 1.8.0、Sodium 0.6.0、BSL 8.4.01.2 | 在外层启用 ParticleDrawing 自由镜头并设置 49° 视野。门内镜头使用传送门变换，黄墙、门内外粒子和第二层门后的蓝粒子同屏可见。BSL 采用传送门作者建议的抗锯齿和运动模糊设置。另用相同存档复测了无光影递归门户。[Immersive Portals](https://modrinth.com/mod/immersiveportals/version/v6.0.6-mc1.21.1) · [作者的光影设置](https://qouteall.fun/immptl/wiki/Miscellaneous.html) · [BSL](https://modrinth.com/shader/bsl-shaders/version/oGcsNfpD) |
+| Fabric 1.21.1 · Better Clouds 1.13.11、Iris 1.8.8、Sodium 0.6.13、Complementary Reimagined r5.9.2 | 可见体积云以及粒子的透明叠层和场景材质。另以 More Culling 1.0.11 和 Particle Rain 4.0.4 同装测试了多个朝向的物品展示框、雨粒和同场粒子。[Better Clouds](https://modrinth.com/mod/better-clouds/version/IURyim1H) · [More Culling](https://modrinth.com/mod/moreculling/version/zze1l7gB) · [Particle Rain](https://modrinth.com/mod/particle-rain/version/1kt3PbtY) |
+| NeoForge 26.2 · Particle Rain 4.0.4、Visuality: Reforged 3.0.0、BSL 10.1.8 | 雨天击中实体后，客户端同一场景观测到 908 个雨粒及 Visuality 的活跃粒子。PD 的实墙遮挡、三种显式穿墙、CPU/GPU 前景和地面照明均可见预期结果。[Particle Rain](https://modrinth.com/mod/particle-rain/version/90rfJ3tH) · [Visuality: Reforged](https://modrinth.com/mod/visuality-forge/version/mouK8ZkV) |
+| NeoForge 26.2 · Entity Model Features 3.3.15、Entity Texture Features 7.2.8、Fresh Animations 1.11.2、ItemPhysic 1.8.15、CreativeCore 2.14.16、BSL 10.1.8 | 加载 Fresh Animations 后的牛和躺在地面的掉落剑与粒子同屏，墙后遮挡、显式穿墙、透明叠层、实例和地面灯光通过画面对照。[EMF](https://modrinth.com/mod/entity-model-features/version/qR5A6Onk) · [ETF](https://modrinth.com/mod/entitytexturefeatures/version/zFAh2BQQ) · [Fresh Animations](https://modrinth.com/resourcepack/fresh-animations/version/xfE3qfr5) · [ItemPhysic](https://modrinth.com/mod/itemphysic/version/rAYq8vLf) |
 
 ## Distant Horizons 的远景遮挡
 
@@ -49,4 +82,7 @@ NeoForge 26.2 同时加载 LambDynamicLights 4.12.4、Particle Core 0.3.3+fix1�
 ## 版本组合
 
 - NeoForge 26.2 使用 Distant Horizons 3.3.3 时，Iris 1.11.2 缺少 DH 调用的 `IrisApi.isReverseZDuringShaders()`。Iris 1.11.4、Sodium 0.9.2 的组合成功进入世界，通过了同一套近场粒子检查。[Distant Horizons 3.3.3](https://modrinth.com/mod/distanthorizons/version/3.3.3-26.2) · [Iris 1.11.4](https://modrinth.com/mod/iris/version/k55HdONq)
-- NeoForge 26.3.0.101 上，Iris 1.11.7 要求的 Sodium 0.9.2 在注入 `LevelExtractor` 时启动失败。Sodium 0.9.3 修正了该挂点，其发布元数据要求搭配 Iris 1.12.1 或以上。此次已在 Sodium 0.9.3 单独运行时验证地形照明、实例、墙后遮挡和穿墙。[Iris 1.11.7](https://modrinth.com/mod/iris/version/Ag5S66CF) · [Sodium 修复](https://github.com/CaffeineMC/sodium/pull/3948) · [Sodium 0.9.3](https://modrinth.com/mod/sodium/version/2R9btaY6)
+- **NeoForge 26.3.0.101** 可搭配 **Iris 1.11.7 和 Sodium 0.9.3-beta.1**。在正式客户端启用 Complementary Reimagined r5.10 后，实墙后普通、加权透明、CPU 实例和 GPU 粒子均被挡住。三个显式穿墙样本可见，墙前的透明重叠、加色、贴图和两种实例也可见。安装时需选 NeoForge 文件和准确的 Sodium 测试版号。[Iris 1.11.7](https://modrinth.com/mod/iris/version/Ag5S66CF) · [Sodium 0.9.3-beta.1](https://modrinth.com/mod/sodium/version/SS023RVV)
+- 同一 26.3.0.101 组合实际开启了 12 款光影。上表下载榜前八款，以及 Nostalgia 5.1、Kappa 5.3、Chocapic13 V9 High，均通过实墙和前景的画面对照。另在 Body Camera 1.6.2 与 BSL 10.1.8 下复测了条纹墙。贴近墙面的粒子比远离墙面的样本淡，折射改变了背景条纹，软边贴图拖尾与签名动画也在同一场景播放。[BSL](https://modrinth.com/shader/bsl-shaders/version/Y68yiql9) · [Body Camera](https://modrinth.com/shader/body-camera-shader/version/5iEu1h6y) · [Chocapic13](https://www.curseforge.com/minecraft/shaders/chocapic13-shaders/files/3059792)
+- **NeoForge 26.3.0.64-beta** 可搭配正式发布的 **Iris 1.11.7 和 Sodium 0.9.2**。ParticleDrawing 的 26.3 安装下限包含这个版本，开发和默认构建继续使用 26.3.0.101。打开区块边界时也验证了遮挡、显式穿墙、透明叠层、地面照明及 CPU/GPU 粒子。[NeoForge 26.3.0.64-beta](https://maven.neoforged.net/releases/net/neoforged/neoforge/26.3.0.64-beta/) · [Sodium 0.9.2](https://modrinth.com/mod/sodium/version/VHtnT9Q4)
+- NeoForge 自 26.3.0.65-beta 起调整了 `LevelExtractor`。Sodium 0.9.2 在 26.3.0.101 上启动失败。0.9.3-beta.3 配旧 Iris 虽能进世界，在 Photon 的实墙上会出现黑色方格，粒子生成前就可见。正式 Sodium 0.9.3 要求 Iris 1.12.1 或以上。用官方 Iris 1.12.1 快照 build.6048 配正式 Sodium 0.9.3 在 26.3.0.101 实测 Photon 1.4，方格消失，近场粒子对照通过。该 Iris 文件为开发构建。[Sodium 挂点修复](https://github.com/CaffeineMC/sodium/pull/3948) · [上游方格问题](https://github.com/CaffeineMC/sodium/issues/3984) · [Iris 构建记录](https://github.com/IrisShaders/Iris/actions/runs/46768343343) · [Sodium 0.9.3](https://modrinth.com/mod/sodium/version/2R9btaY6)

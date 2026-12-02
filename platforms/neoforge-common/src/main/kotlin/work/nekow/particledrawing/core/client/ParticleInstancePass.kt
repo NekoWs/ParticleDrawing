@@ -11,7 +11,9 @@ import java.util.OptionalDouble
 
 internal object ParticleInstancePass {
     private val shader = Identifier.fromNamespaceAndPath("particledrawing", "core/particle_instances")
-    private fun pipeline(name: String, blend: SceneBlendFunction, topology: SceneTopology, depth: SceneDepthStencilState) =
+    private fun pipeline(
+        name: String, blend: SceneBlendFunction, topology: SceneTopology, depth: SceneDepthStencilState, colorFormat: SceneGpuFormat,
+    ) =
         SceneRenderPipeline.builder()
             .withLocation(Identifier.fromNamespaceAndPath("particledrawing", name))
             .withVertexShader(shader)
@@ -27,14 +29,16 @@ internal object ParticleInstancePass {
                 .addAttribute("ModelUV", SceneGpuFormat.RG32_FLOAT).build())
             .withPrimitiveTopology(topology)
             .withDepthStencilState(depth)
-            .withColorTargetState(SceneColorTargetState(blend))
+            .withColorTargetState(SceneColorTargetState(Optional.of(blend), colorFormat, SceneColorTargetState.WRITE_ALL))
             .withCull(false)
             .build()
-    private data class PipelineKey(val blend: ParticleInstanceDraws.Blend, val mesh: Boolean, val throughBlocks: Boolean)
+    private data class PipelineKey(
+        val blend: ParticleInstanceDraws.Blend, val mesh: Boolean, val throughBlocks: Boolean, val colorFormat: SceneGpuFormat,
+    )
     private val pipelines = hashMapOf<PipelineKey, SceneRenderPipeline>()
 
-    private fun pipeline(material: ParticleInstanceDraws.Material): SceneRenderPipeline {
-        val key = PipelineKey(material.blend, material.model != null, material.throughBlocks)
+    private fun pipeline(material: ParticleInstanceDraws.Material, colorFormat: SceneGpuFormat): SceneRenderPipeline {
+        val key = PipelineKey(material.blend, material.model != null, material.throughBlocks, colorFormat)
         return pipelines.getOrPut(key) {
             val additive = key.blend == ParticleInstanceDraws.Blend.ADDITIVE
             val topology = if (key.mesh) SceneTopology.TRIANGLES else SceneTopology.TRIANGLE_STRIP
@@ -46,7 +50,7 @@ internal object ParticleInstancePass {
             )
             pipeline("particle_instances_${key.blend.name.lowercase()}_$shape$suffix",
                 if (additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT,
-                topology, depth)
+                topology, depth, colorFormat)
         }
     }
     private class Arena {
@@ -133,7 +137,7 @@ internal object ParticleInstancePass {
             var vertices: SceneGpuBufferSlice? = null
             var uniforms: SceneGpuBufferSlice? = null
             for (draw in draws) {
-                val pipeline = pipeline(draw.material)
+                val pipeline = pipeline(draw.material, color.texture().format)
                 if (currentPipeline !== pipeline) {
                     currentPipeline = pipeline
                     pass.useScenePipeline(pipeline)

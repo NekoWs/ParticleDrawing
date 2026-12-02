@@ -44,7 +44,7 @@ internal object GlParticlePasses {
     private var targets: Targets? = null
     private var mesh: GlParticleMesh? = null
     private var instances: GlParticleInstances? = null
-    private val distantDepth = GlDistantDepth()
+    private val sceneDepth = GlSceneDepth()
     @Volatile private var reload = false
 
     fun reloadShaders() { reload = true }
@@ -59,15 +59,16 @@ internal object GlParticlePasses {
             val drawInstances = ParticleInstanceDraws.hasDraws()
             if (!drawInstances && weighted.isEmpty() && scene.isEmpty()) return
             GlParticleState().use {
-                val merged = DistantTerrainDepth.current()?.let { distant ->
-                    val texture = if (distant.textureId > 0) distant.textureId
-                    else (distant.textureObject as? GpuTexture).glTextureIdOrNull() ?: 0
-                    distantDepth.merge(
-                        world.colorTexture, world.depthTexture, world.width, world.height,
-                        world.projection, world.reversedDepth, distant, texture,
-                    )
-                }
-                val frame = if (merged == null) world else world.copy(depthTexture = merged.textureId)
+                val distant = DistantTerrainDepth.current()
+                val distantTexture = distant?.let { frame ->
+                    if (frame.textureId > 0) frame.textureId
+                    else (frame.textureObject as? GpuTexture).glTextureIdOrNull() ?: 0
+                } ?: 0
+                val preparedDepth = sceneDepth.prepare(
+                    world.colorTexture, world.depthTexture, world.width, world.height,
+                    world.projection, world.reversedDepth, distant, distantTexture,
+                )
+                val frame = if (preparedDepth == null) world else world.copy(depthTexture = preparedDepth.textureId)
                 val current = targets?.takeIf { it.width == frame.width && it.height == frame.height } ?: run {
                     targets?.close()
                     targets = null
@@ -122,7 +123,7 @@ internal object GlParticlePasses {
         mesh = null
         instances?.close()
         instances = null
-        distantDepth.close()
+        sceneDepth.close()
         ParticleInstanceDraws.close()
     }
 

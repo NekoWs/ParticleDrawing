@@ -4,9 +4,10 @@ import org.apache.logging.log4j.LogManager
 import org.joml.Matrix4f
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryStack
+import kotlin.math.roundToInt
 
-/** Combines vanilla and Distant Horizons depth in a private attachment for the OpenGL particle passes. */
-internal class GlDistantDepth : AutoCloseable {
+/** Prepares a full-size private depth attachment for the OpenGL particle passes. */
+internal class GlSceneDepth : AutoCloseable {
     data class Attachment(val textureId: Int, val framebufferId: Int)
 
     private var source: GlParticleFramebuffer? = null
@@ -20,12 +21,16 @@ internal class GlDistantDepth : AutoCloseable {
     private var vao = 0
     private var failed = false
 
-    fun merge(
+    fun prepare(
         colorTexture: Int, depthTexture: Int, width: Int, height: Int,
-        projection: Matrix4f, reversedDepth: Boolean, distant: DistantTerrainDepth.Frame,
-        distantTexture: Int = distant.textureId,
+        projection: Matrix4f, reversedDepth: Boolean, distant: DistantTerrainDepth.Frame?,
+        distantTexture: Int = distant?.textureId ?: 0,
     ): Attachment? {
-        if (failed || depthTexture <= 0 || distantTexture <= 0 || depthTexture == distantTexture) return null
+        if (failed || depthTexture <= 0 || width <= 0 || height <= 0) return null
+        val scaleX = if (ShaderCompat.postShaderParticles()) ShaderDepthViewport.scaleX() else 1f
+        val scaleY = if (ShaderCompat.postShaderParticles()) ShaderDepthViewport.scaleY() else 1f
+        val distantDepth = distant?.takeIf { distantTexture > 0 && depthTexture != distantTexture }
+        if (distantDepth == null && scaleX == 1f && scaleY == 1f) return null
         return try {
             GlParticleState().use {
                 val merged = resolveDepth(depthTexture, width, height)
@@ -34,36 +39,48 @@ internal class GlDistantDepth : AutoCloseable {
                 read.bind(GL_READ_FRAMEBUFFER, colorTexture, depthTexture)
                 draw.bind(GL_DRAW_FRAMEBUFFER, colorTexture, merged.id)
                 glDisable(GL_SCISSOR_TEST)
-                glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST)
+                // Iris may enlarge the final color while retaining depth in the lower-left viewport.
+                val sourceWidth = (width * scaleX).roundToInt().coerceIn(1, width)
+                val sourceHeight = (height * scaleY).roundToInt().coerceIn(1, height)
+                glBlitFramebuffer(0, 0, sourceWidth, sourceHeight, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST)
 
-                val shader = program ?: createProgram().also { program = it }
-                glViewport(0, 0, width, height)
-                glColorMask(false, false, false, false)
-                glDisable(GL_CULL_FACE)
-                glDisable(GL_STENCIL_TEST)
-                glEnable(GL_DEPTH_TEST)
-                glDepthFunc(if (reversedDepth) GL_GEQUAL else GL_LEQUAL)
-                glDepthMask(true)
-                shader.use()
-                shader.matrix("ProjMat", projection)
-                shader.int("InSampler", 0)
-                bindGlParticleTexture(0, distantTexture)
-                glBindBufferBase(GL_UNIFORM_BUFFER, 0, uniforms)
-                MemoryStack.stackPush().use { stack ->
-                    val encoding = (if (distant.reversed) 1f else 0f) + (if (distant.zeroToOne) 2f else 0f)
-                    glBufferData(GL_UNIFORM_BUFFER, stack.floats(
-                        distant.projection.m22(), distant.projection.m32(), encoding, 0f,
-                    ), GL_STREAM_DRAW)
+                if (distantDepth != null) {
+                    drawDistantDepth(width, height, projection, reversedDepth, distantDepth, distantTexture)
                 }
-                glBindVertexArray(vao)
-                glDrawArrays(GL_TRIANGLES, 0, 3)
                 Attachment(merged.id, draw.id)
             }
         } catch (error: IllegalStateException) {
             failed = true
-            LogManager.getLogger("ParticleDrawing").warn("[PD-compat] Cannot merge Distant Horizons depth", error)
+            LogManager.getLogger("ParticleDrawing").warn("[PD-compat] Cannot prepare OpenGL particle depth", error)
             null
         }
+    }
+
+    private fun drawDistantDepth(
+        width: Int, height: Int, projection: Matrix4f, reversedDepth: Boolean,
+        distant: DistantTerrainDepth.Frame, distantTexture: Int,
+    ) {
+        val shader = program ?: createProgram().also { program = it }
+        glViewport(0, 0, width, height)
+        glColorMask(false, false, false, false)
+        glDisable(GL_CULL_FACE)
+        glDisable(GL_STENCIL_TEST)
+        glEnable(GL_DEPTH_TEST)
+        glDepthFunc(if (reversedDepth) GL_GEQUAL else GL_LEQUAL)
+        glDepthMask(true)
+        shader.use()
+        shader.matrix("ProjMat", projection)
+        shader.int("InSampler", 0)
+        bindGlParticleTexture(0, distantTexture)
+        glBindBufferBase(GL_UNIFORM_BUFFER, 0, uniforms)
+        MemoryStack.stackPush().use { stack ->
+            val encoding = (if (distant.reversed) 1f else 0f) + (if (distant.zeroToOne) 2f else 0f)
+            glBufferData(GL_UNIFORM_BUFFER, stack.floats(
+                distant.projection.m22(), distant.projection.m32(), encoding, 0f,
+            ), GL_STREAM_DRAW)
+        }
+        glBindVertexArray(vao)
+        glDrawArrays(GL_TRIANGLES, 0, 3)
     }
 
     private fun resolveDepth(texture: Int, width: Int, height: Int): GlParticleTexture {

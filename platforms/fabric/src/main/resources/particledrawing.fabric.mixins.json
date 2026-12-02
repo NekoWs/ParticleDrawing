@@ -16,6 +16,7 @@
     "EntityRendererMixin",
     "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
+    "IrisFinalPassMixin",
     "TerrainLightMixin",
     "fabric.ClientConnectionAccessor",
     "fabric.FrameMixin",

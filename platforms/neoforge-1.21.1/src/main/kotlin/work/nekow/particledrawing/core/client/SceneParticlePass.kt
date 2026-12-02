@@ -31,7 +31,8 @@ object SceneParticlePass {
         .build()
     private var shader: LegacyShaderProvider? = null
     private val scene = ParticleSceneBuffers()
-    private val distantDepth = GlDistantDepth()
+    private val sceneDepth = GlSceneDepth()
+    private var irisFramebuffer: GlParticleFramebuffer? = null
     private var vertices: ByteBufferBuilder? = null
 
     internal fun registerShaders(register: LegacyShaderRegistrar) {
@@ -46,9 +47,29 @@ object SceneParticlePass {
         camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture,
         applyView: Runnable? = null, restoreView: Runnable? = null,
     ) {
+        renderOnTarget(camera, partialTick, frustum, lightmap, applyView, restoreView,
+            LegacyParticleTarget(Minecraft.getInstance().mainRenderTarget))
+    }
+
+    @JvmStatic
+    fun renderIrisFinal(
+        camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture,
+        applyView: Runnable, restoreView: Runnable, color: Int,
+    ): Boolean {
+        val main = Minecraft.getInstance().mainRenderTarget
+        if (!glParticleTextureFits(color, main.width, main.height)) return false
+        val framebuffer = irisFramebuffer ?: GlParticleFramebuffer().also { irisFramebuffer = it }
+        renderOnTarget(camera, partialTick, frustum, lightmap, applyView, restoreView,
+            LegacyParticleTarget(main, color, framebuffer))
+        return true
+    }
+
+    private fun renderOnTarget(
+        camera: Camera, partialTick: Float, frustum: Frustum, lightmap: LightTexture,
+        applyView: Runnable?, restoreView: Runnable?, target: LegacyParticleTarget,
+    ) {
         // 调试旧管线时由普通粒子路径接管。
         if (ShaderCompat.legacyPipelines()) return
-        val target = LegacyParticleTarget(Minecraft.getInstance().mainRenderTarget)
         var state: LegacySceneState? = null
         try {
             renderPasses(camera, partialTick, frustum, lightmap, target) {
@@ -56,8 +77,9 @@ object SceneParticlePass {
                     val previous = LegacySceneState()
                     state = previous
                     applyView?.run()
-                    previous.bindScene()
-                    target.mergeDistantDepth(distantDepth, RenderSystem.getProjectionMatrix())
+                    previous.prepareScene()
+                    target.prepareDepth(sceneDepth, RenderSystem.getProjectionMatrix())
+                    target.bindWrite(true)
                 }
             }
         } finally {
@@ -158,7 +180,9 @@ object SceneParticlePass {
         vertices?.close()
         vertices = null
         scene.close()
-        distantDepth.close()
+        sceneDepth.close()
+        irisFramebuffer?.close()
+        irisFramebuffer = null
     }
 }
 
@@ -205,8 +229,7 @@ private class LegacySceneState : AutoCloseable {
         glActiveTexture(activeTexture)
     }
 
-    fun bindScene() {
-        Minecraft.getInstance().mainRenderTarget.bindWrite(true)
+    fun prepareScene() {
         GlStateManager._activeTexture(GL_TEXTURE0)
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
         if (samplerObjects) for (unit in samplers.indices) glBindSampler(unit, 0)

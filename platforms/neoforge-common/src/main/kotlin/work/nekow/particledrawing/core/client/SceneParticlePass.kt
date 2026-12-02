@@ -8,6 +8,7 @@ import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.client.renderer.BindGroupLayouts
+import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.client.renderer.StagedVertexBuffer
 import net.minecraft.resources.Identifier
 import org.lwjgl.opengl.ARBDirectStateAccess
@@ -31,7 +32,12 @@ object SceneParticlePass {
         .build()
     private val sceneLayout = sceneSamplerLayout()
     private val shader = Identifier.fromNamespaceAndPath("particledrawing", "core/scene_particle")
-    private data class PipelineKey(val additive: Boolean, val zeroToOne: Boolean, val throughBlocks: Boolean)
+    private data class PipelineKey(
+        val additive: Boolean,
+        val zeroToOne: Boolean,
+        val throughBlocks: Boolean,
+        val colorFormat: SceneGpuFormat,
+    )
 
     private fun buildPipeline(key: PipelineKey): SceneRenderPipeline = SceneRenderPipeline.builder()
         .withLocation(Identifier.fromNamespaceAndPath("particledrawing",
@@ -51,11 +57,15 @@ object SceneParticlePass {
         .withDepthStencilState(SceneDepthStencilState(
             if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL, false,
         ))
-        .withColorTargetState(SceneColorTargetState(if (key.additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT))
+        .withColorTargetState(SceneColorTargetState(
+            Optional.of(if (key.additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT),
+            key.colorFormat, SceneColorTargetState.WRITE_ALL,
+        ))
         .withCull(false)
         .build()
 
     private val pipelines = hashMapOf<PipelineKey, SceneRenderPipeline>()
+    private val opaqueColorPipelines = hashMapOf<Pair<SceneRenderPipeline, SceneGpuFormat>, SceneRenderPipeline>()
 
     private data class Draw(
         val layer: SingleQuadParticle.Layer, val vertices: StagedVertexBuffer.Draw, val throughBlocks: Boolean,
@@ -65,6 +75,7 @@ object SceneParticlePass {
     private var opaqueVertices: StagedVertexBuffer? = null
     private var savedWorldDepth: SceneTextureView? = null
     private var worldDepthPreserved = false
+    private val viewportDepthPipelines = hashMapOf<SceneGpuFormat, SceneRenderPipeline>()
 
     private fun needsWorldDepth(): Boolean =
         !SceneParticleQuads.opaqueWorld.isEmpty ||
@@ -91,17 +102,61 @@ object SceneParticlePass {
                 depth.format, target.width, target.height, 1, 1)
             device.createTextureView(copy).also { savedWorldDepth = it }
         }
-        device.createCommandEncoder().copyTextureToTexture(depth, saved.texture(), 0, 0, 0, 0, 0, target.width, target.height)
+        val encoder = device.createCommandEncoder()
+        if (!ShaderDepthViewport.scaled()) {
+            encoder.copyTextureToTexture(depth, saved.texture(), 0, 0, 0, 0, 0, target.width, target.height)
+        } else {
+            val color = requireNotNull(target.colorTextureView)
+            val pipeline = viewportDepthPipelines.getOrPut(color.texture().format) {
+                particleDepthPipeline(color.texture().format)
+                    .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "viewport_depth"))
+                    .withVertexShader("core/screenquad")
+                    .withFragmentShader(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "core/viewport_depth"))
+                    .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
+                    .withBindGroupLayout(SceneBindGroupLayout.builder()
+                        .withUniform("PDDepthViewport", SceneUniformType.UNIFORM_BUFFER).build())
+                    .withPrimitiveTopology(SceneTopology.TRIANGLES)
+                    .withDepthStencilState(SceneDepthStencilState(SceneCompareOp.ALWAYS_PASS, true))
+                    .withCull(false)
+                    .build()
+            }
+            val scale = MemoryStack.stackPush().use { stack ->
+                val data = stack.calloc(16)
+                data.putFloat(0, ShaderDepthViewport.scaleX()).putFloat(4, ShaderDepthViewport.scaleY())
+                encoder.transientMemory().uploadGpu(data, device.deviceInfo.limits().minUniformOffsetAlignment().toLong(),
+                    SceneGpuBuffer.USAGE_UNIFORM)
+            }
+            encoder.particleDepthPass(color, saved).use { pass ->
+                pass.useScenePipeline(pipeline)
+                pass.setUniform("PDDepthViewport", scale)
+                pass.bindSceneTexture("InSampler", requireNotNull(target.depthTextureView),
+                    RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.NEAREST))
+                pass.draw(3, 1, 0, 0)
+            }
+        }
         return saved
     }
 
-    @JvmStatic fun render() {
+    @JvmStatic fun render() = render(null)
+
+    @JvmStatic fun renderIrisFinal(textureId: Int): Boolean {
+        if (!hasDraws()) return false
+        val target = Minecraft.getInstance().gameRenderer.mainRenderTarget()
+        val color = IrisParticleColor.view(textureId, target) ?: return false
+        render(color)
+        return true
+    }
+
+    private fun hasDraws(): Boolean = !SceneParticleQuads.opaqueWorld.isEmpty ||
+        ParticleInstanceDraws.hasDraws() || ParticleOitPass.hasDraws() ||
+        SceneParticleQuads.batches.values.any { !it.isEmpty }
+
+    private fun render(irisColor: SceneTextureView?) {
         val batches = SceneParticleQuads.batches
-        if (batches.isEmpty() && SceneParticleQuads.opaqueWorld.isEmpty &&
-            !ParticleInstanceDraws.hasDraws() && !ParticleOitPass.hasDraws()) return
+        if (!hasDraws()) return
         val mc = Minecraft.getInstance()
         val target = mc.gameRenderer.mainRenderTarget()
-        val color = requireNotNull(target.colorTextureView)
+        val color = irisColor ?: requireNotNull(target.colorTextureView)
         val worldDepth = requireNotNull(target.depthTextureView)
         val distant = if (needsWorldDepth()) DistantTerrainDepth.current() else null
         val distantView = distant?.let {
@@ -109,7 +164,8 @@ object SceneParticlePass {
         }?.takeUnless { it.isClosed || it.texture() === worldDepth.texture() }
         val depth = when {
             worldDepthPreserved -> requireNotNull(savedWorldDepth)
-            distantView != null || !SceneParticleQuads.opaqueWorld.isEmpty -> copyWorldDepth(target)
+            irisColor != null || distantView != null || !SceneParticleQuads.opaqueWorld.isEmpty ||
+                ShaderDepthViewport.scaled() -> copyWorldDepth(target)
             else -> worldDepth
         }
         worldDepthPreserved = false
@@ -130,7 +186,7 @@ object SceneParticlePass {
         }
         if (draws.isEmpty()) return
         staged.upload()
-        scene.capture(target, depth.texture())
+        scene.capture(target, color.texture(), depth.texture())
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
         val zeroToOne = RenderSystem.getDevice().deviceInfo.isZZeroToOne
@@ -143,7 +199,7 @@ object SceneParticlePass {
             scene.bind(pass)
             for ((layer, draw, throughBlocks) in draws) {
                 val info = staged.getExecuteInfo(draw) ?: continue
-                val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks)
+                val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks, color.texture().format)
                 val pipeline = pipelines.getOrPut(key) { buildPipeline(key) }
                 val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
                 pass.useScenePipeline(pipeline)
@@ -176,7 +232,17 @@ object SceneParticlePass {
             for ((layer, draw) in draws) {
                 val info = staged.getExecuteInfo(draw) ?: continue
                 val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
-                pass.useScenePipeline(layer.pipeline())
+                val original = layer.pipeline()
+                val colorFormat = color.texture().format
+                val state = original.particleColorState()
+                val pipeline = if (state.format() == colorFormat) original else opaqueColorPipelines.getOrPut(original to colorFormat) {
+                    SceneRenderPipeline.builder(RenderPipelines.PARTICLE_SNIPPET)
+                        .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID,
+                            "external_opaque/${original.location.namespace}/${original.location.path}/${colorFormat.name.lowercase()}"))
+                        .withColorTargetState(SceneColorTargetState(state.blendFunction(), colorFormat, state.writeMask()))
+                        .build()
+                }
+                pass.useScenePipeline(pipeline)
                 pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                 pass.setVertexBuffer(0, info.vertexBuffer().slice())
                 pass.setIndexBuffer(info.indexBuffer(), info.indexType())
@@ -187,6 +253,7 @@ object SceneParticlePass {
 
     @JvmStatic fun endFrame() {
         worldDepthPreserved = false
+        if (!IrisFinalParticles.enabled()) IrisParticleColor.close()
         ParticleInstancePass.endFrame()
         ParticleOitPass.endFrame()
         SceneParticleQuads.reset()
@@ -203,6 +270,7 @@ object SceneParticlePass {
         opaqueVertices?.close()
         opaqueVertices = null
         scene.close()
+        IrisParticleColor.close()
         closeWorldDepth()
         ParticleDistantDepthPass.close()
     }
@@ -212,6 +280,92 @@ object SceneParticlePass {
         saved.texture().close()
         saved.close()
         savedWorldDepth = null
+    }
+}
+
+/** 仅持有 Iris 颜色纹理的视图和 PD 创建的帧缓冲对象。 */
+private object IrisParticleColor {
+    private class BorrowedColor(
+        id: Int, width: Int, height: Int, format: SceneGpuFormat, private val cache: SceneGlFramebufferCache,
+    ) : SceneGlTexture(
+        SceneGpuTexture.USAGE_RENDER_ATTACHMENT or SceneGpuTexture.USAGE_COPY_SRC,
+        "Iris final particle color", format, width, height, 1, 1, id, cache,
+    ) {
+        private val framebuffers = mutableSetOf<SceneGlFramebufferKey>()
+
+        override fun addAssociatedFbo(key: SceneGlFramebufferKey) { framebuffers.add(key) }
+        override fun removeAssociatedFbo(key: SceneGlFramebufferKey) { framebuffers.remove(key) }
+        override fun close() {
+            while (framebuffers.isNotEmpty()) cache.destroyFbo(framebuffers.first())
+        }
+    }
+
+    private val cacheField by lazy {
+        SceneGlTexture::class.java.declaredFields.firstOrNull {
+            it.type == SceneGlFramebufferCache::class.java && it.trySetAccessible()
+        }
+    }
+    private val formats by lazy {
+        SceneGpuFormat.entries
+            .filter { it.name.endsWith("_UNORM") || it.name.endsWith("_SNORM") || it.name.endsWith("_FLOAT") }
+            .filter { it.name.startsWith("RGB") || it == SceneGpuFormat.RG11B10_FLOAT }
+            .associateBy(::sceneGlInternalFormat)
+    }
+    private var view: SceneTextureView? = null
+    private var reportedFailure = false
+
+    fun view(id: Int, main: RenderTarget): SceneTextureView? {
+        val mainColor = main.colorTexture as? SceneGlTexture
+            ?: return unavailable(id, "world color is ${main.colorTexture?.javaClass?.name}")
+        if (id <= 0 || id == mainColor.glId() || !GL11C.glIsTexture(id)) {
+            return unavailable(id, "not an external OpenGL color texture (world color ${mainColor.glId()})")
+        }
+        val caps = GL.getCapabilities()
+        val direct = caps.OpenGL45 || caps.GL_ARB_direct_state_access
+        val oldBinding = if (direct) 0 else
+            GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D).also { GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, id) }
+        fun parameter(name: Int): Int = when {
+            caps.OpenGL45 -> GL45C.glGetTextureLevelParameteri(id, 0, name)
+            caps.GL_ARB_direct_state_access -> ARBDirectStateAccess.glGetTextureLevelParameteri(id, 0, name)
+            else -> GL11C.glGetTexLevelParameteri(GL11C.GL_TEXTURE_2D, 0, name)
+        }
+        val format = try {
+            val width = parameter(GL11C.GL_TEXTURE_WIDTH)
+            val height = parameter(GL11C.GL_TEXTURE_HEIGHT)
+            val internalFormat = parameter(GL11C.GL_TEXTURE_INTERNAL_FORMAT)
+            if (width != main.width || height != main.height || internalFormat !in formats) {
+                return unavailable(id,
+                    "${width}x$height format 0x${internalFormat.toString(16)}, world ${main.width}x${main.height}")
+            }
+            formats.getValue(internalFormat)
+        } finally {
+            if (!direct) GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, oldBinding)
+        }
+        val current = view
+        val texture = current?.texture() as? BorrowedColor
+        if (texture?.glId() == id && texture.format == format &&
+            current.getWidth(0) == main.width && current.getHeight(0) == main.height) return current
+        val cache = cacheField?.get(mainColor) as? SceneGlFramebufferCache
+            ?: return unavailable(id, "world framebuffer cache unavailable")
+        close()
+        return RenderSystem.getDevice().createTextureView(BorrowedColor(id, main.width, main.height, format, cache))
+            .also { view = it }
+    }
+
+    private fun unavailable(id: Int, reason: String): SceneTextureView? {
+        if (!reportedFailure) {
+            reportedFailure = true
+            LogUtils.getLogger().warn("[PD-compat] Cannot draw into Iris final color {}: {}", id, reason)
+        }
+        return null
+    }
+
+    fun close() {
+        val previous = view ?: return
+        view = null
+        val texture = previous.texture()
+        previous.close()
+        texture.close()
     }
 }
 
@@ -227,7 +381,7 @@ private object ParticleDistantDepthPass {
     private val pipelines = hashMapOf<SceneGpuFormat, SceneRenderPipeline>()
 
     private fun pipeline(format: SceneGpuFormat): SceneRenderPipeline = pipelines.getOrPut(format) {
-        distantDepthPipeline(format)
+        particleDepthPipeline(format)
             .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "distant_depth"))
             .withVertexShader("core/screenquad")
             .withFragmentShader(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "core/distant_depth"))

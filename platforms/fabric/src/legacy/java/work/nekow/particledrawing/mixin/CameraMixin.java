@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import work.nekow.particledrawing.core.client.CameraPoseApplication;
+import work.nekow.particledrawing.core.client.ImmersivePortalView;
 
 @Mixin(Camera.class)
 public abstract class CameraMixin {
@@ -33,6 +34,8 @@ public abstract class CameraMixin {
             BlockGetter level, Entity entity, boolean detached, boolean thirdPersonReverse,
             float partialTicks, CallbackInfo ci
     ) {
-        CameraPoseApplication.apply(partialTicks, this::setPosition, this::pd$setRotation);
+        if (!ImmersivePortalView.active()) {
+            CameraPoseApplication.apply(partialTicks, this::setPosition, this::pd$setRotation);
+        }
     }
 }
