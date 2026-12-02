@@ -36,7 +36,7 @@ fun particleRenderType(texture: Identifier, translucent: Boolean, additive: Bool
             .setLightmapState(RenderStateShard.LIGHTMAP)
             .setOutputState(RenderStateShard.PARTICLES_TARGET)
             .createCompositeState(false)
-        val renderType = RenderType.create(TYPE_NAME, 1536, false, key.translucent, pipeline, state)
+        val renderType: RenderType = RenderType.create(TYPE_NAME, 1536, false, key.translucent, pipeline, state)
         ParticleRenderType(TYPE_NAME, renderType)
     }
 }

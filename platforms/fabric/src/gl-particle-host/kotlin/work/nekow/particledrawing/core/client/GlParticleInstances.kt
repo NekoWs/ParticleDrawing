@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.core.client
 
-import com.mojang.blaze3d.opengl.GlTexture
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import org.lwjgl.opengl.GL33C.*
@@ -34,7 +33,8 @@ internal class GlParticleInstances : AutoCloseable {
             ParticleInstanceDraws.forEach(frame.camera, frame.view) { material, block, state, order, count ->
                 if (texture != material.texture) {
                     texture = material.texture
-                    bindGlParticleTexture(0, (textures.getTexture(material.texture).texture as GlTexture).glId())
+                    val textureId = checkNotNull(textures.getTexture(material.texture).texture.glTextureIdOrNull())
+                    bindGlParticleTexture(0, textureId)
                 }
                 if (previousBlend != material.blend) {
                     previousBlend = material.blend

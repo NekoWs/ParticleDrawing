@@ -728,7 +728,17 @@ object RuntimeSelfTest {
                 val accepted = run("pdraw runtime instantiate rt_bad as rt_bad_ok at 0 64 0 dryrun param hue 0.5") == 1
                 run("pdraw runtime definition delete rt_bad") == 1 && rejected && accepted
             }
+            // The sampled blocks and their neighbors may start solid on a normal world seed.
+            fun clearBlockSurfaceFixture(vararg instanceNames: String) {
+                for (name in instanceNames) {
+                    if (work.nekow.particledrawing.core.runtime.RuntimeInstances.find(level, name) != null) {
+                        run("pdraw runtime instance delete $name")
+                    }
+                }
+                run("fill -1 59 -1 2 61 1 minecraft:air")
+            }
             check("原子运行时：方块表面采样") {
+                clearBlockSurfaceFixture("rt_surface")
                 if (run("setblock 0 60 0 minecraft:stone") != 1 ||
                     run("pdraw runtime instantiate rt_recipe as rt_surface at 0 60 0 from block 0 60 0 bind per_member sample surface footprint 0.5") != 1
                 ) return@check false
@@ -740,6 +750,7 @@ object RuntimeSelfTest {
                     samples >= 6 && bound == 1
             }
             check("原子运行时：全表面采样") {
+                clearBlockSurfaceFixture("rt_faces_exposed", "rt_faces_all")
                 if (run("setblock 0 60 0 minecraft:stone") != 1 ||
                     run("setblock 1 60 0 minecraft:stone") != 1 ||
                     run("pdraw runtime instantiate rt_recipe as rt_faces_exposed at 0 60 0 from block 0 60 0 bind per_member sample surface footprint 0.5") != 1 ||
@@ -760,6 +771,7 @@ object RuntimeSelfTest {
                     exposed > 0 && all > exposed
             }
             check("原子运行时：成员存在性与消退过渡") {
+                clearBlockSurfaceFixture("rt_present")
                 val stone = run("setblock 0 60 0 minecraft:stone")
                 val instantiate = run("pdraw runtime instantiate rt_recipe as rt_present at 0 60 0 from block 0 60 0 bind per_member sample point")
                 val guard = run("pdraw runtime guard add rt_present member \"*\" retire when \"member_present == 0\" fade 2 on block_break")

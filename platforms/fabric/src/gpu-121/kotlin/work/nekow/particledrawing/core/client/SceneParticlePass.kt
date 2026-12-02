@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.core.client
 
-import com.mojang.blaze3d.opengl.GlTexture
 import com.mojang.blaze3d.vertex.BufferBuilder
 import com.mojang.blaze3d.vertex.ByteBufferBuilder
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
@@ -43,28 +42,29 @@ object SceneParticlePass {
         }
         val mc = Minecraft.getInstance()
         val target = mc.mainRenderTarget
-        val color = target.colorTexture as? GlTexture ?: return
-        val depth = target.depthTexture as? GlTexture ?: return
-        val frame = GlParticleFrame(color.glId(), depth.glId(), target.width, target.height,
-            gpuLightmapId(mc), view, projection, camera.position, fog)
+        val color = target.colorTexture.glTextureIdOrNull() ?: return
+        val depth = target.depthTexture.glTextureIdOrNull() ?: return
+        val lightmap = gpuLightmapId(mc) ?: return
+        val frame = GlParticleFrame(color, depth, target.width, target.height,
+            lightmap, view, projection, camera.position, fog)
         val oit = arrayListOf<GlParticleBatch>()
         val scene = arrayListOf<GlParticleBatch>()
         var submitted = false
         try {
             val buffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
             for ((layer, particles) in oitParticles) {
+                val texture = checkNotNull(mc.textureManager.getTexture(layer.texture).texture.glTextureIdOrNull())
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE)
                 particles.forEach { it.renderGeometry(builder, camera, tick) }
-                val texture = (mc.textureManager.getTexture(layer.texture).texture as GlTexture).glId()
                 builder.build()?.let { oit += GlParticleBatch(texture, it) }
             }
             for ((layer, particles) in sceneParticles) {
+                val texture = checkNotNull(mc.textureManager.getTexture(layer.texture).texture.glTextureIdOrNull())
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, GlParticlePasses.sceneVertexFormat)
                 particles.forEach { particle ->
                     val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
                     particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick)
                 }
-                val texture = (mc.textureManager.getTexture(layer.texture).texture as GlTexture).glId()
                 builder.build()?.let { mesh ->
                     scene += GlParticleBatch(texture, mesh, layer.additive)
                     mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
