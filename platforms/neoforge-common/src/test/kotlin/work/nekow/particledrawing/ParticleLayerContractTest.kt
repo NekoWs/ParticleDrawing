@@ -1,6 +1,5 @@
 package work.nekow.particledrawing
 
-import com.mojang.blaze3d.pipeline.RenderPipeline
 import work.nekow.particledrawing.core.client.particleLayer
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.platform.toMinecraft
@@ -51,8 +50,8 @@ class ParticleLayerContractTest {
         }
     }
 
-    private fun writesDepth(pipeline: RenderPipeline): Boolean {
-        val type = RenderPipeline::class.java
+    private fun writesDepth(pipeline: Any): Boolean {
+        val type = pipeline.javaClass
         val legacy = type.methods.firstOrNull { it.name == "isWriteDepth" && it.parameterCount == 0 }
         if (legacy != null) return legacy.invoke(pipeline) as Boolean
         val depthState = assertNotNull(type.getMethod("getDepthStencilState").invoke(pipeline))
