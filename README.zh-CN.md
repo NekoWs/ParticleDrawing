@@ -21,7 +21,7 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 
 | Minecraft | 最低 NeoForge | Java |
 | --- | --- | --- |
-| 1.21.1 | 21.1.235 | 21 |
+| 1.21–1.21.11 | [查看版本表](doc/getting-started.md) | 21 |
 | 26.2 | 26.2.0.59 | 25 |
 | 26.3 | 26.3.0.101 | 25 |
 
@@ -31,7 +31,7 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 
 下载地址见 [Modrinth](https://modrinth.com/mod/particledrawing) 与 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
 
-Fabric 支持 Minecraft 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3。安装时选择对应游戏版本的 `-fabric-` JAR，联机双方使用同一构建。构建命令见 [Fabric 构建](doc/multiversion.md#fabric)。
+两种加载器都支持上表的 Minecraft 版本。构建命令与制品文件名见[多版本构建](doc/multiversion.md)。
 
 ## 命令
 

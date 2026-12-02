@@ -3,10 +3,12 @@
 ## Minecraft 1.21 系列
 
 - 制作数据包和资源包时，按目标版本设置包元数据。格式编号见[编写数据包](datapacks.md#从空目录建包)。
+- Minecraft 1.21.2、1.21.6、1.21.7 和 1.21.9 使用 NeoForge 为对应版本提供的 Beta 构建。版本号见[快速开始](getting-started.md)。
+- Minecraft 1.21.9 缺少对应的 NeoForge Iris 构建。Iris 1.9.7 与 Sodium 0.7.3 的 1.21.10 构建无法在 NeoForge 21.9 上启动。[Iris 版本列表](https://modrinth.com/mod/iris/versions?g=1.21.9&l=neoforge)
 
 ## 顺序无关透明（OIT）
 
-- Fabric 及 NeoForge 1.21.1、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
+- Fabric 及 NeoForge 1.21 系列、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
   为 ParticleDrawing 的普通半透明粒子启用加权 OIT。场景深度仍遮挡粒子，重叠粒子的颜色按不透明度混合。
   这是合成近似，颜色可能与逐层排序略有差异。
 - NeoForge 26.3 使用游戏视频设置中的「改进的透明度」。启用后，普通半透明和加色粒子参加原版 OIT。启用 Iris 光影包时，普通半透明粒子使用
@@ -28,8 +30,8 @@
 ## 动态光照
 
 地形按网格的顶点采样光照、色调和可选的方块阴影，较窄的锥光和阴影边缘受网格分辨率限制。
-Fabric 的 Indigo 和 Sodium 都按地形顶点的位置采样。NeoForge 的 Sodium 适配将动态光并进方块光采样，
-地形色调按方块中心采样。方块自发光面沿用材质亮度，流体使用单独的渲染路径。
+Fabric 的 Indigo、Sodium，以及 NeoForge 1.21 系列的 Sodium 都按地形顶点采样。NeoForge 26.3 的 Sodium
+适配将动态光并进方块光采样，地形色调按方块中心采样。方块自发光面沿用材质亮度，流体使用单独的渲染路径。
 可选光束沿轴线在首次碰撞处收短。采用独立光照模型的光影包可通过
 [动态光源快照](lighting.md#客户端配置与光影)读取光源。
 

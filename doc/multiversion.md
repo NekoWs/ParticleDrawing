@@ -1,6 +1,6 @@
 # 多版本构建
 
-NeoForge 支持 Minecraft 1.21.1、26.2 和 26.3。Fabric 支持 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3。安装要求见[快速开始](getting-started.md)。
+NeoForge 和 Fabric 均支持 Minecraft 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3。安装要求见[快速开始](getting-started.md)。
 
 ## 代码边界
 
@@ -11,6 +11,8 @@ NeoForge 支持 Minecraft 1.21.1、26.2 和 26.3。Fabric 支持 1.21 至 1.21.1
 | `platforms/fabric/src/` | Fabric 入口、网络、配置和 Minecraft 接口适配 |
 | `platforms/fabric/targets/<版本>/` | Fabric 目标依赖、Java 工具链、复用的游戏适配与版本差异 |
 | `platforms/neoforge-<版本>/` | 版本依赖、模组清单、Mixin 配置和原生接口适配 |
+| `platforms/neoforge-adapters/src/` | NeoForge 适配家族共用的事件和游戏接口接线 |
+| `platforms/render-adapters/src/` | 两种加载器共用的可选渲染接口适配 |
 | `gradle/neoforge-platform.gradle` | 源码组合、工具链、开发运行和发布 |
 
 `verifyPlatformIndependence` 检查核心的源码、依赖、字节码引用和 Java 21 字节码上限。
@@ -26,7 +28,13 @@ NeoForge 支持 Minecraft 1.21.1、26.2 和 26.3。Fabric 支持 1.21 至 1.21.1
 
 分成两个属性是为了避免一种很难发现的事故：把「换掉」和「不要」混在一起时，
 漏写或删掉目标文件不会报错，共享版本被排除、又没有替代品，类和测试就这么静默消失了。
-构建期会校验 `shared_replacements` 的每一项都能在目标源码树里找到对应文件。
+构建期会校验 `shared_replacements` 指定的文件位于目标目录或它的适配层。
+
+NeoForge 在 `target.properties` 中通过 `minecraft_adapter` 复用现有游戏目标，通过 `source_overlays`
+按优先级列出包含 `java/`、`kotlin/` 或 `resources/` 的适配目录。路径相对仓库根目录，目标自己的
+`src/main/` 优先。继承目标的共享文件排除可用 `allow_shared` 恢复。用 `source_exclusions` 从低优先级
+目录排除不适用的文件，可使用以 `/**` 结尾的目录模式。CI、Maven Central、Modrinth 和 GitHub Release 会发现
+`platforms/neoforge-*/target.properties` 中声明的目标。
 
 1.21.1 目前排除了 `BatchedQuadParticleGroup` 与 `OrientedQuadRenderState`（那是 26.x 渲染管线的类），
 以及依赖它们的两个几何测试。
@@ -48,7 +56,7 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 
 根目录的 `gradlew build` 默认构建 26.3。独立目标使用以下命令。
 
-三端还有一层共用的运行时自检：`-PpdSelfTest` 会让服务端在启动后跑一遍对外 API 契约
+各目标共用运行时自检。`-PpdSelfTest` 会让服务端在启动后跑一遍对外 API 契约
 （射灯创建、形状、转向与聚焦缓动、形状热更、移除、光照数学、语言表），通过时打印
 `[PD-SELFTEST] PASS`。CI 的 GameTest 步骤会检查这行标记——26.x 没有注解式 GameTest，
 只靠框架自带的计数无法证明我们的代码真的跑通。
@@ -59,13 +67,13 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 
 ```powershell
 .\gradlew.bat -p shared/core build
-.\gradlew.bat -p platforms/neoforge-1.21.1 build runGameTestServer -PpdSelfTest
+.\gradlew.bat -p platforms/neoforge-1.21.11 build runServer -PpdSelfTest
 .\gradlew.bat -p platforms/neoforge-26.2 build runGameTestServer -PpdSelfTest
 .\gradlew.bat -p platforms/neoforge-26.3 build runGameTestServer -PpdSelfTest
 ```
 
-`build` 执行回归测试与打包检查，`runGameTestServer` 启动服务端并运行 GameTest。
-1.21.1 的射灯用例和结构模板位于该目标的 `src/gameTest/`，由测试服加载。
+`build` 执行回归测试与打包检查。`runServer -PpdSelfTest` 启动专服，完成共享自检后停止。
+1.21.1 的 `runGameTestServer` 还会加载该目标下 `src/gameTest/` 的注解式射灯用例和结构模板。
 客户端可用 `runClient`，专服可用 `runServer`。游戏目录为 `run/<目标>/<运行名>/`，动画、粒子图片和存档
 放在相应目标的运行目录内。[CI 矩阵](../.github/workflows/build.yml)
 
@@ -95,7 +103,7 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 用 `source_exclusions` 排除当前渲染接口用不到的旧宿主文件。命令、配置定义、网络编解码、运行时和自检由所有版本复用。
 客户端用同一场景验证默认渲染和 Iris 下的动态光照、加权 OIT 与相机，另行验证专服。
 
-| Minecraft | Fabric 渲染适配 |
+| Minecraft | 渲染适配 |
 | --- | --- |
 | 1.21、1.21.1 | 使用原版粒子顶点提交和旧着色器注册 |
 | 1.21.2–1.21.4 | 保留同一粒子几何与合成过程，按原版着色器管理器解析程序 |
@@ -107,17 +115,16 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 
 - `PlatformCompat` 封装发包、时钟、资源标识、实体查找、光图、区块标脏和权限的版本差异。
   若需整份替换共享文件，在目标配置的 `shared_replacements` 中列出对应路径。
-- 1.21.1 使用 `VertexConsumer` 和 `ParticleRenderType` 渲染粒子。`Identifier` 与
+- 1.21 和 1.21.1 使用 `VertexConsumer` 和 `ParticleRenderType` 渲染粒子。`Identifier` 与
   `BlockAndLightGetter` 映射到该版本的原生类型，编译后由 `drop_alias_facades` 清除别名生成的空类。
-- 1.21.1 和 26.2 为 ParticleDrawing 普通半透明粒子提供加权 OIT，两端共用颜色与透射率算法。
+- 1.21 系列和 26.2 为 ParticleDrawing 普通半透明粒子提供加权 OIT，各目标共用颜色与透射率算法。
 - 26.3 接入 Renderpearl 及原版 OIT。加色粒子分别提供深度范围、透射率和颜色累积管线。启用 Iris 光影包时，普通半透明粒子改在光影合成后执行加权 OIT。
   服务端配置在 `config/particledrawing-server.toml`，世界可用 `syncedconfig/` 下的同名文件覆盖。
   迁移旧世界时将 `serverconfig/particledrawing-server.toml` 移到该世界的 `syncedconfig/`。
   26.2 继续使用 `serverconfig/`。[NeoForge 26.3 迁移说明](https://docs.neoforged.net/primer/docs/26.3/)
-- 同一 Fabric 目标的客户端和专服使用相同构建。新增目标时分别验证客户端渲染、Mixin 注入和专服加载。
+- 客户端和专服使用相同游戏版本和加载器的构建。新增目标时分别验证客户端渲染、Mixin 注入和专服加载。
 
-各目标共用动画格式与网络载荷。当前 `.pdrawc` 格式为 20，动画网络编解码版本为 11，NeoForge 载荷注册
-版本为 47。命令 v2 的发射器颜色公式使用 RGB 向量输出，客户端需要相同的配方求值语义。联机双方应采用匹配构建。平台功能差异见[已知限制](known-issues.md)。
+各目标共用动画格式与网络载荷。命令 v2 的发射器颜色公式使用 RGB 向量输出，客户端使用与服务端相同的配方求值语义。平台功能差异见[已知限制](known-issues.md)。
 
 重生行为已在 26.2/26.3 反编译源核对：两版 `ClientPacketListener.handleRespawn` 都只在维度变化时重建
 `ClientLevel`，服务端 `PlayerRespawnEvent` 都在新玩家加入后触发、且不触发换维度事件。发布前建议在每个
@@ -126,8 +133,7 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 ## 发布
 
 每个目标生成 `particledrawing-<Minecraft版本>-neoforge-<version>.jar`，主 JAR 内嵌核心。
-26.2、26.3 通过 Jar-in-Jar 提供 Kotlin 标准库；缺这个标记的 26.x 包会在正式环境启动时因找不到 Kotlin 类崩溃
-（构建脚本现在对 26.x 目标强制检查）。1.21.1 将标准库并入模组类输出，使其归属同一 FML 模块。
+1.21 至 1.21.3 将 Kotlin 标准库并入同一个 FML 模块。1.21.4 至 1.21.11、26.2 和 26.3 通过 Jar-in-Jar 提供 Kotlin 标准库。
 源码 JAR 包含同一次构建的核心与平台源码。
 
 Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>`，旧发行版使用

@@ -4,11 +4,22 @@
 
 | Minecraft | 最低 NeoForge | Java | Maven artifact |
 | --- | --- | --- | --- |
+| 1.21 | 21.0.167 | 21 | `particledrawing-neoforge-1.21` |
 | 1.21.1 | 21.1.235 | 21 | `particledrawing-neoforge-1.21.1` |
+| 1.21.2 | 21.2.1-beta | 21 | `particledrawing-neoforge-1.21.2` |
+| 1.21.3 | 21.3.100 | 21 | `particledrawing-neoforge-1.21.3` |
+| 1.21.4 | 21.4.161 | 21 | `particledrawing-neoforge-1.21.4` |
+| 1.21.5 | 21.5.101 | 21 | `particledrawing-neoforge-1.21.5` |
+| 1.21.6 | 21.6.20-beta | 21 | `particledrawing-neoforge-1.21.6` |
+| 1.21.7 | 21.7.25-beta | 21 | `particledrawing-neoforge-1.21.7` |
+| 1.21.8 | 21.8.57 | 21 | `particledrawing-neoforge-1.21.8` |
+| 1.21.9 | 21.9.16-beta | 21 | `particledrawing-neoforge-1.21.9` |
+| 1.21.10 | 21.10.64 | 21 | `particledrawing-neoforge-1.21.10` |
+| 1.21.11 | 21.11.48 | 21 | `particledrawing-neoforge-1.21.11` |
 | 26.2 | 26.2.0.59 | 25 | `particledrawing-neoforge-26.2` |
 | 26.3 | 26.3.0.101 | 25 | `particledrawing-neoforge-26.3` |
 
-Fabric 支持 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3。1.21 系列使用 Java 21，26.x 使用 Java 25。Fabric 需要安装对应版本的 Fabric API。
+NeoForge 和 Fabric 均支持表中的 Minecraft 版本。Fabric 需要安装对应版本的 Fabric API。
 选择对应游戏版本和加载器的 JAR 放入 `mods/`，联机时客户端与服务端安装相同构建。进游戏后执行 `/pdraw` 打开入门帮助。有命令权限时，面向空地，在聊天栏输入下面这条命令就能画一个圆。
 
 ```text

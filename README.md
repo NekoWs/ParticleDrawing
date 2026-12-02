@@ -24,7 +24,7 @@ orientation, additive blending, and dynamic lighting.
 
 | Minecraft | Minimum NeoForge | Java |
 | --- | --- | --- |
-| 1.21.1 | 21.1.235 | 21 |
+| 1.21–1.21.11 | [See the version table](doc/getting-started.md) | 21 |
 | 26.2 | 26.2.0.59 | 25 |
 | 26.3 | 26.3.0.101 | 25 |
 
@@ -34,7 +34,7 @@ orientation, additive blending, and dynamic lighting.
 
 Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases).
 
-Fabric builds cover Minecraft 1.21 through 1.21.11, 26.2 and 26.3. See [Fabric builds](doc/multiversion.md#fabric) for build commands and file names.
+Both loaders support the Minecraft versions above. See [building by version](doc/multiversion.md) for build commands and file names.
 
 ## Commands
 
