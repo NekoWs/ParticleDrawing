@@ -1,0 +1,39 @@
+name: Platform targets
+
+on:
+  workflow_call:
+    outputs:
+      neoforge:
+        value: ${{ jobs.targets.outputs.neoforge }}
+      fabric:
+        value: ${{ jobs.targets.outputs.fabric }}
+
+jobs:
+  targets:
+    runs-on: ubuntu-latest
+    outputs:
+      neoforge: ${{ steps.targets.outputs.neoforge }}
+      fabric: ${{ steps.targets.outputs.fabric }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: targets
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          platforms = Path('platforms')
+          neoforge = []
+          for descriptor in sorted(platforms.glob('neoforge-*/target.properties')):
+              properties = dict(
+                  line.split('=', 1) for line in descriptor.read_text().splitlines()
+                  if line.strip() and not line.startswith('#')
+              )
+              neoforge.append({'target': descriptor.parent.name, 'java': properties['java_version']})
+          fabric = [
+              path.parent.name for path in sorted(platforms.glob('fabric/targets/*/target.properties'))
+          ]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
+              print('neoforge=' + json.dumps(neoforge), file=outputs)
+              print('fabric=' + json.dumps(fabric), file=outputs)

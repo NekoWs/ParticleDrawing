@@ -34,6 +34,7 @@ def nativeDir = new File(repositoryRoot, "platforms/${target.getProperty('minecr
 def nativeSource = new File(nativeDir, 'src/main')
 def sharedSource = new File(repositoryRoot, 'platforms/neoforge-common/src/main')
 def fabricSource = file('src/main')
+def sodiumSource = new File(repositoryRoot, 'platforms/render-adapters/src/sodium-terrain')
 def familySources = target.getProperty('fabric_adapter').tokenize(',').collect { name ->
     def adapter = file("src/${name.trim()}")
     if (!adapter.isDirectory()) throw new GradleException("Unknown Fabric adapter: ${name}")
@@ -54,6 +55,7 @@ def loaderFiles = [
     'core/client/NeoForgeLegacyShaders.kt',
     'core/client/ParticleTextureReloadListener.kt',
     'core/network/NeoForgeNetwork.kt',
+    'core/runtime/NeoForgeBlockBreakEvents.kt',
     'core/runtime/RuntimeEventHooks.kt',
     'core/server/AnimationSyncConfigTask.kt',
     'dev/RecordingCapture.kt',
@@ -67,7 +69,7 @@ def loaderFiles = [
 ]
 def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
 def sharedGameRoots = [sharedSource, nativeSource]
-def sourcePriority = [targetSource] + familySources + [fabricSource, nativeSource, sharedSource, coreSource]
+def sourcePriority = [targetSource] + familySources + [fabricSource, sodiumSource, nativeSource, sharedSource, coreSource]
 def sourceRoots = ['java', 'kotlin', 'resources'].collectEntries { type ->
     [(type): sourcePriority.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
 }
@@ -93,7 +95,8 @@ sourceSets.main {
     java.exclude { element -> excludedSource(element.file, 'java') }
     resources.setSrcDirs(sourceRoots.resources.collect { it.toFile() })
     resources.exclude { element -> excludedSource(element.file, 'resources') }
-    resources.exclude 'META-INF/neoforge.mods.toml', 'particledrawing.mixins.json', 'particledrawing.sodium.mixins.json'
+    resources.exclude 'META-INF/neoforge.mods.toml', 'particledrawing.mixins.json',
+            'particledrawing.sodium.mixins.json', 'particledrawing.sodium-terrain.mixins.json'
 }
 sourceSets.test.kotlin.srcDir(new File(nativeDir, 'src/test/kotlin'))
 

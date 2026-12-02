@@ -1,13 +1,15 @@
 package work.nekow.particledrawing.core.runtime
 
+import net.minecraft.core.BlockPos
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.LevelAccessor
+import net.minecraft.world.level.block.state.BlockState
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent
 import net.neoforged.neoforge.event.level.BlockEvent
 import net.neoforged.neoforge.event.level.ChunkEvent
 import net.neoforged.neoforge.event.level.LevelEvent
-import net.neoforged.neoforge.event.level.block.BreakBlockEvent
 import net.neoforged.neoforge.event.server.ServerStartedEvent
 import net.neoforged.neoforge.event.server.ServerStoppingEvent
 import work.nekow.particledrawing.ParticleDrawing
@@ -16,11 +18,7 @@ import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.runtime.ChunkRef
 import work.nekow.particledrawing.runtime.Pos3i
 
-/**
- * 26.x 的事件接线：把 NeoForge 世界事件翻译成运行时事件（CP-07）。
- *
- * 1.21.1 的方块破坏事件类名与包不同，目标里有一份签名相同的替换实现。
- */
+/** 把 NeoForge 世界事件翻译成运行时事件。 */
 @EventBusSubscriber(modid = ParticleDrawing.MODID)
 @Suppress("unused")
 object RuntimeEventHooks {
@@ -59,12 +57,8 @@ object RuntimeEventHooks {
         RuntimeServer.queueChunkUnload(level, ChunkRef(pos.x, pos.z))
     }
 
-    @SubscribeEvent
-    @JvmStatic
-    fun onBlockBreak(event: BreakBlockEvent) {
-        if (event.isCanceled) return
-        val level = event.level as? ServerLevel ?: return
-        RuntimeServer.onBlockBreak(level, Pos3i(event.pos.x, event.pos.y, event.pos.z), blockId(event.state))
+    internal fun onBlockBreak(level: LevelAccessor, pos: BlockPos, state: BlockState) {
+        if (level is ServerLevel) RuntimeServer.onBlockBreak(level, Pos3i(pos.x, pos.y, pos.z), blockId(state))
     }
 
     @SubscribeEvent
@@ -89,7 +83,7 @@ object RuntimeEventHooks {
         RuntimeServer.onEntityDeath(level, entity.uuid, entity.position().toCore(), type)
     }
 
-    private fun blockId(state: net.minecraft.world.level.block.state.BlockState): ResourceId {
+    private fun blockId(state: BlockState): ResourceId {
         val key = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.block)
         return ResourceId(key.namespace, key.path)
     }

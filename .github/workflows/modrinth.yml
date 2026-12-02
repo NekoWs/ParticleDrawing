@@ -9,18 +9,16 @@ permissions:
   contents: read
 
 jobs:
+  targets:
+    uses: ./.github/workflows/targets.yml
+
   modrinth:
+    needs: targets
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: neoforge-26.2
-            java: '25'
-          - target: neoforge-26.3
-            java: '25'
-          - target: neoforge-1.21.1
-            java: '21'
+        include: ${{ fromJSON(needs.targets.outputs.neoforge) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -91,7 +89,11 @@ jobs:
           modrinth-unfeature-mode: none
           fail-mode: fail
 
-      # mc-publish 只管版本，项目正文要另外 PATCH；正文以 README 为准
+  readme:
+    needs: modrinth
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Sync README to project body
         run: |
           set -e

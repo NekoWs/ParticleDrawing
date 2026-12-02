@@ -29,6 +29,7 @@ A high-performance particle animation library.
 
 [[mixins]]
 config="${mod_id}.mixins.json"
+${sodium_terrain_config}
 
 #[[accessTransformers]]
 #file="META-INF/accesstransformer.cfg"

@@ -1,4 +1,4 @@
-package work.nekow.particledrawing.mixin.fabric.sodium;
+package work.nekow.particledrawing.mixin.sodium.terrain;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;

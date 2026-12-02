@@ -92,7 +92,13 @@ internal object NeoForgeGameplayEvents {
 @Suppress("unused")
 internal object NeoForgeSelfTest {
     @SubscribeEvent @JvmStatic
-    fun start(event: ServerStartedEvent) = RuntimeSelfTest.onServerStarted(event.server)
+    fun start(event: ServerStartedEvent) {
+        val server = event.server
+        RuntimeSelfTest.onServerStarted(server)
+        if (server.isDedicatedServer && java.lang.Boolean.getBoolean("pd.selftest.exit")) {
+            server.halt(false)
+        }
+    }
 }
 
 @EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])

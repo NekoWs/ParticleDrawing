@@ -1,4 +1,4 @@
-package work.nekow.particledrawing.mixin.fabric.sodium;
+package work.nekow.particledrawing.mixin.sodium.terrain;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;

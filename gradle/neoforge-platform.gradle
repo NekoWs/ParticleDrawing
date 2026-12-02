@@ -18,20 +18,49 @@ project.ext.set('java_version', javaVersion)
 def commonSource = new File(repositoryRoot, 'platforms/neoforge-common/src')
 def targetSource = new File(repositoryRoot, "platforms/$targetName/src")
 def generatedResources = new File(targetSource, 'generated/resources')
+def coreSource = new File(repositoryRoot, 'shared/core/src')
+def listProperty = { Properties props, String key ->
+    props.getProperty(key, '').tokenize(',').collect { it.trim() }.findAll { it }
+}
+
+def nativeTarget = targetProperties.getProperty('minecraft_adapter')
+def nativeSource = nativeTarget == null ? null : new File(repositoryRoot, "platforms/$nativeTarget/src")
+def nativeProperties = new Properties()
+if (nativeSource != null) {
+    def nativeFile = new File(nativeSource.parentFile, 'target.properties')
+    if (!nativeFile.isFile() || nativeTarget == targetName) {
+        throw new GradleException("Unknown NeoForge Minecraft adapter: $nativeTarget")
+    }
+    nativeFile.withInputStream { nativeProperties.load(it) }
+}
+def overlays = listProperty(targetProperties, 'source_overlays').collect { relative ->
+    def overlay = new File(repositoryRoot, relative)
+    if (!overlay.isDirectory()) throw new GradleException("Unknown NeoForge source overlay: $relative")
+    overlay
+}
+def minecraft121 = minecraft_version == '1.21' || minecraft_version.startsWith('1.21.')
+if (minecraft121) {
+    overlays.add(new File(repositoryRoot, 'platforms/neoforge-adapters/src/events-121'))
+    overlays.add(new File(repositoryRoot, 'platforms/render-adapters/src/sodium-terrain'))
+}
+def legacyClient = minecraft_version in ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4']
+def sourceExclusions = listProperty(targetProperties, 'source_exclusions')
+def allowShared = listProperty(targetProperties, 'allow_shared')
+def matchesSource = { String path, List<String> patterns ->
+    patterns.any { it.endsWith('/**') ? path.startsWith(it.substring(0, it.length() - 2)) : path == it }
+}
+
 // 目标可以在共享树里整份替换个别文件（1.21.1 的渲染与贴图要用另一代 API 重写）。
-// 只排除共享目录里的那一份：目标目录里的同名文件照常参与编译。
-//
-// 两个属性分开，是因为它们语义不同：
-// - shared_replacements：共享那份被目标版本自己的实现替代，所以目标里必须有同名文件。
-// - shared_exclusions：这一版根本不需要这个文件（例如只服务另一代渲染管线），共享那份直接不编。
-// 混在一起时，漏写或删掉目标是静默的：共享文件被排除、又没有替代品，类和测试就这么消失了。
-def replacedPaths = (targetProperties.getProperty('shared_replacements', '') ?: '')
-        .split(',').collect { it.trim() }.findAll { it }
-def excludedOnlyPaths = (targetProperties.getProperty('shared_exclusions', '') ?: '')
-        .split(',').collect { it.trim() }.findAll { it }
+def replacedPaths = listProperty(targetProperties, 'shared_replacements')
+def excludedOnlyPaths = listProperty(targetProperties, 'shared_exclusions')
+def inheritedExclusions = listProperty(nativeProperties, 'shared_replacements') +
+        listProperty(nativeProperties, 'shared_exclusions')
+def replacementRoots = [targetSource] + overlays
 def existsInTarget = { String relative ->
-    ['main/kotlin', 'main/java', 'test/kotlin', 'test/java'].any { sub ->
-        new File(targetSource, "$sub/$relative").isFile()
+    replacementRoots.any { root ->
+        ['main/kotlin', 'main/java', 'test/kotlin', 'test/java', 'kotlin', 'java'].any { sub ->
+            new File(root, "$sub/$relative").isFile()
+        }
     }
 }
 def missingReplacements = replacedPaths.findAll { !existsInTarget(it) }
@@ -41,19 +70,42 @@ if (!missingReplacements.isEmpty()) {
             "如果这一版确实不需要该文件，请改写到 shared_exclusions。"
     )
 }
-def replacedOrExcluded = replacedPaths + excludedOnlyPaths
-if (!replacedOrExcluded.isEmpty()) {
-    def excluded = [] as Set
-    ['main/kotlin', 'main/java', 'test/kotlin', 'test/java'].each { sub ->
-        def root = new File(commonSource, sub).absolutePath + File.separator
-        replacedOrExcluded.each { excluded.add(root + it.replace('/', java.io.File.separator)) }
+def sharedExclusions = replacedPaths + excludedOnlyPaths
+// 同路径文件由目标、家族适配、原生适配、共享代码依次提供。
+def mainSources = [new File(targetSource, 'main')] + overlays
+if (nativeSource != null) mainSources.add(new File(nativeSource, 'main'))
+mainSources.addAll([new File(commonSource, 'main'), new File(coreSource, 'main')])
+def testSources = [new File(targetSource, 'test')]
+if (nativeSource != null) testSources.add(new File(nativeSource, 'test'))
+testSources.add(new File(commonSource, 'test'))
+def sourceTypes = ['kotlin', 'java', 'resources']
+def rootsFor = { List<File> parents ->
+    sourceTypes.collectEntries { type ->
+        [(type): parents.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
     }
-    [sourceSets.main.kotlin, sourceSets.main.java, sourceSets.test.kotlin, sourceSets.test.java].each { set ->
-        set.exclude { element -> excluded.contains(element.file.absolutePath) }
+}
+def mainRoots = rootsFor(mainSources)
+def testRoots = rootsFor(testSources)
+def excludeSource = { File file, List<java.nio.file.Path> roots, String sourceSet, String type ->
+    def path = file.toPath().toAbsolutePath().normalize()
+    int index = roots.findIndexOf { path.startsWith(it) }
+    if (index < 0) return false
+    def root = roots[index]
+    def relative = root.relativize(path)
+    def name = relative.toString().replace(File.separator, '/')
+    def nativeRoot = nativeSource != null ?
+            new File(nativeSource, "$sourceSet/$type").toPath().toAbsolutePath().normalize() : null
+    def commonRoot = new File(commonSource, "$sourceSet/$type").toPath().toAbsolutePath().normalize()
+    boolean useShared = matchesSource(name, allowShared)
+    def excludedAt = { int candidate ->
+        if (candidate == 0) return false
+        if (matchesSource(name, sourceExclusions)) return true
+        if (roots[candidate] == nativeRoot && useShared) return true
+        roots[candidate] == commonRoot && type != 'resources' &&
+                (name in sharedExclusions || (!useShared && name in inheritedExclusions))
     }
-    // allSource 不继承上面的排除，sourcesJar 会把共享与目标两份同名文件都打进去，这里单独排一次。
-    tasks.matching { it.name == 'sourcesJar' }.configureEach {
-        exclude { element -> excluded.contains(element.file.absolutePath) }
+    excludedAt(index) || (0..<index).any { candidate ->
+        !excludedAt(candidate) && roots[candidate].resolve(relative).toFile().isFile()
     }
 }
 
@@ -101,31 +153,30 @@ if (targetProperties.getProperty('drop_alias_facades', '') == 'true') {
 // Gradle 9 会在配置期无锁解析对方配置而报错，Gradle 10 也不再允许。
 def dataRunName = targetProperties.getProperty('data_run', 'clientData')
 sourceSets {
-    main {
+    main { set ->
         // 核心源码也并进主源集：开发运行时核心类必须和平台同属一个模组模块，
         // 否则 FML 的模块看不到它们（ClassNotFoundException）。
-        kotlin.setSrcDirs([
-                new File(repositoryRoot, 'shared/core/src/main/kotlin'),
-                new File(commonSource, 'main/kotlin'),
-                new File(targetSource, 'main/kotlin'),
-        ])
-        java.setSrcDirs([new File(commonSource, 'main/java'), new File(targetSource, 'main/java')])
+        sourceTypes.each { type ->
+            def roots = mainRoots[type]
+            def directorySet = type == 'kotlin' ? set.extensions.getByName(type) : set.getProperty(type)
+            directorySet.setSrcDirs(roots.collect { it.toFile() })
+            directorySet.exclude { element -> excludeSource(element.file, roots, 'main', type) }
+        }
         if (project.hasProperty('pdCaptureDir')) {
             def captureSources = new File(repositoryRoot, 'tools/framebuffer-capture')
             java.srcDir(new File(captureSources, 'common'))
-            java.srcDir(new File(captureSources, targetProperties.getProperty('minecraft_version') == '1.21.1' ? 'legacy' : 'modern'))
+            java.srcDir(new File(captureSources, legacyClient ? 'legacy' : 'modern'))
         }
-        resources.setSrcDirs([
-                new File(repositoryRoot, 'shared/core/src/main/resources'),
-                new File(commonSource, 'main/resources'),
-                new File(targetSource, 'main/resources'),
-                generatedResources,
-        ])
+        resources.srcDir(generatedResources)
+        resources.exclude 'fabric.mod.json', 'particledrawing.fabric*.mixins.json'
     }
-    test {
-        kotlin.setSrcDirs([new File(commonSource, 'test/kotlin'), new File(targetSource, 'test/kotlin')])
-        java.setSrcDirs([new File(commonSource, 'test/java'), new File(targetSource, 'test/java')])
-        resources.setSrcDirs([new File(commonSource, 'test/resources'), new File(targetSource, 'test/resources')])
+    test { set ->
+        sourceTypes.each { type ->
+            def roots = testRoots[type]
+            def directorySet = type == 'kotlin' ? set.extensions.getByName(type) : set.getProperty(type)
+            directorySet.setSrcDirs(roots.collect { it.toFile() })
+            directorySet.exclude { element -> excludeSource(element.file, roots, 'test', type) }
+        }
     }
 }
 
@@ -159,6 +210,9 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
 java.withSourcesJar()
+tasks.named('sourcesJar') {
+    exclude { element -> sourceTypes.any { type -> excludeSource(element.file, mainRoots[type], 'main', type) } }
+}
 
 tasks.withType(Test).configureEach {
     workingDir repositoryRoot
@@ -194,8 +248,8 @@ runs {
         if (project.hasProperty('pdRecordProfile')) {
             def profile = project.file(project.property('pdRecordProfile'))
             workingDirectory project.layout.dir(providers.provider { profile })
-            // NeoForge 1.21.1 的运行配置已传入 --gameDir .，这里仅切换工作目录。
-            if (targetProperties.getProperty('minecraft_version') != '1.21.1') {
+            // 1.21 至 1.21.4 的运行配置已传入 --gameDir .。
+            if (!legacyClient) {
                 arguments '--gameDir', profile.absolutePath
             }
         }
@@ -228,17 +282,21 @@ runs {
     server {
         systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         argument '--nogui'
+        if (project.hasProperty('pdSelfTest')) {
+            systemProperty 'pd.selftest', '1'
+            systemProperty 'pd.selftest.exit', 'true'
+        }
     }
 
     gameTestServer {
         systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
-        // -PpdSelfTest 让服务端启动后跑一遍对外 API 自检，三端共用同一份断言。
+        // GameTest 管理自己的退出时机。
         if (project.hasProperty('pdSelfTest')) {
             systemProperty 'pd.selftest', '1'
         }
     }
 
-    // 数据生成运行名随 NeoGradle 版本变化：26.x 是 clientData，1.21.1 是 data
+    // 数据生成运行名随 NeoForge 版本变化。
     if (dataRunName == 'data') {
         data {
             arguments.addAll '--mod', project.mod_id, '--all', '--output', generatedResources.absolutePath,
@@ -301,6 +359,7 @@ tasks.withType(ProcessResources).configureEach {
             mod_name               : mod_name,
             mod_license            : mod_license,
             mod_version            : mod_version,
+            sodium_terrain_config  : minecraft121 ? '\n[[mixins]]\nconfig="particledrawing.sodium-terrain.mixins.json"' : '',
     ]
     inputs.properties replaceProperties
 
@@ -386,6 +445,11 @@ tasks.register('verifyPackagedCore') {
     doLast {
         def archive = new java.util.zip.ZipFile(modJar.get().archiveFile.get().asFile)
         try {
+            def requireEntry = { String path ->
+                def entry = archive.getEntry(path)
+                if (entry == null) throw new GradleException("模组 JAR 缺少 $path")
+                entry
+            }
             [
                 'work/nekow/particledrawing/animation/ClientAnimationPlayer.class',
                 'work/nekow/particledrawing/animation/PdrawcReader.class',
@@ -393,9 +457,25 @@ tasks.register('verifyPackagedCore') {
                 'work/nekow/particledrawing/math/Vec3.class',
                 'work/nekow/particledrawing/platform/audio/StbOggReader.class',
                 'META-INF/services/work.nekow.particledrawing.animation.script.ScriptWavePcm$OggReader',
-            ].each { path ->
-                if (archive.getEntry(path) == null) throw new GradleException("模组 JAR 缺少核心或宿主实现: $path")
+            ].each(requireEntry)
+            def modMetadata = archive.getInputStream(requireEntry('META-INF/neoforge.mods.toml')).withCloseable {
+                it.getText('UTF-8')
             }
+            def configs = modMetadata =~ /(?m)^\s*config\s*=\s*"([^"]+\.mixins\.json)"/
+            if (!configs.find()) throw new GradleException('模组 JAR 缺少 Mixin 配置声明')
+            configs.reset()
+            configs.each { match ->
+                def config = archive.getInputStream(requireEntry(match[1])).withCloseable {
+                    new groovy.json.JsonSlurper().parse(it)
+                }
+                ['mixins', 'client', 'server'].each { side ->
+                    config[side]?.each { mixin ->
+                        requireEntry("${config.package.replace('.', '/')}/${mixin.replace('.', '/')}.class")
+                    }
+                }
+                if (config.plugin) requireEntry(config.plugin.replace('.', '/') + '.class')
+            }
+            if (bundleKotlin) requireEntry('kotlin/jvm/internal/Intrinsics.class')
             if (jarJarKotlin) {
                 def metadataEntry = archive.getEntry('META-INF/jarjar/metadata.json')
                 if (metadataEntry == null) throw new GradleException('模组 JAR 缺少 Jar-in-Jar 元数据')

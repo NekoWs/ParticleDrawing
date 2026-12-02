@@ -3,6 +3,9 @@ name: Build
 on: [push, pull_request]
 
 jobs:
+  targets:
+    uses: ./.github/workflows/targets.yml
+
   core:
     runs-on: ubuntu-latest
     steps:
@@ -17,17 +20,12 @@ jobs:
         run: ./gradlew -p shared/core build --console=plain
 
   build:
+    needs: targets
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: neoforge-26.2
-            java: '25'
-          - target: neoforge-26.3
-            java: '25'
-          - target: neoforge-1.21.1
-            java: '21'
+        include: ${{ fromJSON(needs.targets.outputs.neoforge) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,18 +50,27 @@ jobs:
       - name: Build with Gradle
         run: ./gradlew -p platforms/${{ matrix.target }} build --console=plain
 
-      - name: Run required GameTests
+      - name: Run NeoForge server tests
+        env:
+          TARGET: ${{ matrix.target }}
         shell: bash
         run: |
           set -euo pipefail
           test_log="$(mktemp)"
-          ./gradlew -p platforms/${{ matrix.target }} runGameTestServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
-          if ! grep -Eq '\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed' "$test_log"; then
-            echo "::error::GameTest server did not report a successful run of required tests"
-            exit 1
+          if [ -d "platforms/$TARGET/src/gameTest" ] || [ -d platforms/neoforge-common/src/gameTest ]; then
+            ./gradlew -p "platforms/$TARGET" runGameTestServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
+            if ! grep -Eq '\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed' "$test_log"; then
+              echo "::error::GameTest server did not report a successful run of required tests"
+              exit 1
+            fi
+          else
+            run_dir="run/$TARGET/server"
+            mkdir -p "$run_dir"
+            printf 'eula=true\n' > "$run_dir/eula.txt"
+            printf 'level-type=minecraft:flat\n' > "$run_dir/server.properties"
+            ./gradlew -p "platforms/$TARGET" runServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
           fi
-          # 26.x 没有注解式 GameTest，上面的计数只能统计到框架自带的那一个测试；
-          # 真正验证对外 API 的是三端共用的运行时自检，缺这一行就说明它没跑或没过。
+          # 框架自带的 GameTest 无法替代各目标共用的 API 自检。
           if ! grep -q '\[PD-SELFTEST\] PASS' "$test_log"; then
             echo "::error::Runtime self-test did not pass on this target"
             hits="$(grep '\[PD-SELFTEST\]' "$test_log" || true)"
@@ -81,30 +88,13 @@ jobs:
             exit 1
           fi
 
-  fabric-targets:
-    runs-on: ubuntu-latest
-    outputs:
-      minecraft: ${{ steps.targets.outputs.minecraft }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: targets
-        shell: python
-        run: |
-          import json
-          import os
-          from pathlib import Path
-
-          targets = [path.parent.name for path in Path('platforms/fabric/targets').glob('*/target.properties')]
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
-              print('minecraft=' + json.dumps(sorted(targets)), file=outputs)
-
   fabric:
-    needs: fabric-targets
+    needs: targets
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ${{ fromJSON(needs.fabric-targets.outputs.minecraft) }}
+        minecraft: ${{ fromJSON(needs.targets.outputs.fabric) }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Java 21 toolchain

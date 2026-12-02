@@ -94,10 +94,11 @@ jobs:
           chmod +x ./gradlew
           ASSET_DIR="$(mktemp -d "$RUNNER_TEMP/pdraw-release.XXXXXX")"
           MOD_ID="$(sed -n 's/^mod_id=//p' gradle.properties | tr -d '[:space:]')"
-          if [ -d platforms/neoforge-26.3 ]; then
-            for TARGET in neoforge-26.2 neoforge-26.3 neoforge-1.21.1; do
+          if compgen -G 'platforms/neoforge-*/target.properties' > /dev/null; then
+            for PROPERTIES in platforms/neoforge-*/target.properties; do
+              TARGET="$(basename "$(dirname "$PROPERTIES")")"
               ./gradlew -p "platforms/$TARGET" build --console=plain
-              MC_VERSION="$(sed -n 's/^minecraft_version=//p' "platforms/$TARGET/target.properties" | tr -d '[:space:]')"
+              MC_VERSION="$(sed -n 's/^minecraft_version=//p' "$PROPERTIES" | tr -d '[:space:]')"
               ARTIFACT="$MOD_ID-$MC_VERSION-neoforge-$VERSION"
               test -s "platforms/$TARGET/build/libs/$ARTIFACT.jar"
               test -s "platforms/$TARGET/build/libs/$ARTIFACT-sources.jar"
