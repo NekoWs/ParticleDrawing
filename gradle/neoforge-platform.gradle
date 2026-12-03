@@ -218,6 +218,13 @@ version = mod_version
 group = mod_group_id
 repositories {
     mavenCentral()
+    // Resolve NeoForge metadata directly from its release repository.
+    exclusiveContent {
+        forRepository {
+            maven { url = 'https://maven.neoforged.net/releases' }
+        }
+        filter { includeModule 'net.neoforged', 'neoforge' }
+    }
 }
 
 base {
