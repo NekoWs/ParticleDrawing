@@ -10,7 +10,7 @@
 python -B tools/recording/record.py `
   --world 'run/neoforge-26.3/client/saves/PD Command v2 Smoke' `
   --setup path/to/setup.mcfunction `
-  --scene path/to/scene.mcfunction `
+  --scene path/to/scene.mcfunction --pack-video `
   --output build/recordings/cube-entrance.mp4
 ```
 
@@ -19,6 +19,8 @@ python -B tools/recording/record.py `
 `--setup` 可指定拍摄前执行的命令，用于布景和设定视角。`--scene` 可指定预录后执行的命令，用于触发动画。两者都按文件顺序以本地玩家为执行实体，每行一条命令，支持注释。cube 取景脚本适用于空旷测试存档。
 
 默认分辨率为 1280×720，进入场景后等待 3 秒，再预录 0.5 秒并在触发后录 7 秒。`--width`、`--height`、`--warmup`、`--preroll`、`--seconds` 可分别调整。每个渲染帧都会录入，成片以可变帧率保留帧间时间。实际帧率取决于游戏渲染、显卡读回与磁盘吞吐，工具结束后会打印实测帧率。MP4 为无声视频，录制期间需要额外磁盘空间存放原始帧。用 `--help` 查看完整参数。
+
+`--pack-video` 录制结束后自动编码 MP4。省略 `--output` 时，在 `build/recordings/` 下生成带时间戳的视频。显式指定 `--output path.mp4` 也使用同一个打包流程。工具校验成片帧数并写入目标位置后，删除原始帧和编码用的临时 PNG。打包失败时会打印原始帧目录，可用 `--pack-video <采集目录>` 重试。
 
 ## 用启动器实例录制
 
@@ -32,7 +34,7 @@ python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实
 
 工具默认选用 `saves/` 下最近写入的存档。找不到包含 `level.dat` 的存档时立即报错。可以用 `--world` 指定已有存档，或加上 `--create-world` 显式创建临时平坦世界。两者互斥。`--create-world` 依赖启动器的版本元数据，使用 `--launch-args` 时请提供已有存档。
 
-省略 `--output` 时，工具在仓库的 `build/recordings/` 输出带时间戳的 PNG。每次运行都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
+省略 `--output` 时，工具在仓库的 `build/recordings/` 输出带时间戳的 PNG，使用 `--pack-video` 时则输出 MP4。每次运行都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
 
 - 支持 Prism/MultiMC 的组件布局、PCL/HMCL 的版本目录、官方启动器的配置档案、CurseForge 的共享 `Install` 目录，以及 Modrinth 的 `profiles` 与 `meta` 缓存。工具从已安装的版本或组件元数据组装 JVM、类路径与游戏参数，并查找对应版本的 Java。
 - 分开存放的缓存可用 `--minecraft-root` 指定。版本无法唯一确定时，用 `--version-json` 指向已安装的版本 JSON。也可分别用 `--world`、`--java-home` 或 `--output` 覆盖默认选择。
@@ -121,7 +123,13 @@ for ($i = 0; $i -lt 500; $i++) {
 | `frames.index` | 每帧「序号 相对纳秒 宽 高」 |
 | `frames.meta` | 宽、高、帧数、首末时间戳与目标帧率 |
 
-合成视频时用 `frames.meta` 的帧数除以首末时间差得到实际帧率，再用 ffmpeg 按这个帧率读 `frames.raw`。
+等录制结束并写完 `frames.meta` 后，用下面的命令按实际帧时间打包。视频校验并写入目标位置后，工具会删除该目录的 `frames.raw`。
+
+```powershell
+python -B tools/recording/record.py --pack-video 'build/manual-capture' `
+  --output build/recordings/manual-capture.mp4
+```
+
 窗口不在前台也能渲染，但不要最小化。
 
 为了完全不影响正在用电脑的人，可以把客户端放到一个不可见的 Windows 桌面上启动：

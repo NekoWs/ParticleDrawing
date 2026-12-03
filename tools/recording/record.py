@@ -41,6 +41,11 @@ def latest_world(game):
     return latest.parent if latest else None
 
 
+def default_output(name, suffix):
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    return ROOT / "build" / "recordings" / f"{name}-{stamp}.{suffix}"
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     world_options = parser.add_mutually_exclusive_group()
@@ -50,6 +55,8 @@ def parse_args():
     parser.add_argument("--setup", type=Path, help="commands to run before recording")
     parser.add_argument("--scene", type=Path, help="commands to run after the pre-roll")
     parser.add_argument("--output", type=Path, help="new .png or .mp4 path (defaults to build/recordings)")
+    parser.add_argument("--pack-video", nargs="?", const=True, type=Path, metavar="CAPTURE_DIR",
+                        help="record an MP4, or pack an existing capture directory, and remove raw frames after verification")
     parser.add_argument("--filmstrip", type=filmstrip_count, nargs="?", const=6, metavar="FRAMES",
                         help="sample a recording into a horizontal PNG strip (default: 6 frames)")
     parser.add_argument("--platform", choices=("1.21.1", "26.2", "26.3"), default="26.3",
@@ -71,6 +78,19 @@ def parse_args():
     parser.add_argument("--offline", action="store_true", help="use cached Gradle dependencies")
     parser.add_argument("--diagnostics", action="store_true", help="log command results and preserve the client log")
     args = parser.parse_args()
+    if args.pack_video:
+        if args.filmstrip or (args.output and args.output.suffix.lower() != ".mp4"):
+            parser.error("--pack-video requires an MP4 output and cannot be used with --filmstrip")
+        if args.output is None:
+            name = args.instance.resolve().name if args.instance else "recording"
+            args.output = default_output(name, "mp4")
+        if isinstance(args.pack_video, Path):
+            args.pack_video = args.pack_video.resolve()
+            if not args.pack_video.is_dir():
+                parser.error("--pack-video CAPTURE_DIR requires an existing capture directory")
+            if args.output.exists():
+                parser.error("--output must be a new .mp4 file")
+            return args
     if any(size < 2 or size % 2 for size in (args.width, args.height)):
         parser.error("--width and --height must be positive even integers")
     if args.create_world and (not args.instance or args.launch_args):
@@ -99,9 +119,8 @@ def parse_args():
                 hint = "Specify --world." if args.launch_args else "Specify --world or use --create-world."
                 parser.error(f"No saved world with level.dat found in {args.game_dir / 'saves'}. {hint}")
         if not args.output:
-            stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             name = "filmstrip" if args.filmstrip else "screenshot"
-            args.output = ROOT / "build" / "recordings" / f"{args.instance.name}-{name}-{stamp}.png"
+            args.output = default_output(f"{args.instance.name}-{name}", "png")
     if not args.create_world and (args.world is None or not (args.world / "level.dat").is_file()):
         parser.error("--world must point to a saved world folder containing level.dat")
     if args.output is None or args.output.suffix.lower() not in {".png", ".mp4"} or args.output.exists():
@@ -298,31 +317,36 @@ def encode(ffmpeg, ffprobe, capture, output, filmstrip=None):
         return
     times = timestamps(capture, count, width, height)
     print(f"Encoding {count} frames at {width}x{height}...", flush=True)
-    pngs = capture / "images"
-    pngs.mkdir()
-    run_command(base + raw_input + ["-threads", "4", "-compression_level", "1", str(pngs / "%08d.png")])
+    with tempfile.TemporaryDirectory(prefix="pd-encode-", dir=output.parent) as staging:
+        encode_video(base, raw_input, ffprobe, Path(staging), output, times)
+    raw.unlink()
+    seconds = times[-1] / 1e9
+    print(f"{output}\n{count} frames, {seconds:.2f} s, {(count - 1) / seconds:.1f} measured fps", flush=True)
+
+
+def encode_video(base, raw_input, ffprobe, staging, output, times):
+    count = len(times)
+    run_command(base + raw_input + ["-threads", "4", "-compression_level", "1", str(staging / "%08d.png")])
     milliseconds = [0]
     for stamp in times[1:]:
         milliseconds.append(max(milliseconds[-1] + 1, (stamp + 500_000) // 1_000_000))
-    manifest = pngs / "frames.ffconcat"
+    manifest = staging / "frames.ffconcat"
     with manifest.open("w", encoding="ascii", newline="\n") as entries:
         entries.write("ffconcat version 1.0\n")
         for i, stamp in enumerate(milliseconds):
             entries.write(f"file {i + 1:08}.png\noption framerate 1000\n")
             if i + 1 < count:
                 entries.write(f"duration {(milliseconds[i + 1] - stamp) / 1000:.3f}\n")
-    movie = capture / "recording.mp4"
+    movie = staging / "recording.mp4"
     run_command(base + ["-f", "concat", "-safe", "0", "-i", manifest.name, "-fps_mode", "passthrough",
                         "-c:v", "libx264", "-enc_time_base", "1:1000", "-pix_fmt", "yuv420p", "-crf", "17",
-                        "-movflags", "+faststart", str(movie)], cwd=pngs)
+                        "-movflags", "+faststart", str(movie)], cwd=staging)
     encoded = subprocess.check_output([ffprobe, "-v", "error", "-select_streams", "v:0",
                                        "-show_entries", "stream=nb_frames", "-of", "csv=p=0", str(movie)],
                                       text=True, creationflags=subprocess.CREATE_NO_WINDOW).strip()
     if encoded != str(count):
         raise RuntimeError(f"Encoded {encoded} frames instead of {count}")
     movie.rename(output)
-    seconds = times[-1] / 1e9
-    print(f"{output}\n{count} frames, {seconds:.2f} s, {(count - 1) / seconds:.1f} measured fps", flush=True)
 
 
 def main():
@@ -334,7 +358,14 @@ def main():
         raise SystemExit("ffmpeg must be on PATH; MP4 recording also requires ffprobe.")
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(args.pack_video, Path):
+        try:
+            encode(ffmpeg, ffprobe, args.pack_video, args.output)
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            raise SystemExit(str(error)) from None
+        return
     session = Path(tempfile.mkdtemp(prefix="pd-record-", dir=args.output.parent))
+    pending_capture = None
     try:
         log = session / "client.log"
         try:
@@ -346,12 +377,15 @@ def main():
                 print(f"World: {world}\nJava: {args.java}", flush=True)
             profile, capture = prepare(args, session)
             record(args, profile, capture, log)
+            if args.output.suffix.lower() == ".mp4":
+                pending_capture = capture
             encode(ffmpeg, ffprobe, capture, args.output, args.filmstrip)
+            pending_capture = None
             if args.diagnostics and log.is_file():
                 saved_log = args.output.with_suffix(".log")
                 shutil.copyfile(log, saved_log)
                 print(f"Client log: {saved_log}")
-        except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        except (OSError, RuntimeError, ValueError, KeyError, subprocess.CalledProcessError) as error:
             if log.is_file():
                 with tempfile.NamedTemporaryFile(prefix="pd-record-", suffix=".log", dir=args.output.parent,
                                                  delete=False) as saved_log:
@@ -368,8 +402,11 @@ def main():
                             print(line, file=sys.stderr)
             raise SystemExit(str(error)) from None
     finally:
-        # Windows may keep JIJ/cache JARs mapped briefly after the client exits.
-        shutil.rmtree(session, ignore_errors=True)
+        if pending_capture is not None and (pending_capture / "frames.raw").is_file():
+            print(f"Raw capture retained at {pending_capture}", file=sys.stderr)
+        else:
+            # Windows may keep JIJ/cache JARs mapped briefly after the client exits.
+            shutil.rmtree(session, ignore_errors=True)
 
 
 if __name__ == "__main__":
