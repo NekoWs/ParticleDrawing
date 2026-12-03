@@ -90,6 +90,7 @@
   "particledrawing.error.entity.handle_invalid": "实体句柄 %1$s 无效。",
   "particledrawing.error.entity.handle_reserved": "实体句柄 %1$s 已保留。",
   "particledrawing.error.exit.scale": "退场尺寸必须是非负有限值。",
+  "particledrawing.error.exit.shrinking": "此组正在收束并移除。可再次调用 shrinkAndRemove 调整退场，或用 remove 立即移除。",
   "particledrawing.error.expression.alpha": "a 需要在 0..1。",
   "particledrawing.error.expression.anchor_formula": "输入锚点偏移公式。",
   "particledrawing.error.expression.array_components": "数组元素不足。",

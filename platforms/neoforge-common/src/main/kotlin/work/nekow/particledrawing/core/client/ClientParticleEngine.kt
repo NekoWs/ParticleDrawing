@@ -52,13 +52,9 @@ class ClientParticleEngine {
     // track 的逐 tick 插值缓冲（网络线程写、客户端主线程每 tick 消费一条）
     private val trackBuffers: MutableMap<UUID, TrackBuffer> = ConcurrentHashMap()
 
-    /** 尺寸退场观察：同一 exitId 的新 version 覆盖旧观察。 */
-    private class ExitWatch(val version: Int, val durationTicks: Int) {
-        val ids = LinkedHashSet<UUID>()
-        var ready = false
+    private val exitWatches = ClientExitWatches(particles::get, ::startExitFade) { id, version ->
+        PlatformCompat.sendToServer(ParticleExitCompletePayload(id, version))
     }
-
-    private val exitWatches: MutableMap<UUID, ExitWatch> = ConcurrentHashMap()
 
     // 带寿命曲线的粒子：每渲染帧刷新颜色/缩放（淡出/收缩逐帧才连续）。
     // 位置不在这里动：每帧改写 xo/x 会把插值端点折叠成同值对，破坏 partialTick 扫掠。
@@ -311,7 +307,7 @@ class ClientParticleEngine {
         rp.setLightLevel(lightLevel)
         // 动画/编辑器语义：glow + 光照等级 > 0 即向外投光；等级曲线后起亮时补开标记
         if (lightLevel > 0 && glowing) rp.enableEmitsLight()
-        lightIndex.refresh(rp.id(), wasLight, lightsUp(rp.emitsLight(), lightLevel))
+        lightIndex.refresh(rp.id(), wasLight, lightsUp(rp))
         bridge?.let {
             it.syncPosition(pos.x, pos.y, pos.z, snap, resetEffects)
             it.syncColor(color.r, color.g, color.b, color.a)
@@ -546,7 +542,7 @@ class ClientParticleEngine {
         }
         for (id in deadIds) removeOne(id, keepTrail = true)
         deadIds.clear()
-        checkExitWatches()
+        exitWatches.tick()
         ClientParticleFields.refresh()
         ClientParticleSources.tick()
         ClientSyncedRecipes.tick(this)
@@ -561,51 +557,19 @@ class ClientParticleEngine {
         durationTicks: Int,
         ids: Collection<UUID>,
         last: Boolean,
+        shrinkAndDim: EasingType? = null,
+        append: Boolean = false,
     ) {
-        val existing = exitWatches[exitId]
-        val watch = when {
-            existing == null || version > existing.version ->
-                ExitWatch(version, durationTicks).also { exitWatches[exitId] = it }
-            version == existing.version -> existing
-            else -> return
-        }
-        watch.ids.addAll(ids)
-        if (last) watch.ready = true
-        if (watch.ready) checkExitWatch(exitId, watch)
+        exitWatches.receive(exitId, version, durationTicks, ids, last, shrinkAndDim, append)
     }
 
-    private fun checkExitWatch(exitId: UUID, watch: ExitWatch) {
-        if (!watch.ready || exitWatches[exitId] !== watch) return
-        val now = particles.values.maxOfOrNull { it.engineTimeMs() } ?: 0L
-        for (id in watch.ids) {
-            val rp = particles[id] ?: continue
-            val end = rp.scaleCompletionAtMs() ?: return
-            if (now < end) return
-        }
-        exitWatches.remove(exitId)
-        PlatformCompat.sendToServer(ParticleExitCompletePayload(exitId, watch.version))
-    }
-
-    private fun checkExitWatches() {
-        if (exitWatches.isEmpty()) return
-        val now = particles.values.maxOfOrNull { it.engineTimeMs() } ?: 0L
-        val it = exitWatches.entries.iterator()
-        while (it.hasNext()) {
-            val (exitId, watch) = it.next()
-            if (!watch.ready) continue
-            var done = true
-            for (id in watch.ids) {
-                val rp = particles[id] ?: continue
-                val end = rp.scaleCompletionAtMs()
-                if (end == null || now < end) {
-                    done = false
-                    break
-                }
-            }
-            if (!done) continue
-            exitWatches.remove(exitId)
-            PlatformCompat.sendToServer(ParticleExitCompletePayload(exitId, watch.version))
-        }
+    private fun startExitFade(rp: RenderParticle, durationTicks: Int, easing: EasingType) {
+        val partialTick = ClientGpuParticles.partialTick
+        val bridge = bridges[rp.id()]
+        rp.visualScaleAt(partialTick, curveScaleBuf, !takeover.hasAppearance(rp.id()))
+        // 顶点半宽高含贴图倍率、帧插值和速度拉伸，采样后按同一余量收束。
+        rp.startExitFade(curveScaleBuf, bridge?.sampledWidth(partialTick) ?: 0f,
+            bridge?.sampledHeight(partialTick) ?: 0f, partialTick, durationTicks, easing)
     }
 
     /**

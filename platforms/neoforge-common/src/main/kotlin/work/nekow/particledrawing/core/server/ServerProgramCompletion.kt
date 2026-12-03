@@ -123,6 +123,7 @@ object ServerProgramCompletion {
 
     /** 销毁整组粒子，并让客户端停掉这段程序（粒子已经没了，程序继续跑没有意义）。 */
     private fun destroy(groupId: UUID, dimensionId: UUID) {
+        if (ServerExitCompletion.isShrinking(groupId)) return
         val level = levelOf(LoaderPlatform.currentServer, dimensionId) ?: return
         val recipients = ServerProgramDelivery.sentPlayersOf(groupId)
         ServerProgramDelivery.clear(groupId)

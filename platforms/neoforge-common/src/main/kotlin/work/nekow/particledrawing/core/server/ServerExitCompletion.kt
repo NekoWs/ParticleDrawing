@@ -1,44 +1,33 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.level.ServerPlayer
-import work.nekow.particledrawing.platform.LoaderPlatform
+import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ParticleExitWatchPayload
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * 尺寸退场的完成账本。
- *
- * 服务端只负责登记与兜底，真正的“收束完成”由客户端按每个成员的实际缩放缓动回报；
- * 删除因此不按固定 `duration + 2` 估算。重定向会递增版本，旧回报与旧兜底都作废。
- *
- * 兜底只在参与玩家全部离线、换维度、不再追踪全部成员或维度卸载后清理；
- * 客户端在线但暂停时不按固定时长删除。线程约定：主线程。
- */
+/** 客户端按实际粒子进度回报退场终点。仅服务端主线程登记、确认和回收。 */
 object ServerExitCompletion {
 
-    /** 到期后先复查参与玩家是否仍在线，再决定清理还是继续等。 */
     private const val FALLBACK_MARGIN_TICKS = 40
 
-    private class Entry(val dimensionId: UUID) {
-        var version: Int = 0
-        var done: Boolean = false
-        var removeAction: (() -> Unit)? = null
-        var ids: List<UUID> = emptyList()
-
-        /** 需要回报的玩家：只包含同时追踪全部成员的玩家。 */
-        val pendingPlayers: MutableSet<UUID> = HashSet()
+    private class Entry(
+        val dimensionId: UUID,
+        val ids: List<UUID>,
+        val durationTicks: Int,
+        val shrinkAndDim: EasingType?,
+        val removeAction: (() -> Unit)?,
+    ) {
+        val fallbackOwner = UUID.randomUUID()
+        val pending = HashMap<UUID, Int>()
     }
 
     private val entries = ConcurrentHashMap<UUID, Entry>()
+    private var nextVersion = 0
 
-    /**
-     * 登记一次退场观察。重复调用同一 [exitId] 视为重定向。
-     *
-     * @param ids 成员粒子；空列表立即完成
-     * @param durationTicks 本次尺寸收束的最长时长，仅用于兜底
-     */
+    /** 普通尺寸缓动：维持原有的全成员观察范围。 */
     fun start(
         exitId: UUID,
         dimensionId: UUID,
@@ -46,94 +35,104 @@ object ServerExitCompletion {
         durationTicks: Int,
         players: Collection<ServerPlayer>,
         removeAction: (() -> Unit)?,
-    ) {
-        val entry = entries.computeIfAbsent(exitId) { Entry(dimensionId) }
-        entry.version++
-        entry.done = false
-        entry.removeAction = removeAction
-        entry.ids = ids
-        entry.pendingPlayers.clear()
-        val version = entry.version
+    ) = start(exitId, dimensionId, ids, durationTicks, players, null, removeAction)
 
+    internal fun start(
+        exitId: UUID,
+        dimensionId: UUID,
+        ids: List<UUID>,
+        durationTicks: Int,
+        players: Collection<ServerPlayer>,
+        shrinkAndDim: EasingType?,
+        removeAction: (() -> Unit)?,
+    ) {
+        cancel(exitId)
+        val entry = Entry(dimensionId, ids.toList(), durationTicks, shrinkAndDim, removeAction)
+        entries[exitId] = entry
         if (ids.isEmpty()) {
             finish(exitId, entry)
             return
         }
 
-        val tracking = ServerParticleEngine.get(dimensionId)?.playersTrackingAll(ids) ?: emptySet()
-        val recipients = players.filter { it.uuid in tracking }
-        entry.pendingPlayers.addAll(recipients.map { it.uuid })
-
-        if (recipients.isNotEmpty()) {
-            val chunks = ids.chunked(ParticleExitWatchPayload.MAX_BATCH)
-            for ((index, chunk) in chunks.withIndex()) {
-                val payload = ParticleExitWatchPayload(
-                    exitId,
-                    version,
-                    durationTicks.coerceAtLeast(0),
-                    chunk,
-                    index == chunks.lastIndex,
-                )
-                for (player in recipients) LoaderPlatform.sendToPlayer(player, payload)
+        val engine = ServerParticleEngine.get(dimensionId)
+        if (engine != null) {
+            for (player in players) {
+                val visible = engine.trackedMembers(player.uuid, ids)
+                if (visible.isEmpty() || (shrinkAndDim == null && visible.size != ids.size)) continue
+                deliver(exitId, entry, player.uuid, visible, append = false) { LoaderPlatform.sendToPlayer(player, it) }
             }
         }
-        scheduleFallback(exitId, entry, version, durationTicks)
+        scheduleFallback(exitId, entry, durationTicks)
     }
 
-    /** 某个追踪玩家的完成回报；迟到、旧版本或非参与玩家直接丢弃。 */
+    /** 先发送出生与组程序，再给该玩家追加进入视距的成员。 */
+    internal fun onTracked(groupId: UUID, playerId: UUID, ids: List<UUID>, send: (ParticleExitWatchPayload) -> Unit) {
+        val entry = entries[groupId] ?: return
+        if (entry.shrinkAndDim != null && ids.isNotEmpty()) {
+            deliver(groupId, entry, playerId, ids, append = playerId in entry.pending, send)
+        }
+    }
+
+    private fun deliver(
+        exitId: UUID, entry: Entry, playerId: UUID, ids: List<UUID>, append: Boolean,
+        send: (ParticleExitWatchPayload) -> Unit,
+    ) {
+        // 追加时换版本，追加前已在途的回报不能代替新成员的完成信号。
+        val version = ++nextVersion
+        entry.pending[playerId] = version
+        val chunks = ids.chunked(ParticleExitWatchPayload.MAX_BATCH)
+        for ((index, chunk) in chunks.withIndex()) {
+            send(ParticleExitWatchPayload(
+                exitId, version, entry.durationTicks, chunk, index == chunks.lastIndex, entry.shrinkAndDim, append,
+            ))
+        }
+    }
+
     fun complete(exitId: UUID, version: Int, playerId: UUID) {
         val entry = entries[exitId] ?: return
-        if (entry.done || entry.version != version) return
-        if (!entry.pendingPlayers.remove(playerId)) return
-        if (entry.pendingPlayers.isEmpty()) finish(exitId, entry)
+        if (!entry.pending.remove(playerId, version)) return
+        if (entry.pending.isEmpty()) finish(exitId, entry)
     }
 
-    /** 是否仍有未完成的退场观察（用于命名状态）。 */
-    fun isPending(exitId: UUID): Boolean = entries[exitId]?.done == false
+    fun isPending(exitId: UUID): Boolean = entries.containsKey(exitId)
+
+    internal fun isShrinking(groupId: UUID): Boolean = entries[groupId]?.shrinkAndDim != null
 
     fun cancel(exitId: UUID) {
-        entries.remove(exitId)
+        entries.remove(exitId)?.let { AnimationScheduler.cancelOwned(it.fallbackOwner) }
     }
 
     fun clearDimension(dimensionId: UUID) {
-        entries.keys.removeIf { entries[it]?.dimensionId == dimensionId }
+        for ((id, entry) in entries) if (entry.dimensionId == dimensionId) cancel(id)
     }
 
     fun clearAll() {
-        entries.clear()
+        for (id in entries.keys) cancel(id)
     }
 
     fun size(): Int = entries.size
 
-    private fun scheduleFallback(exitId: UUID, entry: Entry, version: Int, durationTicks: Int) {
-        val delay = durationTicks.coerceIn(0, Int.MAX_VALUE - FALLBACK_MARGIN_TICKS) +
-            FALLBACK_MARGIN_TICKS
-        AnimationScheduler.schedule(entry.dimensionId, delay) {
-            val current = entries[exitId] ?: return@schedule
-            if (current !== entry || current.done || current.version != version) return@schedule
-
-            // 还有参与玩家在线且仍追踪全部成员时不能按固定时长删；暂停/卡顿只会让完成信号晚到。
-            // 玩家离线、换维度或批量成员被移出视野后，才从待回报集合移除并走兜底。
-            val tracking = ServerParticleEngine.get(current.dimensionId)
-                ?.playersTrackingAll(current.ids) ?: emptySet()
-            current.pendingPlayers.retainAll(tracking)
-            current.pendingPlayers.removeIf { !isOnline(it, current.dimensionId) }
-            if (current.pendingPlayers.isNotEmpty()) {
-                scheduleFallback(exitId, current, version, 0)
-                return@schedule
+    private fun scheduleFallback(exitId: UUID, entry: Entry, durationTicks: Int) {
+        val delay = durationTicks.coerceIn(0, Int.MAX_VALUE - FALLBACK_MARGIN_TICKS) + FALLBACK_MARGIN_TICKS
+        AnimationScheduler.scheduleOwned(entry.dimensionId, delay, entry.fallbackOwner) {
+            val engine = ServerParticleEngine.get(entry.dimensionId)
+            val tracking = if (entry.shrinkAndDim == null) engine?.playersTrackingAll(entry.ids).orEmpty() else null
+            entry.pending.keys.removeIf { playerId ->
+                val watching = tracking?.contains(playerId) ?: (engine?.playerTracksGroup(playerId, exitId) == true)
+                !watching || !onlineInDimension(playerId, entry.dimensionId)
             }
-            finish(exitId, current)
+            if (entry.pending.isEmpty()) finish(exitId, entry) else scheduleFallback(exitId, entry, 0)
         }
     }
 
-    private fun isOnline(playerId: UUID, dimensionId: UUID): Boolean {
+    private fun onlineInDimension(playerId: UUID, dimensionId: UUID): Boolean {
         val player = LoaderPlatform.currentServer?.playerList?.getPlayer(playerId) ?: return false
         return ParticleUtils.dimensionUUID(player.level()) == dimensionId
     }
 
     private fun finish(exitId: UUID, entry: Entry) {
-        entry.done = true
-        entries.remove(exitId)
+        if (!entries.remove(exitId, entry)) return
+        AnimationScheduler.cancelOwned(entry.fallbackOwner)
         entry.removeAction?.invoke()
     }
 }

@@ -2,6 +2,7 @@ package work.nekow.particledrawing.api
 
 import work.nekow.particledrawing.core.server.ServerExitCompletion
 import java.util.UUID
+import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
@@ -23,6 +24,7 @@ class ParticleSizeExit internal constructor(private val exit: ExitSpec) {
      * 目标在缓动结束时落地；只作用于成员自身，不改变组轴心、速度或位置。
      */
     fun to(value: Double, over: Time, easing: Ease = Ease.LINEAR): ExitSpec {
+        exit.checkAvailable()
         requireLocalized(value.isFinite() && value >= 0.0) { translation("error.exit.scale") }
         over.requirePositive(translation("field.exit_time").resolve())
         val ticks = over.requireWholeTicks(translation("field.exit_time").resolve())
@@ -74,8 +76,13 @@ class ExitSpec internal constructor(
         if (ticks > maxTicks) maxTicks = ticks
     }
 
+    internal fun checkAvailable() {
+        checkLocalized(!ServerExitCompletion.isShrinking(token)) { translation("error.exit.shrinking") }
+    }
+
     internal fun apply() {
         if (applied) return
+        checkAvailable()
         applied = true
         if (maxTicks <= 0) {
             ServerExitCompletion.cancel(token)

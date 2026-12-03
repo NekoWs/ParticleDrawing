@@ -55,6 +55,7 @@ import work.nekow.particledrawing.api.Frames
 import work.nekow.particledrawing.api.PartSelector
 import work.nekow.particledrawing.api.ParticleBatch
 import work.nekow.particledrawing.api.ParticleGroup
+import work.nekow.particledrawing.api.ParticleHandle
 import work.nekow.particledrawing.api.ParticleManager
 import work.nekow.particledrawing.api.TypedExpressionBuilder
 import work.nekow.particledrawing.api.cos
@@ -87,6 +88,7 @@ private fun compileReadableDsl(
     manager: ParticleManager,
     group: ParticleGroup,
     batch: ParticleBatch,
+    handle: ParticleHandle,
     holder: net.minecraft.world.entity.Entity,
     center: Vec3,
     forward: Vec3,
@@ -128,6 +130,22 @@ private fun compileReadableDsl(
         part("teeth", PartSelector { index, edge, _ -> edge == 0 && index % 2 == 0 }, color = Color.ORANGE)
     }
     shape.part("teeth")?.resize(0.5f, 4, Ease.OUT)
+
+    group.fadeIn(4, Ease.OUT)
+        .move(forward, 8, Ease.IN_OUT)
+        .move(0, 1, 0, 8, Ease.OUT)
+        .moveAlongOffset(0.5f, 8, Ease.IN_OUT)
+        .movePath(listOf(center, forward), 8, Ease.OUT)
+        .rotate(forward, PI, 6, Ease.IN)
+        .rotate(0, 1, 0, PI, 6, Ease.IN)
+        .scale(2f, 4, Ease.OUT)
+        .scaleBy(0.5f, 4, Ease.IN)
+        .scaleTo(1f, 4, Ease.OUT)
+        .recolor(Color.BLUE, 4, Ease.LINEAR)
+        .setVariableInterpolated("presence", "0", ticks = 6, easing = Ease.IN_OUT)
+        .fadeOut(6, removeAfter = false, easing = Ease.IN)
+        .fadeOut(6, Ease.IN)
+    handle.lightIntensity(0f, 4, Ease.IN_OUT)
 
     batch.exit {
         particleSize.to(0.0, 8.ticks, Ease.LINEAR)
@@ -484,11 +502,18 @@ class ReadableApiTest {
     fun `退场观察与完成载荷按版本编解码`() {
         val exitId = java.util.UUID.randomUUID()
         val ids = listOf(java.util.UUID.randomUUID(), java.util.UUID.randomUUID())
-        val watch = ParticleExitWatchPayload(exitId, 3, 8, ids, true)
-        val watchBuf = FriendlyByteBuf(Unpooled.buffer())
-        ParticleExitWatchPayload.STREAM_CODEC.encode(watchBuf, watch)
-        val decodedWatch = ParticleExitWatchPayload.STREAM_CODEC.decode(watchBuf)
-        assertEquals(watch, decodedWatch)
+        val curves = listOf(null, Ease.IN_OUT, Ease.STEP, Ease.custom(0.2, 0.1, 0.8, 0.9))
+        for (curve in curves) {
+            val watch = ParticleExitWatchPayload(exitId, 3, 8, ids, true, curve?.toEasingType(), append = curve != null)
+            val buf = FriendlyByteBuf(Unpooled.buffer())
+            try {
+                ParticleExitWatchPayload.STREAM_CODEC.encode(buf, watch)
+                assertEquals(watch, ParticleExitWatchPayload.STREAM_CODEC.decode(buf))
+                assertEquals(0, buf.readableBytes())
+            } finally {
+                buf.release()
+            }
+        }
 
         val complete = ParticleExitCompletePayload(exitId, 3)
         val completeBuf = FriendlyByteBuf(Unpooled.buffer())

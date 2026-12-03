@@ -5,15 +5,16 @@ import net.minecraft.network.codec.ByteBufCodecs
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.core.easing.EasingType
 import java.util.UUID
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /**
- * 服务端 → 客户端：观察一批粒子的尺寸退场终点。
+ * 服务端 → 客户端：观察尺寸缓动，或以 [shrinkAndDim] 同时收束尺寸与对外光强。
  *
  * 大组按 [MAX_BATCH] 分段；同一 [exitId] + [version] 的段会合并，只有 [last] 到达后
- * 客户端才开始判定完成。重定向会带更大的 version，旧段与旧完成信号都作废。
+ * 客户端才开始判定完成。[append] 为迟到成员续接原观察，其他新版观察替换旧观察。
  */
 data class ParticleExitWatchPayload(
     val exitId: UUID,
@@ -21,11 +22,16 @@ data class ParticleExitWatchPayload(
     val durationTicks: Int,
     val particleIds: List<UUID>,
     val last: Boolean,
+    val shrinkAndDim: EasingType? = null,
+    val append: Boolean = false,
 ) : CustomPacketPayload {
 
     init {
         requireLocalized(particleIds.size <= MAX_BATCH) { translation("error.packet.exit_limit", particleIds.size, MAX_BATCH) }
         requireLocalized(durationTicks >= 0) { translation("error.packet.exit_duration") }
+        requireLocalized(shrinkAndDim == null || durationTicks > 0) {
+            translation("error.parameter.positive", translation("field.exit_time"))
+        }
     }
 
     companion object {
@@ -48,7 +54,8 @@ data class ParticleExitWatchPayload(
                     val ids = ArrayList<UUID>(count)
                     repeat(count) { ids.add(StreamCodecs.UUID_CODEC.decode(buf)) }
                     val last = buf.readBoolean()
-                    return ParticleExitWatchPayload(exitId, version, duration, ids, last)
+                    val easing = if (buf.readBoolean()) readEasingCompact(buf) else null
+                    return ParticleExitWatchPayload(exitId, version, duration, ids, last, easing, buf.readBoolean())
                 }
 
                 override fun encode(buf: FriendlyByteBuf, p: ParticleExitWatchPayload) {
@@ -61,6 +68,9 @@ data class ParticleExitWatchPayload(
                     ByteBufCodecs.VAR_INT.encode(buf, p.particleIds.size)
                     for (id in p.particleIds) StreamCodecs.UUID_CODEC.encode(buf, id)
                     buf.writeBoolean(p.last)
+                    buf.writeBoolean(p.shrinkAndDim != null)
+                    p.shrinkAndDim?.let { writeEasingCompact(buf, it) }
+                    buf.writeBoolean(p.append)
                 }
             }
     }

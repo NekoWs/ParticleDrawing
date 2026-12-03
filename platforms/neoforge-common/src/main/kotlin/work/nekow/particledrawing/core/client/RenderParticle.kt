@@ -42,6 +42,30 @@ private class LightEase(
     var easing: EasingCurve = LINEAR,
 )
 
+/** 在粒子实际走过的两个更新端点间插值。驱动尺寸和光强时共用同一份余量。 */
+internal class ParticleExitFade(
+    val width: Float, val height: Float, val halfWidth: Float, val halfHeight: Float, val light: Float,
+    private val durationTicks: Int, private val easing: EasingType,
+) {
+    private var steps = 0
+    private var previous = if (durationTicks == 0) 0f else 1f
+    private var current = previous
+
+    fun advance() {
+        previous = current
+        if (steps >= durationTicks) return
+        steps++
+        current = if (steps == durationTicks) 0f
+            else 1f - easing.evaluate(steps.toFloat() / durationTicks).coerceIn(0f, 1f)
+    }
+
+    fun remaining(partialTick: Float): Float =
+        previous + (current - previous) * partialTick.coerceIn(0f, 1f)
+
+    // 最后一段仍可能画出非零值，等整个渲染区间都已经归零再回报。
+    val complete: Boolean get() = steps == durationTicks && previous == 0f && current == 0f
+}
+
 /** 从接手时采样到的光源形状过渡到新目标。 */
 private class LightShapeEase(
     val from: LightShape,
@@ -143,6 +167,16 @@ class RenderParticle(
 
     /** 引擎时钟（毫秒，每 tick +50）：缓动与寿命曲线都按它推进。 */
     private var engineMs: Long = 0L
+
+    internal var exitFade: ParticleExitFade? = null
+        private set
+
+    internal fun startExitFade(size: FloatArray, halfWidth: Float, halfHeight: Float,
+                               partialTick: Float, durationTicks: Int, easing: EasingType) {
+        // 动态光照收集器以 15 为亮度上限；从它实际投出的亮度接手。
+        val light = lightIntensity(partialTick).coerceAtMost(15f)
+        exitFade = ParticleExitFade(size[0], size[1], halfWidth, halfHeight, light, durationTicks, easing)
+    }
 
     // 上一 game tick 的位置（供动态光照按 partialTick 插值）
     private var prevX: Double
@@ -325,6 +359,7 @@ class RenderParticle(
      * 都会连续收束；显式 remove 或死亡后光源不再被收集。
      */
     fun lightIntensity(partialTick: Float = 0f): Float {
+        exitFade?.let { return it.light * it.remaining(partialTick) }
         if ((!emitsLight() && !lightOnly) || lightLevel <= 0) return 0f
         val value = rawLightIntensity(partialTick) + lightTransitionOffset(partialTick)
         return if (value.isFinite()) value.coerceAtLeast(0f) else 0f
@@ -359,6 +394,13 @@ class RenderParticle(
      * 数组顺序 `[长轴, 短轴, Z]`；Z 只存储，不参与广告牌渲染。
      */
     fun visualScaleAt(partialTick: Float, out: FloatArray, applyCurve: Boolean = true) {
+        exitFade?.let {
+            val remaining = it.remaining(partialTick)
+            out[0] = it.width * remaining
+            out[1] = it.height * remaining
+            out[2] = sclArray[2]
+            return
+        }
         out[0] = baseScaleXAt(partialTick)
         out[1] = baseScaleYAt(partialTick)
         out[2] = sclArray[2]
@@ -542,6 +584,7 @@ class RenderParticle(
      */
     fun advanceEngine() {
         engineMs += 50L
+        exitFade?.advance()
         if (lifetimeTicks > 0) ticksAlive++
     }
 

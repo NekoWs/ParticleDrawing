@@ -90,6 +90,7 @@
   "particledrawing.error.entity.handle_invalid": "Invalid entity handle %1$s.",
   "particledrawing.error.entity.handle_reserved": "Entity handle %1$s is reserved.",
   "particledrawing.error.exit.scale": "Use a finite, nonnegative exit size.",
+  "particledrawing.error.exit.shrinking": "This group is shrinking for removal. Call shrinkAndRemove to redirect it or remove to finish immediately.",
   "particledrawing.error.expression.alpha": "Use a in 0..1.",
   "particledrawing.error.expression.anchor_formula": "Enter an anchor offset formula.",
   "particledrawing.error.expression.array_components": "Missing array elements.",

@@ -365,12 +365,11 @@ class BridgeParticle(
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
 
-    /** 本帧实际渲染的宽/高（渲染半宽，已含贴图尺寸系数），只读观察用。 */
     fun sampledWidth(partialTick: Float): Float =
-        blend.widthAt(frameFactor(partialTick)) * (effects?.stretchFactor ?: 1f)
+        blend.widthAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
 
     fun sampledHeight(partialTick: Float): Float =
-        blend.heightAt(frameFactor(partialTick)) / (effects?.stretchFactor ?: 1f)
+        blend.heightAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
 
     /**
      * 返回 quad 高度（原版唯一的尺寸口）。宽度由 OrientedQuadRenderState 单独记着，
@@ -434,7 +433,7 @@ class BridgeParticle(
                 uvRegion.updateFromTexture(entry, uv, animStartNanos, textureClock, age, f)
                 uvChanged = beforeU0 != getU0() || beforeV0 != getV0() || beforeU1 != getU1() || beforeV1 != getV1()
             }
-            val curved = textureClock?.hasAppearanceCurve() == true
+            val curved = textureClock?.hasAppearanceCurve() == true || textureClock?.exitFade?.complete == false
             ParticleInstanceDraws.offer(this, animated || curved, uvChanged || curved)
             if (trail == null) return
         }

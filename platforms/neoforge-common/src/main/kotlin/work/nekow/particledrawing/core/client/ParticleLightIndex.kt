@@ -48,4 +48,4 @@ internal class ParticleLightIndex {
 internal fun lightsUp(emitsLight: Boolean, lightLevel: Int): Boolean = emitsLight && lightLevel > 0
 
 internal fun lightsUp(particle: RenderParticle): Boolean =
-    lightsUp(particle.emitsLight(), particle.lightLevel())
+    lightsUp(particle.emitsLight(), particle.lightLevel()) || (particle.exitFade?.light ?: 0f) > 0f

@@ -287,6 +287,9 @@ class ParticleHandle(
         return this
     }
 
+    fun lightIntensity(multiplier: Float, durationTicks: Int, easing: Ease): ParticleHandle =
+        lightIntensity(multiplier, durationTicks, easing.toEasingType())
+
     /** 服务端记录的目标形状；未配置或粒子已移除时返回 null。 */
     fun lightShape(): LightShape? = data()?.visual()?.lightShape
 

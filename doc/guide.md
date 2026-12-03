@@ -175,7 +175,7 @@ group.updateAnchor(before, now)                  // 相邻两个服务端样本�
 ### 一次性变换
 
 ```kotlin
-group.move(Vec3(0.0, 2.0, 0.0), durationTicks = 30, easing = EasingType.EASE_OUT)
+group.move(Vec3(0.0, 2.0, 0.0), durationTicks = 30, easing = Ease.OUT)
 group.rotate(Vec3(0, 1, 0), radians = Math.PI, durationTicks = 40)   // 绕当前轴心
 group.recolor(Color.BLUE, durationTicks = 20)
 group.scale(ratio = 2f, durationTicks = 15)        // 在当前倍率之上乘 2，半径与视觉大小同步
@@ -244,6 +244,13 @@ group.onAnimationComplete { /* 账本走完时回调 */ }
 带登记版本，账本往后挪（追加指令、缓动重定向、立即赋值取消缓动）时会重排，旧任务自动失效。
 
 位置、尺寸、颜色和透明度按渲染帧插值。首帧接管和显式瞬移直接应用新的位置与外观。
+
+让绕实体运动的发光粒子逐颗收束时，调用 `group.shrinkAndRemove(6.ticks, Ease.IN_OUT)`。
+每个客户端从成员当前显示的宽高和实际对外光强开始退场。实体跟随和环绕继续运行，即使表达式每刻写入
+`sc`，退场仍有自己的进度。一次粒子更新只推进一步，世界时间校正不会跳过中间值，恢复更新后从暂停处继续。
+客户端回报可见成员归零后，服务端移除整组。没有观察者时服务端会兜底回收。
+退场期间可再次调用 `shrinkAndRemove` 从当前值调整剩余时长，或用 `group.remove()` 立即清理。
+同组的 `group.exit { ... }` 与正在进行的 `shrinkAndRemove` 互斥。
 
 ### 持续运动
 
@@ -360,7 +367,7 @@ func setup() {
 ```kotlin
 group.setVariableLive("speed", "2")                          // 直接给常量
 group.setVariableLive("rad", "speed * 2")                    // 标量公式，可引用其它程序变量
-group.setVariableInterpolated("bx", "targetX", ticks = 10)   // 10 tick 内缓动到目标
+group.setVariableInterpolated("bx", "targetX", ticks = 10, easing = Ease.IN_OUT)
 ```
 
 `setVariableLive` 的公式走程序变量作用域，不注入 `t/i/n`，不能引用时间与序号；它会取消同名变量正在进行
@@ -391,7 +398,7 @@ Draw.hexagram(m, center, 3.0,
 circle.fadeIn(20)
     .spin(Vec3(0, 1, 0), Math.PI / 60)
     .delay(60)
-    .move(Vec3(0.0, 4.0, 0.0), 40, EasingType.EASE_IN_OUT)
+    .move(Vec3(0.0, 4.0, 0.0), 40, Ease.IN_OUT)
     .pulse(1.3f, halfPeriodTicks = 12, cycles = 2)
     .delay(30)
     .stopContinuous()

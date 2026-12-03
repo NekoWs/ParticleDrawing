@@ -334,9 +334,10 @@ class BridgeParticle(
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
     fun sampledWidth(partialTick: Float): Float =
-        blend.widthAt(frameFactor(partialTick)) * (effects?.stretchFactor ?: 1f)
+        blend.widthAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
+
     fun sampledHeight(partialTick: Float): Float =
-        blend.heightAt(frameFactor(partialTick)) / (effects?.stretchFactor ?: 1f)
+        blend.heightAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
 
     override fun getQuadSize(partialTick: Float): Float = sampledHeight(partialTick)
 
@@ -424,7 +425,7 @@ class BridgeParticle(
                 uvRegion.updateFromTexture(entry, uv, animStartNanos, textureClock, age, f)
                 uvChanged = beforeU0 != getU0() || beforeV0 != getV0() || beforeU1 != getU1() || beforeV1 != getV1()
             }
-            val curved = textureClock?.hasAppearanceCurve() == true
+            val curved = textureClock?.hasAppearanceCurve() == true || textureClock?.exitFade?.complete == false
             ParticleInstanceDraws.offer(this, animated || curved, uvChanged || curved)
         }
         // 实例主体由粒子通道登记，穿透拖尾由世界合成后的场景通道提交。

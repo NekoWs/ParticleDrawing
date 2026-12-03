@@ -24,7 +24,7 @@ internal interface PayloadRegistry {
 /** 两种加载器共用载荷集合、编解码器和运行时处理器。 */
 internal object NetworkHandler {
     // 载荷集合或字段变化时提升版本号，避免新旧端误配。
-    const val PROTOCOL = "50"
+    const val PROTOCOL = "51"
 
     fun register(registrar: PayloadRegistry) {
         registrar.playToClient(ParticleKeyframesPayload.TYPE, ParticleKeyframesPayload.CODEC) { payload, context ->

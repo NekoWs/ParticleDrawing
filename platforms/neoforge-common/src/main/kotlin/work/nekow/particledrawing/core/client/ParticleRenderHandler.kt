@@ -5,6 +5,19 @@ import net.minecraft.client.Minecraft
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.lighting.DynamicLightManager
 
+/** 世界时钟只用来识别一次关卡更新。原版同步校正跨过的刻数不参与粒子积分。 */
+internal class ParticleStepClock {
+    private var lastGameTime = Long.MIN_VALUE
+
+    fun begin(gameTime: Long, paused: Boolean): Boolean {
+        if (paused || gameTime == lastGameTime) return false
+        lastGameTime = gameTime
+        return true
+    }
+
+    fun reset() { lastGameTime = Long.MIN_VALUE }
+}
+
 // 客户端粒子渲染处理器：每 game tick 更新粒子引擎缓动，速度积分与缓动轮转对时间敏感，不能按渲染帧推进；
 // 每渲染帧推进函数对象 process、同步帧级同步派生粒子并刷新动态光照；
 // 普通粒子与编排动画程序仍按 game tick 推进，避免按渲染帧全量重算。
@@ -44,8 +57,7 @@ object ParticleRenderHandler {
 
     private var engineInitialized = false
 
-    // 上次推进引擎时的关卡 gameTime：还是同一个值就说明这一 tick 关卡没走，引擎也不许动
-    private var lastLevelGameTime = Long.MIN_VALUE
+    private val particleClock = ParticleStepClock()
 
     // —— 性能日志（配置 debugLogFps，默认关）——
     // 帧时间只在渲染帧口径上量：renderFrame 每帧一次，比客户端 tick 更接近玩家体感。
@@ -71,10 +83,9 @@ object ParticleRenderHandler {
             engineInitialized = true
         }
 
-        val level = Minecraft.getInstance().level ?: return
-        val gameTime = level.gameTime
-        if (gameTime == lastLevelGameTime) return
-        lastLevelGameTime = gameTime
+        val client = Minecraft.getInstance()
+        val level = client.level ?: return
+        if (!particleClock.begin(level.gameTime, client.isPaused)) return
 
         val engine = ClientParticleEngine.instance() ?: return
         val t0 = System.nanoTime()
@@ -167,7 +178,7 @@ object ParticleRenderHandler {
     @JvmStatic
     fun onClientLevelUnload() {
         // 换关卡后 gameTime 从新世界重新计，旧值留着会误判成本 tick 没走
-        lastLevelGameTime = Long.MIN_VALUE
+        particleClock.reset()
         ClientAnimationManager.onClientLevelUnload()
         ClientParticleKeyframes.clear()
         // 发射器声明随旧关卡一起作废，服务端会在新维度补发

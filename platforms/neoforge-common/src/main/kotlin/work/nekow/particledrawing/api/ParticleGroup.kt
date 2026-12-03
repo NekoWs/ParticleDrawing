@@ -48,7 +48,7 @@ class ParticleGroup(
 ) {
 
     /** 可读退场的稳定令牌；重复 exit 用同一令牌重定向，旧完成信号按版本丢弃。 */
-    internal val exitToken: UUID = UUID.randomUUID()
+    internal val exitToken: UUID get() = id
 
     internal var drawCollector: ((Draw.Placement) -> Unit)? = null
     internal val programCursorMs: Int get() = cursorMs
@@ -318,6 +318,23 @@ class ParticleGroup(
         return this
     }
 
+    /**
+     * 每个可见成员从当前显示尺寸和实际对外光强退至零，保留表达式、实体跟随与运动。
+     * [over] 按客户端实际粒子更新计刻。全部观察者到达终点后移除整组，失去观察者时由服务端回收。
+     * 再次调用从当时的尺寸和光强接续。收束期间与同组的 [exit] 互斥，[remove] 可立即结束。
+     */
+    @JvmOverloads
+    fun shrinkAndRemove(over: Time, easing: Ease = Ease.LINEAR): ParticleGroup {
+        val field = translation("field.exit_time").resolve()
+        val ticks = over.requireWholeTicks(field)
+        requireLocalized(ticks > 0) { translation("error.parameter.positive", field) }
+        val members = manager.getEngine().getGroup(id)?.memberIds().orEmpty()
+        ServerExitCompletion.start(
+            id, manager.dimensionId, members, ticks, manager.getPlayers(), easing.toEasingType(), ::remove,
+        )
+        return this
+    }
+
     /** 账本变动（追加有限指令、变量缓动重定向、立即赋值取消缓动）后重排兜底时刻，旧兜底按版本失效。 */
     private fun ledgerChanged() {
         ServerProgramCompletion.rescheduleFallback(id, fallbackTicks())
@@ -508,6 +525,7 @@ class ParticleGroup(
     /** 排一次组销毁：把程序时刻换算成「从此刻起」的 tick 数，避免把销毁推后一整段已运行时长。 */
     private fun scheduleDestroy(programTimeMs: Int) {
         AnimationScheduler.scheduleOwned(manager.dimensionId, clock.ticksFromNow(programTimeMs, manager.level.gameTime), id) {
+            if (ServerExitCompletion.isShrinking(id)) return@scheduleOwned
             manager.getEngine().destroyGroup(id, manager.getPlayers())
             stopProgramOnClient(destroyParticles = false)
         }
@@ -521,6 +539,9 @@ class ParticleGroup(
         emit(AnimInstruction.FadeIn(cursorMs, durationTicks * 50, easing))
         return this
     }
+
+    fun fadeIn(durationTicks: Int, easing: Ease): ParticleGroup =
+        fadeIn(durationTicks, easing.toEasingType())
 
     /** 带显式时间的淡入。 */
     @JvmOverloads
@@ -536,6 +557,12 @@ class ParticleGroup(
         if (removeAfter) scheduleDestroy(at + durationTicks * 50 + 250)
         return this
     }
+
+    fun fadeOut(durationTicks: Int, easing: Ease): ParticleGroup =
+        fadeOut(durationTicks, true, easing)
+
+    fun fadeOut(durationTicks: Int, removeAfter: Boolean, easing: Ease): ParticleGroup =
+        fadeOut(durationTicks, removeAfter, easing.toEasingType())
 
     /** 带显式时间的淡出。 */
     @JvmOverloads
@@ -592,6 +619,9 @@ class ParticleGroup(
         emit(AnimInstruction.Translate(cursorMs, delta, durationTicks * 50, easing))
         return this
     }
+
+    fun move(delta: Vec3, durationTicks: Int, easing: Ease): ParticleGroup =
+        move(delta, durationTicks, easing.toEasingType())
     /**
      * 编队变换：把整组粒子平滑过渡到一组目标槽位。
      *
@@ -698,6 +728,9 @@ class ParticleGroup(
         return move(Vec3(x.toDouble(), y.toDouble(), z.toDouble()), durationTicks, easing)
     }
 
+    fun move(x: Number, y: Number, z: Number, durationTicks: Int, easing: Ease): ParticleGroup =
+        move(x, y, z, durationTicks, easing.toEasingType())
+
     /**
      * 逐成员各自方向的平移：每颗粒子沿自己相对轴心的偏移方向外移 `scale × |偏移|`。
      * 用于球面或多面体碎裂后碎片各自沿法线向外飞，这种效果组级 [move] 表达不了。
@@ -712,6 +745,9 @@ class ParticleGroup(
         return this
     }
 
+    fun moveAlongOffset(scale: Float, durationTicks: Int, easing: Ease): ParticleGroup =
+        moveAlongOffset(scale, durationTicks, easing.toEasingType())
+
     /**
      * 绕当前轴心一次性旋转（轴心见 [setPivot] / [followEntity]）；本方法不接受轴心参数，
      * 想绕实体转要先 `followEntity(...)` 再调本方法。
@@ -724,16 +760,25 @@ class ParticleGroup(
         return this
     }
 
+    fun rotate(axis: Vec3, radians: Double, durationTicks: Int, easing: Ease): ParticleGroup =
+        rotate(axis, radians, durationTicks, easing.toEasingType())
+
     /** [rotate] 的分量重载。 */
     fun rotate(x: Number, y: Number, z: Number, radians: Double, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
         return rotate(Vec3(x.toDouble(), y.toDouble(), z.toDouble()), radians, durationTicks, easing)
     }
+
+    fun rotate(x: Number, y: Number, z: Number, radians: Double, durationTicks: Int, easing: Ease): ParticleGroup =
+        rotate(x, y, z, radians, durationTicks, easing.toEasingType())
 
     /** 重着色到目标颜色。 */
     fun recolor(targetColor: Color, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
         emit(AnimInstruction.Recolor(cursorMs, targetColor.r, targetColor.g, targetColor.b, targetColor.a, durationTicks * 50, easing))
         return this
     }
+
+    fun recolor(targetColor: Color, durationTicks: Int, easing: Ease): ParticleGroup =
+        recolor(targetColor, durationTicks, easing.toEasingType())
 
     /**
      * 相对当前轴心等比缩放：粒子到轴心的距离与视觉大小同乘 [ratio]（2f = 放大两倍），
@@ -747,8 +792,14 @@ class ParticleGroup(
         return this
     }
 
+    fun scale(ratio: Float, durationTicks: Int, easing: Ease): ParticleGroup =
+        scale(ratio, durationTicks, easing.toEasingType())
+
     /** [scale] 的显式名字：在当前倍率之上相乘（`scaleBy(0.5f)` = 缩到一半，再来一次还是减半）。 */
     fun scaleBy(ratio: Float, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup =
+        scale(ratio, durationTicks, easing)
+
+    fun scaleBy(ratio: Float, durationTicks: Int, easing: Ease): ParticleGroup =
         scale(ratio, durationTicks, easing)
 
     /**
@@ -763,6 +814,9 @@ class ParticleGroup(
         emit(AnimInstruction.ScaleTo(cursorMs, target, durationTicks * 50, easing))
         return this
     }
+
+    fun scaleTo(target: Float, durationTicks: Int, easing: Ease): ParticleGroup =
+        scaleTo(target, durationTicks, easing.toEasingType())
 
     // 持续运动
 
@@ -781,6 +835,9 @@ class ParticleGroup(
         emit(AnimInstruction.MovePath(cursorMs, points, durationTicks * 50, easing))
         return this
     }
+
+    fun movePath(points: List<Vec3>, durationTicks: Int, easing: Ease): ParticleGroup =
+        movePath(points, durationTicks, easing.toEasingType())
 
     /**
      * 呼吸脉冲：1× ↔ [peakRatio]× 往复（同样作用于粒子到轴心的距离与视觉大小）；[cycles] 负数无限。
@@ -927,6 +984,9 @@ class ParticleGroup(
         }
         return this
     }
+
+    fun setVariableInterpolated(name: String, value: String, ticks: Int, easing: Ease): ParticleGroup =
+        setVariableInterpolated(name, value, ticks, easing.toEasingType())
 
     override fun toString() = "ParticleGroup{$id size=${size()}}"
 

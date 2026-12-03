@@ -39,6 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
 import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.translation
 
 private val LOGGER: Logger = LogManager.getLogger("ParticleDrawing")
@@ -184,6 +185,9 @@ class ServerParticleEngine(
             }
             if (groupId != null && batch.isNotEmpty()) {
                 ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
+                if (ServerExitCompletion.isShrinking(groupId)) {
+                    deliverExitMembers(groupId, player, batch.map { it.particleId })
+                }
             }
         }
         return created
@@ -562,6 +566,7 @@ class ServerParticleEngine(
 
     /** 销毁整个粒子组及其所有成员。 */
     fun destroyGroup(groupId: UUID, playersInDimension: Collection<ServerPlayer>) {
+        ServerExitCompletion.cancel(groupId)
         AnimationScheduler.cancelOwned(groupId)
         val group = groups.remove(groupId) ?: return
         reservedDrawCount -= drawReservations.remove(groupId) ?: 0
@@ -680,10 +685,16 @@ class ServerParticleEngine(
         playerGroupCounts.clear()
         pendingGroups.clear()
         ServerProgramDelivery.clearDimension(dimensionId)
+        ServerExitCompletion.clearDimension(dimensionId)
         return count
     }
 
-    /** 同时追踪 [ids] 全部成员的玩家；退场完成账本只让这些玩家参与判定。 */
+    internal fun trackedMembers(playerId: UUID, ids: Collection<UUID>): List<UUID> {
+        val tracked = playerParticles[playerId] ?: return emptyList()
+        return ids.filter(tracked::contains)
+    }
+
+    /** 同时追踪 [ids] 全部成员的玩家。 */
     fun playersTrackingAll(ids: Collection<UUID>): Set<UUID> {
         if (ids.isEmpty()) return emptySet()
         val first = visibleTo[ids.first()]?.toMutableSet() ?: return emptySet()
@@ -705,8 +716,18 @@ class ServerParticleEngine(
      * 让 `ParticleGroup.add(existingHandle)` 对尚未落地的成员也生效。
      */
     fun associatePending(particleId: UUID, groupId: UUID) {
+        val oldGroupId = pendingGroups[particleId]
+        if (oldGroupId == groupId) return
+        checkGroupTransfer(oldGroupId, groupId)
+        if (oldGroupId != null) groups[oldGroupId]?.removeMember(particleId)
         pendingGroups[particleId] = groupId
         groups[groupId]?.addMember(particleId)
+    }
+
+    private fun checkGroupTransfer(from: UUID?, to: UUID) {
+        checkLocalized(!ServerExitCompletion.isShrinking(to) && (from == null || !ServerExitCompletion.isShrinking(from))) {
+            translation("error.exit.shrinking")
+        }
     }
 
     /** 既有粒子改挂到新组：同步组清单与每个玩家的组计数，后续出生/可见性钩子才能找到它。 */
@@ -717,6 +738,7 @@ class ServerParticleEngine(
             groups[groupId]?.addMember(particleId)
             return false
         }
+        checkGroupTransfer(oldGroupId, groupId)
         if (oldGroupId != null) groups[oldGroupId]?.removeMember(particleId)
         data.groupId = groupId
         groups[groupId]?.addMember(particleId)
@@ -766,7 +788,7 @@ class ServerParticleEngine(
     }
 
     /** 玩家是否还追踪该组的任一成员；用于决定程序是否需要在重新进入视距时补发。 */
-    private fun playerTracksGroup(playerId: UUID, groupId: UUID): Boolean =
+    internal fun playerTracksGroup(playerId: UUID, groupId: UUID): Boolean =
         (playerGroupCounts[playerId]?.get(groupId) ?: 0) > 0
 
     private fun untrackParticles(particleIds: Collection<UUID>, groupId: UUID? = null) {
@@ -787,8 +809,15 @@ class ServerParticleEngine(
             val firstForGroup = groupId != null && !playerTracksGroup(player.uuid, groupId)
             LoaderPlatform.sendToPlayer(player, payload)
             track(player.uuid, particleId, groupId)
-            if (groupId != null) ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
+            if (groupId != null) {
+                ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
+                if (ServerExitCompletion.isShrinking(groupId)) deliverExitMembers(groupId, player, listOf(particleId))
+            }
         }
+    }
+
+    private fun deliverExitMembers(groupId: UUID, player: ServerPlayer, ids: List<UUID>) {
+        ServerExitCompletion.onTracked(groupId, player.uuid, ids) { LoaderPlatform.sendToPlayer(player, it) }
     }
 
     private fun recheckVisibility(players: Collection<ServerPlayer>) {
@@ -822,6 +851,7 @@ class ServerParticleEngine(
 
             var count = tracked?.size ?: 0
             if (count < maxPerPlayer) {
+                val exitMembers = HashMap<UUID, MutableList<UUID>>()
                 for ((particleId, data) in particles) {
                     if (count >= maxPerPlayer) break
                     if (tracked?.contains(particleId) == true) continue
@@ -831,9 +861,15 @@ class ServerParticleEngine(
                     val firstForGroup = groupId != null && !playerTracksGroup(player.uuid, groupId)
                     LoaderPlatform.sendToPlayer(player, spawnPayload(data))
                     track(player.uuid, particleId, groupId)
-                    groupId?.let { ServerProgramDelivery.onTracked(it, player, firstForGroup) }
+                    if (groupId != null) {
+                        ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
+                        if (ServerExitCompletion.isShrinking(groupId)) {
+                            exitMembers.getOrPut(groupId) { ArrayList() }.add(particleId)
+                        }
+                    }
                     count++
                 }
+                for ((groupId, ids) in exitMembers) deliverExitMembers(groupId, player, ids)
             }
         }
     }

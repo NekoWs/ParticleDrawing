@@ -81,6 +81,8 @@ internal object ClientPayloadHandler {
                 payload.durationTicks,
                 payload.particleIds,
                 payload.last,
+                payload.shrinkAndDim,
+                payload.append,
             )
         }
     }

@@ -54,7 +54,10 @@
 | `handle.setVelocity(velocity: Vec3)` / `handle.applyForce(acceleration: Vec3, ticks: Int)` | 设置格/刻速度，或施加格/刻²的加速度。力的 `ticks = -1` 表示持续施力 |
 | `manager.createGroup(pivot: Vec3): ParticleGroup` | 创建空组。用 `Draw` 的 `group` 参数加入图元。首个程序下发前确定成员 |
 | `Draw.circle(manager, center, radius, count, axis, colorFn, scale, stagger, group, visual, lifeCurve, lifetime)` | Kotlin 的 `radius: Double`、`count: Int` 必填。`axis` 默认为 XZ，`stagger` 默认为 0，`lifetime` 默认为 `-1`。Java 可调用四参数静态重载，或传入全部参数 |
-| `group.move(delta: Vec3, durationTicks: Int, easing: EasingType = LINEAR)` | 按相对偏移移动整组。`group.delay(ticks)` 推进组编排游标。`group.fadeOut(durationTicks, removeAfter = true, easing = EASE_IN)` 可淡出并移除成员 |
+| `group.move(delta: Vec3, durationTicks: Int, easing: Ease)` | 按相对偏移移动整组。整刻时长的 `move`、`moveAlongOffset`、`movePath`、`rotate`、`recolor`、`scale`、`scaleBy`、`scaleTo` 都可直接传 `Ease` |
+| `group.fadeIn(durationTicks: Int, easing: Ease)` / `group.fadeOut(durationTicks: Int, easing: Ease)` | 淡入或淡出。淡出后默认移除成员，可用 `group.fadeOut(ticks, false, Ease.IN)` 保留成员。`group.delay(ticks)` 推进组编排游标 |
+| `group.setVariableInterpolated(name: String, value: String, ticks: Int, easing: Ease)` | 在指定刻数内将组变量缓动到目标公式的值 |
+| `handle.lightIntensity(multiplier: Float, durationTicks: Int, easing: Ease)` | 将单颗粒子的对外光强乘数缓动到目标值 |
 | `group.followEntity(uuid: UUID, offset: Vec3 = Vec3.ZERO, local: Boolean = false)` | 绑定实体轴心。`local = true` 时偏移随实体朝向旋转 |
 | `group.destroyAfter(ticks: Int)` / `group.remove()` | 延迟移除或立即清理组。Java 都可直接调用 |
 | `manager.spawnAll(specs: List<ParticleSpawnSpec>): List<ParticleHandle?>` | 每个输入下标都有一项，容量拒绝的项为空。需要原因时用 `spawnAllDetailed(specs): List<SpawnResult>` |
@@ -139,6 +142,7 @@
 | `Getters`、`GetterProps`、`EntityProp`、`WorldProp` | 组公式可读取的实体与世界属性。`Getters` 位于 `animation.script` |
 | `vec3`、`Angles`、`Scalars`、`Expressions`、`ExpressionTextBuilder` | 向量和标量运算，以及 Java 表达式编写入口 |
 | `ExitSpec`、`ParticleSizeExit`、`ExitState`、`Exits` | 保留运动的逐粒子尺寸退场和完成清理 |
+| `group.shrinkAndRemove(over: Time, easing: Ease = Ease.LINEAR)` | 每个成员从当前宽高和有效对外光强缓动到零，继续跟随锚点并运行组动画。时长为正整数个客户端粒子更新步。可见成员完成退场后移除整组 |
 
 ## 动画与特效
 
