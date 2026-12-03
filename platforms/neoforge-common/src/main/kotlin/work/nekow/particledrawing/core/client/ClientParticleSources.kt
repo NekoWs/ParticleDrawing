@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeChildren
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleRecipeMode
@@ -139,9 +140,6 @@ internal object ClientParticleSources {
         val subEmit = e.runtime.recipe.subEmit
         val dead = removeDead(engine, e, keepTrails = emitChildren)
 
-        val slots = e.runtime.slots
-        val sR = slots.slot("r"); val sG = slots.slot("g"); val sB = slots.slot("b"); val sA = slots.slot("a")
-        val sSc = slots.slot("sc"); val sGlow = slots.slot("glow"); val sLight = slots.slot("light")
         for (p in e.runtime.particles) {
             var member = e.members[p]
             if (member == null && frame == null) continue
@@ -151,11 +149,14 @@ internal object ClientParticleSources {
                 if (previous != null && previous.x == posOut[0] && previous.y == posOut[1] && previous.z == posOut[2]) previous
                 else Vec3(posOut[0], posOut[1], posOut[2])
             }
-            val r = p.regs[sR].toFloat(); val g = p.regs[sG].toFloat(); val b = p.regs[sB].toFloat()
-            val alpha = if (hidden) 0f else p.regs[sA].toFloat()
-            val scale = p.regs[sSc].toFloat()
-            val glow = p.regs[sGlow] != 0.0
-            val light = p.regs[sLight].toInt()
+            val regs = p.regs
+            val r = regs[Reg.R].toFloat()
+            val g = regs[Reg.G].toFloat()
+            val b = regs[Reg.B].toFloat()
+            val alpha = if (hidden) 0f else regs[Reg.A].toFloat()
+            val scale = regs[Reg.SC].toFloat()
+            val glow = regs[Reg.GLOW] != 0.0
+            val light = regs[Reg.LIGHT].toInt()
             val previousColor = member?.color
             val color = if (previousColor != null && previousColor.r == r && previousColor.g == g &&
                 previousColor.b == b && previousColor.a == alpha) previousColor else Color.of(r, g, b, alpha)
