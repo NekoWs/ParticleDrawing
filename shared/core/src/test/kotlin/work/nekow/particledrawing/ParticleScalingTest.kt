@@ -99,6 +99,20 @@ class ParticleScalingTest {
         }
     }
 
+    @Test
+    fun strandStartKeepsExactlyOneBatchAlive() {
+        val anchor = RecipeAnchor(Vec3.ZERO)
+        val recipe = ParticleRecipe(ParticleSampling.count(8), strandSamples = 4, visual = look,
+            lifetime = -1, rate = 8, maxAlive = 8, emitUntilTick = 1)
+        ParticleRecipeExecution.validate(recipe, anchor, false, ParticleRecipeMode.INSTANCED)
+        val runtime = RecipeRuntime(recipe, burst = false)
+        repeat(6) { runtime.tick() }
+        assertEquals((0L..7L).toList(), runtime.particles.map { it.index })
+        assertFailsWith<IllegalArgumentException> {
+            ParticleRecipeExecution.validate(recipe.copy(rate = 4), anchor, false, ParticleRecipeMode.INSTANCED)
+        }
+    }
+
     @Test fun `两种图形模式明确拒绝无法复现的效果`() {
         val recipe = ParticleRecipe(seeds, visual = look)
         val anchor = RecipeAnchor(Vec3.ZERO)

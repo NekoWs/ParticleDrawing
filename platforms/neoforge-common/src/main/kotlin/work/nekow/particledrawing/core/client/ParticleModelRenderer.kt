@@ -25,6 +25,7 @@ internal object ParticleModelRenderer {
 
     private val cache = linkedMapOf<ResourceId, Model>()
     private val octahedron = ResourceId.parse("particledrawing:builtin/octahedron")
+    private val cube = ResourceId.parse("particledrawing:builtin/cube")
 
     fun model(id: ResourceId): Model = cache[id] ?: load(id).also {
         if (cache.size >= MAX_CACHE) cache.remove(cache.keys.first())
@@ -34,10 +35,14 @@ internal object ParticleModelRenderer {
     fun clear() = cache.clear()
 
     private fun load(id: ResourceId): Model {
-        val mesh = if (id == octahedron) builtinOctahedron() else {
-            val manager = Minecraft.getInstance().resourceManager
-            val resource = manager.getResource(id.toMinecraft()).orElse(null)
-            requireNotNullLocalized(resource) { translation("error.mesh.missing", id) }.open().use(ParticleMeshSampler::readObj)
+        val mesh = when (id) {
+            octahedron -> builtinOctahedron()
+            cube -> builtinCube()
+            else -> {
+                val manager = Minecraft.getInstance().resourceManager
+                val resource = manager.getResource(id.toMinecraft()).orElse(null)
+                requireNotNullLocalized(resource) { translation("error.mesh.missing", id) }.open().use(ParticleMeshSampler::readObj)
+            }
         }
         return normalize(mesh)
     }
@@ -68,6 +73,25 @@ internal object ParticleModelRenderer {
             val a = equator[i]
             val b = equator[(i + 1) % equator.size]
             listOf(ParticleTriangle(top, b, a), ParticleTriangle(bottom, a, b))
+        }
+    }
+
+    private fun builtinCube(): List<ParticleTriangle> {
+        val vertices = listOf(
+            Vec3(-1.0, -1.0, -1.0), Vec3(1.0, -1.0, -1.0), Vec3(1.0, 1.0, -1.0), Vec3(-1.0, 1.0, -1.0),
+            Vec3(-1.0, -1.0, 1.0), Vec3(1.0, -1.0, 1.0), Vec3(1.0, 1.0, 1.0), Vec3(-1.0, 1.0, 1.0),
+        )
+        val faces = listOf(
+            intArrayOf(0, 3, 2, 1), intArrayOf(4, 5, 6, 7),
+            intArrayOf(0, 4, 7, 3), intArrayOf(1, 2, 6, 5),
+            intArrayOf(0, 1, 5, 4), intArrayOf(3, 7, 6, 2),
+        )
+        return faces.flatMap { face ->
+            val a = vertices[face[0]]
+            val b = vertices[face[1]]
+            val c = vertices[face[2]]
+            val d = vertices[face[3]]
+            listOf(ParticleTriangle(a, b, c), ParticleTriangle(a, c, d))
         }
     }
 

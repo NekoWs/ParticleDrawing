@@ -118,6 +118,7 @@ return run pdraw particle delete group pd_demo:ring
 
 - 多步效果可拆成 `start`、`stop` 和子函数。函数 ID 使用 `命名空间:路径`，粒子组、发射器和模板分别使用带项目专属前缀的运行时名称。命名对象按维度查找，同维度用同一个名字重播会覆盖。需要同维度并发时，为命名对象分配不同的名称，或用无 `as` 的匿名组做一次性绘制。
 - 要在加载时登记模板，把初始化函数注册到 `data/minecraft/tags/function/load.json`，内容形如 `{"values":["pd_demo:setup"]}`。加载函数在服务器启动和 `/reload` 时运行。需要多维度各自使用的模板，在初始化时分别 `execute in`，或在该维度的启动函数先登记。
+- 要在实体放置方块时触发函数，注册到 `data/particledrawing/tags/function/block_place.json`。执行位置是放置格中心。 [放置函数](atomic-runtime.md#45-事件与守卫)
 - `data/minecraft/tags/function/tick.json` 可以登记逐刻扫描或控制函数。每刻重放完整声明会不断替换同名效果，持续效果可用一次 `start`、实体绑定或游戏事件驱动。计划调用可用 `schedule clear <函数 ID>` 撤销。
 - `stop <发射器>` 停止发射，使现有粒子按寿命退场。`clear emitter <名称>` 立即清理粒子但保留配置。`delete emitter <名称>` 连配置一起删除。`delete group <名称>` 清除粒子、编排和待出生任务。关卡卸载或停服会清理关卡内命名对象。需要存档恢复的效果可使用[原子运行时](atomic-runtime.md#6-持久化)。
 - 采样素材由服务端读取。例如 `data/pd_demo/particle_images/mask.png` 用 `sample image resource pd_demo:particle_images/mask.png`，OBJ 放在 `data/pd_demo/particle_meshes/`。渲染贴图走客户端资源包，或使用 `style soft_dot` 等内置外观。资源路径和贴图写法见[粒子命令](particle-commands.md#素材放在哪里)。

@@ -88,6 +88,7 @@ internal object RuntimeServer {
         scheduler.clear()
         levelCallbacks.clear()
         pendingChunks.clear()
+        BlockPlacementFunctions.clear()
         metrics.clear()
         budget.clear()
         server = null
@@ -129,6 +130,7 @@ internal object RuntimeServer {
         }
         RuntimeWorlds.beginTick(MAX_QUERIES_PER_TICK.toInt())
         drainChunks()
+        BlockPlacementFunctions.tick()
         for (level in server.allLevels) {
             scheduler.dispatch(TickContext(RuntimeWorlds.dimension(level), gameTime))
         }
@@ -149,6 +151,7 @@ internal object RuntimeServer {
 
     fun onLevelUnload(level: ServerLevel) {
         pendingChunks.removeIf { it.level === level }
+        BlockPlacementFunctions.unload(level)
         RuntimeEvents.handleLevelChange(level, loaded = false)
         unregisterLevel(level)
         RuntimeInstances.onLevelUnload(level)
@@ -199,6 +202,7 @@ internal object RuntimeServer {
         newBlock: ResourceId?,
         oldBlock: ResourceId?,
     ) {
+        BlockPlacementFunctions.enqueue(level, position, newBlock)
         RuntimeEvents.handleBlockPlace(level, position, newBlock, oldBlock)
     }
 
