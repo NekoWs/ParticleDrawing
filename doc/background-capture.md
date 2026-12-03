@@ -14,7 +14,7 @@ python -B tools/recording/record.py `
   --output build/recordings/cube-entrance.mp4
 ```
 
-`--world` 指向任意已保存的单人存档。工具在临时开发配置中打开副本，使用独立的 Windows 桌面，不显示游戏窗口，也不抓取鼠标。`--java-home` 可指定 JDK，依赖已缓存时可加 `--offline`。
+`--world` 指向任意已保存的单人存档。工具在临时开发配置中打开副本，使用独立的 Windows 桌面，不显示游戏窗口，也不抓取鼠标。录制工具退出或被终止时，Windows 会回收该次录制启动的进程树。`--java-home` 可指定 JDK，依赖已缓存时可加 `--offline`。
 
 `--setup` 可指定拍摄前执行的命令，用于布景和设定视角。`--scene` 可指定预录后执行的命令，用于触发动画。两者都按文件顺序以本地玩家为执行实体，每行一条命令，支持注释。cube 取景脚本适用于空旷测试存档。
 

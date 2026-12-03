@@ -24,6 +24,22 @@ class ProcessInfo(ct.Structure):
     ]
 
 
+class JobBasicLimits(ct.Structure):
+    _fields_ = [
+        ("per_process_time", ct.c_int64), ("per_job_time", ct.c_int64), ("flags", wt.DWORD),
+        ("min_working_set", ct.c_size_t), ("max_working_set", ct.c_size_t), ("max_processes", wt.DWORD),
+        ("affinity", ct.c_size_t), ("priority", wt.DWORD), ("scheduling_class", wt.DWORD),
+    ]
+
+
+class JobExtendedLimits(ct.Structure):
+    _fields_ = [
+        ("basic", JobBasicLimits), ("io_counters", ct.c_uint64 * 6),
+        ("process_memory", ct.c_size_t), ("job_memory", ct.c_size_t),
+        ("peak_process_memory", ct.c_size_t), ("peak_job_memory", ct.c_size_t),
+    ]
+
+
 def bind(library, name, result, *arguments):
     function = getattr(library, name)
     function.restype = result
@@ -41,7 +57,8 @@ create_process = bind(kernel, "CreateProcessW", wt.BOOL, wt.LPCWSTR, wt.LPWSTR,
                       ct.c_void_p, ct.c_void_p, wt.BOOL, wt.DWORD, ct.c_void_p, wt.LPCWSTR,
                       ct.POINTER(StartupInfo), ct.POINTER(ProcessInfo))
 assign_job = bind(kernel, "AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
-terminate_job = bind(kernel, "TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
+set_job_limits = bind(kernel, "SetInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
+                      ct.POINTER(JobExtendedLimits), wt.DWORD)
 terminate_process = bind(kernel, "TerminateProcess", wt.BOOL, wt.HANDLE, wt.UINT)
 resume = bind(kernel, "ResumeThread", wt.DWORD, wt.HANDLE)
 wait = bind(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
@@ -53,6 +70,8 @@ CREATE_UNICODE_ENVIRONMENT = 0x400
 CREATE_NO_WINDOW = 0x08000000
 STARTF_USESTDHANDLES = 0x100
 DESKTOP_ACCESS = 0x01FF
+JOB_EXTENDED_LIMIT_INFORMATION = 9
+JOB_LIMIT_KILL_ON_CLOSE = 0x2000
 
 
 def checked(value):
@@ -85,6 +104,9 @@ def launch(executable, commandline, cwd, environment, log):
     assigned = False
     try:
         job = checked(create_job(None, None))
+        limits = JobExtendedLimits()
+        limits.basic.flags = JOB_LIMIT_KILL_ON_CLOSE
+        checked(set_job_limits(job, JOB_EXTENDED_LIMIT_INFORMATION, ct.byref(limits), ct.sizeof(limits)))
         startup = StartupInfo()
         startup.cb = ct.sizeof(startup)
         startup.desktop = desktop_name
@@ -106,14 +128,12 @@ def launch(executable, commandline, cwd, environment, log):
             raise ct.WinError(ct.get_last_error())
         yield Process(process.process)
     finally:
-        if assigned:
-            terminate_job(job, 1)
-        elif process.process:
+        if not assigned and process.process:
             terminate_process(process.process, 1)
+        if job:
+            close(job)
         if process.process:
             wait(process.process, 10000)
             close(process.process)
             close(process.thread)
-        if job:
-            close(job)
         close_desktop(desktop)

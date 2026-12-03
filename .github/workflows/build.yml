@@ -51,6 +51,7 @@ jobs:
         run: ./gradlew -p platforms/${{ matrix.target }} build --console=plain
 
       - name: Run NeoForge server tests
+        timeout-minutes: 15
         env:
           TARGET: ${{ matrix.target }}
         shell: bash
@@ -113,6 +114,7 @@ jobs:
           MINECRAFT: ${{ matrix.minecraft }}
         run: bash ./gradlew -p platforms/fabric "-PminecraftVersion=$MINECRAFT" build --console=plain
       - name: Run shared server self-test on Fabric
+        timeout-minutes: 15
         env:
           MINECRAFT: ${{ matrix.minecraft }}
         run: |
