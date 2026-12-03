@@ -169,6 +169,8 @@ cd ParticleDrawing
 ./gradlew runServer      # start a development server
 ```
 
+After cloning, you can record effects from an existing NeoForge instance with a version of ParticleDrawing that supports automated capture, without running Gradle. See the [recording guide](doc/background-capture.md).
+
 The root build targets Minecraft 26.3 and requires JDK 25. Use
 `./gradlew -p platforms/neoforge-26.2 build` or `./gradlew -p platforms/neoforge-26.3 build`
 to build a specific 26.x target. The Minecraft 1.21.1 target

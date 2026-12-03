@@ -31,15 +31,22 @@ def filmstrip_count(value):
 
 
 def latest_world(game):
-    saves = [level for level in (game / "saves").glob("*/level.dat") if level.is_file()]
-    if saves:
-        return max(saves, key=lambda level: (level.stat().st_mtime_ns, level.parent.name)).parent
-    return None
+    try:
+        folders = list((game / "saves").iterdir())
+    except FileNotFoundError:
+        return None
+    levels = (folder / "level.dat" for folder in folders if folder.is_dir())
+    latest = max((level for level in levels if level.is_file()),
+                 key=lambda level: (level.stat().st_mtime_ns, level.parent.name), default=None)
+    return latest.parent if latest else None
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--world", type=Path, help="saved world folder (defaults to the instance's latest save)")
+    world_options = parser.add_mutually_exclusive_group()
+    world_options.add_argument("--world", type=Path, help="saved world folder (defaults to the instance's latest save)")
+    world_options.add_argument("--create-world", action="store_true",
+                               help="create a temporary flat world (requires --instance without --launch-args)")
     parser.add_argument("--setup", type=Path, help="commands to run before recording")
     parser.add_argument("--scene", type=Path, help="commands to run after the pre-roll")
     parser.add_argument("--output", type=Path, help="new .png or .mp4 path (defaults to build/recordings)")
@@ -66,6 +73,8 @@ def parse_args():
     args = parser.parse_args()
     if any(size < 2 or size % 2 for size in (args.width, args.height)):
         parser.error("--width and --height must be positive even integers")
+    if args.create_world and (not args.instance or args.launch_args):
+        parser.error("--create-world requires --instance without --launch-args")
     if not args.instance and any((args.version_json, args.launch_args, args.minecraft_root, args.shader_pack, args.mod_jar)):
         parser.error("Installed-client options require --instance")
     if args.instance:
@@ -81,14 +90,20 @@ def parse_args():
                 setattr(args, name, path.resolve())
         if args.launch_args and args.minecraft_root:
             parser.error("--launch-args supplies its own asset and library paths")
-        if not args.world:
-            args.world = latest_world(args.game_dir)
+        if args.world is None and not args.create_world:
+            try:
+                args.world = latest_world(args.game_dir)
+            except OSError as error:
+                parser.error(f"Cannot read saves in {args.game_dir / 'saves'}: {error}")
+            if args.world is None:
+                hint = "Specify --world." if args.launch_args else "Specify --world or use --create-world."
+                parser.error(f"No saved world with level.dat found in {args.game_dir / 'saves'}. {hint}")
         if not args.output:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
             name = "filmstrip" if args.filmstrip else "screenshot"
             args.output = ROOT / "build" / "recordings" / f"{args.instance.name}-{name}-{stamp}.png"
-    if (args.world is None and (not args.instance or args.launch_args)) or (args.world and not (args.world / "level.dat").is_file()):
-        parser.error("--world must contain level.dat")
+    if not args.create_world and (args.world is None or not (args.world / "level.dat").is_file()):
+        parser.error("--world must point to a saved world folder containing level.dat")
     if args.output is None or args.output.suffix.lower() not in {".png", ".mp4"} or args.output.exists():
         parser.error("--output must be a new .png or .mp4 file")
     if args.filmstrip and args.output.suffix.lower() != ".png":
@@ -112,11 +127,11 @@ def parse_args():
 def prepare(args, session):
     profile = session / "game"
     save = profile / "saves" / "recording"
-    if args.world:
-        shutil.copytree(args.world, save, ignore=shutil.ignore_patterns("session.lock"))
-    else:
+    if args.create_world:
         from flat_world import create_world
         create_world(save, args.installation[1])
+    else:
+        shutil.copytree(args.world, save, ignore=shutil.ignore_patterns("session.lock"))
     options = {
         "enableVsync": "false", "maxFps": "260", "pauseOnLostFocus": "false", "inactivityFpsLimit": '"minimized"',
         "fullscreen": "false", "overrideWidth": "0", "overrideHeight": "0", "soundCategory_master": "0.0",

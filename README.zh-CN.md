@@ -163,6 +163,8 @@ cd ParticleDrawing
 ./gradlew runServer      # 启动开发服务端
 ```
 
+克隆仓库后，如果已有 NeoForge 实例安装了支持自动录制的 ParticleDrawing，可以直接用该实例录制效果，无需运行 Gradle。参见[录制文档](doc/background-capture.md)。
+
 根目录默认构建 Minecraft 26.3 版，需要 JDK 25。可用 `./gradlew -p platforms/neoforge-26.2 build` 或
 `./gradlew -p platforms/neoforge-26.3 build` 单独构建指定的 26.x 版本。Minecraft 1.21.1 目标
 （`./gradlew -p platforms/neoforge-1.21.1 build`）和独立核心（`./gradlew -p shared/core build`）

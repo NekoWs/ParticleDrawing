@@ -4,7 +4,7 @@
 
 ## 一键录制
 
-在 Windows 下从仓库根目录运行。需要 Python 3.9 或更新版本、PATH 上的 FFmpeg 和 FFprobe，以及对应目标的 JDK（1.21.1 用 JDK 21，26.x 用 JDK 25）。
+在 Windows 下从仓库根目录运行。需要 Python 3.9 或更新版本、PATH 上的 FFmpeg 和 FFprobe，以及对应目标的 JDK（1.21.1 用 JDK 21，26.x 用 JDK 25）。通过 `git clone` 获取仓库后，如果本地游戏实例已安装支持自动录制的 ParticleDrawing，可以直接[用启动器实例录制](#用启动器实例录制)，无需运行 Gradle 构建。
 
 ```powershell
 python -B tools/recording/record.py `
@@ -20,15 +20,19 @@ python -B tools/recording/record.py `
 
 默认分辨率为 1280×720，进入场景后等待 3 秒，再预录 0.5 秒并在触发后录 7 秒。`--width`、`--height`、`--warmup`、`--preroll`、`--seconds` 可分别调整。每个渲染帧都会录入，成片以可变帧率保留帧间时间。实际帧率取决于游戏渲染、显卡读回与磁盘吞吐，工具结束后会打印实测帧率。MP4 为无声视频，录制期间需要额外磁盘空间存放原始帧。用 `--help` 查看完整参数。
 
-## 用启动器实例跑测试
+## 用启动器实例录制
 
-先通过启动器运行一次 NeoForge 实例，让启动器准备好游戏库和资源。之后只需传入实例目录。
+先通过启动器运行一次 NeoForge 实例，让启动器准备好游戏库和资源。录制时用 `--instance` 指定实例目录，再指定场景脚本和 MP4 输出路径。
 
 ```powershell
-python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实例'
+python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实例' `
+  --scene path/to/scene.mcfunction `
+  --output build/recordings/effect.mp4
 ```
 
-工具默认选用 `saves/` 下最近写入的存档，找不到存档时创建临时平坦世界，并在仓库的 `build/recordings/` 输出带时间戳的 PNG。每次测试都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
+工具默认选用 `saves/` 下最近写入的存档。找不到包含 `level.dat` 的存档时立即报错。可以用 `--world` 指定已有存档，或加上 `--create-world` 显式创建临时平坦世界。两者互斥。`--create-world` 依赖启动器的版本元数据，使用 `--launch-args` 时请提供已有存档。
+
+省略 `--output` 时，工具在仓库的 `build/recordings/` 输出带时间戳的 PNG。每次运行都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
 
 - 支持 Prism/MultiMC 的组件布局、PCL/HMCL 的版本目录、官方启动器的配置档案、CurseForge 的共享 `Install` 目录，以及 Modrinth 的 `profiles` 与 `meta` 缓存。工具从已安装的版本或组件元数据组装 JVM、类路径与游戏参数，并查找对应版本的 Java。
 - 分开存放的缓存可用 `--minecraft-root` 指定。版本无法唯一确定时，用 `--version-json` 指向已安装的版本 JSON。也可分别用 `--world`、`--java-home` 或 `--output` 覆盖默认选择。
