@@ -98,6 +98,8 @@
 | `ParticleSources.startSynced(level, recipe, anchor, burst)` | 由服务端推进配方。进入视距的玩家收到现存粒子、子粒子和尾迹。返回同一种运行句柄 |
 | `ParticleVisual.texture("sheet:namespace:name")` | 引用客户端资源包中按行预排的动画图集，用描述文件指定帧尺寸、帧数和帧率 |
 | `ParticleRecipe.strandSamples` | 普通爆发每条光带的样本数。相邻样本共享柔边截面，颜色和尺寸沿段插值 |
+| `ParticleRecipe.strandEdgePairs` | 普通配方可用相邻样本对定义带面边界。每个边界顶点可独立写位置、颜色和透明度，贴图 U 沿带长变化，可用换帧贴图让图案运动 |
+| `ParticleSceneMaterial` | 可组合逐像素深度淡出、屏幕空间折射、RGB 色散、粒子色染色和泛光发光强度。用于 `ParticleVisual.sceneMaterial` 和 `ParticleRenderOptions.sceneMaterial`。场景色来自同一绘制阶段的世界快照 |
 | `ParticleSources.startInstanced(level, recipe, anchor, burst)` / `burstGpu(level, recipe, anchor)` | 使用客户端配方和常驻实例数据绘制四边形、透明粒子与网格，或在 GPU 上推进四边形弹道 |
 
 [曲线采样](particle-commands.md#曲线采样)可在发射器命令中使用。它沿用配方的出生、运动和外观处理，曲线声明由命令构建。

@@ -11,6 +11,7 @@ import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.config.ParticleDrawingConfig
@@ -153,7 +154,6 @@ class ClientParticleEngine {
                       r: Float, g: Float, b: Float, a: Float, scale: Float,
                       lifetimeTicks: Int, groupId: UUID?, glowing: Boolean, lightLevel: Int,
                       visual: ResolvedVisual, lifeCurve: ParticleLifeCurve? = null, prev: Vec3? = null, decal: ParticleModelRenderer.Model? = null) {
-        val sceneAppearance = visual.throughBlocks || visual.sceneMaterial.active
         val previousBridge = bridges[id]
         val model = if (visual.lightOnly) null else decal ?: visual.model?.let(ParticleModelRenderer::model)
         spawnParticle(
@@ -165,11 +165,22 @@ class ClientParticleEngine {
         val bridge = bridges[id]
         if (bridge != null && bridge !== previousBridge) {
             if (model != null) bridge.model = model
-            bridge.sceneMaterial = visual.sceneMaterial
-            bridge.throughBlocks = visual.throughBlocks
-            if (sceneAppearance && !visual.lightOnly) sceneIds.add(id)
+            configureSceneAppearance(id, visual.sceneMaterial, visual.throughBlocks, visual.lightOnly)
             if (visual.renderOptions.active) configureRenderEffects(id, visual.renderOptions, prev)
         }
+    }
+
+    private fun configureSceneAppearance(id: UUID, material: ParticleSceneMaterial, throughBlocks: Boolean, lightOnly: Boolean) {
+        val bridge = bridges[id] ?: return
+        bridge.sceneMaterial = material
+        bridge.throughBlocks = throughBlocks
+        if ((material.active || throughBlocks) && !lightOnly) sceneIds.add(id)
+    }
+
+    internal fun configureAnimationAppearance(id: UUID, options: ParticleRenderOptions) {
+        val bridge = bridges[id] ?: return
+        configureSceneAppearance(id, options.sceneMaterial, throughBlocks = false, lightOnly = false)
+        if (options.model != null) bridge.model = ParticleModelRenderer.animationModel(options.model)
     }
 
     internal fun configureRenderEffects(id: UUID, options: ParticleRenderOptions, previous: Vec3? = null,

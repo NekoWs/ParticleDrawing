@@ -16,12 +16,16 @@ uniform int FogShape;
 out float vertexDistance;
 out vec2 texCoord;
 out vec4 vertexColor;
-flat out vec2 material;
+#moj_import <particledrawing:scene_particle_material.glsl>
+flat out vec4 material;
+flat out float emission;
+out vec4 rawColor;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
     vertexDistance = fog_distance(Position, FogShape);
     texCoord = UV0;
     vertexColor = Color * texelFetch(Sampler2, UV2 / 16, 0);
-    material = vec2(UV1) / 256.0;
+    rawColor = Color;
+    unpackParticleMaterial(UV1, material, emission);
 }

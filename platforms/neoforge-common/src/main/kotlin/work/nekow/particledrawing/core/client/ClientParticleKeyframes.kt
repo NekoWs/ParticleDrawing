@@ -98,8 +98,10 @@ internal object ClientParticleKeyframes {
             val previous = index > 0 && clip.next[index - 1] == index
             if (next < 0 && !previous) continue
             bridge.recipeStrand = RecipeStrand().also {
-                it.previous = if (previous) particles[index - 1] else null
-                it.next = if (next >= 0) particles[next] else null
+                it.connectCenterline(
+                    if (previous) particles[index - 1] else null,
+                    if (next >= 0) particles[next] else null,
+                )
             }
         }
         playing = Playback(clip, payload, ids, particles)

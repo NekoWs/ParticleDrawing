@@ -134,7 +134,8 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     }
                     "strand" -> {
                         val samples = input.integer(field, 0, ParticleRecipe.MAX_SEEDS)
-                        add(field) { recipe = recipe.copy(strandSamples = samples) }
+                        val edgePairs = input.take("edge_pairs")
+                        add(field) { recipe = recipe.copy(strandSamples = samples, strandEdgePairs = edgePairs) }
                     }
                     "life", "rate", "interval", "max" -> {
                         val range = boundedFields.getValue(field)
@@ -500,7 +501,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         collisionHalfSize = defaults.collisionHalfSize, collisionSteps = defaults.collisionSteps)
                     "subemit" -> recipe.copy(subEmit = null)
                     "sim_range" -> recipe.copy(simulationRange = 0.0, preserveSimulation = false)
-                    "strand" -> recipe.copy(strandSamples = 0)
+                    "strand" -> recipe.copy(strandSamples = 0, strandEdgePairs = false)
                     "life" -> recipe.copy(lifetime = defaults.lifetime)
                     "rate" -> recipe.copy(rate = defaults.rate)
                     "interval" -> recipe.copy(interval = defaults.interval)

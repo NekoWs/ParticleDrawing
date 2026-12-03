@@ -6,6 +6,8 @@ import work.nekow.particledrawing.animation.timelineLength
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.api.ParticleSceneMaterial
+import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.math.Vec3
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +29,8 @@ class AdditiveFlagContractTest {
         assertEquals(1, anim.functions.size, "夹具应恰好一个函数对象，additive 挂在它的 flags 上")
         assertTrue(anim.functions[0].additive, "flags bit7 应映射为 additive=true")
         val style = ParticleTrailStyle(140, 0.25f, 1.5f, Color.of(1f, 0.5f, 0f, 0f), Color.of(0f, 0.25f, 1f, 1f))
-        val options = ParticleRenderOptions(true, 1.25, 0.5, 12, 6, style)
+        val options = ParticleRenderOptions(true, 1.25, 0.5, 12, 6, style,
+            ParticleSceneMaterial(0.25f, 12f, 0.5f, 0.25f, 2f), ResourceId.parse("particledrawing:builtin/cube"))
         assertEquals(options, anim.functions.single().renderOptions)
         assertEquals(options, anim.particles.single().renderOptions)
         val fx = anim.functions.single()

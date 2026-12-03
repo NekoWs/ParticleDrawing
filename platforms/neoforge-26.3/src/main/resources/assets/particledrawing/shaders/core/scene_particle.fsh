@@ -10,7 +10,9 @@ uniform sampler2D Sampler0;
 layout(location = 0) in vec2 distances;
 layout(location = 1) in vec2 texCoord;
 layout(location = 2) in vec4 vertexColor;
-layout(location = 3) flat in vec2 material;
+layout(location = 3) flat in vec4 material;
+layout(location = 4) flat in float emission;
+layout(location = 5) in vec4 rawColor;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
@@ -21,7 +23,11 @@ void main() {
     const bool zeroToOne = false;
 #endif
     vec4 color = mask * vertexColor * ColorModulator;
-    color = sampleParticleScene(mask, color, material, ProjMat, zeroToOne);
+#if PD_EMISSION
+        fragColor = particleEmission(mask, rawColor, material, emission, ProjMat, zeroToOne);
+#else
+    color = sampleParticleScene(mask, color, material, rawColor.rgb, ProjMat, zeroToOne);
     fragColor = material.y > 0.0 ? color : apply_fog(color, distances.x, distances.y,
         FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
+#endif
 }

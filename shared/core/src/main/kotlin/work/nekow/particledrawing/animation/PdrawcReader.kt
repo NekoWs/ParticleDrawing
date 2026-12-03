@@ -5,6 +5,8 @@ import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.api.ParticleSceneMaterial
+import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.core.easing.EasingType
 import java.io.ByteArrayInputStream
 import java.math.BigInteger
@@ -36,7 +38,7 @@ object PdrawcReader {
     private val MAGIC = byteArrayOf(0x50, 0x44, 0x43, 0x31) // "PDC1"
     private const val MIN_VERSION = 18
     private const val SCRIPT_MEMBER_VERSION = 22
-    private const val VERSION = 22
+    private const val VERSION = 23
     private const val PUB_LEN = 32
     private const val SIG_LEN = 64
 
@@ -392,7 +394,7 @@ object PdrawcReader {
 
     private fun readRenderOptions(r: Reader, version: Int): ParticleRenderOptions {
         val fields = r.u8()
-        val mask = when (version) { 19 -> 7; 20 -> 15; else -> 31 }
+        val mask = when (version) { 19 -> 7; 20 -> 15; 21, 22 -> 31; else -> 127 }
         requireLocalized(fields in 0..mask) {
             translation("error.file.render_options", fields)
         }
@@ -404,6 +406,10 @@ object PdrawcReader {
             trailTicks = if (fields and 4 != 0) r.u8() else 0,
             trailSides = if (fields and 8 != 0) r.u8() else 0,
             trailStyle = if (fields and 16 != 0) readTrailStyle(r) else ParticleTrailStyle.DEFAULT,
+            sceneMaterial = if (fields and 32 != 0) ParticleSceneMaterial(
+                r.f32(), r.f32(), r.f32(), r.f32(), r.f32(),
+            ) else ParticleSceneMaterial.NONE,
+            model = if (fields and 64 != 0) ResourceId.parse(r.str()) else null,
         )
     }
 

@@ -3,14 +3,26 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.vertex.VertexConsumer
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
-/** UV1 的两项分别写入淡出距离和折射强度，精度为 1/256。 */
+/** 两个短整型顶点属性跨 OpenGL 和 Vulkan 共用。旧材质沿用 1/256 精度。 */
 internal class SceneParticleVertices(
     private val consumer: VertexConsumer, material: ParticleSceneMaterial,
 ) : VertexConsumer by consumer {
-    private val fade = (material.depthFade * 256f).roundToInt()
-    private val distortion = (material.distortion * 256f).roundToInt()
+    private val packed = if (!material.extended) {
+        (material.distortion * 256f).roundToInt().shl(16) or (material.depthFade * 256f).roundToInt()
+    } else {
+        val fade = encodePositive(material.depthFade, 255f / 16f)
+        val distortion = encodePositive(material.distortion, 255f / 32f)
+        val dispersion = (material.dispersion * 31f).roundToInt()
+        val tint = (material.refractionTint * 31f).roundToInt()
+        val emission = encodePositive(sqrt(material.emission / 8f), 31f)
+        Int.MIN_VALUE or emission.shl(26) or tint.shl(21) or dispersion.shl(16) or distortion.shl(8) or fade
+    }
+
+    private fun encodePositive(value: Float, scale: Float): Int =
+        if (value == 0f) 0 else (value * scale).roundToInt().coerceAtLeast(1)
 
     override fun addVertex(x: Float, y: Float, z: Float): VertexConsumer =
-        consumer.addVertex(x, y, z).setUv1(fade, distortion)
+        consumer.addVertex(x, y, z).setUv1(packed.toShort().toInt(), (packed shr 16).toShort().toInt())
 }

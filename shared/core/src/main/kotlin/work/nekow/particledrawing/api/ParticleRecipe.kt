@@ -155,6 +155,8 @@ data class ParticleRecipe(
     val strandSamples: Int = 0,
     /** 每个模拟刻开始时，从同一份旧值计算并提交发射器变量。 */
     val emitterUpdate: Map<String, String> = emptyMap(),
+    /** 按左、右边界成对提供样本。每条带至少要有两对。 */
+    val strandEdgePairs: Boolean = false,
 ) {
     fun validate() {
         requireLocalized(seeds is ProceduralSamples || seeds.size in 1..MAX_SEEDS) { translation("error.recipe.seed_count", MAX_SEEDS) }
@@ -178,8 +180,11 @@ data class ParticleRecipe(
             translation("error.recipe.emit_window", MAX_EMIT_TICK)
         }
         requireLocalized(strandSamples == 0 || (strandSamples in 2..MAX_SEEDS && seeds.size % strandSamples == 0 &&
-            !visual.lightOnly && visual.model == null && visual.trailTicks == 0 && !visual.sceneMaterial.active &&
+            !visual.lightOnly && visual.model == null && visual.trailTicks == 0 &&
             subEmit == null && emissions.isEmpty())) { translation("error.recipe.strand_appearance") }
+        requireLocalized(!strandEdgePairs || (strandSamples >= 4 && strandSamples % 2 == 0)) {
+            translation("error.recipe.strand_edge_pairs")
+        }
         requireLocalized(visual.lightLevel in 0..15) { translation("error.expression.light") }
         requireLocalized(listOf(variables, state, lets, birth, motion, emitterUpdate).all { it.size <= MAX_FIELDS }) { translation("error.recipe.fields_limit", MAX_FIELDS) }
         requireLocalized(orbit.length <= MAX_EXPRESSION) { translation("error.recipe.anchor_length", MAX_EXPRESSION) }

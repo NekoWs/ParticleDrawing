@@ -37,13 +37,17 @@ class ParticleRecipeCodecTest {
     }
 
     @Test fun `光带分组随声明往返并拒绝不完整的分组`() {
-        val source = ParticleRecipe(ParticleSampling.count(12), strandSamples = 4)
+        val visual = ParticleVisual().apply { sceneMaterial = ParticleSceneMaterial(0.5f, 5f, 0.8f, 0.2f, 1.5f) }
+        val source = ParticleRecipe(ParticleSampling.count(12), visual = visual, strandSamples = 4, strandEdgePairs = true)
         val payload = roundTrip(ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, source,
             RecipeAnchor(Vec3.ZERO), burst = true))
         val decoded = assertNotNull(payload.recipe)
         decoded.validate()
         assertTrue(payload.burst)
         assertEquals(4, decoded.strandSamples)
+        assertTrue(decoded.strandEdgePairs)
+        assertEquals(visual.sceneMaterial, decoded.visual.sceneMaterial)
+        assertFailsWith<IllegalArgumentException> { source.copy(strandSamples = 3).validate() }
         assertFailsWith<IllegalArgumentException> { source.copy(strandSamples = 5).validate() }
     }
 

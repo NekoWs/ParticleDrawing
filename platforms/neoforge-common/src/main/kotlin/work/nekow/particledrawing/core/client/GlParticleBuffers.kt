@@ -35,15 +35,17 @@ internal fun allocateMatchingGlDepth(source: Int, width: Int, height: Int): GlPa
     }
 }
 
-internal class GlParticleTexture(width: Int, height: Int, internalFormat: Int, format: Int, type: Int) : AutoCloseable {
+internal class GlParticleTexture(
+    width: Int, height: Int, internalFormat: Int, format: Int, type: Int, filter: Int = GL_NEAREST,
+) : AutoCloseable {
     val id = glGenTextures()
 
     init {
         bindGlParticleTexture(0, id)
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
         glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, null as ByteBuffer?)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
     }

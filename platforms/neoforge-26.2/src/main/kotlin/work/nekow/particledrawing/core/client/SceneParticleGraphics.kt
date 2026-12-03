@@ -54,5 +54,5 @@ internal fun particleDepthPipeline(format: SceneGpuFormat) = SceneRenderPipeline
 
 internal fun useWeightedParticleTransparency(): Boolean = !ShaderCompat.legacyPipelines()
 
-internal fun createOitTexture(width: Int, height: Int, format: SceneGpuFormat) =
-    com.mojang.blaze3d.pipeline.TextureTarget("Particle OIT", width, height, false, format)
+internal fun createFloatParticleTarget(label: String, width: Int, height: Int, format: SceneGpuFormat) =
+    com.mojang.blaze3d.pipeline.TextureTarget(label, width, height, false, format)

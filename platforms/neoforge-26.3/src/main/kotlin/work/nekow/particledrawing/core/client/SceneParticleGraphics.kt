@@ -63,5 +63,5 @@ internal fun useWeightedParticleTransparency(): Boolean =
         (LoaderPlatform.preferWeightedParticleTransparency || ShaderCompat.postShaderParticles() ||
             (DistantTerrainDepth.enabled && Minecraft.getInstance().gameRenderer.useImprovedTransparency()))
 
-internal fun createOitTexture(width: Int, height: Int, format: SceneGpuFormat) =
-    com.mojang.blaze3d.pipeline.TextureTarget("Particle OIT", width, height, format, null)
+internal fun createFloatParticleTarget(label: String, width: Int, height: Int, format: SceneGpuFormat) =
+    com.mojang.blaze3d.pipeline.TextureTarget(label, width, height, format, null)

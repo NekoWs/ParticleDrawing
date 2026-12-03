@@ -28,7 +28,7 @@ internal object ParticleRecipeExecution {
 
     fun validate(recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode) {
         val strand = recipe.strandSamples != 0
-        val instancedStrand = mode == ParticleRecipeMode.INSTANCED && gpuAppearance(recipe) && unlit(recipe)
+        val instancedStrand = mode == ParticleRecipeMode.INSTANCED && !recipe.strandEdgePairs && gpuAppearance(recipe) && unlit(recipe)
         // A one-tick start keeps the source available to late viewers without cycling strand indices.
         val singleBatchStart = recipe.emitFromTick == 0 && recipe.emitUntilTick == 1 &&
             recipe.spacing == 0.0 && recipe.simulationRange == 0.0 &&

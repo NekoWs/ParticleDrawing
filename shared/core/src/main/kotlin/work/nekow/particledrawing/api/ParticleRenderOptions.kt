@@ -2,6 +2,7 @@ package work.nekow.particledrawing.api
 
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.math.ResourceId
 
 /** 依赖粒子运动或附近表面的外观设置。 */
 data class ParticleRenderOptions @JvmOverloads constructor(
@@ -11,6 +12,8 @@ data class ParticleRenderOptions @JvmOverloads constructor(
     val trailTicks: Int = 0,
     val trailSides: Int = 0,
     val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
+    val sceneMaterial: ParticleSceneMaterial = ParticleSceneMaterial.NONE,
+    val model: ResourceId? = null,
 ) {
     val active: Boolean get() = alignVelocity || softFade > 0.0 || trailTicks > 0
     val trailLingerMs: Int get() = if (trailTicks > 0) trailStyle.lingerTicks * 50 else 0
@@ -20,6 +23,9 @@ data class ParticleRenderOptions @JvmOverloads constructor(
         validateSoftFade(softFade)
         validateTrail(trailTicks)
         validateTrailSides(trailSides)
+        requireLocalized(model == null || model.toString().length <= ParticleVisual.MAX_MODEL_ID) {
+            translation("error.mesh.model_id", ParticleVisual.MAX_MODEL_ID)
+        }
     }
 
     companion object {

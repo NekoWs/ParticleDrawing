@@ -59,6 +59,7 @@ object ParticleDrawingConfig {
         val particleBatchSize: Supplier<Int>
         val customAdditivePipeline: Supplier<Boolean>
         val sceneMaterials: Supplier<Boolean>
+        val particleBloom: Supplier<Boolean>
         val terrainDynamicLights: Supplier<Boolean>
         val shaderCompat: Supplier<Boolean>
         val weightedParticleTransparency: Supplier<Boolean>
@@ -122,6 +123,9 @@ object ParticleDrawingConfig {
             sceneMaterials = builder
                 .comment("Let particles sample the frame's color and depth for depth_fade and distortion. Turn this off when a shader pack makes those particles look wrong; they then draw as ordinary particles.")
                 .define("sceneMaterials", true)
+            particleBloom = builder
+                .comment("Spread light from explicitly emissive particles in the particle pass, including with shader packs.")
+                .define("particleBloom", true)
             terrainDynamicLights = builder
                 .comment("Let particle lights brighten terrain vertices. Turn this off when a shader pack computes its own terrain lighting and the ground overexposes; entities and particles still receive dynamic light through the lightmap.")
                 .define("terrainDynamicLights", true)

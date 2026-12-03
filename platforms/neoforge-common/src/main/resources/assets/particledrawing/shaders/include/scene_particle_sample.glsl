@@ -9,30 +9,46 @@ float particleViewDepth(float depth, mat4 projection, bool zeroToOne) {
     return projection[3][2] / (ndc + projection[2][2]);
 }
 
-vec4 sampleParticleScene(vec4 mask, vec4 color, vec2 material, mat4 projection, bool zeroToOne) {
-    if (material.x <= 0.0 && material.y <= 0.0) {
-        if (color.a <= 0.003) discard;
-        return color;
-    }
-    vec2 size = vec2(textureSize(SceneDepth, 0));
-    vec2 uv = gl_FragCoord.xy / size;
-    if (material.x > 0.0) {
-        float sceneDepth = texture(SceneDepth, uv).r;
-        float gap = particleViewDepth(sceneDepth, projection, zeroToOne)
-            - particleViewDepth(gl_FragCoord.z, projection, zeroToOne);
-        color.a *= smoothstep(0.0, material.x, gap);
-    }
+float particleDepthFade(float distance, mat4 projection, bool zeroToOne) {
+    if (distance <= 0.0) return 1.0;
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(SceneDepth, 0));
+    float sceneDepth = texture(SceneDepth, uv).r;
+    float gap = particleViewDepth(sceneDepth, projection, zeroToOne)
+              - particleViewDepth(gl_FragCoord.z, projection, zeroToOne);
+    return smoothstep(0.0, distance, gap);
+}
+
+vec3 sampleRefraction(vec2 uv, vec2 offset, bool reversedDepth) {
+    vec2 displaced = uv + offset;
+    float displacedDepth = texture(SceneDepth, displaced).r;
+    bool foreground = reversedDepth ? displacedDepth > gl_FragCoord.z : displacedDepth < gl_FragCoord.z;
+    return texture(SceneColor, foreground ? uv : displaced).rgb;
+}
+
+vec4 sampleParticleScene(vec4 mask, vec4 color, vec4 material, vec3 tint, mat4 projection, bool zeroToOne) {
+    color.a *= particleDepthFade(material.x, projection, zeroToOne);
     if (color.a <= 0.003) discard;
     if (material.y > 0.0) {
-        vec2 normal = mask.rg * 2.0 - 1.0;
-        vec2 refracted = uv + normal * material.y * mask.a / size;
-        float displacedDepth = texture(SceneDepth, refracted).r;
-        // For perspective projection the depth numerator is positive only for reversed Z.
+        vec2 size = vec2(textureSize(SceneDepth, 0));
+        vec2 uv = gl_FragCoord.xy / size;
+        vec2 offset = (mask.rg * 2.0 - 1.0) * material.y * mask.a / size;
         bool reversedDepth = projection[3][2] > 0.0;
-        bool foreground = reversedDepth ? displacedDepth > gl_FragCoord.z : displacedDepth < gl_FragCoord.z;
-        color.rgb = texture(SceneColor, foreground ? uv : refracted).rgb;
+        vec3 background = sampleRefraction(uv, offset, reversedDepth);
+        if (material.z > 0.0) {
+            background.r = sampleRefraction(uv, offset * (1.0 + material.z), reversedDepth).r;
+            background.b = sampleRefraction(uv, offset * (1.0 - material.z), reversedDepth).b;
+        }
+        color.rgb = background * mix(vec3(1.0), tint, material.w);
     }
     return color;
+}
+
+vec4 particleEmission(vec4 mask, vec4 color, vec4 material, float emission, mat4 projection, bool zeroToOne) {
+    float strength = mask.a * color.a * particleDepthFade(material.x, projection, zeroToOne) * emission;
+    if (strength <= 0.0) discard;
+    // The red/green channels of a refractive texture encode direction.
+    vec3 textureColor = material.y > 0.0 ? vec3(1.0) : mask.rgb;
+    return vec4(textureColor * color.rgb * strength, 0.0);
 }
 
 #endif

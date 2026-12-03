@@ -655,6 +655,7 @@ object ClientAnimationManager {
             lightIntensity = state.lightIntensity, lightShape = state.lightShape,
             emitsLight = emitsLight,
         )
+        engine.configureAnimationAppearance(uuid, state.renderOptions)
         engine.configureRenderEffects(uuid, state.renderOptions, trailOwner = owner, clock = clock)
     }
 

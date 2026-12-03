@@ -80,7 +80,7 @@ internal object ParticleVisualCodec {
         if (visual.trailTicks > 0) flags = flags or FLAG_TRAIL
         if (visual.trailSides > 0) flags = flags or FLAG_TRAIL_SIDES
         if (visual.model != null) flags = flags or FLAG_MODEL
-        if (visual.sceneMaterial.active) flags = flags or FLAG_SCENE_MATERIAL
+        if (visual.sceneMaterial != ParticleSceneMaterial.NONE) flags = flags or FLAG_SCENE_MATERIAL
         if (visual.trailStyle != ParticleTrailStyle.DEFAULT) flags = flags or FLAG_TRAIL_STYLE
 
         buf.writeVarInt(flags)
@@ -108,9 +108,8 @@ internal object ParticleVisualCodec {
         if (visual.trailTicks > 0) buf.writeVarInt(visual.trailTicks)
         if (visual.trailSides > 0) buf.writeByte(visual.trailSides)
         visual.model?.let { buf.writeUtf(it.toString(), ParticleVisual.MAX_MODEL_ID) }
-        if (visual.sceneMaterial.active) {
-            buf.writeFloat(visual.sceneMaterial.depthFade)
-            buf.writeFloat(visual.sceneMaterial.distortion)
+        if (visual.sceneMaterial != ParticleSceneMaterial.NONE) {
+            writeSceneMaterial(buf, visual.sceneMaterial)
         }
         if (flags and FLAG_TRAIL_STYLE != 0) {
             writeTrailStyle(buf, visual.trailStyle)
@@ -176,7 +175,7 @@ internal object ParticleVisualCodec {
             visual.trailSides = trailSides
         }
         if (flags and FLAG_MODEL != 0) visual.model = ResourceId.parse(buf.readUtf(ParticleVisual.MAX_MODEL_ID))
-        if (flags and FLAG_SCENE_MATERIAL != 0) visual.sceneMaterial = ParticleSceneMaterial(buf.readFloat(), buf.readFloat())
+        if (flags and FLAG_SCENE_MATERIAL != 0) visual.sceneMaterial = readSceneMaterial(buf)
         if (flags and FLAG_TRAIL_STYLE != 0) {
             visual.trailStyle = readTrailStyle(buf)
         }
@@ -228,4 +227,16 @@ internal object ParticleVisualCodec {
             )
         return LightShape(range, outer, inner, edge, yaw, pitch, falloff).validated()
     }
+    internal fun writeSceneMaterial(buf: FriendlyByteBuf, material: ParticleSceneMaterial) {
+        buf.writeFloat(material.depthFade)
+        buf.writeFloat(material.distortion)
+        buf.writeFloat(material.dispersion)
+        buf.writeFloat(material.refractionTint)
+        buf.writeFloat(material.emission)
+    }
+
+    internal fun readSceneMaterial(buf: FriendlyByteBuf) = ParticleSceneMaterial(
+        buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
+    )
+
 }

@@ -14,6 +14,13 @@
 - [单位、表达式与退场](#单位表达式与退场)
 - [动画文件与轨道](animation.md) · [动态光照](lighting.md) · [游戏命令](particle-commands.md)
 
+## 场景材质与带面
+
+`look distortion 12 dispersion 0.5 refraction_tint 0.25` 让背景沿贴图 RG 指定的方向偏移。A 控制覆盖率，粒子色可另作染色。可用 `depth_fade` 让材质与场景交界处淡出。
+`look emission 2` 让可见片元产生泛光。可同时用 `glow` 控制全亮，或用点光与射灯给地形着色。
+
+普通粒子配方支持 `strand 4 edge_pairs`。为四个样本依次提供左下、右下、左上、右上的位置，即可搭出一个具有连续 UV 的带面。增加样本对后，可以通过位置公式弯曲、转动带面或把两端收成尖角。每个顶点的颜色和透明度由它自己的采样与运动公式计算。
+
 ## 绘制形状
 
 `Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 只返回采样点。

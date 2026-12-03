@@ -407,7 +407,7 @@ class BridgeParticle(
             texEntry?.let { uvRegion.updateFromTexture(it, uv, animStartNanos, textureClock, age, f) }
             ribbonVertices.clear()
             link.append(this, ribbonVertices, CoreVec3(cam.x, cam.y, cam.z), partialTick,
-                (getU0() + getU1()) * 0.5f, getV0(), getV1(), getLightColor(f))
+                getU0(), getU1(), getV0(), getV1(), getLightColor(f))
             ribbonVertices.writeTo(consumer)
             return
         }

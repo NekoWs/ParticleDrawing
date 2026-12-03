@@ -28,6 +28,8 @@ internal data class GlParticleFrame(
 internal data class GlParticleBatch(
     val texture: Int, val mesh: MeshData, val additive: Boolean = false, val throughBlocks: Boolean = false,
     val opaque: Boolean = false,
+    val emissive: Boolean = false,
+    val refractive: Boolean = false,
 )
 
 /** OIT uses a float target on hosts whose vanilla TextureFormat only exposes RGBA8. */
@@ -45,6 +47,7 @@ internal object GlParticlePasses {
     private var mesh: GlParticleMesh? = null
     private var instances: GlParticleInstances? = null
     private val sceneDepth = GlSceneDepth()
+    private val bloom = GlParticleBloom()
     @Volatile private var reload = false
 
     fun reloadShaders() { reload = true }
@@ -54,6 +57,7 @@ internal object GlParticlePasses {
             if (reload) {
                 programs.values.forEach(GlParticleProgram::close)
                 programs.clear()
+                bloom.reloadShader()
                 reload = false
             }
             val drawInstances = ParticleInstanceDraws.hasDraws()
@@ -124,6 +128,7 @@ internal object GlParticlePasses {
         instances?.close()
         instances = null
         sceneDepth.close()
+        bloom.close()
         ParticleInstanceDraws.close()
     }
 
@@ -152,23 +157,42 @@ internal object GlParticlePasses {
 
     private fun renderMaterials(frame: GlParticleFrame, targets: Targets, batches: List<GlParticleBatch>) {
         val snapshot = targets.snapshot(frame.depthTexture)
-        targets.scene.bind(GL_READ_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
-        targets.copy.bind(GL_DRAW_FRAMEBUFFER, snapshot.first.id, snapshot.second.id)
-        glBlitFramebuffer(0, 0, frame.width, frame.height, 0, 0, frame.width, frame.height, GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT, GL_NEAREST)
-        targets.scene.bind(GL_DRAW_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
         sceneProgram(frame).also {
             it.applyFrame(frame)
+            it.int("PD_EmissionPass", 0)
             it.int("SceneColor", 3)
             it.int("SceneDepth", 4)
         }
         bindGlParticleTexture(3, snapshot.first.id)
         bindGlParticleTexture(4, snapshot.second.id)
         val renderer = mesh ?: GlParticleMesh().also { mesh = it }
-        for (batch in batches.sortedBy { it.throughBlocks }) {
-            if (batch.throughBlocks) glDisable(GL_DEPTH_TEST)
+        var previousStage: Pair<Boolean, Boolean>? = null
+        for (batch in batches.sortedWith(compareBy({ it.throughBlocks }, { it.refractive }))) {
+            val stage = batch.throughBlocks to batch.refractive
+            if (stage != previousStage) {
+                targets.scene.bind(GL_READ_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
+                targets.copy.bind(GL_DRAW_FRAMEBUFFER, snapshot.first.id, snapshot.second.id)
+                glBlitFramebuffer(0, 0, frame.width, frame.height, 0, 0, frame.width, frame.height,
+                    GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT, GL_NEAREST)
+                targets.scene.bind(GL_DRAW_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
+                previousStage = stage
+            }
+            if (batch.throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
             if (batch.additive) additiveBlend() else alphaBlend()
             renderer.draw(listOf(batch), sceneVertexFormat)
         }
+        if (!work.nekow.particledrawing.config.ParticleDrawingConfig.CLIENT.particleBloom.get()) return
+        val emitters = batches.filter { it.emissive }
+        if (emitters.isEmpty()) return
+        bloom.begin(frame.width, frame.height, frame.depthTexture)
+        sceneProgram(frame).int("PD_EmissionPass", 1)
+        glBlendFunc(GL_ONE, GL_ONE)
+        for (batch in emitters) {
+            if (batch.throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
+            renderer.draw(listOf(batch), sceneVertexFormat)
+        }
+        sceneProgram(frame).int("PD_EmissionPass", 0)
+        bloom.composite(targets.scene.id)
     }
 
     private fun sceneProgram(frame: GlParticleFrame) = program("bounds", frame, "scene_particle", "Position", "UV0", "Color", "UV2", "UV1")

@@ -15,7 +15,7 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 
 /** Collects the legacy bridge quads and delegates custom passes to the shared OpenGL host. */
 object SceneParticlePass {
-    private data class Layer(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean = false, val opaque: Boolean = false)
+    private data class Layer(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean = false, val opaque: Boolean = false, val refractive: Boolean = false)
     private var vertices: ByteBufferBuilder? = null
 
     @JvmStatic
@@ -48,7 +48,8 @@ object SceneParticlePass {
             if (!frustum.isVisible(particle.getRenderBoundingBox(tick))) return@forEachBridgeParticle
             when {
                 particle.throughBlocks || sceneMaterials && particle.deferredSceneMaterial() || postShader && particle.postShaderAdditive() -> {
-                    val layer = Layer(particle.sceneTexture(), particle.sceneAdditive, particle.throughBlocks)
+                    val refractive = sceneMaterials && particle.sceneMaterial.distortion > 0f
+                    val layer = Layer(particle.sceneTexture(), particle.sceneAdditive, particle.throughBlocks, refractive = refractive)
                     sceneParticles.getOrPut(layer, ::arrayListOf).add(particle)
                 }
                 useOit && particle.weightedAlpha(tick) -> {
@@ -89,7 +90,8 @@ object SceneParticlePass {
                     particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick, scenePass = true)
                 }
                 builder.build()?.let { mesh ->
-                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks, layer.opaque)
+                    val emissive = sceneMaterials && particles.any { it.sceneMaterial.emission > 0f }
+                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks, layer.opaque, emissive, layer.refractive)
                     if (!layer.opaque) mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
                 }
             }

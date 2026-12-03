@@ -37,15 +37,17 @@ object SceneParticlePass {
         val zeroToOne: Boolean,
         val throughBlocks: Boolean,
         val colorFormat: SceneGpuFormat,
+        val emission: Boolean = false,
     )
 
     private fun buildPipeline(key: PipelineKey): SceneRenderPipeline = SceneRenderPipeline.builder()
         .withLocation(Identifier.fromNamespaceAndPath("particledrawing",
             "scene_particle_${if (key.additive) "additive" else "alpha"}_${if (key.zeroToOne) "zo" else "no"}" +
-                if (key.throughBlocks) "_through_blocks" else ""))
+                (if (key.throughBlocks) "_through_blocks" else "") + if (key.emission) "_emission" else ""))
         .withVertexShader(shader)
         .withFragmentShader(shader)
         .withShaderDefine("PD_ZERO_TO_ONE", if (key.zeroToOne) 1 else 0)
+        .withShaderDefine("PD_EMISSION", if (key.emission) 1 else 0)
         .withBindGroupLayout(BindGroupLayouts.GLOBALS)
         .withBindGroupLayout(BindGroupLayouts.PROJECTION)
         .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
@@ -58,7 +60,11 @@ object SceneParticlePass {
             if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL, false,
         ))
         .withColorTargetState(SceneColorTargetState(
-            Optional.of(if (key.additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT),
+            Optional.of(when {
+                key.emission -> SceneBlendFunction.ADDITIVE
+                key.additive -> SceneBlendFunction.LIGHTNING
+                else -> SceneBlendFunction.TRANSLUCENT
+            }),
             key.colorFormat, SceneColorTargetState.WRITE_ALL,
         ))
         .withCull(false)
@@ -69,8 +75,10 @@ object SceneParticlePass {
 
     private data class Draw(
         val layer: SingleQuadParticle.Layer, val vertices: StagedVertexBuffer.Draw, val throughBlocks: Boolean,
+        val material: work.nekow.particledrawing.api.ParticleSceneMaterial,
     )
     private val scene = ParticleSceneBuffers()
+    private val bloom = ParticleBloom()
     private var vertices: StagedVertexBuffer? = null
     private var opaqueVertices: StagedVertexBuffer? = null
     private var savedWorldDepth: SceneTextureView? = null
@@ -181,25 +189,45 @@ object SceneParticlePass {
             for (layer in state.layers()) {
                 val draw = staged.appendDraw(vertexFormat, SceneTopology.QUADS, VertexSorting.DISTANCE_TO_ORIGIN)
                 state.buildLayer(layer, SceneParticleVertices(staged.getVertexBuilder(draw), batch.material))
-                draws += Draw(layer, draw, batch.throughBlocks)
+                draws += Draw(layer, draw, batch.throughBlocks, batch.material)
             }
         }
         if (draws.isEmpty()) return
         staged.upload()
-        scene.capture(target, color.texture(), depth.texture())
+        val stages = draws.groupBy { it.throughBlocks to (it.material.distortion > 0f) }
+        for ((_, stage) in stages.toSortedMap(compareBy({ it.first }, { it.second }))) {
+            scene.capture(target, color.texture(), depth.texture())
+            renderMaterials(mc, staged, stage, color, depth, emissive = false)
+        }
+        if (work.nekow.particledrawing.config.ParticleDrawingConfig.CLIENT.particleBloom.get()) {
+            val emitters = draws.filter { it.material.emission > 0f }
+            if (emitters.isNotEmpty()) {
+                val emission = bloom.emission(color.getWidth(0), color.getHeight(0))
+                renderMaterials(mc, staged, emitters, emission, depth, emissive = true)
+                bloom.composite(color)
+            }
+        }
+    }
+
+    private fun renderMaterials(
+        mc: Minecraft, staged: StagedVertexBuffer, draws: List<Draw>, color: SceneTextureView,
+        depth: SceneTextureView, emissive: Boolean,
+    ) {
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
         val zeroToOne = RenderSystem.getDevice().deviceInfo.isZZeroToOne
         RenderSystem.getDevice().createCommandEncoder().createRenderPass(
-            { "Particle scene materials" }, color, Optional.empty(), depth, OptionalDouble.empty(),
+            { if (emissive) "Accumulate particle emission" else "Particle scene materials" }, color,
+            if (emissive) Optional.of(org.joml.Vector4f()) else Optional.empty(), depth, OptionalDouble.empty(),
         ).use { pass ->
             RenderSystem.bindDefaultUniforms(pass)
             pass.setUniform("DynamicTransforms", transforms)
             pass.bindSceneTexture("Sampler2", mc.gameRenderer.lightmap(), sampler)
+            // Bind valid textures even for passes that only emit. An attachment cannot be sampled by its own pass.
             scene.bind(pass)
             for ((layer, draw, throughBlocks) in draws) {
                 val info = staged.getExecuteInfo(draw) ?: continue
-                val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks, color.texture().format)
+                val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks, color.texture().format, emissive)
                 val pipeline = pipelines.getOrPut(key) { buildPipeline(key) }
                 val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
                 pass.useScenePipeline(pipeline)
@@ -270,6 +298,7 @@ object SceneParticlePass {
         opaqueVertices?.close()
         opaqueVertices = null
         scene.close()
+        bloom.close()
         IrisParticleColor.close()
         closeWorldDepth()
         ParticleDistantDepthPass.close()

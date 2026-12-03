@@ -67,7 +67,7 @@ internal object ParticleOitPass {
         val current = accumulation
         val buffer = if (current?.width == width && current.height == height) current else {
             current?.destroyBuffers()
-            createOitTexture(width, height, format).also { accumulation = it }
+            createFloatParticleTarget("Particle OIT", width, height, format).also { accumulation = it }
         }
         val accum = requireNotNull(buffer.colorTextureView)
         val staged = vertices ?: StagedVertexBuffer({ "Particle OIT vertices" }, 16384).also { vertices = it }

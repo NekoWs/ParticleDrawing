@@ -213,6 +213,12 @@ pdraw particle emitter motion group scene set velocity vec3(0,0.2,0) where "age 
 pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 8 life 60 burst
 ```
 
+`strand <每条样本数> edge_pairs` 让样本按左、右成对指定带面顶点。每条至少有两对。贴图从第一对铺到最后一对，也可以给带面设置折射和泛光。下面用四个顶点创建一个折射面。
+
+```mcfunction
+pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i/2),0) strand 4 edge_pairs look glow distortion 8 dispersion 0.4 life 80 burst
+```
+
 ### GPU 弹道
 
 `burst gpu` 在 GPU 上计算固定锚点、有限寿命的弹道。下面让一颗粒子以固定速度向上发射，再按恒定加速度落下。

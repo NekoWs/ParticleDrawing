@@ -72,7 +72,7 @@ class ParticleVisualCodecTest {
     @Test
     fun `场景材质与 CPU 表面淡出可独立复制和同步`() {
         val original = ParticleVisual().apply {
-            sceneMaterial = ParticleSceneMaterial(1.25f, 16.5f)
+            sceneMaterial = ParticleSceneMaterial(1.25f, 16.5f, 0.3f, 0.8f, 2.1f)
             softFade = 0.5
         }
         assertFalse(original.isPristine())

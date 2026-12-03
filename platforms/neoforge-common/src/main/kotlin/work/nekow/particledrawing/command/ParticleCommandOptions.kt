@@ -30,13 +30,15 @@ internal data class ParticleCommandOptions(
 )
 
 internal object ParticleCommandOptionParser {
+    private val sceneMaterialKeys = setOf("depth_fade", "distortion", "dispersion", "refraction_tint", "emission")
+
     val appearanceKeys = setOf(
         "color", "gradient", "scale", "style", "texture", "uv", "size", "size_world", "size_relative", "billboard", "spin",
         "spin_space", "additive", "through_blocks", "glow", "light", "light_only", "light_intensity", "alpha_curve",
         "size_curve", "red_curve", "green_curve", "blue_curve", "light_curve", "spot",
         "light_dir", "light_range", "light_falloff", "align_velocity", "stretch", "soft", "trail", "trail_sides",
         "trail_linger", "trail_width", "trail_color", "model",
-        "depth_fade", "distortion",
+        "depth_fade", "distortion", "dispersion", "refraction_tint", "emission",
     )
     fun parse(values: Map<String, String>): ParticleCommandOptions {
         if (values.isEmpty()) return ParticleCommandOptions()
@@ -102,10 +104,13 @@ internal object ParticleCommandOptionParser {
         }
         values["light_only"]?.let { visual.lightOnly(bool(it, "light_only")) }
         values["soft"]?.let { visual.softFade = float(it, "soft").toDouble() }
-        if ("depth_fade" in values || "distortion" in values) {
+        if (sceneMaterialKeys.any(values::containsKey)) {
             visual.sceneMaterial = ParticleSceneMaterial(
                 values["depth_fade"]?.let { float(it, "depth_fade") } ?: 0f,
                 values["distortion"]?.let { float(it, "distortion") } ?: 0f,
+                values["dispersion"]?.let { float(it, "dispersion") } ?: 0f,
+                values["refraction_tint"]?.let { float(it, "refraction_tint") } ?: 0f,
+                values["emission"]?.let { float(it, "emission") } ?: 0f,
             )
         }
         values["trail"]?.let { visual.trailTicks = int(it, "trail") }

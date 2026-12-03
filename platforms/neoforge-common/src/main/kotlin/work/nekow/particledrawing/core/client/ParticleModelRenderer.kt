@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.vertex.VertexConsumer
+import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import org.joml.Quaternionf
 import org.joml.Vector3f
@@ -32,7 +33,26 @@ internal object ParticleModelRenderer {
         cache[id] = it
     }
 
-    fun clear() = cache.clear()
+    private val unavailable = linkedSetOf<ResourceId>()
+    private val logger = LogUtils.getLogger()
+
+    /** A model reference in an animation can outlive the resource pack providing it. */
+    fun animationModel(id: ResourceId): Model? {
+        if (id in unavailable) return null
+        return try {
+            model(id)
+        } catch (error: Exception) {
+            if (unavailable.size >= MAX_CACHE) unavailable.remove(unavailable.first())
+            unavailable.add(id)
+            logger.warn("Could not load animation particle model {}. Drawing a quad instead.", id, error)
+            null
+        }
+    }
+
+    fun clear() {
+        cache.clear()
+        unavailable.clear()
+    }
 
     private fun load(id: ResourceId): Model {
         val mesh = when (id) {

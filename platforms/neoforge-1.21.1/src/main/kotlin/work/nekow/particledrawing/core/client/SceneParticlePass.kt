@@ -32,6 +32,7 @@ object SceneParticlePass {
     private var shader: LegacyShaderProvider? = null
     private val scene = ParticleSceneBuffers()
     private val sceneDepth = GlSceneDepth()
+    private val bloom = GlParticleBloom()
     private var irisFramebuffer: GlParticleFramebuffer? = null
     private var vertices: ByteBufferBuilder? = null
 
@@ -39,7 +40,9 @@ object SceneParticlePass {
         shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format)
     }
 
-    private data class Batch(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean, val opaque: Boolean)
+    private data class Batch(
+        val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean, val opaque: Boolean, val refractive: Boolean,
+    )
 
     @JvmStatic
     @JvmOverloads
@@ -102,7 +105,8 @@ object SceneParticlePass {
             if (frustum.isVisible(particle.getRenderBoundingBox(partialTick))) {
                 val solid = ordinary && !particle.sceneAdditive && !particle.weightedAlpha(partialTick)
                 val additive = particle.sceneAdditive && (!ordinary || ParticleDrawingConfig.CLIENT.customAdditivePipeline.get())
-                val batch = Batch(particle.sceneTexture(), additive, particle.throughBlocks, solid)
+                val refractive = !ordinary && sceneMaterials && particle.sceneMaterial.distortion > 0f
+                val batch = Batch(particle.sceneTexture(), additive, particle.throughBlocks, solid, refractive)
                 (if (solid) opaque else batches).getOrPut(batch) { arrayListOf() }.add(particle)
             }
         }
@@ -129,29 +133,49 @@ object SceneParticlePass {
         if (activeShader != null && batches.isNotEmpty()) {
             prepare()
             drawBatches(batches, camera, partialTick, lightmap, activeShader, sceneMaterials, target)
+            if (sceneMaterials && ParticleDrawingConfig.CLIENT.particleBloom.get()) {
+                val emitters = batches.mapValues { (_, particles) -> particles.filter { it.sceneMaterial.emission > 0f } }
+                    .filterValues { it.isNotEmpty() }
+                if (emitters.isNotEmpty()) {
+                    bloom.begin(target.width, target.height, target.depthTextureId)
+                    drawBatches(emitters, camera, partialTick, lightmap, activeShader, true, target,
+                        captureScene = false, emissive = true)
+                    bloom.composite(target.frameBufferId)
+                }
+            }
         }
     }
 
     private fun drawBatches(
         batches: Map<Batch, List<BridgeParticle>>, camera: Camera, partialTick: Float, lightmap: LightTexture,
-        activeShader: LegacyShader, sceneMaterials: Boolean, target: LegacyParticleTarget, captureScene: Boolean = true,
+        activeShader: LegacyShader, sceneMaterials: Boolean, target: LegacyParticleTarget, captureScene: Boolean = true, emissive: Boolean = false,
     ) {
-        if (captureScene) scene.capture(target)
         val buffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
         val previousShader = RenderSystem.getShader()
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
         setLegacyShader(activeShader)
         lightmap.turnOnLightLayer()
-        if (captureScene) scene.bind(activeShader)
+        if (emissive) scene.bind(activeShader)
+        activeShader.getUniform("PD_EmissionPass")?.set(if (emissive) 1 else 0)
         RenderSystem.disableCull()
         try {
-            for ((batch, particles) in batches.entries.sortedBy { it.key.throughBlocks }) {
+            var previousStage: Pair<Boolean, Boolean>? = null
+            for ((batch, particles) in batches.entries.sortedWith(compareBy({ it.key.throughBlocks }, { it.key.refractive }))) {
+                val stage = batch.throughBlocks to batch.refractive
+                if (captureScene && stage != previousStage) {
+                    scene.capture(target)
+                    scene.bind(activeShader)
+                    previousStage = stage
+                }
                 if (batch.throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
                 if (batch.opaque) RenderSystem.disableBlend() else RenderSystem.enableBlend()
                 RenderSystem.depthMask(batch.opaque)
-                if (batch.additive) RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE)
-                else RenderSystem.defaultBlendFunc()
+                when {
+                    emissive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE)
+                    batch.additive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE)
+                    else -> RenderSystem.defaultBlendFunc()
+                }
                 RenderSystem.setShaderTexture(0, batch.texture)
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, format)
                 for (particle in particles) {
@@ -163,6 +187,7 @@ object SceneParticlePass {
                 BufferUploader.drawWithShader(mesh)
             }
         } finally {
+            activeShader.getUniform("PD_EmissionPass")?.set(0)
             setLegacyShader(previousShader)
             RenderSystem.setShaderTexture(0, previousTexture)
             RenderSystem.setShaderTexture(2, previousLightmap)
@@ -181,6 +206,7 @@ object SceneParticlePass {
         vertices = null
         scene.close()
         sceneDepth.close()
+        bloom.close()
         irisFramebuffer?.close()
         irisFramebuffer = null
     }

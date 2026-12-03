@@ -212,11 +212,10 @@ internal object ClientParticleSources {
             if (length == 0) bridge.recipeStrand = null else byIndex[particle.index] = bridge
         }
         if (length == 0) return
+        val paired = entry.runtime.recipe.strandEdgePairs
         for ((index, bridge) in byIndex) {
             val link = bridge.recipeStrand ?: RecipeStrand().also { bridge.recipeStrand = it }
-            val local = index % length
-            link.previous = if (local > 0) byIndex[index - 1] else null
-            link.next = if (local < length - 1) byIndex[index + 1] else null
+            link.connect(byIndex, index, length, paired)
         }
     }
 

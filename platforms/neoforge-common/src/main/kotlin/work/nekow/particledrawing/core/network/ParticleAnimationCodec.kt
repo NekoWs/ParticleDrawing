@@ -1,5 +1,8 @@
 package work.nekow.particledrawing.core.network
 
+import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.api.ParticleSceneMaterial
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.AnimCamera
@@ -30,7 +33,7 @@ import work.nekow.particledrawing.platform.toCore
  */
 internal object ParticleAnimationCodec {
 
-    const val VERSION = 12
+    const val VERSION = 13
 
     // 载荷来自对端，所有计数/字节长度先卡上限，避免被伪造的 varint 骗出大分配。
     private const val MAX_PARTICLES = 131_072
@@ -325,12 +328,18 @@ internal object ParticleAnimationCodec {
         val styled = options.trailStyle != ParticleTrailStyle.DEFAULT
         buf.writeBoolean(styled)
         if (styled) ParticleVisualCodec.writeTrailStyle(buf, options.trailStyle)
+        buf.writeBoolean(options.sceneMaterial != ParticleSceneMaterial.NONE)
+        if (options.sceneMaterial != ParticleSceneMaterial.NONE) ParticleVisualCodec.writeSceneMaterial(buf, options.sceneMaterial)
+        buf.writeBoolean(options.model != null)
+        options.model?.let { buf.writeUtf(it.toString(), ParticleVisual.MAX_MODEL_ID) }
     }
 
     private fun readRenderOptions(buf: FriendlyByteBuf): ParticleRenderOptions =
         if (buf.readBoolean()) ParticleRenderOptions(
             buf.readBoolean(), buf.readDouble(), buf.readDouble(), buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt(),
             if (buf.readBoolean()) ParticleVisualCodec.readTrailStyle(buf) else ParticleTrailStyle.DEFAULT,
+            if (buf.readBoolean()) ParticleVisualCodec.readSceneMaterial(buf) else ParticleSceneMaterial.NONE,
+            if (buf.readBoolean()) ResourceId.parse(buf.readUtf(ParticleVisual.MAX_MODEL_ID)) else null,
         )
         else ParticleRenderOptions.DEFAULT
 

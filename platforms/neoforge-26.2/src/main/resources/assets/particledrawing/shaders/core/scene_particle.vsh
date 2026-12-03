@@ -15,12 +15,16 @@ uniform sampler2D Sampler2;
 out vec2 distances;
 out vec2 texCoord;
 out vec4 vertexColor;
-flat out vec2 material;
+#moj_import <particledrawing:scene_particle_material.glsl>
+flat out vec4 material;
+flat out float emission;
+out vec4 rawColor;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
     distances = vec2(fog_spherical_distance(Position), fog_cylindrical_distance(Position));
     texCoord = UV0;
     vertexColor = Color * sample_lightmap(Sampler2, UV2);
-    material = vec2(UV1) / 256.0;
+    rawColor = Color;
+    unpackParticleMaterial(UV1, material, emission);
 }

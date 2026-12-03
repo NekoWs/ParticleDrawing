@@ -5,8 +5,36 @@ import work.nekow.particledrawing.math.Vec3
 
 /** 一对相邻样本的柔边光带。节点的两侧使用同一个切向，段与段共享边。 */
 internal class RecipeStrand {
-    var previous: BridgeParticle? = null
+    private var previous: BridgeParticle? = null
     var next: BridgeParticle? = null
+        private set
+    private var rightEdge: BridgeParticle? = null
+    private var section = 0
+    private var sectionCount = 0
+
+    fun connectCenterline(before: BridgeParticle?, after: BridgeParticle?) {
+        rightEdge = null
+        sectionCount = 0
+        previous = before
+        next = after
+    }
+
+    fun connect(members: Map<Long, BridgeParticle>, index: Long, samples: Int, paired: Boolean) {
+        val local = (index % samples).toInt()
+        if (!paired) {
+            connectCenterline(
+                if (local > 0) members[index - 1] else null,
+                if (local < samples - 1) members[index + 1] else null,
+            )
+            return
+        }
+        previous = null
+        section = local / 2
+        sectionCount = samples / 2
+        val even = local % 2 == 0
+        rightEdge = if (even) members[index + 1] else null
+        next = if (rightEdge != null && local < samples - 2 && members[index + 3] != null) members[index + 2] else null
+    }
 
     internal data class Endpoint(val position: Vec3, val width: Float, val color: Int, val direction: Float)
 
@@ -26,6 +54,14 @@ internal class RecipeStrand {
         val end = next ?: return null
         val a = start.strandPosition(partialTick)
         val b = end.strandPosition(partialTick)
+        val ar = rightEdge
+        val br = end.recipeStrand?.rightEdge
+        if (ar != null && br != null) {
+            val c = ar.strandPosition(partialTick)
+            val d = br.strandPosition(partialTick)
+            return AABB(minOf(a.x, b.x, c.x, d.x), minOf(a.y, b.y, c.y, d.y), minOf(a.z, b.z, c.z, d.z),
+                maxOf(a.x, b.x, c.x, d.x), maxOf(a.y, b.y, c.y, d.y), maxOf(a.z, b.z, c.z, d.z))
+        }
         val width = maxOf(start.sampledHeight(partialTick), end.sampledHeight(partialTick), 0f).toDouble()
         return AABB(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z),
             maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z)).inflate(width)
@@ -33,9 +69,30 @@ internal class RecipeStrand {
 
     fun append(
         start: BridgeParticle, vertices: RibbonVertices, camera: Vec3, partialTick: Float,
-        u: Float, v0: Float, v1: Float, light: Int,
+        u0: Float, u1: Float, v0: Float, v1: Float, light: Int,
     ) {
         val end = next ?: return
+        val startRight = rightEdge
+        val endRight = end.recipeStrand?.rightEdge
+        if (startRight != null && endRight != null) {
+            val au = u0 + (u1 - u0) * (section.toFloat() / (sectionCount - 1))
+            val bu = u0 + (u1 - u0) * ((section + 1f) / (sectionCount - 1))
+            val a = start.strandPosition(partialTick)
+            val b = end.strandPosition(partialTick)
+            val c = startRight.strandPosition(partialTick)
+            val d = endRight.strandPosition(partialTick)
+            val ac = start.strandTint(partialTick, a)
+            val bc = end.strandTint(partialTick, b)
+            val cc = startRight.strandTint(partialTick, c)
+            val dc = endRight.strandTint(partialTick, d)
+            if ((ac or bc or cc or dc) ushr 24 == 0 || !ParticleGeometryBudget.reserve(1)) return
+            vertices.addVertex(a, camera, au, v1, ac, light)
+            vertices.addVertex(c, camera, au, v0, cc, light)
+            vertices.addVertex(d, camera, bu, v0, dc, light)
+            vertices.addVertex(b, camera, bu, v1, bc, light)
+            return
+        }
+        val u = (u0 + u1) * 0.5f
         val a = start.strandPosition(partialTick)
         val b = end.strandPosition(partialTick)
         if (a.distanceToSqr(b) < 1.0E-8) return

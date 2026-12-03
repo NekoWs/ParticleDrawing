@@ -415,7 +415,7 @@ class BridgeParticle(
             texEntry?.let { uvRegion.updateFromTexture(it, uv, animStartNanos, textureClock, age, f) }
             if (state is OrientedQuadRenderState) {
                 link.append(this, state.ribbonVertices(getLayer()), CoreVec3(cam.x, cam.y, cam.z), partialTick,
-                    (getU0() + getU1()) * 0.5f, getV0(), getV1(), getLightCoords(f))
+                    getU0(), getU1(), getV0(), getV1(), getLightCoords(f))
             }
             return
         }
