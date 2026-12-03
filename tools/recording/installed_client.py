@@ -10,6 +10,8 @@ import subprocess
 import sys
 from zipfile import BadZipFile, ZipFile
 
+from launcher_profiles import cache_roots, find_version_json, is_neoforge_metadata, launcher_profile, read_json
+
 
 FEATURES = {"has_custom_resolution", "has_quick_plays_support", "is_quick_play_singleplayer"}
 MOD_ID = re.compile(rb'(?m)^\s*modId\s*=\s*["\']particledrawing["\']')
@@ -36,15 +38,12 @@ def properties_value(value):
     return "".join(escaped)
 
 
-def instance_game_dir(instance):
-    if (instance / "mmc-pack.json").is_file():
-        for name in ("minecraft", ".minecraft"):
-            if (instance / name).is_dir():
-                return instance / name
-    return instance
+def supports_capture(jar):
+    with ZipFile(jar) as archive:
+        return CAPTURE_CLASS in archive.namelist() and b"capture.ready" in archive.read(CAPTURE_CLASS)
 
 
-def prepare_profile(instance, profile, shader_pack, mod_jar):
+def prepare_profile(instance, profile, shader_pack, mod_jar, build_mod):
     for name in ("config", "defaultconfigs", "resourcepacks", "shaderpacks", "animations", "kubejs", "scripts"):
         source = instance / name
         if source.is_dir():
@@ -52,25 +51,20 @@ def prepare_profile(instance, profile, shader_pack, mod_jar):
 
     mods = profile / "mods"
     mods.mkdir()
-    capture_mod = None
+    installed = []
     for jar in (instance / "mods").glob("*.jar"):
         if is_particle_drawing(jar):
-            if mod_jar:
-                continue
-            if capture_mod:
-                raise ValueError("Multiple ParticleDrawing JARs found; choose a replacement with --mod-jar")
-            capture_mod = jar
-        shutil.copy2(jar, mods / jar.name)
-    if mod_jar:
-        if not is_particle_drawing(mod_jar):
-            raise ValueError("--mod-jar must be a built ParticleDrawing mod JAR")
-        shutil.copy2(mod_jar, mods / mod_jar.name)
-        capture_mod = mod_jar
-    if capture_mod is None:
-        raise ValueError("Install a capture-capable ParticleDrawing JAR or supply --mod-jar")
-    with ZipFile(capture_mod) as archive:
-        if CAPTURE_CLASS not in archive.namelist() or b"capture.ready" not in archive.read(CAPTURE_CLASS):
-            raise ValueError(f"ParticleDrawing JAR lacks automated capture support: {capture_mod}. Use --mod-jar.")
+            installed.append(jar)
+        else:
+            shutil.copy2(jar, mods / jar.name)
+    if mod_jar is None and len(installed) > 1:
+        raise ValueError("Multiple ParticleDrawing JARs found; choose a replacement with --mod-jar")
+    if mod_jar is None:
+        mod_jar = installed[0] if installed and supports_capture(installed[0]) else build_mod()
+    if not is_particle_drawing(mod_jar) or not supports_capture(mod_jar):
+        raise ValueError(f"ParticleDrawing JAR lacks automated capture support: {mod_jar}")
+    print(f"ParticleDrawing: {mod_jar}", flush=True)
+    shutil.copy2(mod_jar, mods / mod_jar.name)
 
     if shader_pack:
         configure_shader(profile, shader_pack)
@@ -128,10 +122,6 @@ def library_path(libraries, item):
     return libraries.joinpath(*group.split("."), name, version, filename)
 
 
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
 def merge_metadata(parent, child):
     libraries = {}
     for item in parent.get("libraries", []) + child.get("libraries", []):
@@ -146,34 +136,48 @@ def merge_metadata(parent, child):
     }
 
 
-def version_metadata(path, versions, seen=()):
+def version_metadata(path, version_dirs, seen=()):
     path = path.resolve()
     if path in seen:
         raise ValueError(f"Circular version inheritance: {path}")
     metadata = read_json(path)
     if parent := metadata.get("inheritsFrom"):
-        base, client = version_metadata(versions / parent / f"{parent}.json", versions, (*seen, path))
+        parents = [folder / parent / f"{parent}.json" for folder in version_dirs]
+        installed = next((candidate for candidate in parents if candidate.is_file()), parents[0])
+        base, client = version_metadata(installed, version_dirs, (*seen, path))
         return merge_metadata(base, metadata), metadata.get("jar", client)
     return metadata, metadata.get("jar", metadata["id"])
 
 
-def prism_metadata(instance, home):
-    if (instance / "patches").is_dir() and any((instance / "patches").glob("*.json")):
-        raise ValueError("Prism instances with custom component patches require --launch-args")
-    components = {entry["uid"]: entry["version"] for entry in read_json(instance / "mmc-pack.json")["components"]}
-    if set(components) - {"net.minecraft", "net.neoforged", "org.lwjgl3"} or "net.neoforged" not in components:
-        raise ValueError("This Prism component set requires --launch-args and a capture-capable client")
+def prism_metadata(instance, home, components):
+    if "net.minecraft" not in components or "net.neoforged" not in components:
+        raise ValueError("Recording requires an installed NeoForge client.")
+    if set(components) - {"net.minecraft", "net.neoforged", "org.lwjgl3"}:
+        raise ValueError("This Prism instance has additional launch components beyond Minecraft, LWJGL and NeoForge.")
+    patches = {path.stem: read_json(path) for path in (instance / "patches").glob("*.json")}
+    if set(patches) - set(components):
+        raise ValueError("This Prism instance has additional custom launch components.")
     metadata = {}
+    extra_jvm = []
     for uid in ("org.lwjgl3", "net.minecraft"):
         if uid in components:
             component = read_json(home / "meta" / uid / f"{components[uid]}.json")
+            patch = patches.get(uid, {})
+            extra_jvm.extend(patch.get("+jvmArgs", []))
+            component = {**component, **patch,
+                         "libraries": patch.get("libraries", component.get("libraries", [])) + patch.get("+libraries", [])}
             metadata = merge_metadata(metadata, component)
     client = library_path(home / "libraries", metadata["mainJar"])
     installer = library_path(home / "libraries", {"name": f'net.neoforged:neoforge:{components["net.neoforged"]}:installer'})
     with ZipFile(installer) as archive:
         loader = json.loads(archive.read("version.json"))
+    patch = patches.get("net.neoforged", {})
+    if patch.get("minecraftArguments") or patch.get("arguments") or patch.get("mainClass"):
+        raise ValueError("The Prism NeoForge patch replaces the installed loader's launch entry point or arguments.")
+    loader["libraries"].extend(patch.get("+libraries", []))
+    extra_jvm.extend(patch.get("+jvmArgs", []))
     metadata["arguments"] = {
-        "jvm": ["-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
+        "jvm": [*extra_jvm, "-Djava.library.path=${natives_directory}", "-cp", "${classpath}"],
         "game": metadata["minecraftArguments"].split(),
     }
     if min(metadata.get("compatibleJavaMajors", [21])) >= 25:
@@ -183,23 +187,28 @@ def prism_metadata(instance, home):
 
 def installed_metadata(args):
     instance = args.instance
+    roots = cache_roots(instance, args.game_dir, args.minecraft_root)
     if args.version_json is None and (instance / "mmc-pack.json").is_file():
-        home = args.minecraft_root or instance.parent.parent
-        metadata, client = prism_metadata(instance, home)
+        pack = read_json(instance / "mmc-pack.json")
+        components = {entry["uid"]: entry["version"] for entry in pack["components"]}
+        minecraft = f'{components.get("net.minecraft", "")}.json'
+        home = next((root for root in roots if (root / "meta/net.minecraft" / minecraft).is_file()),
+                    args.minecraft_root or instance.parent.parent)
+        metadata, client = prism_metadata(instance, home, components)
         return metadata, client, home, None
-    path = args.version_json or instance / f"{instance.name}.json"
-    if not path.is_file():
-        raise ValueError("No launch metadata found; supply --version-json or --launch-args")
-    if args.minecraft_root:
-        home = args.minecraft_root
-    else:
-        home = next((parent.parent for parent in path.parents if parent.name == "versions"), None)
-        if home is None:
-            raise ValueError("Supply --minecraft-root for version JSON outside a versions directory")
-    metadata, client_id = version_metadata(path, home / "versions")
-    client = home / "versions" / client_id / f"{client_id}.jar"
-    if client_id == path.stem and (path.parent / f"{client_id}.jar").is_file():
-        client = path.parent / f"{client_id}.jar"
+    path = args.version_json or find_version_json(instance, args.game_dir, roots)
+    version_root = next((parent.parent for parent in path.parents if parent.name == "versions"), None)
+    home = args.minecraft_root or (version_root if version_root in roots else next(iter(roots), version_root))
+    if home is None:
+        raise ValueError("No launcher cache found; use --minecraft-root to point to the installed libraries and assets.")
+    version_dirs = list(dict.fromkeys(root / "versions" for root in (version_root, home) if root))
+    metadata, client_id = version_metadata(path, version_dirs)
+    if not is_neoforge_metadata(metadata):
+        raise ValueError(f"Recording requires a NeoForge launch version: {path}")
+    clients = [folder / client_id / f"{client_id}.jar" for folder in version_dirs]
+    if client_id == path.stem:
+        clients.insert(0, path.parent / f"{client_id}.jar")
+    client = next((candidate for candidate in clients if candidate.is_file()), clients[0])
     return metadata, client, home, path.parent
 
 
@@ -215,7 +224,8 @@ def installed_jars(metadata, client, libraries, natives, version_dir):
         if not allowed(item.get("rules")):
             continue
         downloads = item.get("downloads", {})
-        if downloads.get("artifact") or not item.get("natives"):
+        classpath = item.get("includeInClasspath", item.get("include_in_classpath", True))
+        if classpath and (downloads.get("artifact") or not item.get("natives")):
             jars.append(library_path(libraries, item))
         classifier = item.get("natives", {}).get("windows")
         if classifier:
@@ -249,7 +259,7 @@ def java_args(args, profile):
         if not isinstance(entries, list) or not entries or not all(isinstance(entry, str) for entry in entries):
             raise ValueError("--launch-args must be a JSON array of Java arguments")
         return recording_arguments(list(metadata_arguments(entries, values)), values)
-    metadata, client, home, version_dir = installed_metadata(args)
+    metadata, client, home, version_dir = args.installation
     libraries = home / "libraries"
     asset_index = metadata.get("assetIndex", {}).get("id", metadata.get("assets"))
     assets = home / "assets"
@@ -287,27 +297,108 @@ def recording_arguments(arguments, values):
             *arguments]
 
 
-def prism_java(instance):
-    if not (instance / "mmc-pack.json").is_file():
-        return None
-    config = instance / "instance.cfg"
-    if config.is_file():
-        settings = dict(line.split("=", 1) for line in config.read_text(encoding="utf-8-sig").splitlines() if "=" in line)
-        if settings.get("OverrideJavaLocation") == "true" and settings.get("JavaPath"):
-            configured = Path(settings["JavaPath"])
-            java = configured.with_name("java.exe")
-            if java.is_file():
-                return str(java)
-    return None
+def minecraft_release(installation):
+    metadata, client, _, _ = installation
+    game = metadata.get("arguments", {}).get("game", [])
+    if "--fml.mcVersion" in game:
+        return game[game.index("--fml.mcVersion") + 1]
+    if client.is_file():
+        with ZipFile(client) as archive:
+            if "version.json" in archive.namelist():
+                return json.loads(archive.read("version.json"))["id"]
+    return re.split(r"-neoforge|-forge", metadata["id"])[0]
+
+
+def java_candidates(args, home):
+    if args.java_home:
+        yield args.java_home.resolve() / "bin" / "java.exe"
+        return
+    config = args.instance / "instance.cfg"
+    for path in (config, home / "prismlauncher.cfg", home / "multimc.cfg"):
+        if path.is_file():
+            settings = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8-sig").splitlines() if "=" in line)
+            if settings.get("JavaPath") and (path != config or settings.get("OverrideJavaLocation") == "true"):
+                yield Path(settings["JavaPath"]).with_name("java.exe")
+    profile = launcher_profile(args.instance, args.game_dir, home)
+    if profile.get("javaDir"):
+        yield Path(profile["javaDir"]).with_name("java.exe")
+    for name in ("JAVA_HOME", "JAVA_HOME_21_X64", "JAVA_HOME_25_X64"):
+        if os.environ.get(name):
+            yield Path(os.environ[name]) / "bin" / "java.exe"
+    if java := shutil.which("java.exe"):
+        yield Path(java).resolve()
+    for root in (home / "java", home / "java_versions", home / "runtime", home.parent / "runtime"):
+        if root.is_dir():
+            yield from sorted(root.glob("**/bin/java.exe"))
+    for name in ("ProgramFiles", "LOCALAPPDATA"):
+        if not os.environ.get(name):
+            continue
+        root = Path(os.environ[name])
+        if name == "LOCALAPPDATA":
+            root /= "Programs"
+        for vendor in ("Zulu", "Java", "Eclipse Adoptium", "Microsoft", "BellSoft"):
+            yield from sorted((root / vendor).glob("*/bin/java.exe"))
+
+
+def java_major(java):
+    release = java.parent.parent / "release"
+    if release.is_file():
+        version = release.read_bytes()
+    else:
+        try:
+            result = subprocess.run([str(java), "-version"], capture_output=True, timeout=5,
+                                    creationflags=subprocess.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        version = result.stderr
+    match = re.search(rb'(?:JAVA_VERSION=|version\s+)"(?:1\.)?(\d+)', version)
+    return int(match[1]) if match else None
+
+
+def select_java(args):
+    metadata, _, home, _ = args.installation or ({}, None, args.instance, None)
+    required = (metadata.get("javaVersion") or {}).get("majorVersion")
+    if metadata and not required:
+        required = 25 if minecraft_release(args.installation).startswith("26.") else 21
+    for path in dict.fromkeys(java_candidates(args, home)):
+        if path.is_file() and (args.java_home or not required or java_major(path) == required):
+            return path
+    version = f" {required}" if required else ""
+    raise ValueError(f"No compatible Java{version} found. Install it or specify its directory with --java-home.")
+
+
+def fallback_mod(args, root):
+    if not args.installation:
+        raise ValueError("Supply --mod-jar or install a capture-capable ParticleDrawing JAR.")
+    minecraft = minecraft_release(args.installation)
+    target = root / "platforms" / f"neoforge-{minecraft}"
+    if not (target / "target.properties").is_file():
+        raise ValueError(f"No ParticleDrawing capture target for Minecraft {minecraft}.")
+    pattern = f"particledrawing-{minecraft}-neoforge-*.jar"
+    candidates = [jar for jar in (target / "build/libs").glob(pattern)
+                  if not jar.name.endswith("-sources.jar") and supports_capture(jar)]
+    if candidates:
+        return max(candidates, key=lambda jar: (jar.stat().st_mtime_ns, jar.name))
+    java = args.java
+    if not (java.parent / "javac.exe").is_file():
+        java = next((path for path in java_candidates(args, args.installation[2])
+                     if (path.parent / "javac.exe").is_file() and java_major(path) == java_major(args.java)), None)
+        if java is None:
+            raise ValueError(f"A JDK is required to build ParticleDrawing for Minecraft {minecraft}.")
+    print(f"Building ParticleDrawing for Minecraft {minecraft}...", flush=True)
+    command = [str(root / "gradlew.bat"), "-p", str(target), "jar"]
+    if args.offline:
+        command.append("--offline")
+    subprocess.run(command, check=True, cwd=root, env=dict(os.environ, JAVA_HOME=str(java.parent.parent)))
+    candidates = [jar for jar in (target / "build/libs").glob(pattern)
+                  if not jar.name.endswith("-sources.jar") and supports_capture(jar)]
+    if not candidates:
+        raise ValueError(f"Gradle did not produce a capture-capable JAR for Minecraft {minecraft}.")
+    return max(candidates, key=lambda jar: (jar.stat().st_mtime_ns, jar.name))
 
 
 def java_launch(args, profile):
-    java_home = args.java_home or os.environ.get("JAVA_HOME")
-    java = prism_java(args.instance) if not args.java_home else None
-    if not java:
-        java = str(Path(java_home).resolve() / "bin" / "java.exe") if java_home else shutil.which("java.exe")
-    if not java or not Path(java).is_file():
-        raise ValueError("Use --java-home to specify a JDK compatible with the installed instance")
+    java = str(args.java)
     launch_file = profile / "recording-java.args"
     try:
         arguments = java_args(args, profile)

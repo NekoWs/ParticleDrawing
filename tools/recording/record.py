@@ -1,6 +1,8 @@
 """Capture Minecraft to PNG or MP4 from an inactive Windows desktop."""
 
 import argparse
+from bisect import bisect_left
+from datetime import datetime
 import math
 import os
 from pathlib import Path
@@ -21,12 +23,28 @@ def positive(value):
     return number
 
 
+def filmstrip_count(value):
+    number = int(value)
+    if not 2 <= number <= 64:
+        raise argparse.ArgumentTypeError("expected 2 to 64 frames")
+    return number
+
+
+def latest_world(game):
+    saves = [level for level in (game / "saves").glob("*/level.dat") if level.is_file()]
+    if saves:
+        return max(saves, key=lambda level: (level.stat().st_mtime_ns, level.parent.name)).parent
+    return None
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--world", required=True, type=Path, help="path to a saved world folder")
+    parser.add_argument("--world", type=Path, help="saved world folder (defaults to the instance's latest save)")
     parser.add_argument("--setup", type=Path, help="commands to run before recording")
     parser.add_argument("--scene", type=Path, help="commands to run after the pre-roll")
-    parser.add_argument("--output", required=True, type=Path, help="new .png or .mp4 path")
+    parser.add_argument("--output", type=Path, help="new .png or .mp4 path (defaults to build/recordings)")
+    parser.add_argument("--filmstrip", type=filmstrip_count, nargs="?", const=6, metavar="FRAMES",
+                        help="sample a recording into a horizontal PNG strip (default: 6 frames)")
     parser.add_argument("--platform", choices=("1.21.1", "26.2", "26.3"), default="26.3",
                         help="Minecraft version for the Gradle development client")
     parser.add_argument("--java-home", type=Path, help="JDK for the client (21 for 1.21.1, 25 for 26.x)")
@@ -46,36 +64,40 @@ def parse_args():
     parser.add_argument("--offline", action="store_true", help="use cached Gradle dependencies")
     parser.add_argument("--diagnostics", action="store_true", help="log command results and preserve the client log")
     args = parser.parse_args()
-    if not (args.world / "level.dat").is_file():
-        parser.error("--world must contain level.dat")
-    if args.output.suffix.lower() not in {".png", ".mp4"} or args.output.exists():
-        parser.error("--output must be a new .png or .mp4 file")
-    args.screenshot = args.output.suffix.lower() == ".png"
-    if args.output.resolve().is_relative_to(args.world.resolve()):
-        parser.error("--output must be outside the source world")
     if any(size < 2 or size % 2 for size in (args.width, args.height)):
         parser.error("--width and --height must be positive even integers")
     if not args.instance and any((args.version_json, args.launch_args, args.minecraft_root, args.shader_pack, args.mod_jar)):
         parser.error("Installed-client options require --instance")
     if args.instance:
-        from installed_client import instance_game_dir
+        from launcher_profiles import layout
 
         args.instance = args.instance.resolve()
         if not args.instance.is_dir():
             parser.error("--instance must be an existing directory")
-        if args.instance.name in {"minecraft", ".minecraft"} and (args.instance.parent / "mmc-pack.json").is_file():
-            args.game_dir = args.instance
-            args.instance = args.instance.parent
-        else:
-            args.game_dir = instance_game_dir(args.instance)
-        if args.output.resolve().is_relative_to(args.instance):
-            parser.error("--output must be outside the source instance")
+        args.instance, args.game_dir = layout(args.instance)
         for name in ("version_json", "launch_args", "minecraft_root"):
             path = getattr(args, name)
             if path:
                 setattr(args, name, path.resolve())
         if args.launch_args and args.minecraft_root:
             parser.error("--launch-args supplies its own asset and library paths")
+        if not args.world:
+            args.world = latest_world(args.game_dir)
+        if not args.output:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            name = "filmstrip" if args.filmstrip else "screenshot"
+            args.output = ROOT / "build" / "recordings" / f"{args.instance.name}-{name}-{stamp}.png"
+    if (args.world is None and (not args.instance or args.launch_args)) or (args.world and not (args.world / "level.dat").is_file()):
+        parser.error("--world must contain level.dat")
+    if args.output is None or args.output.suffix.lower() not in {".png", ".mp4"} or args.output.exists():
+        parser.error("--output must be a new .png or .mp4 file")
+    if args.filmstrip and args.output.suffix.lower() != ".png":
+        parser.error("--filmstrip requires a .png output path")
+    args.screenshot = not args.filmstrip and args.output.suffix.lower() == ".png"
+    if args.world and args.output.resolve().is_relative_to(args.world.resolve()):
+        parser.error("--output must be outside the source world")
+    if args.instance and args.output.resolve().is_relative_to(args.instance):
+        parser.error("--output must be outside the source instance")
     if args.shader_pack:
         pack = Path(args.shader_pack)
         if pack.name != args.shader_pack or pack.name in ("", ".", ".."):
@@ -90,7 +112,11 @@ def parse_args():
 def prepare(args, session):
     profile = session / "game"
     save = profile / "saves" / "recording"
-    shutil.copytree(args.world, save, ignore=shutil.ignore_patterns("session.lock"))
+    if args.world:
+        shutil.copytree(args.world, save, ignore=shutil.ignore_patterns("session.lock"))
+    else:
+        from flat_world import create_world
+        create_world(save, args.installation[1])
     options = {
         "enableVsync": "false", "maxFps": "260", "pauseOnLostFocus": "false", "inactivityFpsLimit": '"minimized"',
         "fullscreen": "false", "overrideWidth": "0", "overrideHeight": "0", "soundCategory_master": "0.0",
@@ -113,8 +139,8 @@ def prepare(args, session):
             if source:
                 shutil.copyfile(source, capture / f"{name}.mcfunction")
     if args.instance:
-        from installed_client import prepare_profile
-        prepare_profile(args.game_dir, profile, args.shader_pack, args.mod_jar)
+        from installed_client import fallback_mod, prepare_profile
+        prepare_profile(args.game_dir, profile, args.shader_pack, args.mod_jar, lambda: fallback_mod(args, ROOT))
     return profile, capture
 
 
@@ -145,8 +171,11 @@ def signal_capture(capture, name):
 def record(args, profile, capture, log):
     from hidden_desktop import launch
 
+    fps = 1 if args.screenshot else 0
+    if args.filmstrip:
+        fps = min(240, max(12, math.ceil(2 * args.filmstrip / max(args.seconds, 0.001))))
     environment = dict(os.environ, PD_CAPTURE_DIR=str(capture), PD_CAPTURE_AUTOMATION="1",
-                       PD_CAPTURE_TIMING="0", PD_CAPTURE_FPS="1" if args.screenshot else "0",
+                       PD_CAPTURE_TIMING="0", PD_CAPTURE_FPS=str(fps),
                        PD_CAPTURE_REQUIRE_SHADER="1" if args.shader_pack else "0",
                        PD_CAPTURE_DIAGNOSTICS="1" if args.diagnostics else "0")
     if args.instance:
@@ -165,7 +194,8 @@ def record(args, profile, capture, log):
             signal_capture(capture, "capture.start")
             wait_for(process, capture, "capture.active", 30)
             if not args.screenshot:
-                print("Recording every rendered frame...", flush=True)
+                message = f"Recording filmstrip frames at up to {fps} fps..." if args.filmstrip else "Recording every rendered frame..."
+                print(message, flush=True)
                 if args.scene:
                     time.sleep(args.preroll)
                     signal_capture(capture, "capture.scene")
@@ -215,7 +245,19 @@ def run_command(arguments, cwd=None):
     subprocess.run(arguments, cwd=cwd, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def encode(ffmpeg, ffprobe, capture, output):
+def filmstrip_frames(times, count):
+    if len(times) < count:
+        raise RuntimeError(f"Filmstrip needs {count} frames, but only {len(times)} were captured. Increase --seconds.")
+    selected = [0]
+    for frame in range(1, count - 1):
+        target = times[-1] * frame // (count - 1)
+        right = bisect_left(times, target)
+        nearest = right - 1 if target - times[right - 1] <= times[right] - target else right
+        selected.append(min(max(nearest, selected[-1] + 1), len(times) - count + frame))
+    return [*selected, len(times) - 1]
+
+
+def encode(ffmpeg, ffprobe, capture, output, filmstrip=None):
     meta = dict(line.split("=", 1) for line in (capture / "frames.meta").read_text(encoding="utf-8").splitlines())
     width, height, count = (int(meta[key]) for key in ("width", "height", "frames"))
     raw = capture / "frames.raw"
@@ -223,6 +265,16 @@ def encode(ffmpeg, ffprobe, capture, output):
         raise RuntimeError("Raw video size does not match the metadata")
     base = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
     raw_input = ["-f", "rawvideo", "-pixel_format", "rgba", "-video_size", f"{width}x{height}", "-i", str(raw)]
+    if filmstrip:
+        times = timestamps(capture, count, width, height)
+        selected = filmstrip_frames(times, filmstrip)
+        select = "+".join(f"eq(n,{index})" for index in selected)
+        filters = f"select='{select}',tile={filmstrip}x1:padding=4:margin=4"
+        image = capture / "filmstrip.png"
+        run_command(base + raw_input + ["-vf", filters, "-frames:v", "1", "-update", "1", str(image)])
+        image.rename(output)
+        print(f"{output}\n{filmstrip} frames across {times[-1] / 1e9:.2f} s", flush=True)
+        return
     if output.suffix.lower() == ".png":
         image = capture / "screenshot.png"
         run_command(base + raw_input + ["-frames:v", "1", "-update", "1", str(image)])
@@ -263,7 +315,7 @@ def main():
         raise SystemExit("The hidden-desktop launcher requires Windows.")
     args = parse_args()
     ffmpeg, ffprobe = (shutil.which(name) for name in ("ffmpeg", "ffprobe"))
-    if not ffmpeg or (not args.screenshot and not ffprobe):
+    if not ffmpeg or (args.output.suffix.lower() == ".mp4" and not ffprobe):
         raise SystemExit("ffmpeg must be on PATH; MP4 recording also requires ffprobe.")
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -271,9 +323,15 @@ def main():
     try:
         log = session / "client.log"
         try:
+            if args.instance:
+                from installed_client import installed_metadata, select_java
+                args.installation = None if args.launch_args else installed_metadata(args)
+                args.java = select_java(args)
+                world = args.world.resolve() if args.world else "temporary flat test world"
+                print(f"World: {world}\nJava: {args.java}", flush=True)
             profile, capture = prepare(args, session)
             record(args, profile, capture, log)
-            encode(ffmpeg, ffprobe, capture, args.output)
+            encode(ffmpeg, ffprobe, capture, args.output, args.filmstrip)
             if args.diagnostics and log.is_file():
                 saved_log = args.output.with_suffix(".log")
                 shutil.copyfile(log, saved_log)

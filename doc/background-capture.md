@@ -22,24 +22,28 @@ python -B tools/recording/record.py `
 
 ## 用启动器实例跑测试
 
-先通过启动器运行一次 NeoForge 实例，下载所需资源。用 `--instance` 指向 Prism 实例目录（含 `mmc-pack.json`），或 PCL、HMCL 等启动器的游戏目录（含 `mods/` 和 `config/`）。工具使用实例现有的 ParticleDrawing，或用 `--mod-jar` 给副本换上同一加载器和 Minecraft 版本的新构建。录制需要含后台录制功能的 ParticleDrawing JAR。
+先通过启动器运行一次 NeoForge 实例，让启动器准备好游戏库和资源。之后只需传入实例目录。
 
 ```powershell
-$instance = Join-Path $env:APPDATA 'PrismLauncher/instances/26.3'
-
-python -B tools/recording/record.py `
-  --instance $instance `
-  --world (Join-Path $instance 'minecraft/saves/pdlights') `
-  --setup path/to/setup.mcfunction `
-  --output build/recordings/lights.png --diagnostics
+python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实例'
 ```
 
-输出扩展名决定截图或录像。PNG 在执行 `--setup` 和 `--scene` 后等待 `--warmup`，再保存一帧。MP4 使用上文的预录和触发时序。工具在隐藏桌面启动临时单人实例，复制存档、已启用的模组、游戏选项、配置、资源包、光影包和动画，直接读取启动器缓存的游戏库与资源。
+工具默认选用 `saves/` 下最近写入的存档，找不到存档时创建临时平坦世界，并在仓库的 `build/recordings/` 输出带时间戳的 PNG。每次测试都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
 
-- 游戏目录内有同名版本 JSON 时直接读取，支持 `inheritsFrom`。共用游戏目录或自定义目录用 `--version-json` 指向安装好的版本 JSON。版本 JSON 在 `versions/` 体系之外时，用 `--minecraft-root` 指定包含 `assets/`、`libraries/` 和 `versions/` 的目录。
-- Prism 默认读取缓存的 Minecraft、LWJGL 和 NeoForge 组件，并尝试使用实例配置的 Java。Prism 实例与缓存分开存放时，用 `--minecraft-root` 指向包含 `meta/`、`libraries/` 和 `assets/` 的目录。需要指定 Java 时用 `--java-home`。
-- 自定义启动器布局或带自定义组件的实例可用 `--launch-args` 提供启动描述。文件是 JSON 字符串数组，按原顺序写入 JVM 参数、主类和游戏参数，每个参数独立一项。将 `--gameDir` 的值写成 `${game_directory}`，类路径与资源路径使用绝对路径，原生库提取目录可用 `${natives_directory}`。移除已有的分辨率与 Quick Play 参数，让工具按本次测试补上。账户字段可使用 `${auth_player_name}`、`${auth_uuid}` 和 `${auth_access_token}`，测试使用离线身份。
-- 默认沿用实例的光影配置。需要指定光影时，加 `--shader-pack '包名.zip'`。Iris 确认光影生效后才开始截图或录制。
+- 支持 Prism/MultiMC 的组件布局、PCL/HMCL 的版本目录、官方启动器的配置档案、CurseForge 的共享 `Install` 目录，以及 Modrinth 的 `profiles` 与 `meta` 缓存。工具从已安装的版本或组件元数据组装 JVM、类路径与游戏参数，并查找对应版本的 Java。
+- 分开存放的缓存可用 `--minecraft-root` 指定。版本无法唯一确定时，用 `--version-json` 指向已安装的版本 JSON。也可分别用 `--world`、`--java-home` 或 `--output` 覆盖默认选择。
+- 实例内的 ParticleDrawing 若支持自动录制，工具直接使用它。需要补装时，工具查找同一 Minecraft 版本的本地构建，找不到就运行该目标的 Gradle `jar`。用 `--mod-jar` 可显式指定副本使用的 JAR。
+- 指定 `--output path.mp4` 可录制视频。普通 PNG 在执行场景命令后等待 `--warmup` 再截图。默认沿用实例光影配置，也可用 `--shader-pack '包名.zip'` 选择光影包并等待 Iris 确认生效。
+
+## 胶片条
+
+```powershell
+python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实例' `
+  --scene path/to/scene.mcfunction --seconds 3 --filmstrip 6 `
+  --width 320 --height 180 --output build/recordings/scene-strip.png
+```
+
+`--filmstrip` 沿用录像的预录和场景触发时序，默认取 6 帧，支持 2 到 64 帧。工具按实际帧时间均匀取样，保留首尾帧，再由 FFmpeg 拼成横向 PNG。`--width` 和 `--height` 控制每格的尺寸，省略 `--output` 时输出到 `build/recordings/`。
 
 ## 单帧截图
 
