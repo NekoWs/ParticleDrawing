@@ -41,8 +41,8 @@ class ParticleRecipeCommandsTest {
     }
 
     @Test fun `组公式不会默默接受未应用的输出`() {
-        GroupExpressionOutputs.validate("x=sin(t);y=0;z=0;")
-        assertFailsWith<IllegalArgumentException> { GroupExpressionOutputs.validate("vx=1;") }
+        GroupExpressionOutputs.validate("pos.x=sin(t);pos.y=0;pos.z=0;")
+        assertFailsWith<IllegalArgumentException> { GroupExpressionOutputs.validate("velocity.x=1;") }
         assertFailsWith<IllegalArgumentException> { GroupExpressionOutputs.validate("[x,light]=[1,15];") }
     }
 }

@@ -9,7 +9,9 @@ import work.nekow.particledrawing.core.easing.EasingType
 data class Keyframe(val ms: Double, val value: Double, val easing: EasingType)
 
 /** 求值单个标量表达式；[vars] 为已解析的变量表。低频路径，解析与求值都走完整引擎。 */
-fun evaluate(expr: String, vars: Map<String, Any>): Double {
+fun evaluate(expr: String, vars: Map<String, Any>): Double = evaluate(parseExpression(expr), vars)
+
+fun evaluate(expr: Node, vars: Map<String, Any>): Double {
     val ctx = ScriptRuntime.ProcessCtx(
         i = 0.0, n = 1.0, t = 0.0, dt = 1.0, life = 1.0,
         uv_x = 0.0, uv_y = 0.0, vars = vars,

@@ -26,7 +26,7 @@ internal fun setVecComp(v: Any?, comp: String, value: Double): Any = when (v) {
 }
 
 // this.spawn(config) 可选字段。
-internal val SPAWN_CONFIG_FIELDS = setOf("position", "color", "velocity", "scale", "glow", "light", "life", "uv", "lightShape", "lightIntensity")
+internal val SPAWN_CONFIG_FIELDS = setOf("pos", "color", "velocity", "scale", "glow", "light", "life", "uv", "lightShape", "lightIntensity")
 
 internal fun cfgVec(v: Any?, field: String, len: Int): List<Double> {
     if (isVec(v)) {
@@ -118,7 +118,7 @@ internal fun applySpawnConfig(host: ParticleHost, config: Any?) {
             continue
         }
         when (key) {
-            "position" -> { val c = cfgVec(v, key, 3); host.pos[0] = c[0]; host.pos[1] = c[1]; host.pos[2] = c[2] }
+            "pos" -> { val c = cfgVec(v, key, 3); host.pos[0] = c[0]; host.pos[1] = c[1]; host.pos[2] = c[2] }
             "velocity" -> { val c = cfgVec(v, key, 3); host.vel[0] = c[0]; host.vel[1] = c[1]; host.vel[2] = c[2] }
             "color" -> {
                 val c = cfgColor(v)

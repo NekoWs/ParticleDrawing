@@ -35,7 +35,7 @@ class SyncedRecipeTest {
         val source = SyncedRecipe(
             recipe.copy(
                 collision = RecipeCollision.SOLID, bounce = 0.0, friction = 0.0,
-                birth = mapOf("vx" to "0.0", "vy" to "-1.0"),
+                birth = mapOf("velocity.x" to "0.0", "velocity.y" to "-1.0"),
                 emissions = listOf(RecipeEmission(ParticleEvent.CONTACT, child)),
             ),
             burst = true, world = floor,
@@ -48,11 +48,11 @@ class SyncedRecipeTest {
     @Test fun `晚加入的快照保留撞击前后的路径和已出生的子粒子`() {
         val child = recipe.copy(
             lifetime = 8,
-            birth = mapOf("r" to "1", "g" to "0", "b" to "0", "vx" to "event_vx"),
+            birth = mapOf("color.r" to "1", "color.g" to "0", "color.b" to "0", "velocity.x" to "event.velocity.x"),
         )
         val source = SyncedRecipe(
             recipe.copy(collision = RecipeCollision.SOLID, bounce = 0.75, friction = 0.0,
-                birth = mapOf("vx" to "0.3", "vy" to "-0.75"),
+                birth = mapOf("velocity.x" to "0.3", "velocity.y" to "-0.75"),
                 emissions = listOf(RecipeEmission(ParticleEvent.CONTACT, child, decalRadius = 0.5, wrapDecal = true))),
             burst = true, world = floor,
         )
@@ -109,7 +109,7 @@ class SyncedRecipeTest {
 
     @Test fun `主粒子结束后晚加入者仍可看到渐隐尾迹`() {
         val visual = recipe.visual.copy().apply { trailStyle = ParticleTrailStyle(lingerTicks = 4) }
-        val source = SyncedRecipe(recipe.copy(visual = visual, lifetime = 4, birth = mapOf("vx" to "0.5")), true, floor)
+        val source = SyncedRecipe(recipe.copy(visual = visual, lifetime = 4, birth = mapOf("velocity.x" to "0.5")), true, floor)
         repeat(5) { source.tick(RecipeFrame.IDENTITY) }
         val first = source.snapshot(true).particles.single()
         assertEquals(0, first.trailAge)

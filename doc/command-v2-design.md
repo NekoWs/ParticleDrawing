@@ -141,7 +141,7 @@
 | `trail_width` / `trail_color` | `<起宽> <末宽>`、`<起色或inherit> <末色或inherit>` |
 | `stretch` / `depth_fade` / `distortion` | `<0..10>` 拉丝强度、`<0..16>` 深度淡出、`<0..32>` 场景折射。`stretch` 大于 0 且 `align_velocity` 省略时启用速度对齐 |
 
-`draw` 的公式以各图元的最终点序提供 `i/n/u`，只接受这些采样变量、常量和允许的公式函数。准备阶段固定本次绘制的随机输入与求值结果，提交直接使用结果。`emitter` 和 `use` 的颜色公式在出生阶段求值，输入与同阶段其他公式一致。每颗粒子只求值一次，RGB 三分量必须在 `0..1`，保留未显式覆盖的 alpha。发射器同时用 `spawn set r/g/b` 写相同分量时，报字段冲突。已解析的外观字段按别名归一后合并，尺寸和色源各自为一个合并单元。
+`draw` 的公式以各图元的最终点序提供 `i/n/u`，只接受这些采样变量、常量和允许的公式函数。准备阶段固定本次绘制的随机输入与求值结果，提交直接使用结果。`emitter` 和 `use` 的颜色公式在出生阶段求值，输入与同阶段其他公式一致。每颗粒子只求值一次，RGB 三分量必须在 `0..1`，保留未显式覆盖的 alpha。发射器同时用 `spawn set color.r/g/b` 写相同分量时，报字段冲突。已解析的外观字段按别名归一后合并，尺寸和色源各自为一个合并单元。
 
 ### 3.3 动作与时间轴
 
@@ -317,7 +317,7 @@ sample curve <vec3 公式> [count <数量> | adaptive max_gap <格数> [limit <�
 
 ```text
 let <名字> <公式>
-spawn <vec3 公式>                        等同 spawn set position …
+spawn <vec3 公式>                        等同 spawn set pos …
 spawn set <属性> <公式>
 move <vec3 公式>                         等同 move set velocity …
 move set <属性> <公式>
@@ -326,27 +326,27 @@ kill <条件>
 orbit <vec3 公式>
 ```
 
-- `spawn` 和 `move` 可分别写多次。属性集合由 `RecipeExpressions.OUTPUTS` 提供，包括 `x/y/z`、`vx/vy/vz`、`ax/ay/az`、`r/g/b/a`、`sc`、`glow`、`light`，以及 `position/velocity/acceleration`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错。
+- `spawn` 和 `move` 可分别写多次。属性集合由 `RecipeExpressions.OUTPUTS` 提供，包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错。
 - 复用样本和配方输入。`i/n/u` 表示采样索引、样本数和采样参数，`t` 是发射器运行毫秒，`age/life/dt` 以刻计。属性和世界输入只在现有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
-- 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色写 RGBA，颜色公式写 RGB，各自与已声明的对应出生分量互斥。静态 `look scale` 与 `spawn set sc` 互斥。
+- 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色写 RGBA，颜色公式写 RGB，各自与已声明的对应出生分量互斥。静态 `look scale` 与 `spawn set scale` 互斥。
 
-除已声明的变量、状态和 `let` 外，可读取以下字段。写在命令里的公式若有空格，要用双引号包住。`then if` 直接读取到下一个分支关键字。下表中用斜线连接的写法表示多个独立字段，例如 `world_x/y/z` 展开为 `world_x`、`world_y`、`world_z`。
+除已声明的变量、状态和 `let` 外，可读取以下字段。写在命令里的公式若有空格，要用双引号包住。`then if` 直接读取到下一个分支关键字。下表中用斜线连接的写法表示多个独立字段，例如 `world.pos.x/y/z` 展开为 `world.pos.x`、`world.pos.y`、`world.pos.z`。
 
 | 类别 | 可读字段 |
 | --- | --- |
 | 样本与时钟 | `i` 从 0 开始递增，`n` 是一次采样的点数，`u` 是样本参数。发射器 `t` 为运行毫秒，`age/life/dt` 为游戏刻，`progress` 为寿命比例（无限寿命时为 0） |
-| 相对坐标 | `x/y/z` 为当前位置，`dx/dy/dz` 为出生后的初始位置，`sx/sy/sz` 为原始样本位置。需要世界坐标时用 `world_x/y/z` |
-| 当前外观和运动 | `vx/vy/vz`、`ax/ay/az`、`r/g/b/a`、`sc`、`glow`、`light`。RGBA 各分量为 0..1，`light` 为 0..15，`sc` 非负 |
-| 方块与介质 | `world_loaded`、`block_light`、`sky_light`、`open_sky`、`in_solid`、`in_fluid`、`flow_x/y/z` |
-| 实体、邻居与力场 | `entity_near`、`entity_dx/dy/dz`。`neighbor_count`、`neighbor_dx/dy/dz`、`neighbor_vx/vy/vz`。`field_ax/ay/az` |
-| 探测 | 首组为 `probe_hit`、`probe_matches`、`probe_distance`、`probe_nx/ny/nz`、`probe_px/py/pz`。第二组起用 `probe1_`、`probe2_` 等前缀 |
-| 事件子配方 | `event_x/y/z`、`event_nx/ny/nz`、`event_vx/vy/vz`，分别是世界位置、接触法线和入射速度 |
-| 几何采样 | `sample_nx/ny/nz`、`sample_tex_u/v`、`sample_has_uv`，以及 [样本元数据](atomic-runtime.md#5-公式里的采样元数据cp-17) |
+| 相对坐标 | `pos.x/y/z` 为当前位置，`initial.pos.x/y/z` 为出生后的初始位置，`seed.pos.x/y/z` 为原始样本位置。需要世界坐标时用 `world.pos.x/y/z` |
+| 当前外观和运动 | `velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`。RGBA 各分量为 0..1，`light` 为 0..15，`scale` 非负 |
+| 方块与介质 | `world.loaded`、`world.blockLight`、`world.skyLight`、`world.openSky`、`world.inSolid`、`world.inFluid`、`world.flow.x/y/z` |
+| 实体、邻居与力场 | `nearestEntity.exists`、`nearestEntity.offset.x/y/z`。`neighbor.count`、`neighbor.offset.x/y/z`、`neighbor.velocity.x/y/z`。`field.acceleration.x/y/z` |
+| 探测 | 首组为 `probe.hit`、`probe.matches`、`probe.distance`、`probe.normal.x/y/z`、`probe.pos.x/y/z`。第二组起用 `probe1.`、`probe2.` 等前缀 |
+| 事件子配方 | `event.pos.x/y/z`、`event.normal.x/y/z`、`event.velocity.x/y/z`，分别是世界位置、接触法线和入射速度 |
+| 几何采样 | `sample.normal.x/y/z`、`sample.uv.u/v`、`sample.hasUv`，以及 [样本元数据](atomic-runtime.md#5-公式里的采样元数据cp-17) |
 
-常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))` 沿圆周采样，`move set vy "0.03 + 0.01*sin(t/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
+常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))` 沿圆周采样，`move set velocity.y "0.03 + 0.01*sin(t/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
 
-声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。名称也要避开保留属性（如 `age`、`t`）、函数名和已配置的探测输入（如 `probe_hit`）。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
+声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。名称也要避开保留属性（如 `age`、`t`）、函数名和已配置的探测输入（如 `probe.hit`）。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
 
 ### 4.4 运行参数与动作
 
@@ -577,7 +577,7 @@ with on clear
 | `group list/clear/remove` | `group list/clear_all` 和 `delete group` |
 | `program`、`batch kind=program` | 新定义内使用 `then`。已有组使用 `group … program append/replace`。多个 `program.<序号>` 先按原序号排序再迁移 |
 | `morph.*`、`program morph` | `then morph slots` 或 `group … morph configure/start/inspect/reset` |
-| `rainbow` | 改用 `color expr`。迁移带透明度的效果时用颜色公式配合独立 alpha 设置，发射器可用 `spawn set a`，图元可用恒定 `alpha_curve` |
+| `rainbow` | 改用 `color expr`。迁移带透明度的效果时用颜色公式配合独立 alpha 设置，发射器可用 `spawn set color.a`，图元可用恒定 `alpha_curve` |
 | `particle batch help` / `help keys` | `/pdraw help` 的 v2 命令主题 |
 
 旧 `batch` 的绝对坐标按精确数值读取。迁移到原版坐标参数时，如需保留整数 X/Z 的精确位置，写成小数，例如 `0.0 64 0.0`。相对坐标、偏移和方向向量沿各自原始语义迁移。

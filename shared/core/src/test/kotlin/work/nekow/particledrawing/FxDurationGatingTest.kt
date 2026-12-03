@@ -22,7 +22,7 @@ class FxDurationGatingTest {
             id = "fx0",
             name = "fx0",
             center = doubleArrayOf(0.0, 0.0, 0.0),
-            source = "func setup() { this.spawn(); }\nfunc process() { for (const p of this.particles) { p.position = [p.index, 0, 0]; } }",
+            source = "func setup() { this.spawn(); }\nfunc process() { for (const p of this.particles) { p.pos = [p.index, 0, 0]; } }",
             seed = 0,
             // 变量关键帧把 maxMs 撑到 5000，避免动画在 duration 处提前结束，便于观测时长门控。
             vars = mapOf("k" to FunctionVar(0.0, listOf(Keyframe(5000.0, 0.0, EasingType.LINEAR)))),

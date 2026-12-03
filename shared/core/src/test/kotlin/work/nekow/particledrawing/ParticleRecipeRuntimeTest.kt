@@ -16,7 +16,7 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `过程网格按刻筛选超过显式样本表的候选点`() {
         val seeds = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(99.0, 0.0, 99.0), 1.0)
-        val spec = ParticleRecipe(seeds, rate = 128, lifetime = -1, maxAlive = 8, where = "x == 0 && z % 25 == 0")
+        val spec = ParticleRecipe(seeds, rate = 128, lifetime = -1, maxAlive = 8, where = "pos.x == 0 && pos.z % 25 == 0")
         spec.validate()
         val runtime = RecipeRuntime(spec, burst = true)
         runtime.tick()
@@ -35,14 +35,14 @@ class ParticleRecipeRuntimeTest {
     @Test fun `运动覆盖只命中当前粒子并可恢复热更新后的来源公式`() {
         val spec = recipe(count = 2, rate = 2).copy(
             variables = mapOf("gain" to 2.0), state = mapOf("steps" to 0.0),
-            motion = mapOf("vx" to "1"), kill = "age >= 4",
+            motion = mapOf("velocity.x" to "1"), kill = "age >= 4",
         )
         for (fast in listOf(true, false)) {
             val runtime = RecipeRuntime(spec, burst = false, preferFast = fast)
             runtime.tick()
             val (first, second) = runtime.particles
-            assertEquals(1, runtime.motionWhere("i == 0", mapOf("position" to "vec3(x, y + gain, z)", "steps" to "steps + 1")))
-            runtime.update(spec.copy(variables = mapOf("gain" to 3.0), motion = mapOf("vx" to "4")))
+            assertEquals(1, runtime.motionWhere("i == 0", mapOf("pos" to "vec3(pos.x, pos.y + gain, pos.z)", "steps" to "steps + 1")))
+            runtime.update(spec.copy(variables = mapOf("gain" to 3.0), motion = mapOf("velocity.x" to "4")))
             runtime.tick()
             assertEquals(Vec3(0.0, 2.0, 0.0), first.position)
             assertEquals(1.0, first.value("steps"))
@@ -70,7 +70,7 @@ class ParticleRecipeRuntimeTest {
     }
 
     @Test fun `探测键只在对应探测组实际配置时保留`() {
-        val spec = recipe().copy(state = mapOf("probe1_hit" to 1.0))
+        val spec = recipe().copy(state = mapOf("probe1" to 1.0))
         val probe = ParticleProbe(4.0)
         spec.copy(probes = listOf(probe)).validate()
         val ex = assertFailsWith<IllegalArgumentException> {
@@ -78,7 +78,7 @@ class ParticleRecipeRuntimeTest {
         }
         val text = (ex as LocalizedFailure).text
         assertEquals("particledrawing.error.expression.probe_name", text.key)
-        assertEquals(listOf("state", "probe1_hit"), text.arguments)
+        assertEquals(listOf("state", "probe1"), text.arguments)
     }
 
     @Test fun `公式语法错误包含字段和具体位置`() {
@@ -102,17 +102,17 @@ class ParticleRecipeRuntimeTest {
     }
 
     @Test fun `颜色公式写 RGB 并保留独立透明度`() {
-        val recipe = recipe(2, 2).copy(birth = mapOf("color" to "vec3(u,0.25,1-u)", "a" to "0.5"))
+        val recipe = recipe(2, 2).copy(birth = mapOf("color" to "vec3(u,0.25,1-u)", "color.a" to "0.5"))
         val runtime = RecipeRuntime(recipe, true)
         runtime.tick()
-        assertEquals(listOf(0.0, 1.0), runtime.particles.map { it.value("r") })
-        assertEquals(listOf(1.0, 0.0), runtime.particles.map { it.value("b") })
-        assertTrue(runtime.particles.all { it.value("g") == 0.25 && it.value("a") == 0.5 })
+        assertEquals(listOf(0.0, 1.0), runtime.particles.map { it.value("color.r") })
+        assertEquals(listOf(1.0, 0.0), runtime.particles.map { it.value("color.b") })
+        assertTrue(runtime.particles.all { it.value("color.g") == 0.25 && it.value("color.a") == 0.5 })
         assertFailsWith<IllegalArgumentException> { recipe.copy(birth = mapOf("color" to "vec3(2,0,0)")).validate() }
     }
 
     @Test fun `间隔暂停出生与停止都不冻结现存粒子`() {
-        val r = RecipeRuntime(recipe(3).copy(interval = 2, lifetime = 8, birth = mapOf("vx" to "0.1")), false)
+        val r = RecipeRuntime(recipe(3).copy(interval = 2, lifetime = 8, birth = mapOf("velocity.x" to "0.1")), false)
         r.tick(); r.tick(); assertEquals(1, r.particles.size)
         r.tick(false); assertEquals(1, r.particles.size)
         r.emitting = false
@@ -130,12 +130,12 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `空间条件只生成符合要求的网格点`() {
         val points = ParticleSampling.grid(Vec3(-1.0, -1.0, 0.0), Vec3(1.0, 1.0, 0.0), 1.0)
-        val r = RecipeRuntime(ParticleRecipe(points, rate = 20, where = "x*x+y*y <= 1"), true)
+        val r = RecipeRuntime(ParticleRecipe(points, rate = 20, where = "pos.x*pos.x+pos.y*pos.y <= 1"), true)
         r.tick(); assertEquals(5, r.particles.size); assertEquals(9L, r.cursor)
     }
 
     @Test fun `采样参数与发射器时间和粒子年龄分开`() {
-        val r = RecipeRuntime(recipe(3).copy(birth = mapOf("x" to "u", "y" to "t/50"), motion = mapOf("z" to "age")), true)
+        val r = RecipeRuntime(recipe(3).copy(birth = mapOf("pos.x" to "u", "pos.y" to "t/50"), motion = mapOf("pos.z" to "age")), true)
         repeat(3) { r.tick() }
         assertEquals(listOf(0.0, 0.5, 1.0), r.particles.map { it.position.x })
         assertEquals(listOf(0.0, 1.0, 2.0), r.particles.map { it.position.y })
@@ -144,29 +144,29 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `运动读取实际位置速度且多个输出使用同一输入快照`() {
         val seed = ParticleSeed(Vec3(1.0, 2.0, 0.0))
-        val r = RecipeRuntime(ParticleRecipe(listOf(seed), birth = mapOf("vx" to "0.1"),
-            motion = linkedMapOf("x" to "y", "y" to "x", "vx" to "vx*2")), true)
+        val r = RecipeRuntime(ParticleRecipe(listOf(seed), birth = mapOf("velocity.x" to "0.1"),
+            motion = linkedMapOf("pos.x" to "pos.y", "pos.y" to "pos.x", "velocity.x" to "velocity.x*2")), true)
         r.tick(); r.tick()
         assertEquals(Vec3(2.0, 1.0, 0.0), r.particles.single().position)
-        assertEquals(0.2, r.particles.single().value("vx"))
+        assertEquals(0.2, r.particles.single().value("velocity.x"))
     }
 
     @Test fun `先施力后积分且 kill 会真正移除`() {
-        val r = RecipeRuntime(recipe().copy(birth = mapOf("ax" to "0.1"), kill = "x >= 0.3"), true)
+        val r = RecipeRuntime(recipe().copy(birth = mapOf("acceleration.x" to "0.1"), kill = "pos.x >= 0.3"), true)
         r.tick(); r.tick(); assertEquals(0.1, r.particles.single().position.x, 1e-9)
         r.tick(); assertEquals(0.3, r.particles.single().position.x, 1e-9)
         r.tick(); assertTrue(r.finished)
     }
 
     @Test fun `state 在粒子之间隔离并逐刻保留`() {
-        val r = RecipeRuntime(recipe(2).copy(state = mapOf("phase" to 0.0), motion = mapOf("phase" to "phase+1", "x" to "phase")), true)
+        val r = RecipeRuntime(recipe(2).copy(state = mapOf("phase" to 0.0), motion = mapOf("phase" to "phase+1", "pos.x" to "phase")), true)
         repeat(3) { r.tick() }
         assertEquals(listOf(2.0, 1.0), r.particles.map { it.value("phase") })
         assertEquals(listOf(1.0, 0.0), r.particles.map { it.position.x })
     }
 
     @Test fun `let 可以分条推导变量且更新变量不重置粒子`() {
-        val spec = recipe().copy(variables = mapOf("speed" to 0.1), lets = linkedMapOf("a1" to "speed*2", "a2" to "a1+speed"), motion = mapOf("vx" to "a2"))
+        val spec = recipe().copy(variables = mapOf("speed" to 0.1), lets = linkedMapOf("a1" to "speed*2", "a2" to "a1+speed"), motion = mapOf("velocity.x" to "a2"))
         val r = RecipeRuntime(spec, true)
         r.tick(); r.tick(); assertEquals(0.3, r.particles.single().position.x, 1e-9)
         r.update(spec.copy(variables = mapOf("speed" to 0.2)))
@@ -174,18 +174,18 @@ class ParticleRecipeRuntimeTest {
     }
 
     @Test fun `条件修改和删除只作用于当前选中的成员`() {
-        val r = RecipeRuntime(recipe(5, 5).copy(birth = mapOf("x" to "u*4")), false)
+        val r = RecipeRuntime(recipe(5, 5).copy(birth = mapOf("pos.x" to "u*4")), false)
         r.tick()
-        assertEquals(2, r.edit("x>2", mapOf("vy" to "0.2"), false))
-        assertEquals(2, r.particles.count { it.value("vy") == 0.2 })
-        assertEquals(2, r.edit("x<2", emptyMap(), true))
+        assertEquals(2, r.edit("pos.x>2", mapOf("velocity.y" to "0.2"), false))
+        assertEquals(2, r.particles.count { it.value("velocity.y") == 0.2 })
+        assertEquals(2, r.edit("pos.x<2", emptyMap(), true))
         assertEquals(listOf(2.0, 3.0, 4.0), r.particles.map { it.position.x })
         r.tick(); assertEquals(8, r.particles.size)
-        assertEquals(2, r.particles.count { it.value("vy") == 0.2 })
+        assertEquals(2, r.particles.count { it.value("velocity.y") == 0.2 })
     }
 
     @Test fun `公式可以使用向量和矩阵变换`() {
-        val r = RecipeRuntime(recipe().copy(birth = mapOf("x" to "(mat3(vec3(0,1,0),vec3(1,0,0),vec3(0,0,1))*vec3(2,3,4)).x", "y" to "vec3(1,2,3).rotateZ(PI/2).y")), true)
+        val r = RecipeRuntime(recipe().copy(birth = mapOf("pos.x" to "(mat3(vec3(0,1,0),vec3(1,0,0),vec3(0,0,1))*vec3(2,3,4)).x", "pos.y" to "vec3(1,2,3).rotateZ(PI/2).y")), true)
         r.tick()
         assertEquals(3.0, r.particles.single().position.x, 1e-9)
         assertEquals(1.0, r.particles.single().position.y, 1e-9)
@@ -197,7 +197,7 @@ class ParticleRecipeRuntimeTest {
                 "dir" to "vec3(1,2,0)",
                 "swap" to "mat3(vec3(0,1,0),vec3(1,0,0),vec3(0,0,1))",
             ),
-            birth = mapOf("position" to "swap*dir"),
+            birth = mapOf("pos" to "swap*dir"),
             motion = mapOf("velocity" to "vec3(0.1,0.2,0.3)"),
         ), true)
         r.tick()
@@ -208,8 +208,8 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `where 可以按原始样本坐标筛选而不受出生位移影响`() {
         val grid = ParticleSampling.grid(Vec3(-1.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), 1.0)
-        val r = RecipeRuntime(ParticleRecipe(grid, rate = 9, birth = mapOf("position" to "vec3(10,0,0)"),
-            where = "sx < 0"), true)
+        val r = RecipeRuntime(ParticleRecipe(grid, rate = 9, birth = mapOf("pos" to "vec3(10,0,0)"),
+            where = "seed.pos.x < 0"), true)
         r.tick()
         assertEquals(1, r.particles.size)
         assertEquals(Vec3(10.0, 0.0, 0.0), r.particles.single().position)
@@ -222,7 +222,7 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `向量字段不能和同名标量字段同时写`() {
         assertFailsWith<IllegalArgumentException> {
-            recipe().copy(birth = mapOf("position" to "vec3(1,2,3)", "x" to "1")).validate()
+            recipe().copy(birth = mapOf("pos" to "vec3(1,2,3)", "pos.x" to "1")).validate()
         }
     }
 
@@ -234,16 +234,16 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `非法配置与未知符号提前报错`() {
         for (r in listOf(recipe().copy(lifetime = 0), recipe().copy(rate = 0), recipe().copy(maxAlive = 0),
-            recipe().copy(birth = mapOf("oops" to "1")), recipe().copy(motion = mapOf("vx" to "missing+1")),
-            recipe().copy(variables = mapOf("x" to 2.0)), recipe().copy(variables = mapOf("same" to 1.0), state = mapOf("same" to 0.0)),
+            recipe().copy(birth = mapOf("oops" to "1")), recipe().copy(motion = mapOf("velocity.x" to "missing+1")),
+            recipe().copy(variables = mapOf("pos.x" to 2.0)), recipe().copy(variables = mapOf("same" to 1.0), state = mapOf("same" to 0.0)),
             recipe().copy(lets = linkedMapOf("first" to "second+1", "second" to "2")),
-            recipe().copy(motion = mapOf("x" to "this.spawn()")))) {
+            recipe().copy(motion = mapOf("pos.x" to "this.spawn()")))) {
             assertFailsWith<IllegalArgumentException> { r.validate() }
         }
     }
 
     @Test fun `运行错误不转换为默认粒子`() {
-        val r = RecipeRuntime(recipe().copy(birth = mapOf("x" to "sqrt(-1)")), true)
+        val r = RecipeRuntime(recipe().copy(birth = mapOf("pos.x" to "sqrt(-1)")), true)
         assertFailsWith<IllegalArgumentException> { r.tick() }
         assertTrue(r.particles.isEmpty())
     }
@@ -309,8 +309,8 @@ class ParticleRecipeRuntimeTest {
     }
 
     @Test fun `初始位置保存出生公式的结果而非原点占位样本`() {
-        val runtime = RecipeRuntime(recipe(2, 2).copy(birth = mapOf("x" to "2+u", "z" to "1"),
-            motion = mapOf("x" to "dx*cos(PI/2)-dz*sin(PI/2)", "z" to "dx*sin(PI/2)+dz*cos(PI/2)")), true)
+        val runtime = RecipeRuntime(recipe(2, 2).copy(birth = mapOf("pos.x" to "2+u", "pos.z" to "1"),
+            motion = mapOf("pos.x" to "initial.pos.x*cos(PI/2)-initial.pos.z*sin(PI/2)", "pos.z" to "initial.pos.x*sin(PI/2)+initial.pos.z*cos(PI/2)")), true)
         runtime.tick(); runtime.tick()
         runtime.particles.forEach { assertEquals(-1.0, it.position.x, 1e-9) }
         assertEquals(2.0, runtime.particles[0].position.z, 1e-9)
@@ -350,7 +350,7 @@ class ParticleRecipeRuntimeTest {
     @Test fun `锚点偏移存在时引用样本变量的 let 仍走逐粒子路径`() {
         val r = RecipeRuntime(recipe(3).copy(
             lets = mapOf("ang" to "u*6.2832"),
-            birth = mapOf("x" to "cos(ang)*3"),
+            birth = mapOf("pos.x" to "cos(ang)*3"),
             orbit = "vec3(t*0.001, 0, 0)"), true)
         val out = DoubleArray(3)
         assertTrue(r.orbitOffset(out, 0f))
@@ -361,7 +361,7 @@ class ParticleRecipeRuntimeTest {
     }
 
     @Test fun `fbm 省略倍频时按默认层数求值`() {
-        val r = RecipeRuntime(recipe(2).copy(birth = mapOf("x" to "fbm(u, 0.5, 0.5)", "y" to "fbm(u, 0.5, 0.5, 2)")), true)
+        val r = RecipeRuntime(recipe(2).copy(birth = mapOf("pos.x" to "fbm(u, 0.5, 0.5)", "pos.y" to "fbm(u, 0.5, 0.5, 2)")), true)
         repeat(2) { r.tick() }
         assertEquals(2, r.particles.size)
         r.particles.forEach {

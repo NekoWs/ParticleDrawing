@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.command.v2
 
+import work.nekow.particledrawing.api.RESERVED_PARAM_NAMES
+
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.morph.MorphAllocation
 import work.nekow.particledrawing.animation.morph.MorphEasing
@@ -95,13 +97,9 @@ internal object GroupActions {
     }
 
     private val FORMULA_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
-    private val RESERVED_NAMES = setOf(
-        "i", "n", "t", "PI", "E", "x", "y", "z", "r", "g", "b", "a", "vx", "vy", "vz", "sc", "glow", "light",
-    )
-
     internal fun requireName(name: String): String {
         requireLocalized(FORMULA_NAME.matches(name)) { translation("error.command.identifier", "name", name) }
-        requireLocalized(name !in RESERVED_NAMES) { translation("error.command.identifier_reserved", name) }
+        requireLocalized(name !in RESERVED_PARAM_NAMES) { translation("error.command.identifier_reserved", name) }
         return name
     }
 

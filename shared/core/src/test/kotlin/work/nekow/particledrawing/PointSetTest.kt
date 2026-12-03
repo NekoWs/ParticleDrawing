@@ -54,13 +54,13 @@ class PointSetTest {
     @Test
     fun `公式筛选按坐标与序号保留子集`() {
         val set = PointSet.of(points(8))
-        val right = set.filteredByFormula("x > 0")
+        val right = set.filteredByFormula("pos.x > 0")
         assertTrue(right.points.isNotEmpty())
         assertTrue(right.points.all { it.x > 0 })
         val everyOther = set.filteredByFormula("mod(i, 2) < 0.5")
         assertEquals(4, everyOther.size)
-        assertFailsWith<IllegalArgumentException> { set.filteredByFormula("x +") }
-        assertFailsWith<IllegalArgumentException> { set.filteredByFormula("x * 0 + 0 / 0") }
+        assertFailsWith<IllegalArgumentException> { set.filteredByFormula("pos.x +") }
+        assertFailsWith<IllegalArgumentException> { set.filteredByFormula("pos.x * 0 + 0 / 0") }
     }
 
     @Test

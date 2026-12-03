@@ -21,9 +21,9 @@ class ColorBlockExamplesTest {
             rate = 1024,
             lifetime = -1,
             maxAlive = 8192,
-            birth = mapOf("g" to "1", "b" to "1"),
-            motion = mapOf("vy" to "0.01"),
-            where = "(abs(y)==0.5 && !(abs(z)<0.5)) || (abs(x)==0.5 && (!(abs(z)<0.5) || !(abs(y)<0.5)))",
+            birth = mapOf("color.g" to "1", "color.b" to "1"),
+            motion = mapOf("velocity.y" to "0.01"),
+            where = "(abs(pos.y)==0.5 && !(abs(pos.z)<0.5)) || (abs(pos.x)==0.5 && (!(abs(pos.z)<0.5) || !(abs(pos.y)<0.5)))",
         )
         val runtime = RecipeRuntime(recipe, true)
         runtime.tick(); runtime.tick()
@@ -43,9 +43,9 @@ class ColorBlockExamplesTest {
             lifetime = -1,
             maxAlive = 1001,
             birth = mapOf(
-                "x" to "(0.07*sin(0.04*u+0.225)+-0.1*sin(-0.03*u+0.225))*50",
-                "z" to "(0.07*cos(0.04*u+0.225)+-0.1*cos(-0.03*u+0.225))*50",
-                "r" to "0.1", "g" to "1", "b" to "0.6",
+                "pos.x" to "(0.07*sin(0.04*u+0.225)+-0.1*sin(-0.03*u+0.225))*50",
+                "pos.z" to "(0.07*cos(0.04*u+0.225)+-0.1*cos(-0.03*u+0.225))*50",
+                "color.r" to "0.1", "color.g" to "1", "color.b" to "0.6",
             ),
         )
         val runtime = RecipeRuntime(recipe, true)
@@ -72,14 +72,14 @@ class ColorBlockExamplesTest {
                 "q" to "u%157/25",
             ),
             birth = mapOf(
-                "x" to "amp*(cos(p)*cos(q))^3",
-                "y" to "amp*(sin(p)*cos(q))^3",
-                "z" to "amp*sin(q)^3",
+                "pos.x" to "amp*(cos(p)*cos(q))^3",
+                "pos.y" to "amp*(sin(p)*cos(q))^3",
+                "pos.z" to "amp*sin(q)^3",
             ),
             motion = mapOf(
-                "vx" to "-sin(0.05)*(x*2*sin(0.05))-cos(0.05)*(z*2*sin(0.05))",
-                "vy" to "0.1",
-                "vz" to "cos(0.05)*(x*2*sin(0.05))-sin(0.05)*(z*2*sin(0.05))",
+                "velocity.x" to "-sin(0.05)*(pos.x*2*sin(0.05))-cos(0.05)*(pos.z*2*sin(0.05))",
+                "velocity.y" to "0.1",
+                "velocity.z" to "cos(0.05)*(pos.x*2*sin(0.05))-sin(0.05)*(pos.z*2*sin(0.05))",
             ),
         )
         val runtime = RecipeRuntime(recipe, true)
@@ -101,9 +101,9 @@ class ColorBlockExamplesTest {
             lifetime = -1,
             maxAlive = 501,
             birth = mapOf(
-                "x" to "(0.06*sin(0.02*u+1)+-0.03*sin(-0.03*u+1))*20",
-                "z" to "(0.06*cos(0.02*u+1)+-0.03*cos(-0.03*u+1))*20",
-                "r" to "1", "g" to "0.5", "b" to "0",
+                "pos.x" to "(0.06*sin(0.02*u+1)+-0.03*sin(-0.03*u+1))*20",
+                "pos.z" to "(0.06*cos(0.02*u+1)+-0.03*cos(-0.03*u+1))*20",
+                "color.r" to "1", "color.g" to "0.5", "color.b" to "0",
             ),
         )
         val runtime = RecipeRuntime(recipe, true)

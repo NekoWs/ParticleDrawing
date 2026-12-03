@@ -46,7 +46,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
     }
 
     companion object {
-        private val outputFields = RecipeExpressions.OUTPUTS - "color"
+        private val outputFields = RecipeExpressions.OUTPUTS
         private val collisions = mapOf(
             "none" to RecipeCollision.NONE, "solid" to RecipeCollision.SOLID, "liquid" to RecipeCollision.LIQUID,
             "both" to RecipeCollision.SOLID_AND_LIQUID, "entity" to RecipeCollision.ENTITY, "all" to RecipeCollision.ALL,
@@ -89,7 +89,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
                     }
                     "spawn", "move" -> {
-                        val output = if (input.take("set")) input.output() else if (field == "spawn") "position" else "velocity"
+                        val output = if (input.take("set")) input.output() else if (field == "spawn") "pos" else "velocity"
                         val formula = input.formula(output)
                         add("$field.$output") {
                             if (field == "spawn") rawBirth = birth() + (output to formula)
@@ -185,7 +185,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         }
 
         private fun CommandInput.output(): String = value("output", outputFields).also {
-            if (!identifier.matches(it) || it == "color") invalid("output", it)
+            if (it !in outputFields && !identifier.matches(it)) invalid("output", it)
         }
 
         fun selectedMotion(input: CommandInput): Map<String, String>? {
@@ -504,11 +504,11 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             val writes = linkedMapOf<String, String>()
             appearance["color"]?.let {
                 val color = ParticleCommandOptionParser.parseColor(it)
-                writes += mapOf("r" to color.r.toString(), "g" to color.g.toString(),
-                    "b" to color.b.toString(), "a" to color.a.toString())
+                writes += mapOf("color.r" to color.r.toString(), "color.g" to color.g.toString(),
+                    "color.b" to color.b.toString(), "color.a" to color.a.toString())
             }
             appearance[CommandLook.COLOR_EXPRESSION]?.let { writes["color"] = it }
-            if ("scale" in appearance) writes["sc"] = options.scale.toString()
+            if ("scale" in appearance) writes["scale"] = options.scale.toString()
             requireLocalized(writes.keys.none { it in authored }) { translation("error.command.v2.look_conflict") }
             recipe = recipe.copy(birth = authored + writes, visual = options.visual, lifeCurve = options.lifeCurve)
             recipe.validate()

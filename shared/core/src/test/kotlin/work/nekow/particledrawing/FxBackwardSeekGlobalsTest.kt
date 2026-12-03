@@ -20,7 +20,7 @@ class FxBackwardSeekGlobalsTest {
             center = doubleArrayOf(0.0, 0.0, 0.0),
             source = "const layer_count = 32, ring_points = 52\n" +
                 "func setup() { this.spawn(); }\n" +
-                "func process() { for (const p of this.particles) { p.position = [layer_count, 0, 0]; } }",
+                "func process() { for (const p of this.particles) { p.pos = [layer_count, 0, 0]; } }",
             seed = 0,
             vars = emptyMap(),
             duration = 8000,

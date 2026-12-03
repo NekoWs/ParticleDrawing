@@ -203,7 +203,7 @@ class DerivedParticleInterpolationTest {
               while (i < this.particles.size()) {
                 let p = this.particles[i]
                 let a = t * 0.02 + i * 0.15
-                p.position = vec3(sin(a) * 1.2, cos(a * 1.3) * 0.9, 0)
+                p.pos = vec3(sin(a) * 1.2, cos(a * 1.3) * 0.9, 0)
                 p.rotation = vec3(0, 0, atan2(cos(a * 1.3), sin(a)) * RAD2DEG)
                 p.scale = vec2(0.12, 0.02)
                 i = i + 1

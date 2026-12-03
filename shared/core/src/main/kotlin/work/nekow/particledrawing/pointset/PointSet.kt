@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.pointset
 
 import work.nekow.particledrawing.animation.script.ScriptRuntime
+import work.nekow.particledrawing.animation.script.Vec3 as ScriptVec3
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -82,7 +83,7 @@ data class PointSet(val points: List<Vec3>) {
         PointSet(points.filterIndexed(predicate))
 
     /**
-     * 按公式保留点。变量 `x` / `y` / `z` 是坐标，`i` 是序号，`n` 是总数，`u = i/(n-1)`；
+     * 按公式保留点。变量 `pos.x` / `pos.y` / `pos.z` 是坐标，`i` 是序号，`n` 是总数，`u = i/(n-1)`；
      * 真值保留（布尔 true 或非 0 有限数）。公式编译一次，可放心用于上千个点。
      */
     fun filteredByFormula(formula: String): PointSet {
@@ -99,7 +100,7 @@ data class PointSet(val points: List<Vec3>) {
             val ctx = ScriptRuntime.ProcessCtx(
                 i = i, n = n, t = 0.0, dt = 1.0, life = 1.0, uv_x = 0.0, uv_y = 0.0,
                 vars = mapOf(
-                    "x" to point.x, "y" to point.y, "z" to point.z,
+                    "pos" to ScriptVec3(point.x, point.y, point.z),
                     "i" to i, "n" to n, "u" to if (n <= 1) 0.0 else i / (n - 1),
                 ),
             )

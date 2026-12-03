@@ -20,6 +20,20 @@ import kotlin.test.assertTrue
  */
 class RecipeFastPathEquivalenceTest {
 
+    @Test
+    fun scalarConditionsShortCircuit() {
+        val recipe = ParticleRecipe(
+            seeds = ParticleSampling.count(1),
+            where = "1 || 1 / 0 > 0",
+            kill = "0 && 1 / 0 > 0",
+        )
+        for (preferFast in listOf(false, true)) {
+            val runtime = RecipeRuntime(recipe, burst = true, preferFast = preferFast)
+            runtime.tick()
+            assertEquals(1, runtime.particles.size)
+        }
+    }
+
     private val hole: ParticleRecipe
         get() = ParticleRecipe(
             ParticleSampling.count(64),
@@ -28,17 +42,17 @@ class RecipeFastPathEquivalenceTest {
             maxAlive = 512,
             lets = linkedMapOf("ang" to "u*6.2832", "rad" to "8+16*fract(u*7.31)", "k" to "26", "s" to "1.7"),
             birth = mapOf(
-                "position" to "vec3(cos(ang)*rad, (fract(u*3.17)-0.5)*7, sin(ang)*rad)",
-                "r" to "0.55+0.45*(1-(rad-8)/16)",
-                "g" to "0.25+0.5*(rad-8)/16",
-                "b" to "0.9",
+                "pos" to "vec3(cos(ang)*rad, (fract(u*3.17)-0.5)*7, sin(ang)*rad)",
+                "color.r" to "0.55+0.45*(1-(rad-8)/16)",
+                "color.g" to "0.25+0.5*(rad-8)/16",
+                "color.b" to "0.9",
             ),
             motion = mapOf(
-                "acceleration" to "vec3(-x*k/((x*x+y*y+z*z)*sqrt(x*x+y*y+z*z))-z*s/sqrt(x*x+y*y+z*z), " +
-                    "-y*k*4/((x*x+y*y+z*z)*sqrt(x*x+y*y+z*z)), " +
-                    "-z*k/((x*x+y*y+z*z)*sqrt(x*x+y*y+z*z))+x*s/sqrt(x*x+y*y+z*z))",
+                "acceleration" to "vec3(-pos.x*k/((pos.x*pos.x+pos.y*pos.y+pos.z*pos.z)*sqrt(pos.x*pos.x+pos.y*pos.y+pos.z*pos.z))-pos.z*s/sqrt(pos.x*pos.x+pos.y*pos.y+pos.z*pos.z), " +
+                    "-pos.y*k*4/((pos.x*pos.x+pos.y*pos.y+pos.z*pos.z)*sqrt(pos.x*pos.x+pos.y*pos.y+pos.z*pos.z)), " +
+                    "-pos.z*k/((pos.x*pos.x+pos.y*pos.y+pos.z*pos.z)*sqrt(pos.x*pos.x+pos.y*pos.y+pos.z*pos.z))+pos.x*s/sqrt(pos.x*pos.x+pos.y*pos.y+pos.z*pos.z))",
             ),
-            kill = "x*x+y*y+z*z < 3.24",
+            kill = "pos.x*pos.x+pos.y*pos.y+pos.z*pos.z < 3.24",
         )
 
     private val ring: ParticleRecipe
@@ -57,12 +71,12 @@ class RecipeFastPathEquivalenceTest {
                 "ang" to "u*6.2832",
                 "rad" to "2.2+1.6*sin(ph*3.1416)",
             ),
-            birth = mapOf("position" to "vec3(cos(ang)*rad,0.05,sin(ang)*rad)", "sc" to "0.9"),
+            birth = mapOf("pos" to "vec3(cos(ang)*rad,0.05,sin(ang)*rad)", "scale" to "0.9"),
             motion = mapOf(
-                "position" to "vec3(cos(ang)*rad,h,sin(ang)*rad)",
-                "a" to "clamp(max((1-lag/max(trail,0.05)),(1-ph)*step(head,lag)),0,1)*0.95",
-                "b" to "0.22+0.6*(1-lag/2.6)",
-                "sc" to "0.5+0.5*(1-lag/2.6)",
+                "pos" to "vec3(cos(ang)*rad,h,sin(ang)*rad)",
+                "color.a" to "clamp(max((1-lag/max(trail,0.05)),(1-ph)*step(head,lag)),0,1)*0.95",
+                "color.b" to "0.22+0.6*(1-lag/2.6)",
+                "scale" to "0.5+0.5*(1-lag/2.6)",
                 "glow" to "1",
             ),
         )
@@ -75,12 +89,12 @@ class RecipeFastPathEquivalenceTest {
             lifetime = 200,
             maxAlive = 256,
             state = mapOf("hits" to 0.0, "phase" to 0.0),
-            birth = mapOf("position" to "vec3(u*2-1,0,0)"),
+            birth = mapOf("pos" to "vec3(u*2-1,0,0)"),
             motion = mapOf(
                 "phase" to "phase+0.25",
                 "hits" to "hits+1",
-                "y" to "sin(phase)*0.5",
-                "r" to "clamp(hits/20,0,1)",
+                "pos.y" to "sin(phase)*0.5",
+                "color.r" to "clamp(hits/20,0,1)",
             ),
         )
 
@@ -91,10 +105,10 @@ class RecipeFastPathEquivalenceTest {
             rate = 48,
             lifetime = 300,
             maxAlive = 256,
-            birth = mapOf("position" to "vec3(u*4-2,0,0)"),
-            motion = mapOf("vy" to "0.01", "glow" to "1"),
-            where = "x > -1 && x < 1",
-            kill = "y > 1 || x < -1.5",
+            birth = mapOf("pos" to "vec3(u*4-2,0,0)"),
+            motion = mapOf("velocity.y" to "0.01", "glow" to "1"),
+            where = "pos.x > -1 && pos.x < 1",
+            kill = "pos.y > 1 || pos.x < -1.5",
         )
 
     /** 速度与加速度同时写，筛选和销毁都用逻辑运算。 */
@@ -105,15 +119,15 @@ class RecipeFastPathEquivalenceTest {
             lifetime = 200,
             maxAlive = 128,
             lets = linkedMapOf("ax0" to "sin(u*6.2832)*0.01", "ay0" to "cos(u*6.2832)*0.01"),
-            birth = mapOf("position" to "vec3(u*4-2,1,0)"),
+            birth = mapOf("pos" to "vec3(u*4-2,1,0)"),
             motion = mapOf(
-                "velocity" to "vec3(vx*0.98+ax0, vy*0.98+ay0, vz*0.98)",
+                "velocity" to "vec3(velocity.x*0.98+ax0, velocity.y*0.98+ay0, velocity.z*0.98)",
                 "acceleration" to "vec3(0, -0.002, 0)",
-                "r" to "clamp(0.5+0.5*sin(age*0.2),0,1)",
+                "color.r" to "clamp(0.5+0.5*sin(age*0.2),0,1)",
                 "glow" to "1",
             ),
-            where = "x > -2 && x < 2",
-            kill = "y < -1 || age > 150",
+            where = "pos.x > -2 && pos.x < 2",
+            kill = "pos.y < -1 || age > 150",
         )
 
     @Test
@@ -132,7 +146,7 @@ class RecipeFastPathEquivalenceTest {
             variables = mapOf("closing" to 0.0),
             state = mapOf("progress_out" to 0.0),
             lets = mapOf("rate_out" to "closing*0.2"),
-            motion = mapOf("progress_out" to "progress_out+rate_out", "x" to "progress_out"),
+            motion = mapOf("progress_out" to "progress_out+rate_out", "pos.x" to "progress_out"),
         )
         val edited = recipe.copy(variables = mapOf("closing" to 1.0))
         assertNotNull(RecipeExpressions(recipe).fast)
@@ -155,7 +169,7 @@ class RecipeFastPathEquivalenceTest {
             ParticleSampling.count(8),
             lifetime = 100,
             lets = mapOf("v" to "vec3(1,2,3)"),
-            birth = mapOf("position" to "v"),
+            birth = mapOf("pos" to "v"),
         )
         recipe.validate()
         val runtime = RecipeRuntime(recipe, burst = false)
@@ -187,8 +201,8 @@ class RecipeFastPathEquivalenceTest {
             rate = 8,
             lifetime = 100,
             maxAlive = 16,
-            birth = mapOf("position" to "vec3(u,0,0)"),
-            motion = mapOf("r" to "x > 0"),
+            birth = mapOf("pos" to "vec3(u,0,0)"),
+            motion = mapOf("color.r" to "pos.x > 0"),
         )
         assertNull(RecipeExpressions(bad).fast, "数值位置写比较必须回退，否则解释器报错的配方会变成能跑")
     }
@@ -201,8 +215,8 @@ class RecipeFastPathEquivalenceTest {
             rate = 8,
             lifetime = 100,
             maxAlive = 16,
-            birth = mapOf("position" to "vec3(u,0,0)"),
-            where = "(x > 0) + 1",
+            birth = mapOf("pos" to "vec3(u,0,0)"),
+            where = "(pos.x > 0) + 1",
         )
         assertNull(RecipeExpressions(bad).fast, "条件位置里把布尔当数值用也必须回退")
     }
@@ -215,8 +229,8 @@ class RecipeFastPathEquivalenceTest {
             rate = 8,
             lifetime = 100,
             maxAlive = 16,
-            birth = mapOf("position" to "vec3(u,0,0)"),
-            motion = mapOf("r" to "x > 0"),
+            birth = mapOf("pos" to "vec3(u,0,0)"),
+            motion = mapOf("color.r" to "pos.x > 0"),
         )
         assertFailsWith<RuntimeException> {
             val rt = RecipeRuntime(bad, burst = true)
@@ -233,7 +247,7 @@ class RecipeFastPathEquivalenceTest {
             rate = 8,
             lifetime = 100,
             maxAlive = 16,
-            birth = mapOf("position" to "vec3(u,0,0)"),
+            birth = mapOf("pos" to "vec3(u,0,0)"),
             motion = mapOf("glow" to "sin(age*0.2) > 0.5 && age < 60"),
         )
         assertNotNull(RecipeExpressions(glowRecipe).fast, "glow 里的比较应走热路径")

@@ -13,9 +13,8 @@ import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.animation.script.CompiledExpression
-import work.nekow.particledrawing.animation.script.GetterRewriter
+import work.nekow.particledrawing.animation.script.GroupFormulaInputs
 import work.nekow.particledrawing.animation.script.InputKey
-import work.nekow.particledrawing.animation.script.compileExpressionBlock
 import work.nekow.particledrawing.animation.script.evaluate
 import work.nekow.particledrawing.api.EntityProp
 import work.nekow.particledrawing.api.Orient
@@ -169,16 +168,18 @@ internal object ClientAnimationProgramManager {
         val varEases = HashMap<String, VarEase>()
 
         /** 名字 -> 注册序号（公式 getter 参数解析用）。 */
-        val handleIndexByName: Map<String, Int> by lazy {
-            entityBindings.withIndex().associate { it.value.handle to it.index }
-        }
+        val handleIndexByName: Map<String, Int>
+            get() = entityBindings.withIndex().associate { it.value.handle to it.index }
 
         // 被动输入：编译期发现的「合成变量名 → 输入键」需求清单。
         // 每 tick 只采样被引用的值；速度按相邻 tick 位置差分，同 tick 内不重复计差。
         var extNames: Array<String> = emptyArray()
         var requiredKeys: List<InputKey> = emptyList()
         var latestInputs: Map<String, Double> = emptyMap()
-        val prevPos = HashMap<UUID, Vec3>()
+        var prevPos: Map<UUID, Vec3> = emptyMap()
+        var currentPos = HashMap<UUID, Vec3>()
+        val sampledEntities = HashMap<Int, Entity?>()
+        val sampledInputs = HashMap<InputKey, Double>()
         var lastSampleGameTime = Long.MIN_VALUE
 
         /** 输入实体连续解析失败的采样次数，成功解析即清零。 */
@@ -324,10 +325,11 @@ internal object ClientAnimationProgramManager {
 
     /** 变量公式使用当前变量和被动输入。失败时保留原值，并记录组和变量名。 */
     private fun evaluateVar(p: Program, name: String, expr: String): Double? = try {
-        val rewritten = GetterRewriter.rewrite(expr, p.handleIndexByName, p.entityBindings.size)
+        val inputs = GroupFormulaInputs(p.handleIndexByName)
+        val expression = inputs.expression(expr)
         val scope = HashMap<String, Any>(p.vars)
-        scope.putAll(p.latestInputs)
-        val value = evaluate(rewritten.code, scope)
+        scope.putAll(sampleInputs(p, inputs.names, inputs.keys))
+        val value = evaluate(expression, scope)
         require(value.isFinite()) { translation("error.expression.nonfinite").resolve() }
         value
     } catch (error: RuntimeException) {
@@ -512,27 +514,17 @@ internal object ClientAnimationProgramManager {
      */
     private fun recompileExpression(p: Program) {
         val code = p.expressionCode ?: return
-        val rw = try {
-            GetterRewriter.rewrite(code, p.handleIndexByName, p.entityBindings.size)
-        } catch (e: IllegalArgumentException) {
-            LOGGER.error(
-                translation("log.program.expression_getter").resolve(), e.message,
-            )
+        val inputs = GroupFormulaInputs(p.handleIndexByName)
+        try {
+            p.compiled = inputs.compile(code, p.vars.keys)
+            p.extNames = (inputs.names + p.vars.keys).toTypedArray()
+            p.requiredKeys = inputs.keys
+            if (p.compiled == null) LOGGER.error(translation("log.program.expression_compile").resolve(), code)
+        } catch (error: RuntimeException) {
+            LOGGER.error(translation("log.program.expression_compile").resolve(), code, error)
             p.compiled = null
             p.requiredKeys = emptyList()
             p.extNames = emptyArray()
-            return
-        }
-        // externals 布局 = 合成输入名 + 程序变量名，变量值随每 tick 快照注入
-        val extAll = rw.extNames + p.vars.keys
-        p.extNames = extAll.toTypedArray()
-        p.requiredKeys = rw.keys
-        p.compiled = compileExpressionBlock(rw.code, extAll)
-        if (p.compiled == null) {
-            // 快路径和解释器都编不出时才报错；正常情况下向量/矩阵走解释器。
-            LOGGER.error(
-                translation("log.program.expression_compile").resolve(), rw.code,
-            )
         }
         prepareExpressionBuffers(p)
     }
@@ -558,60 +550,48 @@ internal object ClientAnimationProgramManager {
      * 只采样 [Program.requiredKeys] 引用的值；实体缺失时相关 getter 全部读 0；
      * 速度按相邻 tick 位置差分，首 tick 与闪现后为 0。
      */
-    private fun refreshInputs(p: Program, gameTime: Long) {
-        if (p.requiredKeys.isEmpty()) {
-            // 无被动输入：快照仅含程序变量（公式引用变量靠它注入）
-            p.latestInputs = if (p.vars.isEmpty()) emptyMap() else HashMap(p.vars)
-            return
-        }
-        if (gameTime == p.lastSampleGameTime) return
-        val level = Minecraft.getInstance().level ?: return
-        p.lastSampleGameTime = gameTime
-
-        // 先解析本程序引用到的实体并做速度差分（每实体一次）
-        val usedIndices = HashSet<Int>()
-        for (key in p.requiredKeys) if (key is InputKey.Entity) usedIndices.add(key.handleIndex)
-        val entities = HashMap<Int, Entity?>()
-        val vels = HashMap<Int, Vec3>()
-        val newPrev = HashMap<UUID, Vec3>()
-        val missing = ArrayList<String>()
-        for (idx in usedIndices) {
-            val binding = p.entityBindings.getOrNull(idx) ?: continue
-            val e = findEntity(binding.uuid)
-            if (e == null) missing.add(binding.handle)
-            entities[idx] = e
-            val pos = e?.position()
-            if (pos != null) {
-                newPrev[binding.uuid] = pos
-                val prev = p.prevPos[binding.uuid]
-                vels[idx] = if (prev != null) pos.subtract(prev) else Vec3.ZERO
-            }
-        }
+    private fun refreshInputs(p: Program) {
+        val values = sampleInputs(p, p.extNames.asList(), p.requiredKeys)
+        p.latestInputs = if (values.isEmpty()) p.vars.toMap() else values + p.vars
+        val missing = p.sampledEntities.filterValues { it == null }.keys
         if (missing.isEmpty()) {
             p.missStreak = 0
-        } else {
-            p.missStreak++
-            if (p.missStreak % 60 == 0) {
-                LOGGER.warn(
-                    translation("log.program.entities_missing").resolve(),
-                    p.missStreak, missing,
-                )
-            }
+        } else if (++p.missStreak % 60 == 0) {
+            LOGGER.warn(
+                translation("log.program.entities_missing").resolve(), p.missStreak,
+                missing.mapNotNull { p.entityBindings.getOrNull(it)?.handle },
+            )
         }
-        p.prevPos.clear()
-        p.prevPos.putAll(newPrev)
+    }
 
-        val m = HashMap<String, Double>(p.extNames.size)
-        for ((i, key) in p.requiredKeys.withIndex()) {
-            val name = p.extNames.getOrNull(i) ?: continue
-            m[name] = when (key) {
-                is InputKey.Entity ->
-                    sampleEntityProp(entities[key.handleIndex] ?: continue, key.prop, vels[key.handleIndex] ?: Vec3.ZERO)
-                is InputKey.World -> sampleWorldProp(level, key.prop)
-            }
+    private fun sampleInputs(p: Program, names: List<String>, keys: List<InputKey>): Map<String, Double> {
+        if (keys.isEmpty()) return emptyMap()
+        val level = Minecraft.getInstance().level ?: return emptyMap()
+        val tick = level.gameTime
+        if (tick != p.lastSampleGameTime) {
+            p.prevPos = if (tick - 1 == p.lastSampleGameTime) p.currentPos else emptyMap()
+            p.currentPos = HashMap()
+            p.sampledEntities.clear()
+            p.sampledInputs.clear()
+            p.lastSampleGameTime = tick
         }
-        m.putAll(p.vars) // 变量值并入快照，fillExternal 按名注入
-        p.latestInputs = m
+        return keys.mapIndexed { index, key ->
+            names[index] to p.sampledInputs.getOrPut(key) {
+                when (key) {
+                    is InputKey.Entity -> {
+                        val entity = if (key.handleIndex in p.sampledEntities) p.sampledEntities[key.handleIndex]
+                        else p.entityBindings.getOrNull(key.handleIndex)?.let { findEntity(it.uuid) }
+                            .also { p.sampledEntities[key.handleIndex] = it }
+                        if (entity == null) 0.0 else {
+                            val pos = p.currentPos.getOrPut(entity.uuid) { entity.position() }
+                            val velocity = p.prevPos[entity.uuid]?.let(pos::subtract) ?: Vec3.ZERO
+                            sampleEntityProp(entity, key.prop, velocity)
+                        }
+                    }
+                    is InputKey.World -> sampleWorldProp(level, key.prop)
+                }
+            }
+        }.toMap()
     }
 
     /** 实体属性取值（枚举穷举）；实体缺失由调用方短路为 0。 */
@@ -668,7 +648,7 @@ internal object ClientAnimationProgramManager {
             val ledgerEnd = ledgerEndMs(p, now)
             // 先推进变量渐变、再形成表达式输入快照，否则公式读到的是上一 tick 的旧值
             applyVarEases(p, now)
-            refreshInputs(p, nowClient)
+            refreshInputs(p)
 
             if (p.expressionCode != null) {
                 expressionFrame(p, engine, now)

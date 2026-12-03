@@ -384,10 +384,10 @@ class ReadableApiTest {
             color(Color.WHITE)
         }
         val code = builder.build()
-        assertTrue(code.startsWith("x="))
-        assertTrue(code.contains("y=") && code.contains("z="))
-        assertTrue(code.contains("sc="))
-        assertTrue(code.contains("r=1;g=1;b=1;a=1;"))
+        assertTrue(code.startsWith("pos.x="))
+        assertTrue(code.contains("pos.y=") && code.contains("pos.z="))
+        assertTrue(code.contains("scale="))
+        assertTrue(code.contains("color.r=1;color.g=1;color.b=1;color.a=1;"))
         assertTrue(code.contains("rand(i*12.9898+(1.0)+"))
         assertTrue(code.contains("t/300"))
 
@@ -452,7 +452,7 @@ class ReadableApiTest {
             position.world(vec3(0.blocks, 0.blocks, 0.blocks))
             color(Color.of(0.1f, 0.2f, 0.3f, 0.4f))
         }
-        assertTrue(builder.build().contains("r=0.1;g=0.2;b=0.3;a=0.4;"))
+        assertTrue(builder.build().contains("color.r=0.1;color.g=0.2;color.b=0.3;color.a=0.4;"))
     }
 
     @Test
@@ -469,7 +469,7 @@ class ReadableApiTest {
         assertEquals(0.0, eval(phaseCompletedExpr("p"), 1.0, t = 50.0), 1e-12)
         assertEquals(1.0, eval(phaseCompletedExpr("p"), 2.0, t = 50.0), 1e-12)
 
-        val code = "x=${phaseProgressExpr("p").expr};y=0;z=0;sc=${phaseProgressExpr("p").expr};"
+        val code = "pos.x=${phaseProgressExpr("p").expr};pos.y=0;pos.z=0;scale=${phaseProgressExpr("p").expr};"
         assertNotNull(compileFunctionObject(code, emptyList(), listOf("p_start", "p_duration", "p_state")))
     }
 
@@ -560,7 +560,7 @@ class ReadableApiTest {
         val code = builder.build()
         assertTrue(code.startsWith("presence="))
         assertTrue(code.contains("pow(presence,0.75)"))
-        assertTrue(code.contains("r=presence;g=presence;b=0.5;a="))
+        assertTrue(code.contains("color.r=presence;color.g=presence;color.b=0.5;color.a="))
         assertTrue(code.contains("step(100,(t-0))"))
         assertNotNull(compileFunctionObject(code, emptyList()), "局部赋值/动态颜色必须能被现有编译器接受")
 

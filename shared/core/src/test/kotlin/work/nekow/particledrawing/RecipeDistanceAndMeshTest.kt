@@ -18,7 +18,7 @@ class RecipeDistanceAndMeshTest {
         for (follow in listOf(false, true)) {
             val runtime = RecipeRuntime(ParticleRecipe(
                 ParticleSampling.count(3), rate = 2, spacing = 1.0, follow = follow,
-                birth = mapOf("y" to "i"),
+                birth = mapOf("pos.y" to "i"),
             ), burst = false)
             fun advance(x: Double) = runtime.tickInFrame(RecipeFrame(Vec3(x, 0.0, 0.0)))
             advance(0.0)
@@ -66,10 +66,10 @@ class RecipeDistanceAndMeshTest {
         assertTrue(largest in 3160..3400)
         assertTrue(samples.all { it.normal?.dot(Vec3(0.0, 1.0, 0.0)) == 1.0 })
         for (preferFast in listOf(true, false)) {
-            val runtime = RecipeRuntime(ParticleRecipe(samples.take(1), birth = mapOf("vy" to "sample_ny")),
+            val runtime = RecipeRuntime(ParticleRecipe(samples.take(1), birth = mapOf("velocity.y" to "sample.normal.y")),
                 burst = true, preferFast = preferFast)
             runtime.tick()
-            assertEquals(1.0, runtime.particles.single().value("vy"))
+            assertEquals(1.0, runtime.particles.single().value("velocity.y"))
         }
     }
 
@@ -132,11 +132,11 @@ class RecipeDistanceAndMeshTest {
         val uv = assertNotNull(samples.single().meshUv)
         for (preferFast in listOf(true, false)) {
             val runtime = RecipeRuntime(ParticleRecipe(
-                samples, where = "sample_has_uv", birth = mapOf("r" to "sample_tex_u", "g" to "sample_tex_v"),
+                samples, where = "sample.hasUv", birth = mapOf("color.r" to "sample.uv.u", "color.g" to "sample.uv.v"),
             ), burst = true, preferFast = preferFast)
             runtime.tick()
-            assertEquals(uv.u, runtime.particles.single().value("r"))
-            assertEquals(uv.v, runtime.particles.single().value("g"))
+            assertEquals(uv.u, runtime.particles.single().value("color.r"))
+            assertEquals(uv.v, runtime.particles.single().value("color.g"))
         }
     }
 

@@ -34,7 +34,7 @@ class ParticleTexturesTest {
 
     @Test
     fun `原有世界坐标公式仍保持完整一周期的sin曲线`() {
-        val code = "u=i/(n-1);x=100+8*u;y=65+sin(2*PI*u);z=100;"
+        val code = "u=i/(n-1);pos.x=100+8*u;pos.y=65+sin(2*PI*u);pos.z=100;"
         val compiled = assertNotNull(compileFunctionObject(code, emptyList()))
         val regs = compiled.allocRegs()
         val stack = compiled.allocStack()
@@ -84,7 +84,7 @@ class ParticleTexturesTest {
 
     @Test
     fun `非法引用缺帧和无贴图粒子均拒绝`() {
-        for (name in listOf("particle:", "particle:Minecraft:end_rod", "particle:end_rod#-1", "particle:end_rod#x", "particle:end_rod#1#2")) {
+        for (name in listOf("particle:", "particle:Minecraft:end_rod", "particle:end_rod#-1", "particle:end_rod#pos.x", "particle:end_rod#1#2")) {
             assertFailsWith<IllegalArgumentException>(name) { ParticleVisual().texture(name) }
         }
         assertFailsWith<IllegalArgumentException> { ParticleTextures.of("end_rod", -1) }

@@ -72,7 +72,7 @@ class ParticleAnimationCodecTest {
         val fx = FunctionObject(
             id = "fx0", name = "fx0",
             center = doubleArrayOf(0.0, 1.0, 2.0),
-            source = "func setup() { global a = []; }\nfunc process(delta) { p = this.spawn(); p.position = vec3(0,0,0); }\nfunc f(n) { return n; }",
+            source = "func setup() { global a = []; }\nfunc process(delta) { p = this.spawn(); p.pos = vec3(0,0,0); }\nfunc f(n) { return n; }",
             seed = 7,
             vars = linkedMapOf("rad" to FunctionVar(3.0, listOf(Keyframe(0.0, 1.0, EasingType.LINEAR)))),
             duration = 100,

@@ -32,7 +32,7 @@ class ParticleScalingTest {
             null
         }
         val source = RecipeRuntime(ParticleRecipe(seeds, rate = 1, interval = 100, follow = true,
-            collision = RecipeCollision.SOLID, birth = mapOf("vx" to "0.5")), burst = false, world = world)
+            collision = RecipeCollision.SOLID, birth = mapOf("velocity.x" to "0.5")), burst = false, world = world)
         source.tickInFrame(origin)
         source.tickInFrame(origin)
         val particle = source.particles.single()
@@ -61,8 +61,8 @@ class ParticleScalingTest {
 
     @Test fun `GPU 弹道初值沿用出生公式和发射间隔并与离散积分一致`() {
         val recipe = ParticleRecipe(seeds, rate = 2, interval = 3, lifetime = 15, visual = look,
-            birth = mapOf("x" to "i", "vx" to "u*0.4", "vy" to "0.5 + t/500", "az" to "-0.04"),
-            motion = mapOf("ay" to "-0.08"), where = "i != 1")
+            birth = mapOf("pos.x" to "i", "velocity.x" to "u*0.4", "velocity.y" to "0.5 + t/500", "acceleration.z" to "-0.04"),
+            motion = mapOf("acceleration.y" to "-0.08"), where = "i != 1")
         val anchor = RecipeAnchor(Vec3(80.0, 1.0, -20.0))
         val shots = ParticleRecipeExecution.bake(recipe, anchor)
         assertEquals(listOf(0L, 3L, 3L, 6L), shots.map { it.birthTick })
@@ -84,7 +84,7 @@ class ParticleScalingTest {
     fun instancedStrandsAcceptEditableFullBrightBursts() {
         val anchor = RecipeAnchor(Vec3.ZERO)
         val ribbon = ParticleRecipe(ParticleSampling.count(8), strandSamples = 4, visual = look,
-            lifetime = -1, motion = mapOf("x" to "u+sin(t/1000)"))
+            lifetime = -1, motion = mapOf("pos.x" to "u+sin(t/1000)"))
         ParticleRecipeExecution.validate(ribbon, anchor, true, ParticleRecipeMode.INSTANCED)
         ParticleRecipeExecution.validate(ribbon, anchor, true, ParticleRecipeMode.STANDARD)
         assertFailsWith<IllegalArgumentException> {
@@ -117,7 +117,7 @@ class ParticleScalingTest {
         val recipe = ParticleRecipe(seeds, visual = look)
         val anchor = RecipeAnchor(Vec3.ZERO)
         for (unsupported in listOf(recipe.copy(collision = RecipeCollision.SOLID),
-            recipe.copy(motion = mapOf("ay" to "sin(t)")), recipe.copy(birth = mapOf("vx" to "flow_x")))) {
+            recipe.copy(motion = mapOf("acceleration.y" to "sin(t)")), recipe.copy(birth = mapOf("velocity.x" to "world.flow.x")))) {
             assertFailsWith<IllegalArgumentException> {
                 ParticleRecipeExecution.validate(unsupported, anchor, true, ParticleRecipeMode.GPU)
             }

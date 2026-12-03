@@ -470,7 +470,7 @@ class RecipeRuntime(
         val y = p.y
         val z = p.z
         storeOutputs(p, outputs)
-        integrate(p, x, y, z, "x" in outputs, "y" in outputs, "z" in outputs)
+        integrate(p, x, y, z, "pos.x" in outputs, "pos.y" in outputs, "pos.z" in outputs)
         validateParticle(p)
     }
 
@@ -630,7 +630,7 @@ class RecipeRuntime(
                 p.alive = false
             } else {
                 storeOutputs(p, outputs)
-                if ("x" in outputs || "y" in outputs || "z" in outputs) p.previousWorldPosition = null
+                if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
                 validateParticle(p)
             }
         }

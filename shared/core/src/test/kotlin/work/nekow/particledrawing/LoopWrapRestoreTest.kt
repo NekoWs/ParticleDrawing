@@ -21,7 +21,7 @@ class LoopWrapRestoreTest {
             name = "fx0",
             center = doubleArrayOf(0.0, 0.0, 0.0),
             source = "let r = 0\nfunc setup() { r = rand(); this.spawn({ light: 15, lightShape: [12, 45, 25, 1, 0, -90, \"smooth\"] }); }\n" +
-                "func process() { for (const p of this.particles) { p.position.x = r; p.lightIntensity = 0.5 + this.time / 1000; } }",
+                "func process() { for (const p of this.particles) { p.pos.x = r; p.lightIntensity = 0.5 + this.time / 1000; } }",
             seed = 7,
             vars = mapOf("k" to FunctionVar(0.0, listOf(Keyframe(1000.0, 0.0, EasingType.LINEAR)))),
             duration = 0,

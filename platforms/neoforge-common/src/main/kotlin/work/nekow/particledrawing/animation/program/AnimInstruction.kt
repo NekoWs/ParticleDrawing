@@ -130,7 +130,7 @@ sealed class PivotRef {
 
 /**
  * 实体绑定记录：把一个实体以 [handle] 名登记进程序的实体注册表（下发顺序 = 句柄序号）。
- * 公式内通过 `get_entity_<prop>(<handle>)` 被动取值；
+ * 公式内通过 `entity.<handle>.<property>` 被动取值；
  * 客户端每 tick 本地解析实体，零带宽同步。亦用作轴心跟随的内部载体。
  */
 data class EntityBinding(val handle: String, val uuid: UUID)
@@ -382,8 +382,8 @@ sealed class AnimInstruction {
     }
 
     /**
-     * 表达式指令：整段标量公式代码（专用语法：i/n/t、[x,y,z]=...），每粒子每 tick 求值。
-     * 输出 [x,y,z] 默认是世界坐标，local=true 时为当前锚点的偏移；支持 getter、i/n/t、标量函数与程序变量。
+     * 表达式指令：整段标量公式代码（专用语法：i/n/t、pos=...），每粒子每 tick 求值。
+     * 输出 pos 默认是世界坐标，local=true 时为当前锚点的偏移；支持实体和世界输入、i/n/t、标量函数与程序变量。
      * 一旦出现即接管位置/颜色/缩放的最终解释权，FADE 因子仍叠加在输出的 alpha 之上。
      */
     data class Expression(

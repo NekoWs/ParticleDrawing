@@ -36,18 +36,18 @@ class FxViewTransformTest {
         groups = emptyMap(),
         functions = listOf(
             fx("view", viewSource),
-            fx("plain", "func setup() { let p = this.spawn(); p.position = [1, 2, 0]; p.scale = 5; }"),
+            fx("plain", "func setup() { let p = this.spawn(); p.pos = [1, 2, 0]; p.scale = 5; }"),
         ),
     )
 
     private fun player(viewSource: String, tracks: List<AnimTrack> = emptyList()): ClientAnimationPlayer =
         ClientAnimationPlayer(animation(viewSource, tracks), Vec3.ZERO, startGameTick = 0L, currentGameTick = 0L)
 
-    private val plainSource = "func setup() { let p = this.spawn(); p.position = [1, 2, 0]; p.scale = 5; }"
+    private val plainSource = "func setup() { let p = this.spawn(); p.pos = [1, 2, 0]; p.scale = 5; }"
 
     @Test
     fun `设置了视图变换时派生粒子的位置与尺寸一起缩放`() {
-        val s = player("func setup() { this.viewScale = 2; this.viewOffset = vec2(3, 4); let p = this.spawn(); p.position = [1, 2, 0]; p.scale = 5; }")
+        val s = player("func setup() { this.viewScale = 2; this.viewOffset = vec2(3, 4); let p = this.spawn(); p.pos = [1, 2, 0]; p.scale = 5; }")
             .currentStates().first { it.id == "view:p0" }
         // 位置 = (1,2,0) × 2 + (3,4,0) = (5,8,0)
         assertEquals(5.0, s.pos.x, 1e-9)
@@ -60,7 +60,7 @@ class FxViewTransformTest {
     @Test
     fun `process 里逐帧写视图变换同样生效`() {
         val s = player(
-            "func setup() { let p = this.spawn(); p.position = [1, 2, 0]; p.scale = 4; }\n" +
+            "func setup() { let p = this.spawn(); p.pos = [1, 2, 0]; p.scale = 4; }\n" +
                 "func process() { this.viewScale = 3; }",
         ).currentStates().first { it.id == "view:p0" }
         assertEquals(3.0, s.pos.x, 1e-9)
@@ -70,7 +70,7 @@ class FxViewTransformTest {
 
     @Test
     fun `viewOffset 用 vec3 时 z 也加偏移`() {
-        val s = player("func setup() { this.viewOffset = vec3(1, 2, 3); let p = this.spawn(); p.position = [2, 2, 2]; p.scale = 1; }")
+        val s = player("func setup() { this.viewOffset = vec3(1, 2, 3); let p = this.spawn(); p.pos = [2, 2, 2]; p.scale = 1; }")
             .currentStates().first { it.id == "view:p0" }
         assertEquals(listOf(3.0, 4.0, 5.0), listOf(s.pos.x, s.pos.y, s.pos.z))
     }
@@ -84,7 +84,7 @@ class FxViewTransformTest {
 
     @Test
     fun `其它对象与普通粒子不受视图变换影响`() {
-        val states = player("func setup() { this.viewScale = 2; this.viewOffset = vec2(3, 4); let p = this.spawn(); p.position = [1, 2, 0]; p.scale = 5; }")
+        val states = player("func setup() { this.viewScale = 2; this.viewOffset = vec2(3, 4); let p = this.spawn(); p.pos = [1, 2, 0]; p.scale = 5; }")
             .currentStates()
         // 同动画里另一颗派生粒子（没设变换的对象）
         val plain = states.first { it.id == "plain:p0" }
@@ -103,7 +103,7 @@ class FxViewTransformTest {
             TrackPr.SPIN_Z, listOf("f:view"),
             listOf(AnimKeyframe(0, 90.0, EasingType.LINEAR)), AnimTrack.Mode.SET,
         )
-        val s = player("func setup() { this.viewOffset = vec2(1, 0); let p = this.spawn(); p.position = [0, 0, 0]; p.scale = 1; }", listOf(spinZ))
+        val s = player("func setup() { this.viewOffset = vec2(1, 0); let p = this.spawn(); p.pos = [0, 0, 0]; p.scale = 1; }", listOf(spinZ))
             .currentStates().first { it.id == "view:p0" }
         assertEquals(0.0, s.pos.x, 1e-9)
         assertEquals(1.0, s.pos.y, 1e-9)

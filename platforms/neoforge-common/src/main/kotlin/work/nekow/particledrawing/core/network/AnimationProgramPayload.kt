@@ -113,7 +113,7 @@ internal object AnimationProgramCodecs {
  * @param anchorGameTime 下发时的服务端 gameTime：客户端据此对齐时钟消除漂移
  * @param programStartGameTime 程序原始起点（服务端 gameTime）；迟到补发时与 anchorGameTime 不同
  * @param initialPivot 初始轴心（客户端据此把各粒子 spawn 位置换算为相对偏移）
- * @param entityBindings 实体注册表（下发顺序 = 句柄序号；公式经 get_entity_* 被动取值）
+ * @param entityBindings 实体注册表（下发顺序 = 句柄序号；公式通过 entity.<handle> 读取）
  * @param vars 程序初始变量
  * @param instructions 初始指令流
  */

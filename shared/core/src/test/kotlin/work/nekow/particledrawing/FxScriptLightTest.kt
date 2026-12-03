@@ -26,7 +26,7 @@ class FxScriptLightTest {
             func process() {
                 let p = this.particles[0]
                 let t = this.time / 100
-                p.position.x = t * 2
+                p.pos.x = t * 2
                 p.lightIntensity = 1 - t
                 if (t >= 0.5) {
                     p.lightShape = []

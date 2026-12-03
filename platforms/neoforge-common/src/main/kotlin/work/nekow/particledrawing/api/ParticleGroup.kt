@@ -6,7 +6,8 @@ import work.nekow.particledrawing.animation.morph.MorphSpec
 import work.nekow.particledrawing.animation.morph.MorphSlotFormulas
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.animation.program.AnimInstruction
-import work.nekow.particledrawing.animation.script.GetterRewriter
+import work.nekow.particledrawing.animation.script.GroupFormulaInputs
+import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.program.EntityBinding
 import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.core.easing.EasingType
@@ -114,7 +115,7 @@ class ParticleGroup(
     /** handle 合法性：公式标识符 + 不得与内建常量/属性寄存器撞名。 */
     private val HANDLE_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
     private val RESERVED_NAMES = setOf("i", "n", "t", "PI", "E") +
-        setOf("x", "y", "z", "r", "g", "b", "a", "vx", "vy", "vz", "sc", "glow", "light")
+        setOf("pos", "color", "velocity", "acceleration", "scale", "entity", "world", "glow", "light")
 
     /** handle 在实体注册表中必须唯一，也不得与程序变量重名，同名会在公式环境里互相覆盖。 */
     private fun requireFreeHandle(handle: String) {
@@ -124,10 +125,18 @@ class ParticleGroup(
     /** 可读表达式构建时检查实体句柄是否已登记。 */
     internal fun hasEntityHandle(handle: String): Boolean = entityBindings.any { it.handle == handle }
 
-    /** 服务端预警：扫描代码里的 get_* 调用，报出未知名或形态误用一类确定错误。 */
-    private fun lintGetters(code: String) {
-        for (problem in GetterRewriter.lint(code)) {
-            LOGGER.warn(translation("log.group.formula_warning").resolve(), id, problem)
+    private fun validateFormula(code: String, block: Boolean = false) {
+        val inputs = GroupFormulaInputs(entityBindings.withIndex().associate { it.value.handle to it.index })
+        try {
+            if (block) {
+                requireLocalized(inputs.compile(code, vars.keys) != null) {
+                    translation("error.expression.formula_field", "expression", code)
+                }
+            } else {
+                inputs.expression(code)
+            }
+        } catch (error: ScriptException) {
+            throw LocalizedArgumentException(translation("error.expression.formula_field", "expression", error.message), error)
         }
     }
 
@@ -851,8 +860,8 @@ class ParticleGroup(
 
     /**
      * 定义实体句柄：把 [uuid] 以 [handle] 名写进程序的实体注册表（下发顺序 = 句柄序号）。
-     * 公式内用 `get_entity_<prop>(<handle>)` 被动取值，属性表见 `EntityProp` / `WorldProp` 枚举；
-     * 世界属性无需登记，直接 `get_world_<prop>()`。
+     * 公式内通过 `entity.<handle>.<property>` 读取，属性表见 `EntityProp` / `WorldProp` 枚举；
+     * 世界属性无需登记，直接 `world.<property>`。
      *
      * handle 必须是合法公式标识符，且不得与内建名（i/n/t/PI/E、x/y/z/r/g/b/a/vx/vy/vz/sc/glow/light）
      * 或已有变量重名，违反立即抛异常。
@@ -904,7 +913,7 @@ class ParticleGroup(
 
     /**
      * 表达式指令：每粒子每 tick 求值 [code]（专用标量公式，与 .pdraw 函数对象的 this 脚本语言不同）。
-     * 输出 [x,y,z] 为世界绝对坐标，可用 i/n/t、标量数学函数、get_* 被动输入与程序变量；
+     * 输出 pos 为世界绝对坐标，可用 i/n/t、标量数学函数、实体和世界输入与程序变量；
      * 一旦出现即接管位置/颜色/缩放的最终解释权，FADE 因子仍叠加其上。
      *
      * @param durationTicks >0 表示求值这么多 tick 后停止求值（粒子停在最后一帧的状态），
@@ -924,7 +933,7 @@ class ParticleGroup(
             translation("error.group.expression_retire")
         }
         work.nekow.particledrawing.animation.recipe.GroupExpressionOutputs.validate(code)
-        lintGetters(code)
+        validateFormula(code, block = true)
         val before = instructionLedgerEndMs()
         // 表达式接管几何，完成账本改看表达式与变量缓动。
         expressionMode = true
@@ -941,7 +950,7 @@ class ParticleGroup(
      * 立即赋值会取消该变量正在进行的缓动（连同它在完成账本上的终点）。
      */
     fun setVariableLive(name: String, value: String) {
-        lintGetters(value)
+        validateFormula(value)
         varEaseEndTicks.remove(name)
         ledgerChanged()
         for (player in manager.getPlayers()) {
@@ -967,7 +976,7 @@ class ParticleGroup(
         easing: EasingType = EasingType.LINEAR,
     ): ParticleGroup {
         requireLocalized(ticks >= 0) { translation("error.group.variable_duration") }
-        lintGetters(value)
+        validateFormula(value)
         // 账本：同名重定向直接替换旧终点；0 tick 等于立即赋值，不留终点
         if (ticks > 0) {
             varEaseEndTicks[name] = manager.level.gameTime + ticks

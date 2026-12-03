@@ -29,7 +29,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     internal val probeKeys: List<String> = buildProbeKeys(recipe.probes.size)
 
     init {
-        val shadowedInputs = validateNames(recipe)
+        validateNames(recipe)
         requireLocalized((recipe.variables.values + recipe.state.values).all(Double::isFinite)) {
             translation("error.expression.variable_value")
         }
@@ -40,7 +40,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
         val used = linkedSetOf<RecipeInput>()
         val known = (INPUTS + recipe.variables.keys + recipe.state.keys + probeKeys).toMutableSet()
-        fun validateFormula(node: Node) = validate(node, known, used, shadowedInputs)
+        fun validateFormula(node: Node) = validate(node, known, used)
         lets = recipe.lets.map { (name, expr) ->
             val runner = formulaAt("let $name") { compile(expr, false).also { validateFormula(it.node) } }
             known += name
@@ -58,21 +58,19 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         }
     }
 
-    private fun validateNames(recipe: ParticleRecipe): Set<String> {
+    private fun validateNames(recipe: ParticleRecipe) {
         val declarations = mapOf("variable" to recipe.variables.keys, "state" to recipe.state.keys, "let" to recipe.lets.keys)
         val declared = hashMapOf<String, String>()
         for ((kind, names) in declarations) for (name in names) {
             val previous = declared.putIfAbsent(name, kind)
             requireLocalized(previous == null) { translation("error.expression.name_overlap", name, previous, kind) }
             requireLocalized(NAME.matches(name)) { translation("error.expression.variable_name", kind, name) }
-            requireLocalized(name !in probeKeys) { translation("error.expression.probe_name", kind, name) }
-            // 旧工程可以声明 sample_*，此时用户变量优先。
-            requireLocalized((name !in INPUTS || name in SHADOWABLE_SAMPLE_INPUTS) &&
+            requireLocalized(probeKeys.none { it.substringBefore('.') == name }) { translation("error.expression.probe_name", kind, name) }
+            requireLocalized(name !in RESERVED_ROOTS && name !in INPUTS &&
                 name !in FUNCTIONS && name !in VECTOR_OUTPUTS && name !in CONSTANTS) {
                 translation("error.expression.reserved_name", kind, name)
             }
         }
-        return declared.keys.intersect(SHADOWABLE_SAMPLE_INPUTS)
     }
 
     /**
@@ -95,8 +93,8 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         for ((k, v) in attributes) values[k] = v
         values["i"] = i; values["n"] = n; values["u"] = u; values["t"] = t; values["dt"] = dt
         values["age"] = age; values["life"] = life; values["progress"] = progress
-        values["dx"] = dx; values["dy"] = dy; values["dz"] = dz
-        values["sx"] = sx; values["sy"] = sy; values["sz"] = sz
+        values["initial.pos.x"] = dx; values["initial.pos.y"] = dy; values["initial.pos.z"] = dz
+        values["seed.pos.x"] = sx; values["seed.pos.y"] = sy; values["seed.pos.z"] = sz
         for ((k, v) in variables) values[k] = v
         values.putAll(external)
         for ((name, runner) in lets) values[name] = finiteLet(name, runner.evalAny(ctx))
@@ -116,10 +114,16 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 out[g.names[0]] = finite(g.runner.eval(ctx))
             } else {
                 val v = g.runner.evalAny(ctx)
-                if (g.names[0] == "r") requireLocalized(v is Vec3 && listOf(v.x, v.y, v.z).all { it in 0.0..1.0 }) {
-                    translation("error.command.v2.color_range")
+                val color = g.names[0] == "color.r"
+                if (color && g.names.size == 3) {
+                    requireLocalized(v is Vec3) { translation("error.command.v2.color_range") }
                 }
-                for (k in g.names.indices) out[g.names[k]] = finite(component(v, g.components[k], g.names[k]))
+                val count = if (color && v is Vec3) 3 else g.names.size
+                for (k in 0 until count) {
+                    val value = finite(component(v, g.components[k], g.names[k]))
+                    if (color) requireLocalized(value in 0.0..1.0) { translation("error.command.v2.color_range") }
+                    out[g.names[k]] = value
+                }
             }
         }
         return out
@@ -186,17 +190,17 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     /** 编译成功的热路径；null 表示该配方只能走解释器。 */
     val fast: RecipeFast? = if (preferFast) buildFast(recipe) else null
 
-    /** 每组的输入名；第 0 组保留 `probe_hit` 这类旧名，后续组带序号。 */
+    /** 每组的输入名；第 0 组保留 `probe.hit` 这类旧名，后续组带序号。 */
     private fun buildProbeKeys(count: Int): List<String> {
         if (count <= 0) return emptyList()
         val keys = ArrayList<String>(count * 9)
         for (i in 0 until count) {
             val prefix = if (i == 0) "probe" else "probe$i"
-            keys += "${prefix}_hit"
-            keys += "${prefix}_matches"
-            keys += "${prefix}_distance"
-            keys += "${prefix}_nx"; keys += "${prefix}_ny"; keys += "${prefix}_nz"
-            keys += "${prefix}_px"; keys += "${prefix}_py"; keys += "${prefix}_pz"
+            keys += "$prefix.hit"
+            keys += "$prefix.matches"
+            keys += "$prefix.distance"
+            keys += "$prefix.normal.x"; keys += "$prefix.normal.y"; keys += "$prefix.normal.z"
+            keys += "$prefix.pos.x"; keys += "$prefix.pos.y"; keys += "$prefix.pos.z"
         }
         return keys
     }
@@ -204,7 +208,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private fun buildSlots(recipe: ParticleRecipe): RecipeSlots {
         val map = LinkedHashMap<String, Int>(32)
         for ((name, slot) in Reg.ATTR_SLOTS) map[name] = slot
-        map["ax"] = AX; map["ay"] = AY; map["az"] = AZ
+        map["acceleration.x"] = AX; map["acceleration.y"] = AY; map["acceleration.z"] = AZ
         var s = Reg.VAR_START
         for (name in BUILTIN_INPUT_SLOTS) map[name] = s++
         for (name in recipe.state.keys) map[name] = s++
@@ -214,28 +218,27 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     private fun buildFast(recipe: ParticleRecipe): RecipeFast? {
-        val lets = ArrayList<Pair<String, Node>>(recipe.lets.size)
-        for ((name, expr) in recipe.lets) lets += name to parseExpression(expr)
+        val lets = lets.map { (name, runner) -> name to runner.node }
 
         val birthAssigns = ArrayList(lets)
         val birthConds = HashSet<String>()
-        if (!appendOutputs(birthAssigns, recipe.birth, birthConds)) return null
+        if (!appendOutputs(birthAssigns, this.birth, birthConds)) return null
         val birth = compileRegisterCode(birthAssigns, slots.map, base, birthConds, recipe.variables) ?: return null
 
         // 每刻：先算 kill（看的是推进前的状态），再算 motion
         val tickAssigns = ArrayList(lets)
-        tickAssigns += KILL_TEMP to parseExpression(recipe.kill)
+        tickAssigns += KILL_TEMP to conditionNode(kill)
         val tickConds = HashSet<String>()
         tickConds += KILL_TEMP
-        if (!appendOutputs(tickAssigns, recipe.motion, tickConds)) return null
+        if (!appendOutputs(tickAssigns, this.motion, tickConds)) return null
         val tick = compileRegisterCode(
             tickAssigns, slots.map + mapOf(KILL_TEMP to base), base + 1, tickConds, recipe.variables,
         ) ?: return null
 
         // 出生后的筛选与销毁（看的是出生后的状态）
         val checkAssigns = ArrayList(lets)
-        checkAssigns += WHERE_TEMP to parseExpression(recipe.where)
-        checkAssigns += KILL_TEMP to parseExpression(recipe.kill)
+        checkAssigns += WHERE_TEMP to conditionNode(where)
+        checkAssigns += KILL_TEMP to conditionNode(kill)
         val checkConds = setOf(WHERE_TEMP, KILL_TEMP)
         val check = compileRegisterCode(
             checkAssigns,
@@ -250,9 +253,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             birth = birth,
             check = check,
             tick = tick,
-            writesX = "x" in motion || "position" in motion,
-            writesY = "y" in motion || "position" in motion,
-            writesZ = "z" in motion || "position" in motion,
+            writesX = "pos.x" in motion || "pos" in motion,
+            writesY = "pos.y" in motion || "pos" in motion,
+            writesZ = "pos.z" in motion || "pos" in motion,
         )
     }
 
@@ -266,7 +269,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
      */
     private fun appendOutputs(
         assigns: MutableList<Pair<String, Node>>,
-        outputs: Map<String, String>,
+        outputs: List<OutputGroup>,
         conditions: MutableSet<String> = HashSet(),
     ): Boolean {
         val commits = ArrayList<Pair<String, Node>>(outputs.size)
@@ -277,16 +280,15 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             assigns += temp to node
             commits += target to VarNode(temp, 0, 0)
         }
-        for ((name, expr) in outputs) {
-            if (name == "color") return false
-            val node = parseExpression(expr)
-            val vector = VECTOR_OUTPUTS[name]
-            if (vector == null) {
-                stage(name, node)
-                continue
+        for (output in outputs) {
+            if (output.names.first() == "color.r" && output.names.size > 1) return false
+            if (output.names.size == 1) {
+                val target = output.names.single()
+                stage(target, if (target == "glow") conditionNode(output.runner) else output.runner.node)
+            } else {
+                val parts = vectorParts(output.runner.node, output.names.size) ?: return false
+                for (i in parts.indices) stage(output.names[i], parts[i])
             }
-            val parts = vectorParts(node, vector.size) ?: return false
-            for (i in parts.indices) stage(vector[i].first, parts[i])
         }
         assigns += commits
         return true
@@ -310,7 +312,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     ): List<OutputGroup> {
         val out = ArrayList<OutputGroup>(entries.size)
         for ((name, expr) in entries) {
-            val components = VECTOR_OUTPUTS[name]
+            val components = if (name == "color" && "color.a" in entries) {
+                VECTOR_OUTPUTS.getValue(name).take(3)
+            } else VECTOR_OUTPUTS[name]
             for ((component, _) in components.orEmpty()) {
                 requireLocalized(component !in entries) { translation("error.expression.output_conflict", stage, name, component) }
             }
@@ -332,7 +336,8 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             is CallNode -> {
                 val name = (node.callee as? VarNode)?.name
                 when (name) {
-                    "vec2", "vec4", "mat3", "mat4" -> false
+                    "vec2", "mat3", "mat4" -> false
+                    "vec4", "color" -> node.args.size == 4 && node.args.all { it !is NumNode || it.value in 0.0..1.0 }
                     "vec3" -> node.args.size == 3 && node.args.all { it !is NumNode || it.value in 0.0..1.0 }
                     else -> true
                 }
@@ -348,17 +353,29 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             is Vec2 -> when (index) { 0 -> value.x; 1 -> value.y; else -> null }
             is Vec3 -> when (index) { 0 -> value.x; 1 -> value.y; 2 -> value.z; else -> null }
             is Vec4 -> when (index) { 0 -> value.x; 1 -> value.y; 2 -> value.z; 3 -> value.w; else -> null }
+            is ColorVal -> when (index) { 0 -> value.r; 1 -> value.g; 2 -> value.b; 3 -> value.a; else -> null }
             is List<*> -> value.getOrNull(index) as? Double
             else -> null
         }
         return requireNotNullLocalized(v) { translation("error.expression.component", name, index) }
     }
 
+    private fun conditionNode(runner: ScriptRuntime.ExpressionRunner): Node = (runner.node as TernaryNode).cond
+
     private fun compile(expr: String, condition: Boolean): ScriptRuntime.ExpressionRunner {
         requireLocalized(expr.isNotBlank() && expr.length <= ParticleRecipe.MAX_EXPRESSION) {
             translation("error.expression.formula_length", ParticleRecipe.MAX_EXPRESSION)
         }
-        val node = parseExpression(expr)
+        val node = parseExpression(expr).bindFormulaMembers { path, origin ->
+            when {
+                path in INPUTS || path in probeKeys -> VarNode(path, origin.line, origin.col)
+                path == "color" -> formulaValue(particleVectors.getValue(path), origin, "color")
+                path in inputVectors -> formulaValue(inputVectors.getValue(path), origin)
+                path.startsWith("probe") && listOf("$path.x", "$path.y", "$path.z").all { it in probeKeys } ->
+                    formulaValue(listOf("$path.x", "$path.y", "$path.z"), origin)
+                else -> null
+            }
+        }
         if (!condition) return ScriptRuntime.ExpressionRunner(node)
         val yes = NumNode(1.0, node.line, node.col)
         val no = NumNode(0.0, node.line, node.col)
@@ -382,6 +399,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private fun finiteLet(name: String, value: Any?): Any {
         val ok = when (value) {
             is Double -> value.isFinite()
+            is ColorVal -> listOf(value.r, value.g, value.b, value.a).all(Double::isFinite)
             is Vec2 -> value.x.isFinite() && value.y.isFinite()
             is Vec3 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite()
             is Vec4 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite() && value.w.isFinite()
@@ -398,14 +416,13 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         root: Node,
         known: Set<String>,
         used: MutableSet<RecipeInput>? = null,
-        shadowed: Set<String> = emptySet(),
     ) {
         fun visit(node: Node) {
             when (node) {
                 is NumNode, is BoolNode -> Unit
                 is VarNode -> {
                     requireLocalized(node.name in known) { translation("error.expression.unknown_variable", node.name) }
-                    RecipeInput.byKey[node.name]?.let { input -> if (node.name !in shadowed) used?.add(input) }
+                    RecipeInput.byKey[node.name]?.let { input -> used?.add(input) }
                 }
                 is UnaryNode -> visit(node.operand)
                 is BinaryNode -> { visit(node.left); visit(node.right) }
@@ -430,7 +447,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     companion object {
         /** 每刻注入运行期输入的槽位顺序，紧跟寄存器里的属性之后。 */
         private val BUILTIN_INPUT_SLOTS = listOf(
-            "u", "dt", "age", "life", "progress", "dx", "dy", "dz", "sx", "sy", "sz", "ax", "ay", "az",
+            "u", "dt", "age", "life", "progress", "initial.pos.x", "initial.pos.y", "initial.pos.z", "seed.pos.x", "seed.pos.y", "seed.pos.z", "acceleration.x", "acceleration.y", "acceleration.z",
         )
         val INPUT_SLOTS = BUILTIN_INPUT_SLOTS + RecipeInput.byKey.keys
         const val U = Reg.VAR_START + 0
@@ -452,23 +469,21 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         const val KILL_TEMP = "__kill"
         const val WHERE_TEMP = "__where"
 
-        val ATTRIBUTES = setOf("x", "y", "z", "vx", "vy", "vz", "ax", "ay", "az", "r", "g", "b", "a", "sc", "glow", "light")
-
-        /** 一次写三个分量的写法；键不能和同名标量属性同时出现。右值是分量在向量里的下标。 */
-        val VECTOR_OUTPUTS: Map<String, List<Pair<String, Int>>> = linkedMapOf(
-            "position" to listOf("x" to 0, "y" to 1, "z" to 2),
-            "velocity" to listOf("vx" to 0, "vy" to 1, "vz" to 2),
-            "acceleration" to listOf("ax" to 0, "ay" to 1, "az" to 2),
-            "color" to listOf("r" to 0, "g" to 1, "b" to 2),
-        )
+        val ATTRIBUTES = Reg.ATTR_SLOTS.keys + particleVectors.getValue("acceleration")
+        val VECTOR_OUTPUTS: Map<String, List<Pair<String, Int>>> =
+            particleVectors.mapValues { (_, components) -> components.mapIndexed { i, field -> field to i } }
 
         /** 可写字段全集，命令补全用。 */
         val OUTPUTS: Set<String> = ATTRIBUTES + VECTOR_OUTPUTS.keys
 
-        val INPUTS = ATTRIBUTES + setOf("i", "n", "u", "t", "age", "life", "progress", "dt", "dx", "dy", "dz", "sx", "sy", "sz") + RecipeInput.byKey.keys
+        val INPUTS = ATTRIBUTES + setOf("i", "n", "u", "t", "age", "life", "progress", "dt", "initial.pos.x", "initial.pos.y", "initial.pos.z", "seed.pos.x", "seed.pos.y", "seed.pos.z") + RecipeInput.byKey.keys
 
-        /** 新采样元数据输入名；允许旧工程用同名变量遮蔽（变量优先）。 */
-        val SHADOWABLE_SAMPLE_INPUTS: Set<String> = RecipeInput.byKey.keys.filterTo(linkedSetOf()) { it.startsWith("sample_") }
+        private val RESERVED_ROOTS = (INPUTS + OUTPUTS).mapTo(hashSetOf()) { it.substringBefore('.') }
+        private val inputVectors = INPUTS
+            .filter { it.substringAfterLast('.') in setOf("x", "y", "z") && '.' in it }
+            .groupBy { it.substringBeforeLast('.') }
+            .filterValues { it.size == 3 }
+            .mapValues { (_, fields) -> fields.sorted() }
 
         /** 锚点偏移公式能用的输入：只有发射器级的量，没有样本。 */
         val ANCHOR_INPUTS = setOf("t", "dt")
@@ -476,7 +491,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
 
         /** 命令公式允许调用的函数；必须都是运行时内建里真有的（测试钉着，别只改一边）。 */
-        val FUNCTIONS: Set<String> = setOf("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln", "floor", "ceil", "round", "fract", "pow", "min", "max", "clamp", "map_range", "remap", "int", "float", "bool", "step", "smoothstep", "mod", "noise", "fbm", "rand", "random", "hash", "vec2", "vec3", "vec4", "vec", "mat3", "mat4", "norm", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic")
+        val FUNCTIONS: Set<String> = setOf("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln", "floor", "ceil", "round", "fract", "pow", "min", "max", "clamp", "map_range", "remap", "int", "float", "bool", "step", "smoothstep", "mod", "noise", "fbm", "rand", "random", "hash", "color", "vec2", "vec3", "vec4", "vec", "mat3", "mat4", "norm", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic")
 
         /** 命令公式允许的向量/矩阵方法。 */
         val METHODS: Set<String> = setOf("len", "len2", "normalize", "dot", "cross", "dist", "angleTo", "project", "reflect", "lerp", "rotateX", "rotateY", "rotateZ", "translate", "scale")

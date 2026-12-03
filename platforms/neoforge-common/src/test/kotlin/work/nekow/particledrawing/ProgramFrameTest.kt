@@ -20,7 +20,7 @@ import kotlin.test.assertNotNull
 class ProgramFrameTest {
     @Test
     fun `局部sin公式无需世界坐标并随游戏时间产生运动`() {
-        val expression = assertNotNull(compileFunctionObject("u=i/(n-1);x=8*u;y=sin(2*PI*u-t*0.002);z=0;", emptyList()))
+        val expression = assertNotNull(compileFunctionObject("u=i/(n-1);pos.x=8*u;pos.y=sin(2*PI*u-t*0.002);pos.z=0;", emptyList()))
         val regs = expression.allocRegs()
         val stack = expression.allocStack()
         val pivot = PivotFrame(Vec3(40.0, -58.0, 20.5))

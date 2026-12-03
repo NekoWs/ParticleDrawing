@@ -583,7 +583,7 @@ object ScriptRuntime {
                 }
                 val out = c?.out ?: err("output unavailable", n)
                 return when (field) {
-                    "position" -> Vec3(out.pos[0], out.pos[1], out.pos[2])
+                    "pos" -> Vec3(out.pos[0], out.pos[1], out.pos[2])
                     "color" -> Vec4(out.color[0], out.color[1], out.color[2], out.color[3])
                     "velocity" -> Vec3(out.vel[0], out.vel[1], out.vel[2])
                     "scale" -> out.scale
@@ -638,8 +638,9 @@ object ScriptRuntime {
 
         private fun particleGetField(pv: ParticleValue, field: String): Any {
             val w = pv.host
+            if (field == "position") throw ScriptException("particle.position was renamed to particle.pos")
             return when (field) {
-                "position" -> Vec3(w.pos[0], w.pos[1], w.pos[2])
+                "pos" -> Vec3(w.pos[0], w.pos[1], w.pos[2])
                 "color" -> ColorVal(w.color[0], w.color[1], w.color[2], w.color[3])
                 "velocity" -> Vec3(w.vel[0], w.vel[1], w.vel[2])
                 "scale" -> readScale(w)
@@ -794,9 +795,10 @@ object ScriptRuntime {
 
         private fun particleSetField(pv: ParticleValue, field: String, value: Any?, n: Node) {
             val w = pv.host
+            if (field == "position") err("particle.position was renamed to particle.pos", n)
             when (field) {
-                "position" -> {
-                    val c = vecFieldValues(value, 3, "particle.position", n)
+                "pos" -> {
+                    val c = vecFieldValues(value, 3, "particle.pos", n)
                     w.pos[0] = c[0]; w.pos[1] = c[1]; w.pos[2] = c[2]
                 }
                 "velocity" -> {
@@ -1420,7 +1422,7 @@ object ScriptRuntime {
         }
 
         private fun particleHasField(pv: ParticleValue, field: String): Boolean = when (field) {
-            "position", "color", "velocity", "scale", "glow", "light", "life", "index", "rotation", "billboard", "spinSpace", "lightShape", "lightIntensity" -> true
+            "pos", "color", "velocity", "scale", "glow", "light", "life", "index", "rotation", "billboard", "spinSpace", "lightShape", "lightIntensity" -> true
             else -> pv.host.fields.containsKey(field)
         }
 

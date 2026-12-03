@@ -7,7 +7,7 @@ func setup() {
   let i = 0
   while (i < 64) {
     let p = this.spawn({ color: [1, 1, 1, 1], scale: 1, glow: false, light: 0, life: -1 })
-    p.position = [hash(0, i), hash(1, i), hash(i, i * 8 + 5)]
+    p.pos = [hash(0, i), hash(1, i), hash(i, i * 8 + 5)]
     i = i + 1
   }
 }

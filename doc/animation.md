@@ -5,7 +5,7 @@
 从[编辑器](https://viewer.nekow.work/)导出已签名的 `.pdrawc`，放到游戏或服务端工作目录的 `animations/`。
 开发运行目录见[多版本构建](multiversion.md#构建与运行)。播放前会校验文件签名；公钥随文件内嵌，
 所以它只用于发现传输/存储损坏与随手改动，**不代表可信来源**（任何人都能生成自己的密钥重新签名），
-不要把它当权限边界。读取支持 v18–v21。
+不要把它当权限边界。读取支持 v18–v22。含函数对象或 UV 公式的文件须使用 v22。 [公式迁移](formula-migration.md)
 
 v19 的函数对象和独立粒子可带速度对齐、拉丝强度、方块表面淡出和丝带长度。编辑器可逐层设定，
 代码生成时在 `particle` 或 `function` 内配置 `renderOptions = ParticleRenderOptions(...)`。
@@ -139,7 +139,7 @@ val anim = Animation.create {
             func process() {
               for (const p of this.particles) {
                 let th = p.index / this.particles.size() * 2 * PI
-                p.position = vec(cos(th) * rad, 0, sin(th) * rad)
+                p.pos = vec(cos(th) * rad, 0, sin(th) * rad)
               }
             }
         """.trimIndent()
@@ -169,7 +169,7 @@ Animation anim = Animation.builder()
             func process() {
               for (const p of this.particles) {
                 let th = p.index / this.particles.size() * 2 * PI;
-                p.position = vec(cos(th) * rad, 0, sin(th) * rad);
+                p.pos = vec(cos(th) * rad, 0, sin(th) * rad);
               }
             }
             """))

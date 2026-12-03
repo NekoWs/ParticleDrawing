@@ -164,7 +164,7 @@ object RuntimeSelfTest {
                     if (!active.isActive() || runtime.curveLimited || runtime.particles.isEmpty()) return@check false
                     runtime.tick()
                     runtime.finished && runtime.particles.isEmpty() &&
-                        run("$prefix curve_static $formula count 3 duration 4 spawn set z 2 move set vx 1 look color red start") == 1
+                        run("$prefix curve_static $formula count 3 duration 4 spawn set pos.z 2 move set velocity.x 1 look color red start") == 1
                 } finally {
                     CommandParticleRecipes.remove(dimension, "wave")
                     if (CommandParticleRecipes.find(dimension, "curve_static") != null) {
@@ -392,7 +392,7 @@ object RuntimeSelfTest {
                     CommandParticleRecipes.get(dimension, name).let {
                         it.recipe.seeds.size == 3 && it.recipe.rate == 4 &&
                             it.recipe.visual.texture == work.nekow.particledrawing.api.ParticleStyle.SOFT_DOT.textureName &&
-                            it.recipe.birth["r"] == "1.0" && it.handle?.isActive() == true
+                            it.recipe.birth["color.r"] == "1.0" && it.handle?.isActive() == true
                     }
             }
             check("发射器操作与同名配方可区分") {
@@ -409,14 +409,14 @@ object RuntimeSelfTest {
                 val first = "v2_grid_groups"
                 val second = "v2_small_groups"
                 try {
-                    run("pdraw particle emitter $first sample grid from 0 0 0 to 99 0 99 step 1 filter x==0 rate 64 " +
+                    run("pdraw particle emitter $first sample grid from 0 0 0 to 99 0 99 step 1 filter pos.x==0 rate 64 " +
                         "with group scene with group outline burst") == 1 &&
                         run("pdraw particle emitter $second with group scene start") == 1 &&
                         CommandParticleRecipes.get(dimension, first).let { it.recipe.seeds.size == 10_000 && it.handle?.isActive() == true } &&
                         CommandParticleRecipes.group(dimension, "scene").size == 2 &&
-                        run("pdraw particle emitter motion group scene set vx 0.2 set vy age/100 where age>0") == 1 &&
+                        run("pdraw particle emitter motion group scene set velocity.x 0.2 set velocity.y age/100 where age>0") == 1 &&
                         run("pdraw particle emitter motion $first reset") == 1 &&
-                        run("pdraw particle emitter remove_selected group outline where x>0") == 1 &&
+                        run("pdraw particle emitter remove_selected group outline where pos.x>0") == 1 &&
                         run("pdraw particle emitter edit $first without group.outline") == 1 &&
                         CommandParticleRecipes.get(dimension, first).groups == setOf("scene")
                 } finally {
@@ -439,7 +439,7 @@ object RuntimeSelfTest {
                     run("pdraw particle use $name as v2_blue without orbit look color blue", moved) == 1 &&
                     CommandParticleRecipes.get(dimension, "v2_red").recipe.orbit.isNotEmpty() &&
                     CommandParticleRecipes.get(dimension, "v2_blue").let {
-                        it.recipe.orbit.isEmpty() && it.recipe.visual.glowing && it.recipe.birth["b"] == "1.0" &&
+                        it.recipe.orbit.isEmpty() && it.recipe.visual.glowing && it.recipe.birth["color.b"] == "1.0" &&
                             it.anchor.position.x == 50.0 && it.anchor.position.y == 72.0 && it.anchor.position.z == -4.0
                     }
             }
@@ -487,7 +487,7 @@ object RuntimeSelfTest {
                     level.setBlockAndUpdate(block, Blocks.STONE.defaultBlockState())
                     if (run("scoreboard objectives add pd_test_arrow_fx dummy") <= 0 ||
                         run("pdraw particle template v2_trail sample count 1 look style soft_dot color aqua size 0.10 glow life 9 max 160 spacing 0.20") != 1 ||
-                        run("pdraw particle template v2_hit sample count 16 spawn set velocity vec3(0.14*cos(2*PI*u),0.09,0.14*sin(2*PI*u)) move set ay -0.016 look style soft_dot color gold size 0.15 glow life 12 rate 16") != 1 ||
+                        run("pdraw particle template v2_hit sample count 16 spawn set velocity vec3(0.14*cos(2*PI*u),0.09,0.14*sin(2*PI*u)) move set acceleration.y -0.016 look style soft_dot color gold size 0.15 glow life 12 rate 16") != 1 ||
                         run(attach) != 0 ||
                         run("""summon minecraft:arrow 0.5 201.5 0.5 {Tags:["pd_selftest_arrow"],Motion:[0.0d,-1.0d,0.0d]}""") != 1 ||
                         run("""summon minecraft:arrow 2.5 201.5 0.5 {Tags:["pd_selftest_arrow"]}""") != 1 ||
@@ -571,7 +571,7 @@ object RuntimeSelfTest {
                     PointSets.find(dimension, "v2_word_t")?.points?.size == 32 &&
                     run("pdraw particle pointset combine v2_word_t merge v2_word into v2_word_all") == 1 &&
                     PointSets.find(dimension, "v2_word_all")?.points?.size == 64 &&
-                    run("pdraw particle pointset filter v2_word_all \"x > 0\" into v2_word_pos") == 1 &&
+                    run("pdraw particle pointset filter v2_word_all \"pos.x > 0\" into v2_word_pos") == 1 &&
                     run("pdraw particle pointset sort v2_word_pos x into v2_word_sorted") == 1 &&
                     run("pdraw particle pointset shuffle v2_word_sorted seed 7 into v2_word_shuffled") == 1 &&
                     run("pdraw particle pointset copy v2_word as v2_word_copy dryrun") == 1 &&
@@ -839,7 +839,7 @@ object RuntimeSelfTest {
                 clearBlockSurfaceFixture("rt_present")
                 val stone = run("setblock 0 60 0 minecraft:stone")
                 val instantiate = run("pdraw runtime instantiate rt_recipe as rt_present at 0 60 0 from block 0 60 0 bind per_member sample point")
-                val guard = run("pdraw runtime guard add rt_present member \"*\" retire when \"member_present == 0\" fade 2 on block_break")
+                val guard = run("pdraw runtime guard add rt_present member \"*\" retire when \"member.present == 0\" fade 2 on block_break")
                 val instance = work.nekow.particledrawing.core.runtime.RuntimeInstances.find(level, "rt_present")
                 if (stone != 1 || instantiate != 1 || guard != 1 || instance == null) {
                     throw IllegalStateException("stone=$stone instantiate=$instantiate guard=$guard instance=${instance != null}")
@@ -889,11 +889,11 @@ object RuntimeSelfTest {
             }
             check("命令：member 输入作用域") {
                 // 实例级守卫与事件过滤器不提供成员上下文，必须显式拒绝而不是编译后永不生效。
-                run("pdraw runtime event subscribe block_break where \"member_present == 0\"") == 0 &&
-                    run("pdraw runtime guard add rt_instance retire when \"member_present == 0\" cadence 1") == 0
+                run("pdraw runtime event subscribe block_break where \"member.present == 0\"") == 0 &&
+                    run("pdraw runtime guard add rt_instance retire when \"member.present == 0\" cadence 1") == 0
             }
             check("原子运行时：事件订阅与派发") {
-                run("pdraw runtime event subscribe block_break where \"event_x >= 0\" priority 1 label st_break") == 1 &&
+                run("pdraw runtime event subscribe block_break where \"event.pos.x >= 0\" priority 1 label st_break") == 1 &&
                     run("pdraw runtime event list") >= 1 &&
                     run("pdraw runtime event emit selftest:signal at 0 64 0 payload power 2") == 1 &&
                     run("pdraw runtime event unsubscribe st_break") == 1

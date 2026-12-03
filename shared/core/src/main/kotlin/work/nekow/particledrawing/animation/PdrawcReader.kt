@@ -35,7 +35,8 @@ object PdrawcReader {
 
     private val MAGIC = byteArrayOf(0x50, 0x44, 0x43, 0x31) // "PDC1"
     private const val MIN_VERSION = 18
-    private const val VERSION = 21
+    private const val SCRIPT_MEMBER_VERSION = 22
+    private const val VERSION = 22
     private const val PUB_LEN = 32
     private const val SIG_LEN = 64
 
@@ -121,7 +122,7 @@ object PdrawcReader {
             val st = br.varint()
             val life = if (flags and 8 != 0) br.varint() else -1
             val ent = if (flags and 4 != 0) readEnt(br) else null
-            val uv = if (flags and 2 != 0) readUV(br, texNames) else null
+            val uv = if (flags and 2 != 0) readUV(br, texNames, version) else null
             val billboard = (flags and 16) == 0   // bit4=非广告牌
             val spinLocal = (flags and 32) == 0   // bit5=自转空间 world
             val renderOptions = if (version >= 19) readRenderOptions(br, version) else ParticleRenderOptions.DEFAULT
@@ -159,11 +160,12 @@ object PdrawcReader {
         for (i in 0 until groupUVCount) {
             val gi = br.varint()
             if (gi !in groupNames.indices) throw LocalizedArgumentException(translation("error.file.group_uv"))
-            groupUV[groupNames[gi]] = readUV(br, texNames)
+            groupUV[groupNames[gi]] = readUV(br, texNames, version)
         }
 
         // 函数对象（合成 id fx0..fxN）
         val fxCount = br.count(MAX_FUNCTIONS)
+        if (version < SCRIPT_MEMBER_VERSION && fxCount > 0) throw obsoleteScript(version)
         val functions = ArrayList<FunctionObject>(fxCount)
         for (fi in 0 until fxCount) {
             val center = doubleArrayOf(br.f32().toDouble(), br.f32().toDouble(), br.f32().toDouble())
@@ -173,7 +175,7 @@ object PdrawcReader {
             val st = br.varint()
             val flags = br.u8()
             val ent = if (flags and 1 != 0) readEnt(br) else null
-            val uv = if (flags and 2 != 0) readUV(br, texNames) else null
+            val uv = if (flags and 2 != 0) readUV(br, texNames, version) else null
             val fastMath = (flags and 4) != 0
             // flags bit3 为废弃的 funcs 标志，与编辑器读取端一致地忽略（不消费字节）。
             val spinLocal = (flags and 16) != 0
@@ -419,7 +421,7 @@ object PdrawcReader {
         )
     }
 
-    private fun readUV(r: Reader, texNames: List<String>): UvData {
+    private fun readUV(r: Reader, texNames: List<String>, version: Int): UvData {
         val texIdx = r.varint()
         if (texIdx !in texNames.indices) throw LocalizedArgumentException(translation("error.file.texture_index", texIdx))
         val modeIdx = r.u8()
@@ -433,6 +435,7 @@ object PdrawcReader {
         val loop = r.u8() != 0
         // loop 后 1 字节 exprFlags，按位序读存在的表达式字符串（null=用数值字段）
         val exprFlags = r.u8()
+        if (version < SCRIPT_MEMBER_VERSION && exprFlags != 0) throw obsoleteScript(version)
         val uvStartExpr = arrayOfNulls<String>(2)
         val uvSizeExpr = arrayOfNulls<String>(2)
         val uvStepExpr = arrayOfNulls<String>(2)
@@ -461,6 +464,9 @@ object PdrawcReader {
             maxFrameExpr = maxFrameExpr,
         )
     }
+
+    private fun obsoleteScript(version: Int) =
+        LocalizedArgumentException(translation("error.file.script_version", version, SCRIPT_MEMBER_VERSION))
 
     private fun readEnt(r: Reader): Entrance {
         val preset = r.str()

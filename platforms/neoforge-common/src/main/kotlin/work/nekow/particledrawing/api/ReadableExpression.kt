@@ -307,14 +307,14 @@ class ExpressionPosition internal constructor(private val frame: ExpressionFrame
     fun world(value: Vector) {
         frame.builder.localPosition = false
         frame.builder.positionCode =
-            "x=${value.x.render()};y=${value.y.render()};z=${value.z.render()};"
+            "pos.x=${value.x.render()};pos.y=${value.y.render()};pos.z=${value.z.render()};"
     }
 
     fun local(value: Vector) {
         requireNotNullLocalized(frame.group) { translation("error.expression.local_group") }
         frame.builder.localPosition = true
         frame.builder.positionCode =
-            "x=${value.x.render()};y=${value.y.render()};z=${value.z.render()};"
+            "pos.x=${value.x.render()};pos.y=${value.y.render()};pos.z=${value.z.render()};"
     }
 
     /** 当前后端不能保留逐粒子初始位置；显式拒绝，不偷偷补世界原点。 */
@@ -372,20 +372,20 @@ class ExpressionFrame internal constructor(
     }
 
     fun scale(value: Scalar) {
-        builder.scaleCode = "sc=${value.expr};"
+        builder.scaleCode = "scale=${value.expr};"
     }
 
     fun color(color: Color) {
         builder.colorCode =
-            "r=${numberLiteral(color.r)};g=${numberLiteral(color.g)};" +
-                "b=${numberLiteral(color.b)};a=${numberLiteral(color.a)};"
+            "color.r=${numberLiteral(color.r)};color.g=${numberLiteral(color.g)};" +
+                "color.b=${numberLiteral(color.b)};color.a=${numberLiteral(color.a)};"
     }
 
     /** 动态颜色通道；各分量直接写进现有表达式的 r/g/b/a。 */
     @JvmOverloads
     fun color(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = Scalar.of(1.0)) {
         builder.colorCode =
-            "r=${red.expr};g=${green.expr};b=${blue.expr};a=${alpha.expr};"
+            "color.r=${red.expr};color.g=${green.expr};color.b=${blue.expr};color.a=${alpha.expr};"
     }
 
     /**
@@ -479,7 +479,7 @@ class ExpressionTextBuilder internal constructor(duration: Time) {
 
     fun positionWorld(x: Scalar, y: Scalar, z: Scalar): ExpressionTextBuilder {
         builder.localPosition = false
-        builder.positionCode = "x=${x.expr};y=${y.expr};z=${z.expr};"
+        builder.positionCode = "pos.x=${x.expr};pos.y=${y.expr};pos.z=${z.expr};"
         return this
     }
 
@@ -487,26 +487,26 @@ class ExpressionTextBuilder internal constructor(duration: Time) {
         positionWorld(x.toScalar(), y.toScalar(), z.toScalar())
 
     fun positionLocal(x: Scalar, y: Scalar, z: Scalar): ExpressionTextBuilder {
-        builder.positionCode = "x=${x.expr};y=${y.expr};z=${z.expr};"
+        builder.positionCode = "pos.x=${x.expr};pos.y=${y.expr};pos.z=${z.expr};"
         builder.localPosition = true
         return this
     }
 
     fun scale(value: Scalar): ExpressionTextBuilder {
-        builder.scaleCode = "sc=${value.expr};"
+        builder.scaleCode = "scale=${value.expr};"
         return this
     }
 
     fun color(color: Color): ExpressionTextBuilder {
         builder.colorCode =
-            "r=${numberLiteral(color.r)};g=${numberLiteral(color.g)};" +
-                "b=${numberLiteral(color.b)};a=${numberLiteral(color.a)};"
+            "color.r=${numberLiteral(color.r)};color.g=${numberLiteral(color.g)};" +
+                "color.b=${numberLiteral(color.b)};color.a=${numberLiteral(color.a)};"
         return this
     }
 
     @JvmOverloads
     fun color(red: Scalar, green: Scalar, blue: Scalar, alpha: Scalar = Scalar.of(1.0)): ExpressionTextBuilder {
-        builder.colorCode = "r=${red.expr};g=${green.expr};b=${blue.expr};a=${alpha.expr};"
+        builder.colorCode = "color.r=${red.expr};color.g=${green.expr};color.b=${blue.expr};color.a=${alpha.expr};"
         return this
     }
 

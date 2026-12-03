@@ -72,7 +72,7 @@ class ScriptLoopReturnTest {
     fun `while 里 return 带值`() {
         val h = Harness(
             "func f() { let a = 0; while (a < 9) { a = a + 1; if (a > 4) { return a * 10; } } return -1; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f(); p.position.y = f(); }",
+                "func process() { let p = this.spawn(); p.pos.x = f(); p.pos.y = f(); }",
         )
         h.process()
         // 两次调用都取到 50，提前返回不留脏状态
@@ -84,7 +84,7 @@ class ScriptLoopReturnTest {
     fun `while 里 return 不带值且跳过循环后的代码`() {
         val h = Harness(
             "func f(p) { let a = 0; while (a < 9) { a = a + 1; if (a > 4) { return; } p.foo = p.foo + 1; } p.foo = p.foo + 1000; }\n" +
-                "func process() { let p = this.spawn(); p.foo = 0; f(p); p.position.x = p.foo; }",
+                "func process() { let p = this.spawn(); p.foo = 0; f(p); p.pos.x = p.foo; }",
         )
         h.process()
         // a 走到 5 就返回：p.foo 只加到 4，循环后的代码不跑
@@ -95,7 +95,7 @@ class ScriptLoopReturnTest {
     fun `for 里 return 带值`() {
         val h = Harness(
             "func f() { for (let i = 0; i < 9; i = i + 1) { if (i > 3) { return i * 2; } } return -1; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f(); }",
+                "func process() { let p = this.spawn(); p.pos.x = f(); }",
         )
         h.process()
         assertEquals(8.0, h.x(), 1e-12)
@@ -105,7 +105,7 @@ class ScriptLoopReturnTest {
     fun `for-of 里 return 带值`() {
         val h = Harness(
             "func f(arr) { for (const v of arr) { if (v > 6) { return v; } } return -1; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f([5, 6, 7, 8]); }",
+                "func process() { let p = this.spawn(); p.pos.x = f([5, 6, 7, 8]); }",
         )
         h.process()
         assertEquals(7.0, h.x(), 1e-12)
@@ -115,7 +115,7 @@ class ScriptLoopReturnTest {
     fun `do-while 里 return 带值`() {
         val h = Harness(
             "func f() { let a = 0; do { a = a + 1; if (a > 3) { return a; } } while (a < 20); return -1; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f(); }",
+                "func process() { let p = this.spawn(); p.pos.x = f(); }",
         )
         h.process()
         assertEquals(4.0, h.x(), 1e-12)
@@ -125,7 +125,7 @@ class ScriptLoopReturnTest {
     fun `return 嵌在两层 if 与更深块里`() {
         val h = Harness(
             "func f() { let a = 0; while (a < 9) { a = a + 1; if (a > 1) { if (a > 3) { { return a + 100; } } } } return -1; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f(); }",
+                "func process() { let p = this.spawn(); p.pos.x = f(); }",
         )
         h.process()
         assertEquals(104.0, h.x(), 1e-12)
@@ -135,7 +135,7 @@ class ScriptLoopReturnTest {
     fun `循环里的 return 之后循环外的代码不跑`() {
         val h = Harness(
             "func f() { let a = 0; while (a < 9) { a = a + 1; if (a > 4) { return a; } } return -1; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f(); p.position.y = 1; }",
+                "func process() { let p = this.spawn(); p.pos.x = f(); p.pos.y = 1; }",
         )
         h.process()
         assertEquals(5.0, h.x(), 1e-12)
@@ -146,7 +146,7 @@ class ScriptLoopReturnTest {
     fun `return 在 when 分支体里也能收住`() {
         val h = Harness(
             "func f(k) { when (k) { 1 -> { return 11; } else -> { } } return 33; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = f(1); p.position.y = f(2); }",
+                "func process() { let p = this.spawn(); p.pos.x = f(1); p.pos.y = f(2); }",
         )
         h.process()
         assertEquals(11.0, h.x(), 1e-12)
@@ -157,14 +157,14 @@ class ScriptLoopReturnTest {
 
     @Test
     fun `process 顶层 return 结束这一帧`() {
-        val h = Harness("func process() { let p = this.spawn(); p.position.x = 1; return; p.position.x = 99; }")
+        val h = Harness("func process() { let p = this.spawn(); p.pos.x = 1; return; p.pos.x = 99; }")
         h.process()
         assertEquals(1.0, h.x(), 1e-12)
     }
 
     @Test
     fun `process 顶层 return 带值也结束这一帧`() {
-        val h = Harness("func process() { let p = this.spawn(); p.position.x = 2; if (true) { return 7; } p.position.x = 99; }")
+        val h = Harness("func process() { let p = this.spawn(); p.pos.x = 2; if (true) { return 7; } p.pos.x = 99; }")
         h.process()
         assertEquals(2.0, h.x(), 1e-12)
     }
@@ -172,8 +172,8 @@ class ScriptLoopReturnTest {
     @Test
     fun `process 顶层循环里 return 结束这一帧而不是只跳出循环`() {
         val h = Harness(
-            "func process() { let p = this.spawn(); p.position.x = 1; let a = 0; " +
-                "while (a < 9) { a = a + 1; if (a > 2) { return; } } p.position.x = 99; }",
+            "func process() { let p = this.spawn(); p.pos.x = 1; let a = 0; " +
+                "while (a < 9) { a = a + 1; if (a > 2) { return; } } p.pos.x = 99; }",
         )
         h.process()
         assertEquals(1.0, h.x(), 1e-12)
@@ -182,8 +182,8 @@ class ScriptLoopReturnTest {
     @Test
     fun `process 顶层 for-of 里 return 结束这一帧`() {
         val h = Harness(
-            "func process() { let p = this.spawn(); p.position.x = 3; " +
-                "for (const v of [5, 6, 7, 8]) { if (v > 6) { return; } } p.position.x = 99; }",
+            "func process() { let p = this.spawn(); p.pos.x = 3; " +
+                "for (const v of [5, 6, 7, 8]) { if (v > 6) { return; } } p.pos.x = 99; }",
         )
         h.process()
         assertEquals(3.0, h.x(), 1e-12)
@@ -191,7 +191,7 @@ class ScriptLoopReturnTest {
 
     @Test
     fun `连续多帧顶层 return 不残留状态`() {
-        val h = Harness("func process() { let p = this.spawn(); p.position.x = this.animTime; return; }")
+        val h = Harness("func process() { let p = this.spawn(); p.pos.x = this.animTime; return; }")
         h.process()
         h.process(16.0)
         h.process(32.0)
@@ -207,7 +207,7 @@ class ScriptLoopReturnTest {
     fun `循环里的 break 与 continue 仍按循环语义走`() {
         val h = Harness(
             "func process() { let p = this.spawn(); let s = 0; " +
-                "for (let i = 0; i < 9; i = i + 1) { if (i == 3) { continue; } if (i > 5) { break; } s = s + i; } p.position.x = s; }",
+                "for (let i = 0; i < 9; i = i + 1) { if (i == 3) { continue; } if (i > 5) { break; } s = s + i; } p.pos.x = s; }",
         )
         h.process()
         // 0+1+2(+跳过 3)+4+5 = 12
@@ -218,7 +218,7 @@ class ScriptLoopReturnTest {
     fun `while 里的 break 与 continue 仍按循环语义走`() {
         val h = Harness(
             "func process() { let p = this.spawn(); let a = 0; let s = 0; " +
-                "while (a < 9) { a = a + 1; if (a == 2) { continue; } if (a > 4) { break; } s = s + a; } p.position.x = s; }",
+                "while (a < 9) { a = a + 1; if (a == 2) { continue; } if (a > 4) { break; } s = s + a; } p.pos.x = s; }",
         )
         h.process()
         // 1(+跳过 2)+3+4 = 8

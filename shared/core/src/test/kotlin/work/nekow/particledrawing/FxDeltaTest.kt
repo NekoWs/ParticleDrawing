@@ -19,7 +19,7 @@ class FxDeltaTest {
             "func process() {\n" +
             "  sum = sum + this.delta\n" +
             "  let p = this.spawn()\n" +
-            "  p.position = [this.delta, sum, 0]\n" +
+            "  p.pos = [this.delta, sum, 0]\n" +
             "}"
 
     private fun player(source: String = this.source): ClientAnimationPlayer = ClientAnimationPlayer(
@@ -98,7 +98,7 @@ class FxDeltaTest {
             }
             func tick() {
                 let counter = this.particles[0]
-                counter.position.x = counter.position.x + 1
+                counter.pos.x = counter.pos.x + 1
             }
             """.trimIndent(),
         )

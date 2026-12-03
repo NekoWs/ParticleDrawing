@@ -74,8 +74,8 @@ class ParticleRecipeCodecTest {
         val source = ParticleRecipe(listOf(ParticleSeed(Vec3(1.0, 2.0, 3.0), Color.CYAN, 0.7)), rate = 20, interval = 2,
             lifetime = 40, maxAlive = 100, follow = true, variables = linkedMapOf("radius" to 2.0), state = mapOf("phase" to 0.0),
             lets = linkedMapOf("a1" to "radius*2", "a2" to "a1+1"),
-            birth = mapOf("x" to "u", "color" to "vec3(u,0.5,1-u)"), motion = mapOf("vx" to "-x*0.1"),
-            where = "x>0", kill = "age>30",
+            birth = mapOf("pos.x" to "u", "color" to "vec3(u,0.5,1-u)"), motion = mapOf("velocity.x" to "-pos.x*0.1"),
+            where = "pos.x>0", kill = "age>30",
             visual = ParticleVisual().texture("particle:minecraft:end_rod").anisoWorld(0.1f, 0.2f).glowing(true).lightLevel(7),
             lifeCurve = ParticleLifeCurve.EMPTY.plus(ParticleCurve.alpha(CurveKey(0f, 1f), CurveKey(40f, 0f))),
             emitFromTick = 12, emitUntilTick = 240)
@@ -100,10 +100,10 @@ class ParticleRecipeCodecTest {
     @Test fun `操作类型和筛选修改都独立往返`() {
         val id = UUID.randomUUID()
         for (op in listOf(RecipeOperation.STOP, RecipeOperation.REMOVE)) assertEquals(op, roundTrip(ParticleRecipePayload(id, op)).operation)
-        val edit = roundTrip(ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = "age>20", changes = linkedMapOf("vx" to "-x", "vy" to "-y")))
-        assertEquals("age>20", edit.predicate); assertEquals(listOf("vx", "vy"), edit.changes.keys.toList())
+        val edit = roundTrip(ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = "age>20", changes = linkedMapOf("velocity.x" to "-pos.x", "velocity.y" to "-pos.y")))
+        assertEquals("age>20", edit.predicate); assertEquals(listOf("velocity.x", "velocity.y"), edit.changes.keys.toList())
         assertTrue(roundTrip(ParticleRecipePayload(id, RecipeOperation.EDIT, deleteSelected = true)).deleteSelected)
-        val motion = ParticleRecipePayload(id, RecipeOperation.MOTION, predicate = "age>5", changes = mapOf("vy" to "0.5"))
+        val motion = ParticleRecipePayload(id, RecipeOperation.MOTION, predicate = "age>5", changes = mapOf("velocity.y" to "0.5"))
         assertEquals(motion, roundTrip(motion))
         val reset = ParticleRecipePayload(id, RecipeOperation.RESET_MOTION, predicate = "age>5")
         assertEquals(reset, roundTrip(reset))
@@ -163,7 +163,7 @@ class ParticleRecipeCodecTest {
 
     @Test fun `接触规则与子配方随声明往返`() {
         val seeds = ParticleSampling.count(3).map { it.copy(normal = CoreVec3(0.0, 1.0, 0.0), meshUv = ParticleMeshUv(0.2, 0.65)) }
-        val child = ParticleRecipe(seeds, lifetime = 13, birth = mapOf("vy" to "event_ny * abs(event_vy)"))
+        val child = ParticleRecipe(seeds, lifetime = 13, birth = mapOf("velocity.y" to "event.normal.y * abs(event.velocity.y)"))
         val rule = RecipeEmission(ParticleEvent.CONTACT, child, ResourceId.parse("minecraft:iron_block"),
             removeParent = true, decalRadius = 0.5, wrapDecal = true)
         val source = ParticleRecipe(

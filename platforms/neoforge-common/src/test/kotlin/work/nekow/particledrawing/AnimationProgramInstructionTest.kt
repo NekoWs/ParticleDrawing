@@ -46,8 +46,8 @@ class AnimationProgramInstructionTest {
         AnimInstruction.BindPivot(0, PivotRef.Fixed(Vec3(4.0, 5.0, 6.0))),
         AnimInstruction.BindPivot(0, PivotRef.FollowEntity(UUID.randomUUID(), Vec3(0.0, 1.0, 0.0), local = true)),
         AnimInstruction.BindPivot(0, PivotRef.Movable(Vec3(1.0, 2.0, 3.0), Vec3(0.5, 0.0, 0.0), Orient.VELOCITY)),
-        AnimInstruction.Expression(0, "[x,y,z]=get_entity_pos(p)"),
-        AnimInstruction.Expression(30, "x=1;y=2;z=3;", 1000, local = true),
+        AnimInstruction.Expression(0, "pos=entity.p.pos"),
+        AnimInstruction.Expression(30, "pos.x=1;pos.y=2;pos.z=3;", 1000, local = true),
         AnimInstruction.MoveEach(0, 0.35f, 12, EasingType.EASE_OUT),
         AnimInstruction.ScaleTo(0, 0.01f, 12, EasingType.EASE_IN_OUT),
         AnimInstruction.Morph(50, 32, "vec3(i, t, 0)", control1 = "vec3(3, 1, 0)", spec = MorphSpec(dynamicSlots = true)),
@@ -222,7 +222,7 @@ class AnimationProgramInstructionTest {
         assertEquals(350, AnimInstruction.Expression(0, "[x]=t", 350).finiteDurationMs())
 
         val buf = FriendlyByteBuf(Unpooled.buffer())
-        val finite = AnimInstruction.Expression(120, "[x,y,z]=get_entity_pos(e)", 350)
+        val finite = AnimInstruction.Expression(120, "pos=entity.e.pos", 350)
         finite.write(buf)
         assertEquals(finite, AnimInstruction.read(buf), "表达式时长必须逐字段往返")
         assertEquals(0, buf.readableBytes())

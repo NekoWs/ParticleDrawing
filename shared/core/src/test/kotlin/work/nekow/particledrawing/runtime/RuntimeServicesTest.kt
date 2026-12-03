@@ -140,11 +140,11 @@ class RuntimeServicesTest {
 
     @Test
     fun `事件条件表达式可读事件字段`() {
-        val condition = CompiledCondition.compile("event_y > 60 && event_x >= 0")
+        val condition = CompiledCondition.compile("event.pos.y > 60 && event.pos.x >= 0")
         val input = RuntimeInputs.ofEvent(WorldEvent(WorldEventType.BLOCK_PLACE, overworld, 1, position = Vec3(1.0, 64.0, 2.0)))
         assertTrue(condition.test(input))
         assertFalse(condition.test(RuntimeInputs.ofEvent(WorldEvent(WorldEventType.BLOCK_PLACE, overworld, 1, position = Vec3(-1.0, 64.0, 2.0)))))
-        assertNull(CompiledCondition.tryCompile("event_y +"))
+        assertNull(CompiledCondition.tryCompile("event.pos.y +"))
         assertNull(CompiledCondition.tryCompile("unknown_name > 0"))
     }
 
@@ -157,12 +157,12 @@ class RuntimeServicesTest {
             id = UUID.randomUUID(),
             scope = GuardScope.INSTANCE,
             target = GuardTarget.Instance(instance),
-            keepWhile = CompiledCondition.compile("owner_valid == 1"),
+            keepWhile = CompiledCondition.compile("owner.valid == 1"),
             cadenceTicks = 20,
             onError = GuardErrorPolicy.STOP,
         )
-        assertFalse(GuardEvaluator.evaluate(spec, mapOf("owner_valid" to 1.0)).retire)
-        assertTrue(GuardEvaluator.evaluate(spec, mapOf("owner_valid" to 0.0)).retire)
+        assertFalse(GuardEvaluator.evaluate(spec, mapOf("owner.valid" to 1.0)).retire)
+        assertTrue(GuardEvaluator.evaluate(spec, mapOf("owner.valid" to 0.0)).retire)
 
         val failing = spec.copy(keepWhile = CompiledCondition.compile("members > 0"))
         val evaluation = GuardEvaluator.evaluate(failing, emptyMap())
@@ -173,7 +173,7 @@ class RuntimeServicesTest {
 
     @Test
     fun `成员存在性可作为条件输入`() {
-        val condition = CompiledCondition.compile("member_present == 0")
+        val condition = CompiledCondition.compile("member.present == 0")
         assertTrue(condition.test(mapOf(RuntimeInputs.MEMBER_PRESENT to 0.0)))
         assertFalse(condition.test(mapOf(RuntimeInputs.MEMBER_PRESENT to 1.0)))
     }
@@ -181,7 +181,7 @@ class RuntimeServicesTest {
     @Test
     fun `消退期只允许成员级守卫`() {
         val instance = UUID.randomUUID()
-        val condition = CompiledCondition.compile("member_present == 0")
+        val condition = CompiledCondition.compile("member.present == 0")
         assertFailsWith<IllegalArgumentException> {
             GuardSpec(
                 UUID.randomUUID(), GuardScope.INSTANCE, GuardTarget.Instance(instance),
@@ -213,11 +213,11 @@ class RuntimeServicesTest {
         val instance = UUID.randomUUID()
         val periodic = GuardSpec(
             UUID.randomUUID(), GuardScope.MEMBER, GuardTarget.Member(instance, "block_*"),
-            retireWhen = CompiledCondition.compile("member_bound == 0"), cadenceTicks = 10,
+            retireWhen = CompiledCondition.compile("member.bound == 0"), cadenceTicks = 10,
         )
         val eventDriven = GuardSpec(
             UUID.randomUUID(), GuardScope.INSTANCE, GuardTarget.Instance(instance),
-            retireWhen = CompiledCondition.compile("event_x > 0"), onEvents = setOf(WorldEventType.BLOCK_BREAK),
+            retireWhen = CompiledCondition.compile("event.pos.x > 0"), onEvents = setOf(WorldEventType.BLOCK_BREAK),
         )
         assertNull(book.add(periodic))
         assertNull(book.add(eventDriven))

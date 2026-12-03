@@ -18,7 +18,14 @@ interface CompiledExpression {
  * （向量、矩阵、分量访问、高级函数等）交给完整表达式解释器。
  */
 fun compileExpressionBlock(code: String, extNames: List<String> = emptyList()): CompiledExpression? =
-    compileFunctionObject(code, emptyList(), extNames) ?: InterpretedExpression.parse(code, extNames)
+    try {
+        GroupFormulaInputs(emptyMap()).compile(code, extNames)
+    } catch (_: ScriptException) {
+        null
+    }
+
+internal fun compileBoundExpressionBlock(statements: List<Node>, extNames: List<String>): CompiledExpression? =
+    compileScalarBlock(statements, emptyList(), extNames) ?: InterpretedExpression.parse(statements, extNames)
 
 private sealed interface Step
 private class ScalarStep(val name: String, val runner: ScriptRuntime.ExpressionRunner) : Step
@@ -85,6 +92,7 @@ private class InterpretedExpression private constructor(
     }
 
     private fun component(value: Any?, index: Int): Any = when (value) {
+        is ColorVal -> listOf(value.r, value.g, value.b, value.a)[index]
         is Vec2 -> when (index) { 0 -> value.x; 1 -> value.y; else -> localizedError(translation("error.expression.vector_components")) }
         is Vec3 -> when (index) { 0 -> value.x; 1 -> value.y; 2 -> value.z; else -> localizedError(translation("error.expression.vector_components")) }
         is Vec4 -> when (index) { 0 -> value.x; 1 -> value.y; 2 -> value.z; 3 -> value.w; else -> localizedError(translation("error.expression.vector_components")) }
@@ -93,30 +101,26 @@ private class InterpretedExpression private constructor(
     }
 
     companion object {
-        fun parse(code: String, extNames: List<String>): InterpretedExpression? {
-            val statements = try {
-                parseStatements(code)
-            } catch (_: Exception) {
-                return null
-            }
+        fun parse(statements: List<Node>, extNames: List<String>): InterpretedExpression? {
             val steps = ArrayList<Step>()
             for (stmt in statements) {
                 val assign = stmt as? AssignNode ?: return null
-                when (val target = assign.target) {
-                    is VarTarget -> {
-                        if (assign.value is ArrayNode) return null
-                        steps += ScalarStep(target.name, ScriptRuntime.ExpressionRunner(assign.value))
+                val names = when (val target = assign.target) {
+                    is VarTarget -> groupVectors[target.name] ?: listOf(target.name)
+                    is UnpackTarget -> target.names
+                    else -> listOf(target.formulaName()?.takeIf { it in Reg.ATTR_SLOTS } ?: return null)
+                }
+                if (names.isEmpty()) return null
+                val value = assign.value
+                val runner = ScriptRuntime.ExpressionRunner(value)
+                steps += when {
+                    value is ArrayNode -> {
+                        if (value.items.size != names.size || assign.target is VarTarget && names.size == 1) return null
+                        if (assign.target is VarTarget) VectorStep(names, runner)
+                        else ListStep(names, value.items.map { ScriptRuntime.ExpressionRunner(it) })
                     }
-                    is UnpackTarget -> {
-                        if (target.names.isEmpty()) return null
-                        if (assign.value is ArrayNode) {
-                            if (assign.value.items.size != target.names.size) return null
-                            steps += ListStep(target.names, assign.value.items.map { ScriptRuntime.ExpressionRunner(it) })
-                        } else {
-                            steps += VectorStep(target.names, ScriptRuntime.ExpressionRunner(assign.value))
-                        }
-                    }
-                    else -> return null
+                    names.size == 1 -> ScalarStep(names.single(), runner)
+                    else -> VectorStep(names, runner)
                 }
             }
             return InterpretedExpression(steps, extNames)

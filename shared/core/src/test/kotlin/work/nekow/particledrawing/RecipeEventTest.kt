@@ -19,8 +19,8 @@ class RecipeEventTest {
     private val seeds = ParticleSampling.count(1)
     private val iron = ResourceId.parse("minecraft:iron_block")
     private val childRecipe = ParticleRecipe(seeds, lifetime = 12, birth = mapOf(
-        "vx" to "event_nx * abs(event_vy)",
-        "vy" to "event_ny * abs(event_vy)",
+        "velocity.x" to "event.normal.x * abs(event.velocity.y)",
+        "velocity.y" to "event.normal.y * abs(event.velocity.y)",
     ))
 
     @Test fun `接触事件在两个求值路径使用真实落点与命中材质`() {
@@ -32,7 +32,7 @@ class RecipeEventTest {
             val matched = RecipeEmission(ParticleEvent.CONTACT, childRecipe, iron, removeParent = true)
             val wrongMaterial = matched.copy(material = ResourceId.parse("minecraft:stone"))
             val runtime = RecipeRuntime(ParticleRecipe(
-                seeds, birth = mapOf("vy" to "-2"), collision = RecipeCollision.SOLID,
+                seeds, birth = mapOf("velocity.y" to "-2"), collision = RecipeCollision.SOLID,
                 emissions = listOf(wrongMaterial, matched),
             ), burst = true, preferFast = preferFast, world = world)
 
@@ -49,7 +49,7 @@ class RecipeEventTest {
             val child = RecipeRuntime(childRecipe, burst = true, preferFast = preferFast)
             child.emitting = false
             assertEquals(1, child.emitAt(RecipeFrame(impact), trigger.input, 1))
-            assertEquals(2.0, child.particles.single().value("vy"))
+            assertEquals(2.0, child.particles.single().value("velocity.y"))
             child.tick()
             val droplet = child.particles.single()
             assertEquals(impact.add(0.0, 2.0, 0.0), child.frameOf(droplet).position(droplet.x, droplet.y, droplet.z))
@@ -58,7 +58,7 @@ class RecipeEventTest {
 
     @Test fun `持续撞击默认只触发一次 管理删除不产生死亡事件`() {
         val runtime = RecipeRuntime(ParticleRecipe(
-            seeds, motion = mapOf("y" to "-1"), collision = RecipeCollision.SOLID,
+            seeds, motion = mapOf("pos.y" to "-1"), collision = RecipeCollision.SOLID,
             emissions = listOf(RecipeEmission(ParticleEvent.CONTACT, childRecipe), RecipeEmission(ParticleEvent.DEATH, childRecipe)),
         ), burst = true, world = ParticleWorld { _, _, _ -> SurfaceHit(Vec3.ZERO, Vec3(0.0, 1.0, 0.0)) })
         runtime.tickInFrame(RecipeFrame(Vec3(0.0, 1.0, 0.0)))
@@ -83,14 +83,14 @@ class RecipeEventTest {
         for (preferFast in listOf(true, false)) {
             requested.clear()
             val runtime = RecipeRuntime(ParticleRecipe(
-                seeds, birth = mapOf("x" to "2"), where = "open_sky && world_x == 6",
-                motion = mapOf("x" to "x + 1"),
+                seeds, birth = mapOf("pos.x" to "2"), where = "world.openSky && world.pos.x == 6",
+                motion = mapOf("pos.x" to "pos.x + 1"),
             ), burst = true, preferFast = preferFast, world = world)
             runtime.tickInFrame(RecipeFrame(Vec3(4.0, 0.0, 0.0)))
             assertEquals(2.0, runtime.particles.single().x)
             assertEquals(Vec3(6.0, 0.0, 0.0), requested.last().first)
             assertEquals(setOf(ParticleWorldField.OPEN_SKY), requested.last().second)
-            assertEquals(1, runtime.edit("block_light == 12", emptyMap(), remove = false))
+            assertEquals(1, runtime.edit("world.blockLight == 12", emptyMap(), remove = false))
             assertEquals(setOf(ParticleWorldField.BLOCK_LIGHT), requested.last().second)
         }
         requested.clear()
@@ -125,19 +125,19 @@ class RecipeEventTest {
             hits = 0
             material = iron
             val runtime = RecipeRuntime(ParticleRecipe(
-                seeds, probes = listOf(probe), birth = mapOf("vz" to "1"),
-                motion = mapOf("r" to "probe_matches * probe_distance", "g" to "abs(probe_nz)"),
+                seeds, probes = listOf(probe), birth = mapOf("velocity.z" to "1"),
+                motion = mapOf("color.r" to "probe.matches * probe.distance", "color.g" to "abs(probe.normal.z)"),
             ), burst = true, world = world, preferFast = preferFast)
             runtime.tick()
             runtime.tick()
             assertTrue(hits > 0)
             val particle = runtime.particles.single()
-            assertEquals(1.0, particle.value("r"))
-            assertEquals(1.0, particle.value("g"))
+            assertEquals(1.0, particle.value("color.r"))
+            assertEquals(1.0, particle.value("color.g"))
             material = ResourceId.parse("minecraft:stone")
             runtime.tick()
-            assertEquals(0.0, particle.value("r"))
-            assertEquals(1.0, particle.value("g"))
+            assertEquals(0.0, particle.value("color.r"))
+            assertEquals(1.0, particle.value("color.g"))
         }
         hits = 0
         RecipeRuntime(ParticleRecipe(seeds, probes = listOf(probe)), burst = true, world = world).tick()
@@ -171,18 +171,18 @@ class RecipeEventTest {
     @Test fun `邻域速度取本刻快照 结果与粒子推进顺序无关`() {
         val recipe = ParticleRecipe(
             ParticleSampling.count(3), rate = 3, birth = mapOf(
-                "x" to "i == 2 ? 8 : i",
-                "vx" to "i + 1",
+                "pos.x" to "i == 2 ? 8 : i",
+                "velocity.x" to "i + 1",
             ),
             state = mapOf("seen" to 0.0),
-            motion = mapOf("vx" to "neighbor_vx", "seen" to "neighbor_count"),
+            motion = mapOf("velocity.x" to "neighbor.velocity.x", "seen" to "neighbor.count"),
             neighborRadius = 1.5,
         )
         for (preferFast in listOf(true, false)) {
             val runtime = RecipeRuntime(recipe, burst = true, preferFast = preferFast)
             runtime.tick()
             runtime.tick()
-            assertEquals(listOf(2.0, 1.0, 0.0), runtime.particles.map { it.value("vx") })
+            assertEquals(listOf(2.0, 1.0, 0.0), runtime.particles.map { it.value("velocity.x") })
             assertEquals(listOf(1.0, 1.0, 0.0), runtime.particles.map { it.value("seen") })
         }
     }
@@ -198,10 +198,10 @@ class RecipeEventTest {
             }
         }
         val runtime = RecipeRuntime(ParticleRecipe(
-            seeds, birth = mapOf("vx" to "entity_dx"), where = "entity_near", entityQuery = selection,
+            seeds, birth = mapOf("velocity.x" to "nearestEntity.offset.x"), where = "nearestEntity.exists", entityQuery = selection,
         ), burst = true, world = world)
         runtime.tick()
-        assertEquals(1.5, runtime.particles.single().value("vx"))
+        assertEquals(1.5, runtime.particles.single().value("velocity.x"))
     }
 
     @Test fun `多个配方在同一个场中按世界位置受力`() {
@@ -215,14 +215,14 @@ class RecipeEventTest {
                 return ParticleWorldSample(loaded = true, fieldAcceleration = wind.acceleration(position).add(attraction.acceleration(position)))
             }
         }
-        val recipe = ParticleRecipe(seeds, motion = mapOf("ax" to "field_ax"))
+        val recipe = ParticleRecipe(seeds, motion = mapOf("acceleration.x" to "field.acceleration.x"))
 
         fun tickAt(x: Double, fast: Boolean): Double {
             val runtime = RecipeRuntime(recipe, burst = true, preferFast = fast, world = world)
             val frame = RecipeFrame(Vec3(x, 0.0, 0.0))
             runtime.tickInFrame(frame)
             runtime.tickInFrame(frame)
-            return runtime.particles.single().value("vx")
+            return runtime.particles.single().value("velocity.x")
         }
         assertEquals(0.5, tickAt(5.0, true))
         assertEquals(0.5, tickAt(5.0, false))

@@ -33,12 +33,12 @@ class ProbeFieldTest {
     private fun recipe(probes: List<ParticleProbe>) = ParticleRecipe(
         ParticleSampling.count(1),
         probes = probes,
-        birth = mapOf("vz" to "1"),
+        birth = mapOf("velocity.z" to "1"),
         motion = mapOf(
-            "r" to "probe_hit",
-            "g" to "probe1_hit",
-            "b" to "probe2_hit",
-            "sc" to "probe2_py",
+            "color.r" to "probe.hit",
+            "color.g" to "probe1.hit",
+            "color.b" to "probe2.hit",
+            "scale" to "probe2.pos.y",
         ),
     )
 
@@ -59,10 +59,10 @@ class ProbeFieldTest {
             runtime.tick()
             runtime.tick()
             val p = runtime.particles.single()
-            assertEquals(1.0, p.value("r"), "第 0 组应当命中")
-            assertEquals(0.0, p.value("g"), "第 1 组朝 +x 不该命中")
-            assertEquals(1.0, p.value("b"), "第 2 组应当命中")
-            assertTrue(p.value("sc") >= 5.0, "第 2 组从抬高 5 格的起点出发，命中点 y 应不小于 5，实际 ${p.value("sc")}")
+            assertEquals(1.0, p.value("color.r"), "第 0 组应当命中")
+            assertEquals(0.0, p.value("color.g"), "第 1 组朝 +x 不该命中")
+            assertEquals(1.0, p.value("color.b"), "第 2 组应当命中")
+            assertTrue(p.value("scale") >= 5.0, "第 2 组从抬高 5 格的起点出发，命中点 y 应不小于 5，实际 ${p.value("scale")}")
         }
         // 三组各探测一次：两刻共 6 次（第 1 刻出生也做准备）
         assertTrue(calls.size >= 6, "每组每刻都应查询，实际 ${calls.size} 次")
@@ -73,14 +73,14 @@ class ProbeFieldTest {
         val iron = work.nekow.particledrawing.math.ResourceId.parse("minecraft:iron_block")
         val probes = listOf(ParticleProbe(8.0, mode = RecipeCollision.SOLID, material = iron))
         val plain = RecipeRuntime(
-            ParticleRecipe(ParticleSampling.count(1), probes = probes, birth = mapOf("vz" to "1"),
-                motion = mapOf("r" to "probe_hit", "g" to "probe_matches")),
+            ParticleRecipe(ParticleSampling.count(1), probes = probes, birth = mapOf("velocity.z" to "1"),
+                motion = mapOf("color.r" to "probe.hit", "color.g" to "probe.matches")),
             burst = true, world = world(ArrayList()), preferFast = false,
         )
         plain.tick(); plain.tick()
         val p = plain.particles.single()
-        assertEquals(1.0, p.value("r"), "命中为真")
-        assertEquals(0.0, p.value("g"), "假世界不带材质，筛选应当不匹配")
+        assertEquals(1.0, p.value("color.r"), "命中为真")
+        assertEquals(0.0, p.value("color.g"), "假世界不带材质，筛选应当不匹配")
     }
 
     @Test
@@ -88,7 +88,7 @@ class ProbeFieldTest {
         val failing = runCatching {
             ParticleRecipe(
                 ParticleSampling.count(1),
-                motion = mapOf("r" to "probe_hit"),
+                motion = mapOf("color.r" to "probe.hit"),
             ).validate()
         }
         assertTrue(failing.isFailure, "没声明探测却读探测输入应当在配置期报错")

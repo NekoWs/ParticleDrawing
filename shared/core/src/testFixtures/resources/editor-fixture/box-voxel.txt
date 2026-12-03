@@ -23,7 +23,7 @@ func setup() {
         light: 0,
         life: -1
       })
-      p.position = [st_x, st_y, st_z]
+      p.pos = [st_x, st_y, st_z]
     }
     st_k = st_k + 1
   }

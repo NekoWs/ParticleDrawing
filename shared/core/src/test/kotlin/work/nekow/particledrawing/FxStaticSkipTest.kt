@@ -56,7 +56,7 @@ class FxStaticSkipTest {
     /** 每帧 process 里 spawn 一颗、把当帧时刻写进 x 的函数对象（duration = 0 = 不限时长）。 */
     private fun clockFx(id: String = "fx", phase: String = "process"): FunctionObject = FunctionObject(
         id = id, name = id, center = doubleArrayOf(0.0, 0.0, 0.0),
-        source = "func $phase() { let p = this.spawn()\n  p.position = [this.time, 0, 0] }",
+        source = "func $phase() { let p = this.spawn()\n  p.pos = [this.time, 0, 0] }",
         seed = 0, vars = emptyMap(), duration = 0,
     )
 

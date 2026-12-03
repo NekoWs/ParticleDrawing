@@ -91,7 +91,7 @@ pdraw particle draw text as hello at ~ ~2 ~ text "HELLO" size 2 count 512 look s
 pdraw particle pointset define word_b text "WORLD" size 2 count 512
 pdraw particle pointset transform word_b scale 1.5 rotate y 20 into word_b_tilt
 pdraw particle pointset combine word_b_tilt merge word_b into word_b_pair
-pdraw particle pointset filter word_b_pair "x > 0" into word_b_right
+pdraw particle pointset filter word_b_pair "pos.x > 0" into word_b_right
 pdraw particle pointset inspect word_b_right
 ```
 
@@ -160,7 +160,7 @@ pdraw particle delete emitter rising
 
 `emitter` 定义完整配方。省略 `start` 或 `burst` 时只存配置。同名完整声明成功后清除旧实例。`stop` 停止出生，已有粒子按寿命运行。`clear` 清理实例并保留配置，`delete` 连同配置一起删除。`dryrun` 校验整条声明并回显样本数。声明段落可按任意顺序填写，例如 `emitter rising life 20 at ~ ~1 ~ start`。
 
-`spawn` 默认写出生位置，`move` 默认写逐刻速度。用 `spawn set velocity …` 写出生速度，或用 `move set position …` 直接控制逐刻位置。`let` 按声明顺序求值，公式中的 `u` 是采样参数，`t` 是运行毫秒，`age` 和 `life` 是刻数。带空格的公式用双引号括起。
+`spawn` 默认写出生位置，`move` 默认写逐刻速度。用 `spawn set velocity …` 写出生速度，或用 `move set pos …` 直接控制逐刻位置。`let` 按声明顺序求值，公式中的 `u` 是采样参数，`t` 是运行毫秒，`age` 和 `life` 是刻数。带空格的公式用双引号括起。
 
 ```mcfunction
 pdraw particle template colored_dot at ~ ~1 ~ sample count 1 look color red life 20
@@ -218,7 +218,7 @@ pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 
 `burst gpu` 在 GPU 上计算固定锚点、有限寿命的弹道。下面让一颗粒子以固定速度向上发射，再按恒定加速度落下。
 
 ```mcfunction
-pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity vec3(0,0.1,0) move set ay -0.006 look glow additive life 32 burst gpu
+pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity vec3(0,0.1,0) move set acceleration.y -0.006 look glow additive life 32 burst gpu
 ```
 
 逐刻表达式、热更新和连续带面可选 `burst instanced`。查看[执行模式](command-v2-design.md#44-运行参数与动作)。
@@ -254,11 +254,11 @@ pdraw particle draw dot at ~ ~2 ~ look through_blocks glow size 0.4 life 100
 
 ## 力场
 
-力场为同维度配方提供 `field_ax`、`field_ay`、`field_az`。配方在 `move` 中显式读取这些加速度。下列两条命令创建向 +X 吹的风和受风影响的粒子。
+力场为同维度配方提供 `field.acceleration.x`、`field.acceleration.y`、`field.acceleration.z`。配方在 `move` 中显式读取这些加速度。下列两条命令创建向 +X 吹的风和受风影响的粒子。
 
 ```mcfunction
 pdraw particle field wind "pd_demo:wind" 6 0.02 1,0,0
-pdraw particle emitter pd_demo:wind_dots at ~ ~1 ~ sample count 8 move set ax field_ax look style soft_dot size 0.12 life 40 rate 8 burst
+pdraw particle emitter pd_demo:wind_dots at ~ ~1 ~ sample count 8 move set acceleration.x field.acceleration.x look style soft_dot size 0.12 life 40 rate 8 burst
 ```
 
 力场类型为 `wind`、`vortex`、`attract`、`turbulence`，参数为名称、影响半径（0.05..128 格）和强度（-4..4）。`wind`、`vortex` 另需逗号分隔的三轴方向。`attract` 正值吸引、负值排斥。创建时以命令位置为中心。可用 `pdraw particle field anchor "pd_demo:wind" fixed ~ ~1 ~` 改到指定坐标，或用 `anchor "pd_demo:wind" entity @s` 跟随实体。名称含冒号时，配置及改锚命令用双引号。用 `field list` 检查，用 `pdraw particle field remove pd_demo:wind` 清除。
@@ -297,7 +297,7 @@ pdraw particle emitter pd_demo:wind_dots at ~ ~1 ~ sample count 8 move set ax fi
 ```mcfunction
 scoreboard objectives add pd_arrow_fx dummy
 pdraw particle template arrow_trail sample count 1 look style soft_dot color aqua size 0.10 glow life 9 max 160 spacing 0.20
-pdraw particle template arrow_impact sample count 16 spawn set velocity vec3(0.14*cos(2*PI*u),0.09,0.14*sin(2*PI*u)) move set ay -0.016 look style soft_dot color gold size 0.15 glow life 12 rate 16
+pdraw particle template arrow_impact sample count 16 spawn set velocity vec3(0.14*cos(2*PI*u),0.09,0.14*sin(2*PI*u)) move set acceleration.y -0.016 look style soft_dot color gold size 0.15 glow life 12 rate 16
 ```
 
 让重复方块的箭头指向连锁方块。两个方块都设为无条件、始终活动。

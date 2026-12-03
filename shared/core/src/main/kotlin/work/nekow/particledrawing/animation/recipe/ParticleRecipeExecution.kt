@@ -13,7 +13,7 @@ import kotlin.math.abs
 
 /** 兼容性检查和 GPU 弹道所需的初始状态，复用普通配方的出生求值。 */
 internal object ParticleRecipeExecution {
-    private val accelerations = setOf("ax", "ay", "az")
+    private val accelerations = setOf("acceleration.x", "acceleration.y", "acceleration.z")
     private const val MAX_TRAJECTORY_OFFSET = 1_000_000.0
 
     data class Shot(
@@ -88,9 +88,9 @@ internal object ParticleRecipeExecution {
             val initial = particle.position
             val velocity = Vec3(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
             val acceleration = Vec3(
-                recipe.motion["ax"]?.toDouble() ?: r[RecipeExpressions.AX],
-                recipe.motion["ay"]?.toDouble() ?: r[RecipeExpressions.AY],
-                recipe.motion["az"]?.toDouble() ?: r[RecipeExpressions.AZ],
+                recipe.motion["acceleration.x"]?.toDouble() ?: r[RecipeExpressions.AX],
+                recipe.motion["acceleration.y"]?.toDouble() ?: r[RecipeExpressions.AY],
+                recipe.motion["acceleration.z"]?.toDouble() ?: r[RecipeExpressions.AZ],
             )
             val shot = Shot(initial, velocity, acceleration, Color.of(r[Reg.R].toFloat(), r[Reg.G].toFloat(),
                 r[Reg.B].toFloat(), r[Reg.A].toFloat()), r[Reg.SC].toFloat(), particle.index / recipe.rate * recipe.interval)

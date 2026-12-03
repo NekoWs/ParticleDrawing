@@ -7,7 +7,7 @@ import kotlin.test.*
 class FunctionTextureTest {
     private fun player(uv: UvData): ClientAnimationPlayer {
         val fx = FunctionObject("panel", "panel", doubleArrayOf(0.0, 0.0, 0.0),
-            "func setup() { this.spawn({position:[0,0,0],scale:12,glow:true,life:-1}) }",
+            "func setup() { this.spawn({pos:[0,0,0],scale:12,glow:true,life:-1}) }",
             0, emptyMap(), 60000, uv)
         return ClientAnimationPlayer(ParticleAnimation(false, emptyList(), emptyList(), emptyMap(),
             functions = listOf(fx)), Vec3.ZERO)

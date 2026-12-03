@@ -19,7 +19,7 @@ class ExpressionFallbackTest {
 
     @Test
     fun `向量和高级函数走解释器`() {
-        val regs = evalBlock("x = 1; y = vec3(1,2,3).y; z = hash(1,2)")
+        val regs = evalBlock("pos.x = 1; pos.y = vec3(1,2,3).y; pos.z = hash(1,2)")
         assertEquals(1.0, regs[Reg.X])
         assertEquals(2.0, regs[Reg.Y])
         assertEquals(evaluate("hash(1,2)", emptyMap()), regs[Reg.Z], 0.0)
@@ -27,15 +27,15 @@ class ExpressionFallbackTest {
 
     @Test
     fun `向量解包走解释器`() {
-        val regs = evalBlock("[x,y,z] = vec3(1,2,3)")
+        val regs = evalBlock("pos = vec3(1,2,3)")
         assertEquals(1.0, regs[Reg.X])
         assertEquals(2.0, regs[Reg.Y])
         assertEquals(3.0, regs[Reg.Z])
     }
 
     @Test
-    fun `数组解包仍可走快路径`() {
-        val regs = evalBlock("[x,y,z] = [4,5,6]")
+    fun `位置可用数组整体赋值`() {
+        val regs = evalBlock("pos = [4,5,6]")
         assertEquals(4.0, regs[Reg.X])
         assertEquals(5.0, regs[Reg.Y])
         assertEquals(6.0, regs[Reg.Z])
@@ -43,19 +43,19 @@ class ExpressionFallbackTest {
 
     @Test
     fun `快路径与高级引擎的 rand 一致`() {
-        val regs = evalBlock("x = rand(7)")
+        val regs = evalBlock("pos.x = rand(7)")
         assertEquals(evaluate("rand(7)", emptyMap()), regs[Reg.X], 0.0)
     }
 
     @Test
     fun `外部输入在解释器里也能读到`() {
-        val regs = evalBlock("x = __in0 + 1", listOf("__in0"), doubleArrayOf(4.0))
+        val regs = evalBlock("pos.x = __in0 + 1", listOf("__in0"), doubleArrayOf(4.0))
         assertEquals(5.0, regs[Reg.X])
     }
 
     @Test
     fun `解释器里的属性默认值可读`() {
-        val regs = evalBlock("y = x + a")
+        val regs = evalBlock("pos.y = pos.x + color.a")
         assertEquals(1.0, regs[Reg.Y])
     }
 

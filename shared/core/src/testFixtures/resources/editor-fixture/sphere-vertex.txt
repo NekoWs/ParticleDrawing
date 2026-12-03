@@ -27,7 +27,7 @@ func setup() {
     let st_x = st_p[i * 3] / 64
     let st_y = st_p[i * 3 + 1] / 64
     let st_z = st_p[i * 3 + 2] / 64
-    p.position = [st_x, st_y, st_z]
+    p.pos = [st_x, st_y, st_z]
     i = i + 1
   }
 }

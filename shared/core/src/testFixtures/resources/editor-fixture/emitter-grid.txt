@@ -13,7 +13,7 @@ func setup() {
     let u = (i % cols) / max(1, cols - 1)
     let v = floor(i / cols) / max(1, rows - 1)
     this.spawn({
-      position: [(8 * (u - 0.5)), 0, (8 * (v - 0.5))],
+      pos: [(8 * (u - 0.5)), 0, (8 * (v - 0.5))],
       dx: (sqrt(max(0, 1 - (hash(0, i * 8 + 3) * 2 - 1) * (hash(0, i * 8 + 3) * 2 - 1))) * cos((hash(0, i * 8 + 2) * 6.2831853))), dy: (hash(0, i * 8 + 3) * 2 - 1), dz: (sqrt(max(0, 1 - (hash(0, i * 8 + 3) * 2 - 1) * (hash(0, i * 8 + 3) * 2 - 1))) * sin((hash(0, i * 8 + 2) * 6.2831853))),
       ix: i,
       scale: 1,

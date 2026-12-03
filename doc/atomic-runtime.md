@@ -187,20 +187,20 @@ Frame(origin, yaw, pitch, scale, velocity)
 条件表达式复用脚本前端，只允许纯标量与内建数学函数，输入是封闭集合：
 
 ```text
-owner_valid owner_present members age_ticks created_ticks game_time
-member_x member_y member_z member_samples member_bound member_present
-event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
+owner.valid owner.present members instance.ageTicks instance.createdTicks world.gameTime
+member.pos.x member.pos.y member.pos.z member.samples member.bound member.present
+event.pos.x event.pos.y event.pos.z event.normal.x event.normal.y event.normal.z event.velocity.x event.velocity.y event.velocity.z
 ```
 
 实例参数名也可直接作为变量使用。条件错误按 `on_error` 处理，并且同一守卫只记录一次日志。
 
-`member_present` 只对“方块来源”的成员有意义：区域来源与 `from block` 会为成员记录方块 ID，成员位置所在方块变为空气时为 `0`；被非空气方块替换、区块未加载或非方块成员按 `1`（未知不当作消失）。`unit group` / `unit owner` 只有在组内所有方块 ID 一致时才保留该 ID；通过 API 直接构造的成员没有方块 ID，恒为 `1`。读取会消耗 `queries_per_tick` 预算，预算耗尽时按未知（`1`）处理。因此区域成员可以用 `retire when "member_present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
+`member.present` 只对“方块来源”的成员有意义：区域来源与 `from block` 会为成员记录方块 ID，成员位置所在方块变为空气时为 `0`；被非空气方块替换、区块未加载或非方块成员按 `1`（未知不当作消失）。`unit group` / `unit owner` 只有在组内所有方块 ID 一致时才保留该 ID；通过 API 直接构造的成员没有方块 ID，恒为 `1`。读取会消耗 `queries_per_tick` 预算，预算耗尽时按未知（`1`）处理。因此区域成员可以用 `retire when "member.present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
 
-注意 `block_break` 事件在方块被移除**之前**触发，所以事件驱动的守卫在同一次 `on block_break` 求值里读到的 `member_present` 仍是 `1`；要跟“变空气”请用周期守卫，或把判断延后到下一 tick。
+注意 `block_break` 事件在方块被移除**之前**触发，所以事件驱动的守卫在同一次 `on block_break` 求值里读到的 `member.present` 仍是 `1`；要跟“变空气”请用周期守卫，或把判断延后到下一 tick。
 
 成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。配方若要在公式里使用 `closing`，必须先在发射器里声明该变量（例如 `with variable closing 0`）；只写不读时未声明会被忽略，但公式引用未声明变量会导致绑定失败。`bind merged` 只有一份实例级来源，无法按成员单独淡出，因此忽略成员级 `fade`（命令仍接受参数，但不产生过渡）。LOD 解冻/关卡恢复会重绑来源，消退期内的成员会在新来源上重新写 `closing`；`guard remove` 在消退期内会撤销 `closing` 并把成员恢复为可继续状态。
 
-`member_*` 输入（`member_x/y/z/samples/bound/present`）只有成员级守卫能提供；实例级守卫与事件过滤器在编译期拒绝引用它们，避免“编译成功但永不生效”。
+`member_*` 输入（`member.pos.x/y/z/samples/bound/present`）只有成员级守卫能提供；实例级守卫与事件过滤器在编译期拒绝引用它们，避免“编译成功但永不生效”。
 
 
 ### 4.6 可见性、LOD、预算、指标、快照
@@ -238,10 +238,10 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 | `area` | 采样元面积（方块表面为 footprint²；网格为“该三角面面积 / 该面样本数”） |
 | `member` | 所属运行时成员编号 |
 
-表面采样默认只采外露面；`sample surface ... faces all` 连被相邻方块遮挡的内侧面也采。相邻成员方块的共享平面只由先遇到的成员采样一次（同一实例绑定过程内去重），不会产生同位置重复粒子。每个成员达到 `perMemberLimit` 时会截断，并计入 `metrics` 的 `sample_truncated`、首次告警一次；需要完整覆盖时调大 `perMemberLimit` 或缩小区域。`sample_face` 在两种模式下都是方向序号（0..5），不是“第几个被采到的面”。
+表面采样默认只采外露面；`sample surface ... faces all` 连被相邻方块遮挡的内侧面也采。相邻成员方块的共享平面只由先遇到的成员采样一次（同一实例绑定过程内去重），不会产生同位置重复粒子。每个成员达到 `perMemberLimit` 时会截断，并计入 `metrics` 的 `sample_truncated`、首次告警一次；需要完整覆盖时调大 `perMemberLimit` 或缩小区域。`sample.face` 在两种模式下都是方向序号（0..5），不是“第几个被采到的面”。
 
 
-公式里可读：`sample_index`、`sample_face`、`sample_edge`、`sample_corner`、`sample_area`、`sample_member`、`sample_has_normal`，以及原有的 `sample_nx/ny/nz`、`sample_has_uv`、`sample_tex_u/v`。
+公式里可读：`sample.index`、`sample.face`、`sample.edge`、`sample.corner`、`sample.area`、`sample.member`、`sample.hasNormal`，以及原有的 `sample.normal.x/y/z`、`sample.hasUv`、`sample.uv.u/v`。
 
 没有几何来源时字段为 `-1`/`0`，公式不会得到 NaN。采样元数据会随配方同步给客户端。
 
@@ -265,7 +265,7 @@ event_x event_y event_z event_nx event_ny event_nz event_vx event_vy event_vz
 - 关卡卸载：该维度实例 `PAUSE`（保留内存，停出生），重载时 `RESUME`。
 - 区块卸载/加载：只处理 owner 落在该区块的实例；`RETAIN` 政策不参与区块暂停。
 - `stop` 与 `remove` 是不同语义：前者让现有粒子自然结束，后者立即清理。
-- 守卫退休支持 grace；成员级守卫命中后按成员单独进入 grace，守卫本身保留以覆盖后续新增成员。守卫必须至少有 `cadence` 或 `on <事件>`，`custom` 事件不能驱动守卫。事件派发过程中新事件排队，处理器异常只记录到派发报告。事件驱动守卫用事件发生的 tick 作为 grace/fade 起点；方块破坏事件在方块被移除前触发，所以同一事件里读 `member_present` 仍是 `1`。
+- 守卫退休支持 grace；成员级守卫命中后按成员单独进入 grace，守卫本身保留以覆盖后续新增成员。守卫必须至少有 `cadence` 或 `on <事件>`，`custom` 事件不能驱动守卫。事件派发过程中新事件排队，处理器异常只记录到派发报告。事件驱动守卫用事件发生的 tick 作为 grace/fade 起点；方块破坏事件在方块被移除前触发，所以同一事件里读 `member.present` 仍是 `1`。
 - 运行时 tick 的整体异常会被隔离并限频记录，不会中断同一 tick 的既有粒子/动画/发射器系统。
 
 ## 8. API
@@ -292,7 +292,7 @@ fun wrapStone(level: ServerLevel, dimension: ResourceId): RuntimeInstanceHandle 
         BlockMatcher.id(ResourceId.parse("minecraft:stone")),
     )
     val handle = ParticleRuntime.instantiate(level, runtimeInstantiateSpec(definition.id, source), "pd_demo_surface")
-    handle.guard(RuntimeGuards.retireWhen(handle.id, "member_present == 0", cadenceTicks = 5, memberPattern = "*"))
+    handle.guard(RuntimeGuards.retireWhen(handle.id, "member.present == 0", cadenceTicks = 5, memberPattern = "*"))
     return handle
 }
 ```
@@ -325,7 +325,7 @@ Java 直接调用 `ParticleRuntime` 和 `RuntimeGuards` 的静态方法。用
 pdraw particle emitter pd_docs_surface sample count 1 look style soft_dot size 0.08 life 20 rate 4
 pdraw runtime definition save pd_demo:stone_surface from emitter pd_docs_surface
 pdraw runtime instantiate pd_demo:stone_surface as pd_demo_surface at 0 70 0 from block 0 70 0 bind per_member sample surface footprint 0.35
-pdraw runtime guard add pd_demo_surface member "*" retire when "member_present == 0" cadence 1
+pdraw runtime guard add pd_demo_surface member "*" retire when "member.present == 0" cadence 1
 pdraw runtime instance inspect pd_demo_surface
 ```
 

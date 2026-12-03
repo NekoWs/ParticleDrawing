@@ -1,5 +1,8 @@
 package work.nekow.particledrawing.runtime
 
+import work.nekow.particledrawing.animation.script.bindFormulaMembers
+import work.nekow.particledrawing.animation.script.formulaValue
+
 import work.nekow.particledrawing.animation.script.BoolNode
 import work.nekow.particledrawing.animation.script.BinaryNode
 import work.nekow.particledrawing.animation.script.BuiltinRegistry
@@ -75,7 +78,14 @@ class CompiledCondition private constructor(
                 translation("error.runtime.condition_length", MAX_LENGTH)
             }
             val node = try {
-                parseExpression("($text) ? 1 : 0")
+                parseExpression("($text) ? 1 : 0").bindFormulaMembers { path, node ->
+                    val components = listOf("$path.x", "$path.y", "$path.z")
+                    when {
+                        path in RuntimeInputs.NAMES || path in extraInputs -> VarNode(path, node.line, node.col)
+                        components.all { it in RuntimeInputs.NAMES } -> formulaValue(components, node)
+                        else -> null
+                    }
+                }
             } catch (error: RuntimeException) {
                 throw LocalizedArgumentException(translation("error.runtime.condition_syntax", text), error)
             }
@@ -151,28 +161,28 @@ class CompiledCondition private constructor(
  * 事件载荷字段由平台在派发时填入，事件没带就取 0。
  */
 object RuntimeInputs {
-    const val OWNER_VALID = "owner_valid"
-    const val OWNER_PRESENT = "owner_present"
+    const val OWNER_VALID = "owner.valid"
+    const val OWNER_PRESENT = "owner.present"
     const val MEMBERS = "members"
-    const val AGE_TICKS = "age_ticks"
-    const val CREATED_TICKS = "created_ticks"
-    const val GAME_TIME = "game_time"
-    const val MEMBER_X = "member_x"
-    const val MEMBER_Y = "member_y"
-    const val MEMBER_Z = "member_z"
-    const val MEMBER_SAMPLES = "member_samples"
-    const val MEMBER_BOUND = "member_bound"
+    const val AGE_TICKS = "instance.ageTicks"
+    const val CREATED_TICKS = "instance.createdTicks"
+    const val GAME_TIME = "world.gameTime"
+    const val MEMBER_X = "member.pos.x"
+    const val MEMBER_Y = "member.pos.y"
+    const val MEMBER_Z = "member.pos.z"
+    const val MEMBER_SAMPLES = "member.samples"
+    const val MEMBER_BOUND = "member.bound"
     /** 方块成员的原位方块是否仍然存在；非方块成员/未知维度按 1 处理。 */
-    const val MEMBER_PRESENT = "member_present"
-    const val EVENT_X = "event_x"
-    const val EVENT_Y = "event_y"
-    const val EVENT_Z = "event_z"
-    const val EVENT_NX = "event_nx"
-    const val EVENT_NY = "event_ny"
-    const val EVENT_NZ = "event_nz"
-    const val EVENT_VX = "event_vx"
-    const val EVENT_VY = "event_vy"
-    const val EVENT_VZ = "event_vz"
+    const val MEMBER_PRESENT = "member.present"
+    const val EVENT_X = "event.pos.x"
+    const val EVENT_Y = "event.pos.y"
+    const val EVENT_Z = "event.pos.z"
+    const val EVENT_NX = "event.normal.x"
+    const val EVENT_NY = "event.normal.y"
+    const val EVENT_NZ = "event.normal.z"
+    const val EVENT_VX = "event.velocity.x"
+    const val EVENT_VY = "event.velocity.y"
+    const val EVENT_VZ = "event.velocity.z"
 
     val NAMES: Set<String> = linkedSetOf(
         OWNER_VALID, OWNER_PRESENT, MEMBERS, AGE_TICKS, CREATED_TICKS, GAME_TIME,

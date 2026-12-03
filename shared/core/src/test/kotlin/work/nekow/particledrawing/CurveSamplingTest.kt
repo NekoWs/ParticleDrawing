@@ -64,7 +64,7 @@ class CurveSamplingTest {
     fun fixedCountCanBeStaticOrLiveAndComposeWithSpawnAndMove() {
         for (live in listOf(false, true)) {
             val runtime = runtime(CurveSampling("vec3(u,t/50,0)", CurveSampling.Fixed(3), live, duration = 5)) {
-                copy(birth = mapOf("z" to "3"), motion = mapOf("vx" to "1"))
+                copy(birth = mapOf("pos.z" to "3"), motion = mapOf("velocity.x" to "1"))
             }
             runtime.tick()
             val original = runtime.particles.toList()

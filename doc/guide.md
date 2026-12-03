@@ -247,7 +247,7 @@ group.onAnimationComplete { /* 账本走完时回调 */ }
 
 让绕实体运动的发光粒子逐颗收束时，调用 `group.shrinkAndRemove(6.ticks, Ease.IN_OUT)`。
 每个客户端从成员当前显示的宽高和实际对外光强开始退场。实体跟随和环绕继续运行，即使表达式每刻写入
-`sc`，退场仍有自己的进度。一次粒子更新只推进一步，世界时间校正不会跳过中间值，恢复更新后从暂停处继续。
+`scale`，退场仍有自己的进度。一次粒子更新只推进一步，世界时间校正不会跳过中间值，恢复更新后从暂停处继续。
 客户端回报可见成员归零后，服务端移除整组。没有观察者时服务端会兜底回收。
 退场期间可再次调用 `shrinkAndRemove` 从当前值调整剩余时长，或用 `group.remove()` 立即清理。
 同组的 `group.exit { ... }` 与正在进行的 `shrinkAndRemove` 互斥。
@@ -283,17 +283,16 @@ group.defineEntity(handle = "e", uuid = entity.uuid)
 // 表达式指令：每粒子每 tick 求值一段公式（纯标量走字节码快路径）
 group.expression("""
     th = i / n * 2 * PI;
-    [x,y,z] = [
-        get_entity_x(e) + cos(th) * 2,
-        get_entity_y(e) + 1 + get_world_rain() * sin(t * 0.1),
-        get_entity_z(e) + sin(th) * 2
-    ]
+    pos = entity.e.pos + vec3(
+        cos(th) * 2,
+        1 + world.rain * sin(t * 0.1),
+        sin(th) * 2
+    )
 """)
 ```
 
-表达式和脚本共用同一套解析与优先级：纯标量部分编译成字节码快路径，向量、矩阵、分量访问和完整内建函数
-交给同一个表达式解释器；`i/n/t`、`[x,y,z] = ...` 这些写法保持不变。用到什么取什么，
-`get_entity_*` / `get_world_*` 在需要处调用，不必预先声明属性。
+组公式和动画脚本共用表达式语法。组公式可以写整个 `pos`、`color`，也可只写 `pos.x`、`color.r` 或 `scale`。
+`i/n/t` 分别是成员序号、成员总数和该组的运行毫秒。对已绑定实体和当前世界的属性访问只读，客户端只采样公式实际引用的属性。
 
 ### 字幕与形状切换
 
@@ -333,8 +332,8 @@ Java 可调用 `Draw.textPoints("变换形状", center, 602, 2.4)`，也可传�
 
 ```js
 func setup() {
-  this.spawn({ position: [-2, 0, 0] })
-  this.spawn({ position: [2, 0, 0] })
+  this.spawn({ pos: [-2, 0, 0] })
+  this.spawn({ pos: [2, 0, 0] })
   morph([vec3(0, 2, -1), vec3(0, 2, 1)], { ticks: 20, easing: "in_out_quad" })
 }
 ```
@@ -342,22 +341,23 @@ func setup() {
 20 刻为 1 秒。形变按动画时钟推进，渲染帧在整刻之间取样。后续调用从当时的位置重新分配；途中可以通过
 `allocation`、`stagger`、`max_speed` 与 `wobble` 组合分配、错峰、限速与扰动。
 
-| getter | 含义 |
-| --- | --- |
-| `get_entity_x/_y/_z(h)` | 实体坐标分量 |
-| `get_entity_pos(h)` | 整取坐标，仅限 `[x,y,z] = get_entity_pos(h)` 独占赋值形态 |
-| `get_entity_exists(h)` | 实体是否在场（0/1；缺失时该实体其余取值同为 0） |
-| `get_entity_yaw/_pitch(h)` | 朝向角（MC 原始度数） |
-| `get_entity_dirx/_diry/_dirz(h)` | 单位视线向量 |
-| `get_entity_vx/_vy/_vz(h)` | 速度（格/tick，按相邻 tick 位置差分，首 tick 为 0） |
-| `get_entity_hp/_hp_max(h)` | 当前与最大生命值（仅生物，其他实体为 0） |
-| `get_entity_ground/_sneaking/_on_fire/_swimming/_sprinting(h)` | 状态标志（0/1） |
-| `get_world_day_time()`、`get_world_game_time()` | 主世界当日刻与总刻 |
-| `get_world_rain()`、`get_world_thunder()` | 降雨与雷暴强度（0~1，含平滑过渡） |
-| `get_world_moon_phase()` | 月相序号 0~7 |
+### 实体和世界属性参考
 
-参数 `h` 是 `defineEntity` 定义的句柄名，也可以是注册序号，必须是编译期常量。名称未定义或句柄未登记时
-编译期报错，服务端下发时另有预警日志。属性词表是封闭枚举 `EntityProp` / `WorldProp`。
+例子中的 `e` 由 `group.defineEntity("e", uuid)` 注册。命令使用 `then entity e <单实体>`。实体缺失时，
+`entity.e.exists` 及其余实体属性均为 0，各向量分量也为 0。
+
+| 属性 | 含义 |
+| --- | --- |
+| `entity.e.pos`、`entity.e.pos.x/y/z` | 世界位置，支持整向量或单分量 |
+| `entity.e.direction`、`entity.e.velocity` | 单位视线方向及速度，均可取 `.x/y/z`；速度为格/刻，首刻为 0 |
+| `entity.e.yaw`、`entity.e.pitch` | 朝向角，单位为度 |
+| `entity.e.hp`、`entity.e.maxHp` | 生命值，仅生物提供 |
+| `entity.e.ground`、`sneaking`、`onFire`、`swimming`、`sprinting` | 实体状态，0 或 1；后四项也带 `entity.e.` 前缀 |
+| `world.dayTime`、`world.gameTime` | 主世界当日刻与总刻 |
+| `world.rain`、`world.thunder` | 降雨及雷暴强度，0 到 1 |
+| `world.moonPhase` | 月相序号，0 到 7 |
+
+从旧公式迁移可参照 [属性名称迁移表](formula-migration.md)。
 
 `expression` 一旦出现即进入表达式模式，接管位置、颜色与缩放的最终解释权，`fadeIn` / `fadeOut` 因子仍
 叠加在其 alpha 上。协议里只有数据，不向客户端发送代码字节。表达式模式下糖指令一条都不执行。
@@ -652,7 +652,7 @@ handle.attachToLocal(entity.id, Vec3(0.0, 0.0, 0.6))   // 偏移随实体朝向
 | `ParticleHandle.attachTo(entity / uuid / entityId, offset)` | 实体（uuid 优先） | 世界空间，相对实体脚底 | 单粒子 |
 | `ParticleHandle.attachToLocal(...)` | 同上 | 实体局部，随朝向 | 单粒子 |
 | `ParticleGroup.followEntity(uuid, offset, local)` | 实体 UUID | 组轴心相对实体的偏移 | 整组 |
-| `ParticleGroup.defineEntity(handle, uuid)` | 实体 UUID | 供公式 `get_entity_*(handle)` 取值 | 表达式 |
+| `ParticleGroup.defineEntity(handle, uuid)` | 实体 UUID | 供公式 `entity.<handle>.<property>` 取值 | 表达式 |
 
 两段偏移不要隐式相加：要「实体 + 轴心」两层，先用 `followEntity` 把轴心钉在实体上，再用粒子的
 `offsetFromPivot(hx, hy, hz)` 表达相对轴心的位置。单粒子要贴实体就直接 `attachTo` / `attachToLocal`。

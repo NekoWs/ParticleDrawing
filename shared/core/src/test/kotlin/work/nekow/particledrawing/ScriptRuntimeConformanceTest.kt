@@ -89,7 +89,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun particleFieldReadWrite() {
         val h = Harness(
-            "func setup() { let p = this.spawn(); p.position = [1,2,3]; p.velocity = [4,5,6]; p.color = vec3(0.5, 0.25, 0.125); p.scale = 0.5; p.glow = 1; p.light = 12; p.life = 7; p.foo = 9; }",
+            "func setup() { let p = this.spawn(); p.pos = [1,2,3]; p.velocity = [4,5,6]; p.color = vec3(0.5, 0.25, 0.125); p.scale = 0.5; p.glow = 1; p.light = 12; p.life = 7; p.foo = 9; }",
         )
         h.setup()
         assertEquals(1, h.particles.size)
@@ -275,8 +275,8 @@ class ScriptRuntimeConformanceTest {
         assertEquals(2.0, host.fields["b"])
         assertEquals(1.0, host.scale[0], 1e-12)
 
-        // p.color.a / p.position.x 仍是向量分量，不落入自定义字段。
-        val h2 = Harness("func setup() { let p = this.spawn(); p.color.a = 0.25; p.position.x = 3; }")
+        // p.color.a / p.pos.x 仍是向量分量，不落入自定义字段。
+        val h2 = Harness("func setup() { let p = this.spawn(); p.color.a = 0.25; p.pos.x = 3; }")
         h2.setup()
         val host2 = h2.particles[0] as TestHost
         assertEquals(0.25, host2.color[3], 1e-12)
@@ -310,7 +310,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun compoundAssignmentOperators() {
         val h = Harness(
-            "func setup() { let p = this.spawn(); p.position = [1,2,3]; p.position += vec(4,5,6); p.position.x += 10; p.scale = p.position.x; }",
+            "func setup() { let p = this.spawn(); p.pos = [1,2,3]; p.pos += vec(4,5,6); p.pos.x += 10; p.scale = p.pos.x; }",
         )
         h.setup()
         val host = h.particles[0] as TestHost
@@ -349,7 +349,7 @@ class ScriptRuntimeConformanceTest {
         val h = Harness(
             "func setup() { this.spawn(); this.spawn(); }\n" +
                 "func process() { let p = this.spawn(); let a = [1, 2, 3, 4]; " +
-                "p.position.x = this.particles.size; p.position.y = this.particles.size(); p.position.z = a.size; }",
+                "p.pos.x = this.particles.size; p.pos.y = this.particles.size(); p.pos.z = a.size; }",
         )
         h.setup()
         h.process()
@@ -381,7 +381,7 @@ class ScriptRuntimeConformanceTest {
     fun particleListSizeAndIndexAccess() {
         val h = Harness(
             "func setup() { this.spawn(); this.spawn(); }\n" +
-                "func process() { let p = this.spawn(); p.position.x = this.particles.size(); p.position.y = this.particles[0].index; }",
+                "func process() { let p = this.spawn(); p.pos.x = this.particles.size(); p.pos.y = this.particles[0].index; }",
         )
         h.setup()
         h.process()
@@ -393,7 +393,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun controlFlow() {
         val h = Harness(
-            "func process() { let s = 0; for (let k = 0; k < 5; k = k + 1) { s = s + k; } while (s < 11) { s = s + 1; } let p = this.spawn(); if (s > 10) { p.position.x = s; } else { p.position.x = -1; } p.position.y = (s == 12) ? 2 : 0; }",
+            "func process() { let s = 0; for (let k = 0; k < 5; k = k + 1) { s = s + k; } while (s < 11) { s = s + 1; } let p = this.spawn(); if (s > 10) { p.pos.x = s; } else { p.pos.x = -1; } p.pos.y = (s == 12) ? 2 : 0; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -406,7 +406,7 @@ class ScriptRuntimeConformanceTest {
         val h = Harness(
             "func fib(nn) { if (nn < 2) { return nn; } return fib(nn-1) + fib(nn-2); }\n" +
                 "func fac(nn) { if (nn <= 1) { return 1; } return nn * fac(nn-1); }\n" +
-                "func process() { let p = this.spawn(); p.position.x = fib(6); p.position.y = fac(4); }",
+                "func process() { let p = this.spawn(); p.pos.x = fib(6); p.pos.y = fac(4); }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -417,7 +417,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun ternaryNewline() {
         val h = Harness(
-            "func process() { let p = this.spawn(); p.position.x = true ?\n 1 :\n 2; p.position.y = false\n ? 3\n : 4; }",
+            "func process() { let p = this.spawn(); p.pos.x = true ?\n 1 :\n 2; p.pos.y = false\n ? 3\n : 4; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -428,7 +428,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun vecMat() {
         val h = Harness(
-            "func process() { let p = this.spawn(); let v = vec(1,2,3); let w = v.rotateZ(PI/2); p.position = w; p.color = [w.len()/4, v.dot(w)/12, v.cross(w).y/10, 1]; }",
+            "func process() { let p = this.spawn(); let v = vec(1,2,3); let w = v.rotateZ(PI/2); p.pos = w; p.color = [w.len()/4, v.dot(w)/12, v.cross(w).y/10, 1]; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -443,7 +443,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun noiseRandSeeded() {
         val h0 = Harness(
-            "func process() { let p = this.spawn(); p.position.x = noise(p.index, 0.5, 1.5) * 10; p.position.y = rand() * 10; p.position.z = rand(7) * 10; }",
+            "func process() { let p = this.spawn(); p.pos.x = noise(p.index, 0.5, 1.5) * 10; p.pos.y = rand() * 10; p.pos.z = rand(7) * 10; }",
             seed = 42,
         )
         h0.process()
@@ -454,7 +454,7 @@ class ScriptRuntimeConformanceTest {
 
         // 同一 seed 下 rand() 序列一致
         val h1 = Harness(
-            "func process() { let p = this.spawn(); p.position.x = noise(p.index, 0.5, 1.5) * 10; p.position.y = rand() * 10; p.position.z = rand(7) * 10; }",
+            "func process() { let p = this.spawn(); p.pos.x = noise(p.index, 0.5, 1.5) * 10; p.pos.y = rand() * 10; p.pos.z = rand(7) * 10; }",
             seed = 42,
         )
         h1.process()
@@ -487,7 +487,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun multipleDeclaratorsLocalAndConstReadonly() {
         val h = Harness(
-            "func process() { let a = 2, b = 3, c = a + b; let p = this.spawn(); p.position.x = c; }",
+            "func process() { let a = 2, b = 3, c = a + b; let p = this.spawn(); p.pos.x = c; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -501,7 +501,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun logicalOperatorsReturnOperandValues() {
         val h = Harness(
-            "func process() { let a = 5 || 7; let b = 0 || 9; let c = 3 && 11; let d = 0 && 13; let p = this.spawn(); p.position.x = a; p.position.y = b; p.position.z = c; p.scale = d; }",
+            "func process() { let a = 5 || 7; let b = 0 || 9; let c = 3 && 11; let d = 0 && 13; let p = this.spawn(); p.pos.x = a; p.pos.y = b; p.pos.z = c; p.scale = d; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -514,7 +514,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun divisionGuardWithOrReturnsNumber() {
         val h = Harness(
-            "let n = 1\nfunc process() { let p = this.spawn(); p.position.x = 4 / (n - 1 || 1); }",
+            "let n = 1\nfunc process() { let p = this.spawn(); p.pos.x = 4 / (n - 1 || 1); }",
         )
         h.setup()
         h.process()
@@ -526,7 +526,7 @@ class ScriptRuntimeConformanceTest {
     fun particleFieldsNotShadowedBySetupGlobals() {
         val h = Harness(
             "let position = 99\nlet index = 88\n" +
-                "func process() { let p = this.spawn(); p.position = [5,5,5]; p.position.y = p.position.x; p.position.z = p.index; }",
+                "func process() { let p = this.spawn(); p.pos = [5,5,5]; p.pos.y = p.pos.x; p.pos.z = p.index; }",
         )
         h.setup()
         h.process()
@@ -539,7 +539,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun functionNamesCanBeVariables() {
         val h = Harness(
-            "func process() { let sin = 3; let p = this.spawn(); p.position.x = sin; p.position.y = sin(1); }",
+            "func process() { let sin = 3; let p = this.spawn(); p.pos.x = sin; p.pos.y = sin(1); }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -550,7 +550,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun fastMathUsesFastBuiltinsInProcess() {
         val h = Harness(
-            "func process() { let p = this.spawn(); p.position.x = sin(0.5); p.position.y = exp(1); p.position.z = atan(1); }",
+            "func process() { let p = this.spawn(); p.pos.x = sin(0.5); p.pos.y = exp(1); p.pos.z = atan(1); }",
             fastMath = true,
         )
         h.process()
@@ -564,7 +564,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun particleLifeWritable() {
         val h = Harness(
-            "func process() { let p = this.spawn(); p.position.x = p.life; p.life = 40.6; p.position.y = p.life; p.life = -3; p.position.z = p.life; }",
+            "func process() { let p = this.spawn(); p.pos.x = p.life; p.life = 40.6; p.pos.y = p.life; p.life = -3; p.pos.z = p.life; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -578,7 +578,7 @@ class ScriptRuntimeConformanceTest {
     fun durationFieldReadableInSetupAndProcess() {
         val h = Harness(
             "let d = 0\nfunc setup() { d = this.duration; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = d; p.position.y = this.duration; }",
+                "func process() { let p = this.spawn(); p.pos.x = d; p.pos.y = this.duration; }",
             duration = 40.0,
         )
         h.setup()
@@ -596,7 +596,7 @@ class ScriptRuntimeConformanceTest {
             "let d = -1.0\n" +
                 "func setup() { d = this.delta; }\n" +
                 "func tick() { d = this.delta; }\n" +
-                "func process() { let p = this.spawn(); p.position.x = this.delta; p.position.y = this.delta + d; }",
+                "func process() { let p = this.spawn(); p.pos.x = this.delta; p.pos.y = this.delta + d; }",
         )
         h.setup()
         assertEquals(0.0, h.obj.globals["d"])
@@ -612,14 +612,14 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun deltaDefaultsToZeroWithoutCallerValue() {
         // 没给 delta（首帧、setup 阶段）时读 0
-        val h = Harness("func process() { let p = this.spawn(); p.position.x = this.delta; }")
+        val h = Harness("func process() { let p = this.spawn(); p.pos.x = this.delta; }")
         h.process()
         assertEquals(0.0, (h.particles[0] as TestHost).pos[0], 1e-12)
     }
 
     @Test
     fun processTakesNoParameters() {
-        val h = Harness("func process() { let p = this.spawn(); p.position.x = this.duration; }", duration = 7.0)
+        val h = Harness("func process() { let p = this.spawn(); p.pos.x = this.duration; }", duration = 7.0)
         h.process(t = 5.0, deltaMs = 50.0)
         val host = h.particles[0] as TestHost
         assertEquals(7.0, host.pos[0], 1e-12)
@@ -645,7 +645,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun spawnConfigAppliesKnownFields() {
         val h = Harness(
-            "func setup() { let p = this.spawn({ position: [1,2,3], velocity: vec3(4,5,6), color: vec3(0.5, 0.25, 0.125), scale: 2, glow: 1, light: 5, life: 3, uv: [0.1, 0.2] }); }",
+            "func setup() { let p = this.spawn({ pos: [1,2,3], velocity: vec3(4,5,6), color: vec3(0.5, 0.25, 0.125), scale: 2, glow: 1, light: 5, life: 3, uv: [0.1, 0.2] }); }",
         )
         h.setup()
         val host = h.particles[0] as TestHost
@@ -673,7 +673,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun applyThisBindsToReceiver() {
         val h = Harness(
-            "func setup() { let p = this.spawn(); let r = p.apply { this.position = [4,5,6]; this.scale = 2 }; r.life = 7 }",
+            "func setup() { let p = this.spawn(); let r = p.apply { this.pos = [4,5,6]; this.scale = 2 }; r.life = 7 }",
         )
         h.setup()
         val host = h.particles[0] as TestHost
@@ -685,7 +685,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun vecMethodChainAndMultiline() {
         val h = Harness(
-            "func process() { let p = this.spawn(); let w = vec(1,0,0).rotateZ(PI/2)\n  .translate(0, 0, 5); p.position = w; }",
+            "func process() { let p = this.spawn(); let w = vec(1,0,0).rotateZ(PI/2)\n  .translate(0, 0, 5); p.pos = w; }",
         )
         h.process()
         val host = h.particles[0] as TestHost
@@ -697,7 +697,7 @@ class ScriptRuntimeConformanceTest {
     @Test
     fun colorMethodsAndConversions() {
         val h = Harness(
-            "func process() { let p = this.spawn(); let c = color(1,0,0,1).green(0.5); p.position.x = c.red(); p.position.y = c.toRGB().g; p.position.z = c.toHSV().v; p.scale = c.alpha(); }",
+            "func process() { let p = this.spawn(); let c = color(1,0,0,1).green(0.5); p.pos.x = c.red(); p.pos.y = c.toRGB().g; p.pos.z = c.toHSV().v; p.scale = c.alpha(); }",
         )
         h.process()
         val host = h.particles[0] as TestHost

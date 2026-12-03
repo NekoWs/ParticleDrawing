@@ -41,7 +41,7 @@ class AnimationBuilderTest {
                 duration = 100
                 seed = 3
                 variable("rad", 4.0)
-                source = "func setup() { global a = []; }\nfunc process(delta) { p = this.spawn(); p.position = vec3(0,0,0); }"
+                source = "func setup() { global a = []; }\nfunc process(delta) { p = this.spawn(); p.pos = vec3(0,0,0); }"
             }
         }
 
@@ -83,7 +83,7 @@ class AnimationBuilderTest {
             .function { f ->
                 f.id("fx0").center(0, 10, 0).duration(100).seed(3)
                     .variable("rad", 4.0)
-                    .source("func setup() { global a = []; }\nfunc process(delta) { p = this.spawn(); p.position = vec3(0,0,0); }")
+                    .source("func setup() { global a = []; }\nfunc process(delta) { p = this.spawn(); p.pos = vec3(0,0,0); }")
             }
             .group("g0", "p0")
             .groupSpinSpace("g0", true)

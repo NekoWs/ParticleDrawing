@@ -4,6 +4,7 @@ ParticleDrawing 是 NeoForge 的粒子绘制、编排和动画播放模组。选
 
 | 要完成的任务 | 从哪里开始 | 需要查参数时 |
 | --- | --- | --- |
+| 迁移旧公式和动画脚本 | [属性名称迁移](formula-migration.md) | [实体和世界属性](guide.md#实体和世界属性参考) |
 | 安装或确认版本 | [快速开始](getting-started.md) | [版本与配置差异](known-issues.md) |
 | 在聊天栏画出第一个图形 | [在聊天栏画圆](particle-commands.md#在聊天栏画圆) | [图元参数](command-v2-design.md#31-声明与几何) |
 | 从空目录写可部署的数据包 | [编写 ParticleDrawing 数据包](datapacks.md) | [常见命令示例](particle-commands.md) · [完整命令参考](command-v2-design.md) |

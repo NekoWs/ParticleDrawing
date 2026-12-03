@@ -206,7 +206,7 @@ data class ParameterInfo(val name: String, val kind: String, val unit: String)
 val PARAM_NAME = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
 val RESERVED_PARAM_NAMES = setOf(
     "i", "n", "t", "PI", "E",
-    "x", "y", "z", "r", "g", "b", "a", "vx", "vy", "vz", "sc", "glow", "light",
+    "pos", "color", "velocity", "acceleration", "scale", "world", "entity", "glow", "light",
 )
 
 /** 固定/常量表。 */

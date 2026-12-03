@@ -85,9 +85,9 @@ Nostalgia、Kappa 和 Chocapic13 在低内部分辨率下保留了裁剪后的�
 - 快照与定义的 JSON 解码严格：未知枚举、非法字段类型、非正版本号都会显式失败。
 - `births_per_tick` 预算按“绑定/重建来源时的一次性投放”扣减；standard 模式逐颗出生在客户端完成，服务端没有逐颗扣减点。
 - `Item` 所有者与 `GPU` 实例模式在运行时层返回 `unsupported`；定义引用目前支持命名发射器与命令回放，不解析锚点的发射器模板暂未接入。
-- `member_present` 只对带方块 ID 的成员有效：区域来源与 `from block` 会记录方块 ID；实体/点集成员、API 直接构造的成员恒为 `1`。`block_break` 在方块移除前触发，事件驱动守卫在同一次事件里读到的仍是 `1`，要跟“变空气”请用周期守卫。
+- `member.present` 只对带方块 ID 的成员有效：区域来源与 `from block` 会记录方块 ID；实体/点集成员、API 直接构造的成员恒为 `1`。`block_break` 在方块移除前触发，事件驱动守卫在同一次事件里读到的仍是 `1`，要跟“变空气”请用周期守卫。
 - `member_*` 输入只对成员级守卫有效；实例级守卫与事件过滤器在编译期拒绝引用，不会静默失效。
-- `member_present` 每次读取消耗 `queries_per_tick` 预算，且只在条件真正引用该变量时才读世界；预算耗尽按未知（`1`）处理。
+- `member.present` 每次读取消耗 `queries_per_tick` 预算，且只在条件真正引用该变量时才读世界；预算耗尽按未知（`1`）处理。
 - 无限寿命来源 `stop` 后条目会保留给后续 `clear/delete` 发 `REMOVE`；该维度没有在线玩家时条目会自动回收。停止条目与活跃来源分开计额（活跃 1024 + 停止待清理 256；同步来源 64 + 32），超出保留上限时最旧的停止条目会被强制 `REMOVE` 后回收，后续 `clear/delete` 对它变成 no-op。
 - standard/instanced 来源的运行时可见性撤销发送 `STOP`（现有粒子走完寿命），重新允许后重发 `START`；`burst` 一次性来源不重放、也不支持 owner 可见性门控。
 - 同维度重生不重发 standard 来源、不重复触发玩家事件；跨维度重生会补发 `player_leave`/`player_join`/`dimension_change`（NeoForge 的 `PlayerRespawnEvent` 不触发换维度事件）。

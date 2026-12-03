@@ -50,7 +50,7 @@ func setup() {
     let st_x = (st_p[st_a * 3] + (st_p[st_b * 3] - st_p[st_a * 3]) * st_t) / 64
     let st_y = (st_p[st_a * 3 + 1] + (st_p[st_b * 3 + 1] - st_p[st_a * 3 + 1]) * st_t) / 64
     let st_z = (st_p[st_a * 3 + 2] + (st_p[st_b * 3 + 2] - st_p[st_a * 3 + 2]) * st_t) / 64
-    p.position = [st_x, st_y, st_z]
+    p.pos = [st_x, st_y, st_z]
     i = i + 1
   }
 }

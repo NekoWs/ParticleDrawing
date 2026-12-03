@@ -112,7 +112,7 @@ func process() {
   let t = this.time / 1000
   let pulse = 0.5 + 0.5 * sin(t)
   let outer = 18 + 25 * pulse
-  p.position = [2 * cos(t), 0, 2 * sin(t)]
+  p.pos = [2 * cos(t), 0, 2 * sin(t)]
   p.lightIntensity = 0.4 + 0.6 * pulse
   p.lightShape = [12, outer, outer * 0.6, 1, 45 * t, -55, "smooth"]
 }

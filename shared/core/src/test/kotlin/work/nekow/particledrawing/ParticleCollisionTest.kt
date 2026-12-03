@@ -57,7 +57,7 @@ class ParticleCollisionTest {
         for (fast in listOf(true, false)) {
             val recipe = ParticleRecipe(
                 listOf(ParticleSeed(Vec3(0.0, 2.0, 0.0))),
-                collision = RecipeCollision.SOLID, motion = mapOf("y" to "-3"),
+                collision = RecipeCollision.SOLID, motion = mapOf("pos.y" to "-3"),
             )
             val runtime = RecipeRuntime(recipe, burst = true, preferFast = fast, world = TestSurface(10.0))
             val anchor = RecipeFrame(Vec3(4.0, 10.0, -8.0))
@@ -70,14 +70,14 @@ class ParticleCollisionTest {
     @Test
     fun `局部速度在旋转锚点下按世界法线反弹`() {
         val recipe = ParticleRecipe(listOf(ParticleSeed(Vec3.ZERO)), collision = RecipeCollision.SOLID,
-            birth = mapOf("vy" to "-1"), bounce = 0.5)
+            birth = mapOf("velocity.y" to "-1"), bounce = 0.5)
         val anchor = RecipeFrame(Vec3(8.0, 0.3, 4.0), yaw = 90f, pitch = 30f, local = true)
         val runtime = RecipeRuntime(recipe, burst = true, world = TestSurface(0.0))
         runtime.tickInFrame(anchor)
         runtime.tickInFrame(anchor)
         val particle = runtime.particles.single()
         assertEquals(CollisionMath.SURFACE_MARGIN, anchor.position(particle.x, particle.y, particle.z).y, 1e-7)
-        val worldVelocity = anchor.velocity(Vec3(particle.value("vx"), particle.value("vy"), particle.value("vz")))
+        val worldVelocity = anchor.velocity(Vec3(particle.value("velocity.x"), particle.value("velocity.y"), particle.value("velocity.z")))
         assertEquals(0.5 * kotlin.math.cos(Math.toRadians(30.0)), worldVelocity.y, 1e-7)
     }
 
@@ -110,13 +110,13 @@ class ParticleCollisionTest {
         }
         val recipe = ParticleRecipe(
             listOf(ParticleSeed(Vec3(0.5, 0.0, 0.0))), collision = RecipeCollision.SOLID,
-            birth = mapOf("vx" to "3"), bounce = 1.0, friction = 1.0, collisionSteps = 4,
+            birth = mapOf("velocity.x" to "3"), bounce = 1.0, friction = 1.0, collisionSteps = 4,
         )
         val runtime = RecipeRuntime(recipe, burst = true, world = world)
         runtime.tick()
         runtime.tick()
         assertEquals(0.5, runtime.particles.single().x, 5e-4)
-        assertEquals(-3.0, runtime.particles.single().value("vx"), 1e-9)
+        assertEquals(-3.0, runtime.particles.single().value("velocity.x"), 1e-9)
     }
 
     @Test

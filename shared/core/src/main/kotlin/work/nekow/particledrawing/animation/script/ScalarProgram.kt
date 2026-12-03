@@ -17,10 +17,10 @@ object Reg {
 
     /** 可写属性名 -> 寄存器槽；快路径与解释器共用这一张表。 */
     val ATTR_SLOTS: Map<String, Int> = linkedMapOf(
-        "x" to X, "y" to Y, "z" to Z,
-        "r" to R, "g" to G, "b" to B, "a" to A,
-        "vx" to VX, "vy" to VY, "vz" to VZ,
-        "sc" to SC, "glow" to GLOW, "light" to LIGHT,
+        "pos.x" to X, "pos.y" to Y, "pos.z" to Z,
+        "color.r" to R, "color.g" to G, "color.b" to B, "color.a" to A,
+        "velocity.x" to VX, "velocity.y" to VY, "velocity.z" to VZ,
+        "scale" to SC, "glow" to GLOW, "light" to LIGHT,
     )
 
     /** 把属性寄存器重置为默认值。 */
@@ -48,7 +48,7 @@ enum class ScalarOp(val pops: Int) {
 
     /** 比较与逻辑：结果写成 1.0 / 0.0，和条件求值的口径一致。 */
     LT(2), LE(2), GT(2), GE(2), EQ(2), NE(2),
-    AND(2), OR(2), NOT(1),
+    AND_NEXT(-1), OR_NEXT(-1), BOOL(1), NOT(1),
 
     F_SIN(1), F_COS(1), F_TAN(1),
     F_ASIN(1), F_ACOS(1), F_ATAN(1),
@@ -105,7 +105,6 @@ private val CHAR_OPS = mapOf(
 private val WORD_OPS = mapOf(
     "<" to ScalarOp.LT, "<=" to ScalarOp.LE, ">" to ScalarOp.GT, ">=" to ScalarOp.GE,
     "==" to ScalarOp.EQ, "!=" to ScalarOp.NE,
-    "&&" to ScalarOp.AND, "||" to ScalarOp.OR,
 )
 
 /**
@@ -116,7 +115,7 @@ private val WORD_OPS = mapOf(
  */
 private val CONDITION_OPS = setOf(
     ScalarOp.LT, ScalarOp.LE, ScalarOp.GT, ScalarOp.GE, ScalarOp.EQ, ScalarOp.NE,
-    ScalarOp.AND, ScalarOp.OR, ScalarOp.NOT,
+    ScalarOp.NOT,
 )
 
 /** 编译后的纯标量指令序列。 */
@@ -130,7 +129,9 @@ class ScalarProgram(
         val args = this.args
         val consts = this.consts
         var sp = 0
-        for (idx in ops.indices) {
+        var next = 0
+        while (next < ops.size) {
+            val idx = next++
             when (ops[idx]) {
                 ScalarOp.PUSH_CONST -> stack[sp++] = consts[args[idx]]
                 ScalarOp.PUSH_REG -> stack[sp++] = regs[args[idx]]
@@ -154,8 +155,20 @@ class ScalarProgram(
                 ScalarOp.GE -> { sp--; stack[sp - 1] = if (stack[sp - 1] >= stack[sp]) 1.0 else 0.0 }
                 ScalarOp.EQ -> { sp--; stack[sp - 1] = if (stack[sp - 1] == stack[sp]) 1.0 else 0.0 }
                 ScalarOp.NE -> { sp--; stack[sp - 1] = if (stack[sp - 1] != stack[sp]) 1.0 else 0.0 }
-                ScalarOp.AND -> { sp--; stack[sp - 1] = if (stack[sp - 1] != 0.0 && stack[sp] != 0.0) 1.0 else 0.0 }
-                ScalarOp.OR -> { sp--; stack[sp - 1] = if (stack[sp - 1] != 0.0 || stack[sp] != 0.0) 1.0 else 0.0 }
+                ScalarOp.AND_NEXT, ScalarOp.OR_NEXT -> {
+                    val value = stack[sp - 1]
+                    val truth = value != 0.0 && !value.isNaN()
+                    if (truth == (ops[idx] == ScalarOp.OR_NEXT)) {
+                        stack[sp - 1] = if (truth) 1.0 else 0.0
+                        next = args[idx]
+                    } else {
+                        sp--
+                    }
+                }
+                ScalarOp.BOOL -> {
+                    val value = stack[sp - 1]
+                    stack[sp - 1] = if (value != 0.0 && !value.isNaN()) 1.0 else 0.0
+                }
                 ScalarOp.NOT -> stack[sp - 1] = if (stack[sp - 1] == 0.0) 1.0 else 0.0
                 ScalarOp.F_SIN -> stack[sp - 1] = sin(stack[sp - 1])
                 ScalarOp.F_COS -> stack[sp - 1] = cos(stack[sp - 1])
@@ -283,9 +296,19 @@ class VarDef(val name: String, val base: Double, val kf: List<Keyframe>)
  * @param extNames 外部输入通道变量名（如实体坐标 e_x/e_y/e_z），只登记槽位、不生成求值程序
  */
 fun compileFunctionObject(code: String, varDefs: List<VarDef>, extNames: List<String> = emptyList()): CompiledFunction? {
-    // 快路径逐栈求值，&& / || 目前不短路；右侧含除零/mod 等可抛错调用时与解释器分叉。
-    // 在实现条件跳转前，含逻辑运算符的代码一律回退解释器，保证语义一致。
-    if ("&&" in code || "||" in code) return null
+    val statements = try {
+        GroupFormulaInputs(emptyMap()).bindBlock(code)
+    } catch (_: ScriptException) {
+        return null
+    }
+    return compileScalarBlock(statements, varDefs, extNames)
+}
+
+internal fun compileScalarBlock(
+    statements: List<Node>,
+    varDefs: List<VarDef>,
+    extNames: List<String>,
+): CompiledFunction? {
     val extCount = extNames.size
     val varCount = varDefs.size
     val nameToSlot = HashMap<String, Int>((varCount + extCount) * 2)
@@ -295,7 +318,7 @@ fun compileFunctionObject(code: String, varDefs: List<VarDef>, extNames: List<St
     val varConsts = tryFoldConsts(varDefs)
     val varsResult = if (varConsts == null) compileVarPrograms(varDefs, Reg.VAR_START + extCount) else null
 
-    val codeResult = compileScalarCode(code, nameToSlot, extCount + varCount) ?: return null
+    val codeResult = compileScalarCode(statements, nameToSlot, extCount + varCount) ?: return null
 
     val regCount = Reg.VAR_START + extCount + varCount + codeResult.tempCount
     val stackSize = maxOf(
@@ -419,27 +442,33 @@ fun compileRegisterCode(
 
 /** 把一条表达式解析成 AST；语法错误或空表达式返回 null。 */
 fun parseExpressionNode(expr: String): Node? = try {
-    (parseStatements("__pd_tmp = ($expr)").singleOrNull() as? AssignNode)?.value
+    parseExpression(expr)
 } catch (_: Exception) {
     null
 }
 
 /** 编译代码块为纯标量指令序列；含向量/矩阵/分量访问/拆包/未知符号时返回 null。 */
-private fun compileScalarCode(code: String, nameToSlot: Map<String, Int>, varCount: Int): ScalarCodeResult? {
-    val statements = try {
-        parseStatements(code)
-    } catch (_: Exception) {
-        return null
-    }
-
+private fun compileScalarCode(statements: List<Node>, nameToSlot: Map<String, Int>, varCount: Int): ScalarCodeResult? {
     // 把解包写法摊平成逐名赋值，核心编译只认「一个目标 + 一个表达式」
     val assigns = ArrayList<Pair<String, Node>>()
     for (stmt in statements) {
         val assign = stmt as? AssignNode ?: return null
+        val whole = (assign.target as? VarTarget)?.name?.let(groupVectors::get)
+        if (whole != null) {
+            val array = assign.value as? ArrayNode ?: return null
+            if (array.items.size != whole.size) return null
+            val temps = array.items.mapIndexed { index, value ->
+                val name = "\$vector${assigns.size}_$index"
+                assigns += name to value
+                name
+            }
+            for (i in whole.indices) assigns += whole[i] to VarNode(temps[i], assign.line, assign.col)
+            continue
+        }
         val targets = when (val target = assign.target) {
             is VarTarget -> listOf(target.name)
             is UnpackTarget -> target.names
-            else -> return null
+            else -> listOf(target.formulaName()?.takeIf { it in Reg.ATTR_SLOTS } ?: return null)
         }
         val values = when (val value = assign.value) {
             is ArrayNode -> {
@@ -519,13 +548,19 @@ private fun emitExpr(
             }
         }
         is BinaryNode -> {
+            if (node.op == "&&" || node.op == "||") {
+                if (!allowCond || !emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, true, constantValues)) return false
+                val jump = ops.size
+                push(if (node.op == "&&") ScalarOp.AND_NEXT else ScalarOp.OR_NEXT, 0, -1)
+                if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, true, constantValues)) return false
+                apply(ScalarOp.BOOL)
+                args[jump] = ops.size
+                return true
+            }
             val op = node.op.singleOrNull()?.let { CHAR_OPS[it] } ?: WORD_OPS[node.op] ?: return false
-            // 比较/逻辑的结果是布尔：只有条件位置才允许
             if (op in CONDITION_OPS && !allowCond) return false
-            // && 和 || 的两侧都是条件，比较的两侧和算术的两侧都是数值
-            val operandCond = op == ScalarOp.AND || op == ScalarOp.OR
-            if (!emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, operandCond, constantValues)) return false
-            if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, operandCond, constantValues)) return false
+            if (!emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, false, constantValues)) return false
+            if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, false, constantValues)) return false
             return apply(op)
         }
         is CallNode -> {

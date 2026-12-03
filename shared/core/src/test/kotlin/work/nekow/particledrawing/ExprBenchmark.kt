@@ -12,10 +12,10 @@ import kotlin.test.assertNull
 
 /** 含向量/矩阵/分量访问的代码块：快路径编译必须返回 null，交给调用方回退解释器。 */
 private val NON_SCALAR_BLOCKS = listOf(
-    "vec 拆包" to "[x,y,z] = vec(1,2,3);",
-    "分量访问" to "x = v.x;\ny = v.y;",
-    "dot" to "x = dot(vec(1,0,0), vec(0,1,0));",
-    "rotX" to "m = rotX(t);\n[x,y,z] = [0,0,0];",
+    "vec 拆包" to "pos = vec(1,2,3);",
+    "分量访问" to "pos.x = v.x;\ny = v.y;",
+    "dot" to "pos.x = dot(vec(1,0,0), vec(0,1,0));",
+    "rotX" to "m = rotX(t);\npos = [0,0,0];",
 )
 
 /**
@@ -30,17 +30,17 @@ fun main() {
         Preset(
             "sphere",
             listOf("rad" to "3"),
-            "th = acos(1-2*(i+0.5)/n);\nph = i*PI*(3-sqrt(5));\n[x,y,z] = [rad*sin(th)*cos(ph), rad*cos(th), rad*sin(th)*sin(ph)];\n[r,g,b,a] = [1,1,1,1];\nglow = 1;\nlight = 12",
+            "th = acos(1-2*(i+0.5)/n);\nph = i*PI*(3-sqrt(5));\npos = [rad*sin(th)*cos(ph), rad*cos(th), rad*sin(th)*sin(ph)];\ncolor = [1,1,1,1];\nglow = 1;\nlight = 12",
         ),
         Preset(
             "cube",
             listOf("edge" to "4", "sx" to "8", "sy" to "8", "sz" to "8"),
-            "[x,y,z] = [((floor(i/(sy*sz)))/(sx-1)-0.5)*edge, ((floor((i%(sy*sz))/sz))/(sy-1)-0.5)*edge, ((i%sz)/(sz-1)-0.5)*edge];\n[r,g,b,a] = [1,1,1,1];\nglow = 0;\nlight = 0",
+            "pos = [((floor(i/(sy*sz)))/(sx-1)-0.5)*edge, ((floor((i%(sy*sz))/sz))/(sy-1)-0.5)*edge, ((i%sz)/(sz-1)-0.5)*edge];\ncolor = [1,1,1,1];\nglow = 0;\nlight = 0",
         ),
         Preset(
             "torus",
             listOf("major" to "3", "minor" to "1", "m" to "24", "k" to "12"),
-            "th = i%k/k*2*PI;\nph = floor(i/k)/m*2*PI;\n[x,y,z] = [(major+minor*cos(th))*cos(ph), minor*sin(th), (major+minor*cos(th))*sin(ph)];\n[r,g,b,a] = [1,1,1,1];\nglow = 1;\nlight = 10",
+            "th = i%k/k*2*PI;\nph = floor(i/k)/m*2*PI;\npos = [(major+minor*cos(th))*cos(ph), minor*sin(th), (major+minor*cos(th))*sin(ph)];\ncolor = [1,1,1,1];\nglow = 1;\nlight = 10",
         ),
         Preset(
             "star",
@@ -101,10 +101,10 @@ class ExprBenchmarkConsistencyTest {
 
     /** 公式里的输出名 -> 属性寄存器下标，与 ScalarProgram 的 ATTR_SLOTS 同一张表。 */
     private val attrSlots = mapOf(
-        "x" to Reg.X, "y" to Reg.Y, "z" to Reg.Z,
-        "r" to Reg.R, "g" to Reg.G, "b" to Reg.B, "a" to Reg.A,
-        "vx" to Reg.VX, "vy" to Reg.VY, "vz" to Reg.VZ,
-        "sc" to Reg.SC, "glow" to Reg.GLOW, "light" to Reg.LIGHT,
+        "pos.x" to Reg.X, "pos.y" to Reg.Y, "pos.z" to Reg.Z,
+        "color.r" to Reg.R, "color.g" to Reg.G, "color.b" to Reg.B, "color.a" to Reg.A,
+        "velocity.x" to Reg.VX, "velocity.y" to Reg.VY, "velocity.z" to Reg.VZ,
+        "scale" to Reg.SC, "glow" to Reg.GLOW, "light" to Reg.LIGHT,
     )
 
     private val sampleI = listOf(0.0, 0.5, 1.0, 7.0, 63.5, 64.0, 200.0)
@@ -119,32 +119,32 @@ class ExprBenchmarkConsistencyTest {
                 """
                 th = acos(1-2*(i+0.5)/n);
                 ph = i*PI*(3-sqrt(5));
-                x = rad*sin(th)*cos(ph);
-                y = rad*cos(th);
-                z = rad*sin(th)*sin(ph);
-                sc = 1 + 0.5*rand(i);
+                pos.x = rad*sin(th)*cos(ph);
+                pos.y = rad*cos(th);
+                pos.z = rad*sin(th)*sin(ph);
+                scale = 1 + 0.5*rand(i);
                 """,
-                listOf("x", "y", "z", "sc"),
+                listOf("pos.x", "pos.y", "pos.z", "scale"),
             ),
             Formula(
                 "标量函数表", emptyList(),
                 """
-                r = clamp(i/n, 0, 1);
-                g = 0 + (1 - 0) * i/n;
-                b = smoothstep(0, n, i);
-                a = 1 - fract(i/n);
-                vx = pow(i, 0.5) * sign(i - n/2);
-                vy = mod(i, 7) - 3;
-                vz = min(i, n-i) + max(-i, 0);
+                color.r = clamp(i/n, 0, 1);
+                color.g = 0 + (1 - 0) * i/n;
+                color.b = smoothstep(0, n, i);
+                color.a = 1 - fract(i/n);
+                velocity.x = pow(i, 0.5) * sign(i - n/2);
+                velocity.y = mod(i, 7) - 3;
+                velocity.z = min(i, n-i) + max(-i, 0);
                 glow = step(0.5, fract(i*0.25));
                 light = floor(abs(sin(i)) * 16);
                 """,
-                listOf("r", "g", "b", "a", "vx", "vy", "vz", "glow", "light"),
+                listOf("color.r", "color.g", "color.b", "color.a", "velocity.x", "velocity.y", "velocity.z", "glow", "light"),
             ),
             Formula(
                 "一元负号与幂", emptyList(),
-                "x = -2^2; y = 2^-3; z = round(-0.5);",
-                listOf("x", "y", "z"),
+                "pos.x = -2^2; pos.y = 2^-3; pos.z = round(-0.5);",
+                listOf("pos.x", "pos.y", "pos.z"),
             ),
         )
         for (f in formulas) {
