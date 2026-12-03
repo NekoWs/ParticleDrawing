@@ -20,25 +20,26 @@ python -B tools/recording/record.py `
 
 默认分辨率为 1280×720，进入场景后等待 3 秒，再预录 0.5 秒并在触发后录 7 秒。`--width`、`--height`、`--warmup`、`--preroll`、`--seconds` 可分别调整。每个渲染帧都会录入，成片以可变帧率保留帧间时间。实际帧率取决于游戏渲染、显卡读回与磁盘吞吐，工具结束后会打印实测帧率。MP4 为无声视频，录制期间需要额外磁盘空间存放原始帧。用 `--help` 查看完整参数。
 
-## 开光影录制
+## 用启动器实例跑测试
 
-使用已安装 Iris、兼容 Sodium 和光影包的 NeoForge 单人客户端。先构建同一 Minecraft 版本的 ParticleDrawing JAR，再指定实例目录、包名和成品 JAR。实例需已下载所需资源，并在 `.minecraft/versions` 下提供完整合并的版本 JSON。
+先通过启动器运行一次 NeoForge 实例，下载所需资源。用 `--instance` 指向 Prism 实例目录（含 `mmc-pack.json`），或 PCL、HMCL 等启动器的游戏目录（含 `mods/` 和 `config/`）。工具使用实例现有的 ParticleDrawing，或用 `--mod-jar` 给副本换上同一加载器和 Minecraft 版本的新构建。录制需要含后台录制功能的 ParticleDrawing JAR。
 
 ```powershell
-$instance = Join-Path $env:APPDATA '.minecraft/versions/26.2'
-$modJar = Get-ChildItem 'platforms/neoforge-26.2/build/libs/particledrawing-26.2-neoforge-*.jar' |
-  Where-Object Name -NotLike '*-sources.jar' | Sort-Object LastWriteTime -Descending |
-  Select-Object -First 1
+$instance = Join-Path $env:APPDATA 'PrismLauncher/instances/26.3'
 
 python -B tools/recording/record.py `
-  --instance $instance --shader-pack 'BSL_v10.1.8.zip' --mod-jar $modJar.FullName `
-  --world (Join-Path $instance 'saves/新的世界') `
+  --instance $instance `
+  --world (Join-Path $instance 'minecraft/saves/pdlights') `
   --setup path/to/setup.mcfunction `
-  --scene path/to/scene.mcfunction `
-  --output build/recordings/cube-bsl.mp4
+  --output build/recordings/lights.png --diagnostics
 ```
 
-工具会复制实例的模组、配置、选中的光影包和存档，替换副本中的 ParticleDrawing 后以离线单人模式启动。Iris 确认光影已生效后才开始录制。原实例及存档保持原样。开光影时仍在独立的隐藏桌面录制每个渲染帧。
+输出扩展名决定截图或录像。PNG 在执行 `--setup` 和 `--scene` 后等待 `--warmup`，再保存一帧。MP4 使用上文的预录和触发时序。工具在隐藏桌面启动临时单人实例，复制存档、已启用的模组、游戏选项、配置、资源包、光影包和动画，直接读取启动器缓存的游戏库与资源。
+
+- 游戏目录内有同名版本 JSON 时直接读取，支持 `inheritsFrom`。共用游戏目录或自定义目录用 `--version-json` 指向安装好的版本 JSON。版本 JSON 在 `versions/` 体系之外时，用 `--minecraft-root` 指定包含 `assets/`、`libraries/` 和 `versions/` 的目录。
+- Prism 默认读取缓存的 Minecraft、LWJGL 和 NeoForge 组件，并尝试使用实例配置的 Java。Prism 实例与缓存分开存放时，用 `--minecraft-root` 指向包含 `meta/`、`libraries/` 和 `assets/` 的目录。需要指定 Java 时用 `--java-home`。
+- 自定义启动器布局或带自定义组件的实例可用 `--launch-args` 提供启动描述。文件是 JSON 字符串数组，按原顺序写入 JVM 参数、主类和游戏参数，每个参数独立一项。将 `--gameDir` 的值写成 `${game_directory}`，类路径与资源路径使用绝对路径，原生库提取目录可用 `${natives_directory}`。移除已有的分辨率与 Quick Play 参数，让工具按本次测试补上。账户字段可使用 `${auth_player_name}`、`${auth_uuid}` 和 `${auth_access_token}`，测试使用离线身份。
+- 默认沿用实例的光影配置。需要指定光影时，加 `--shader-pack '包名.zip'`。Iris 确认光影生效后才开始截图或录制。
 
 ## 单帧截图
 
