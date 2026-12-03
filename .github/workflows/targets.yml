@@ -8,6 +8,9 @@ on:
       release_loader:
         type: string
         default: all
+      build_scope:
+        type: boolean
+        default: false
     outputs:
       neoforge:
         value: ${{ jobs.targets.outputs.neoforge }}
@@ -15,6 +18,8 @@ on:
         value: ${{ jobs.targets.outputs.fabric }}
       release:
         value: ${{ jobs.targets.outputs.release }}
+      core:
+        value: ${{ jobs.targets.outputs.core }}
 
 jobs:
   targets:
@@ -23,14 +28,18 @@ jobs:
       neoforge: ${{ steps.targets.outputs.neoforge }}
       fabric: ${{ steps.targets.outputs.fabric }}
       release: ${{ steps.targets.outputs.release }}
+      core: ${{ steps.targets.outputs.core }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: ${{ inputs.build_scope && '0' || '1' }}
       - id: targets
         shell: python
         env:
           RELEASE_LOADER: ${{ inputs.release_loader }}
+          BUILD_SCOPE: ${{ inputs.build_scope }}
+          GH_TOKEN: ${{ inputs.build_scope && github.token || '' }}
         run: |
           import json
           import os
@@ -64,7 +73,15 @@ jobs:
               release = [target for target in release if target['loader'] == loader]
               if not release:
                   raise SystemExit(f'No release targets for {loader}')
+          core = True
+          if os.environ['BUILD_SCOPE'] == 'true':
+              import sys
+              sys.path.insert(0, str(Path('.github/scripts').resolve()))
+              from build_scope import select
+
+              neoforge, fabric, core = select(neoforge, fabric)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as outputs:
               print('neoforge=' + json.dumps(neoforge), file=outputs)
               print('fabric=' + json.dumps(fabric), file=outputs)
               print('release=' + json.dumps(release), file=outputs)
+              print('core=' + json.dumps(core), file=outputs)
