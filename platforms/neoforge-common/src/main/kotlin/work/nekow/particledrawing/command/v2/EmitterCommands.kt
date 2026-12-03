@@ -39,13 +39,14 @@ internal object EmitterCommands {
     }
 
     fun parse(op: String, input: CommandInput, source: CommandSourceStack): () -> Int {
+        input.contextualHints()
         val dimension = ParticleUtils.dimensionUUID(source.level)
         val names = CommandParticleRecipes.names(dimension)
         return when (op) {
             "emitter" -> {
                 val op = input.takeChoice(operations)
                 if (op != null) return operate(input, source, dimension, names, op)
-                val name = input.name(names, reserved = operations)
+                val name = input.name(names, reserved = operations, argument = CommandInput.Argument.NAME)
                 val declaration = EmitterDeclaration.parse(input, names)
                 val launch = input.launch()
                 val dryrun = input.end()
@@ -85,8 +86,10 @@ internal object EmitterCommands {
                 val template = input.name(templates[dimension]?.keys.orEmpty())
                 input.expect("as")
                 val name = input.name(names)
-                val without = EmitterDeclaration.without(input)
-                val declaration = EmitterDeclaration.parse(input, names)
+                val saved = templates[dimension]?.get(template).takeIf { input.suggesting }
+                val variables = saved?.snapshot?.recipe?.variables?.keys.orEmpty() + saved?.declaration?.declaredVariables().orEmpty()
+                val without = EmitterDeclaration.without(input, variables)
+                val declaration = EmitterDeclaration.parse(input, names, without.variablesAfterRemoval(variables))
                 val launch = input.launch()
                 val dryrun = input.end()
                 command {
@@ -240,9 +243,11 @@ internal object EmitterCommands {
                 }
             }
             "edit" -> {
-                val without = EmitterDeclaration.without(input)
-                val declaration = EmitterDeclaration.parse(input, names)
-                if (without.empty && declaration.empty) input.invalid("configuration changes")
+                val variables = if (input.suggesting) CommandParticleRecipes.find(dimension, name)?.recipe?.variables?.keys.orEmpty()
+                    else emptySet()
+                val without = EmitterDeclaration.without(input, variables)
+                val declaration = EmitterDeclaration.parse(input, names, without.variablesAfterRemoval(variables))
+                if (!input.suggesting && without.empty && declaration.empty) input.invalid("configuration changes")
                 val dryrun = input.end()
                 command {
                     val existing = CommandParticleRecipes.get(dimension, name)

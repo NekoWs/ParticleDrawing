@@ -2,7 +2,6 @@ package work.nekow.particledrawing.command.runtime
 
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
@@ -103,14 +102,7 @@ internal object RuntimeCommands {
         context: com.mojang.brigadier.context.CommandContext<CommandSourceStack>,
     ): CompletableFuture<Suggestions> {
         val forward = CommandInput(builder.remaining, suggesting = true, suggestionSource = source)
-        try {
-            parse(forward, source)
-        } catch (_: CommandSyntaxException) {
-            // 不完整输入由同一解析器给出候选
-        } catch (_: RuntimeException) {
-            // 保留出错位置前的候选
-        }
-        return forward.buildSuggestions(builder, context)
+        return forward.editSuggestions(builder, context) { parse(forward, source) }
     }
 
     private fun parse(input: CommandInput, source: CommandSourceStack): () -> Int {

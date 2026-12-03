@@ -2,7 +2,6 @@ package work.nekow.particledrawing.command.v2
 
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
-import com.mojang.brigadier.exceptions.CommandSyntaxException
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import work.nekow.particledrawing.command.CommandFailureReporter
@@ -51,14 +50,7 @@ internal object ParticleCommandsV2 {
         Commands.argument(INPUT, StringArgumentType.greedyString())
             .suggests { ctx, builder ->
                 val input = CommandInput(builder.remaining, suggesting = true, suggestionSource = ctx.source)
-                try {
-                    parse(input, ctx.source)
-                } catch (_: CommandSyntaxException) {
-                    // 不完整的参数由同一解析器给出候选。
-                } catch (_: RuntimeException) {
-                    // 保留出错位置之前的候选。
-                }
-                input.buildSuggestions(builder, ctx)
+                input.editSuggestions(builder, ctx) { parse(input, ctx.source) }
             }
             .executes { ctx ->
                 CommandFailureReporter.execute(ctx, path) {

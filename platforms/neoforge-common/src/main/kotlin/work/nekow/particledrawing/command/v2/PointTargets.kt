@@ -117,7 +117,7 @@ internal object PointTargets {
 
     private fun count(input: CommandInput, label: String, allowAll: Boolean): Int? {
         if (allowAll) {
-            input.suggest(listOf("all"))
+            input.suggest(listOf("all"), keyword = true)
             if (input.take("all")) return null
         }
         return input.integer(label, 1, MAX_POINTS)
@@ -137,7 +137,7 @@ internal object PointTargets {
                 localFiles(Path.of(directory), suffix)
             }
         }
-        val path = input.value("path")
+        val path = input.value("path", argument = CommandInput.Argument.PATH.takeIf { input.suggesting })
         if (resource) ResourceId.parse(path)
         return SampleAsset(path, resource)
     }

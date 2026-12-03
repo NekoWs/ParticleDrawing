@@ -10,6 +10,7 @@
     "TerrainLightMixin",
     "EntityRendererMixin",
     "ClientSuggestionProviderMixin",
+    "CommandSuggestionsMixin",
     "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
     "IrisFinalPassMixin",

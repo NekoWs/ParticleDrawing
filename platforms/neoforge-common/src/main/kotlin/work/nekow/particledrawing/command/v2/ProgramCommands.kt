@@ -55,7 +55,7 @@ internal object ProgramCommands {
     private fun block(input: CommandInput): List<Node> = buildList {
         while (input.take("then")) {
             if (size == MAX_CHAIN) input.invalid("up to $MAX_CHAIN actions")
-            input.suggest(compositionSuggestions)
+            input.suggest(compositionSuggestions, keyword = true)
             add(node(input))
         }
     }
@@ -63,11 +63,9 @@ internal object ProgramCommands {
     private fun node(input: CommandInput): Node = when (input.peek()) {
         "if" -> {
             input.take("if")
-            input.suggest(listOf(IF_EXAMPLE))
+            input.suggest(listOf(IF_EXAMPLE), keyword = true)
             // 条件不需要引号：一直读到 then/else/end，写成带引号的整串也接受。
-            val condition = buildList {
-                while (input.peek().isNotEmpty() && input.peek() !in terminators) add(input.value("condition"))
-            }.joinToString(" ").ifEmpty { input.invalid("condition") }
+            val condition = input.condition(terminators)
             ScriptRuntime.ExpressionRunner(condition)
             val thenMark = input.mark()
             block(input)
@@ -82,7 +80,7 @@ internal object ProgramCommands {
         }
         "repeat" -> {
             input.take("repeat")
-            input.suggest(listOf(REPEAT_EXAMPLE))
+            input.suggest(listOf(REPEAT_EXAMPLE), keyword = true)
             val times = input.integer("times", 1, MAX_REPEAT)
             val bodyMark = input.mark()
             block(input)
@@ -281,19 +279,24 @@ internal object ProgramCommands {
             "expression" -> {
                 val local = input.take("local")
                 val duration = ticks()
-                val code = input.formula("assignment block")
+                val code = input.formula("assignment block", assignmentBlock = true)
                 GroupExpressionOutputs.validate(code)
                 step(Action.Expression(duration, code, local))
             }
             "entity" -> {
                 val handle = GroupActions.requireName(input.value("handle"))
                 val selector = input.entity()
+                input.formulaEntity(handle)
                 deferred { source -> Step(Action.Entity(handle, selector.resolve(source).uuid)) }
             }
             "variable" -> {
                 val verb = input.choice(listOf("set", "live", "ease"))
-                val variable = GroupActions.requireName(input.value("variable"))
-                if (verb == "set") step(Action.VariableSet(variable, input.number("value")))
+                val variable = GroupActions.requireName(input.value("variable", argument = CommandInput.Argument.VARIABLE))
+                if (verb == "set") {
+                    val value = input.variableValue("value")
+                    input.formulaName(variable)
+                    step(Action.VariableSet(variable, value))
+                }
                 else {
                     val formula = input.formula("value")
                     ScriptRuntime.ExpressionRunner(formula)
@@ -333,7 +336,7 @@ internal object ProgramCommands {
 
     fun morph(input: CommandInput): MorphConfig {
         val config = MorphConfig()
-        input.suggest(listOf("slots", "target"))
+        input.suggest(listOf("slots", "target"), keyword = true)
         if (input.take("target")) {
             when (val spec = PointTargets.parse(input, allowAll = true)) {
                 // 公式目标与旧 slots 是同一个东西：保留公式校验、动态槽位与 t 语义。
@@ -354,7 +357,7 @@ internal object ProgramCommands {
             config.position = input.formula("position")
         }
         val seen = hashSetOf<String>()
-        input.suggest(morphFields)
+        input.suggest(morphFields, keyword = true)
         while (input.peek() in morphFields) {
             val field = input.choice(morphFields, candidates = morphFields - seen)
             if (!seen.add(field)) input.invalid("distinct morph field", field)
@@ -387,7 +390,7 @@ internal object ProgramCommands {
                 "attributes" -> config.attributes = input.boolean()
                 "space" -> config.space = MorphSpace.valueOf(input.choice(listOf("world", "local")).uppercase())
             }
-            input.suggest(morphFields - seen)
+            input.suggest(morphFields - seen, keyword = true)
         }
         return config
     }

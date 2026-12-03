@@ -13,6 +13,7 @@
     "CameraMixin",
     "ClientLightOcclusionMixin",
     "ClientSuggestionProviderMixin",
+    "CommandSuggestionsMixin",
     "EntityRendererMixin",
     "ParticleAdmissionMixin",
     "SceneParticlePassMixin",

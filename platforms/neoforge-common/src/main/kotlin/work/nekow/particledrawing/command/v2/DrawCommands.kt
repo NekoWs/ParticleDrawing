@@ -200,7 +200,8 @@ internal object DrawCommands {
             }
             "expr" -> {
                 integer("count", 48)
-                formula = input.formula("position")
+                formula = input.formula("position", variables = setOf("i", "n", "u"))
+                if (input.suggesting) vectorExpression(formula)
             }
         }
         val options = linkedMapOf<String, String>()
@@ -228,6 +229,7 @@ internal object DrawCommands {
         if (stagger != 0 && shape in setOf("field", "dot")) input.invalid("stagger 0 for $shape", stagger.toString())
         val entrance = if (input.take("enter")) entrance(input) else null
         val appearance = if (quick && "glow" !in look) look + ("glow" to "true") else look
+        if (input.suggesting) CommandLook.options(appearance, options)
         val origin = when {
             hasStart -> start
             segment -> lineStart

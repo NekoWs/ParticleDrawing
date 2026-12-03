@@ -1,12 +1,17 @@
 package work.nekow.particledrawing
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException
+import com.mojang.brigadier.context.StringRange
+import com.mojang.brigadier.suggestion.Suggestion
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import com.mojang.brigadier.suggestion.Suggestions
+import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
+import work.nekow.particledrawing.command.CommandPreview
 import work.nekow.particledrawing.command.CommandSuggestionCatalog
+import work.nekow.particledrawing.command.CommandSuggestionRange
 import work.nekow.particledrawing.command.v2.CommandInput
 import work.nekow.particledrawing.command.v2.CommandLook
 import work.nekow.particledrawing.command.v2.EmitterDeclaration
@@ -16,6 +21,8 @@ import work.nekow.particledrawing.command.v2.PointSetCommands
 import work.nekow.particledrawing.command.v2.PointTarget
 import work.nekow.particledrawing.command.v2.PointTargets
 import work.nekow.particledrawing.command.v2.ProgramCommands
+import work.nekow.particledrawing.i18n.component
+import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.pointset.PointAxis
 import work.nekow.particledrawing.pointset.PointTransform
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
@@ -24,6 +31,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ParticleCommandV2InputTest {
@@ -138,6 +146,258 @@ class ParticleCommandV2InputTest {
         input.expect("sample")
         input.take("count")
         assertTrue(input.suggestions(SuggestionsBuilder(raw, 0)).build().isEmpty)
+    }
+
+    @Test fun previewReportsTheInvalidTokenAndSurvivesTheVanillaSuggestionPacket() {
+        val head = "/pdraw particle draw circle "
+        val raw = "radius oops"
+        val input = CommandInput(raw, suggesting = true)
+        val preview = input.parsePreview(head.length) {
+            input.expect("radius")
+            input.number("radius")
+        }
+        assertEquals(head.length + raw.indexOf("oops"), preview.errorStart)
+        assertEquals(CommandPreview.Kind.KEYWORD, preview.spans.first().kind)
+        val builder = SuggestionsBuilder(head + raw, head.length + raw.indexOf("oops")).suggest("1")
+        val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(builder.build(), builder.input.length))
+        val suggestions = packet.toSuggestions()
+        assertEquals(builder.start, suggestions.range.start)
+        assertEquals(head + "radius 1", suggestions.list.single { !CommandPreview.isMarker(it) }.apply(builder.input))
+        assertEquals(preview, CommandPreview.decode(suggestions.list.single(CommandPreview::isMarker), builder.input.length))
+    }
+
+    @Test fun variableValueHintWaitsForWhitespaceAfterTheName() {
+        val contexts = listOf<Pair<String, (CommandInput) -> Unit>>(
+            "with variable angle" to { EmitterDeclaration.parse(it, emptyList()) },
+            "with state angle" to { EmitterDeclaration.parse(it, emptyList()) },
+            "then variable set angle" to { ProgramCommands.chain(it) },
+        )
+        for ((declaration, parse) in contexts) {
+            for (separator in listOf("", " ", "  ")) {
+                val raw = declaration + separator
+                val input = CommandInput(raw, suggesting = true)
+                val preview = input.parsePreview(0) { parse(input) }
+                val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(Suggestions.empty().join(), raw.length))
+                val result = CommandPreview.decode(packet.toSuggestions().list.single(), raw.length)!!
+
+                assertNull(result.errorStart)
+                val argument = if (separator.isEmpty()) "variable" else "value"
+                val hint = translation("command.preview.argument.$argument").component()
+                assertEquals(hint, result.message, raw)
+                assertTrue(result.spans.any { raw.substring(it.start, it.end) == "angle" })
+                assertFailsWith<CommandSyntaxException> { parse(CommandInput(raw)) }
+            }
+            val inline = CommandInput("$declaration=1", suggesting = true)
+            assertTrue(inline.parsePreview(0) { parse(inline) }.errorStart != null)
+            parse(CommandInput("$declaration 1"))
+        }
+    }
+
+    @Test fun enteredInvalidVariableValueStillProducesAShortDiagnostic() {
+        val raw = "with variable angle nope"
+        val input = CommandInput(raw, suggesting = true)
+        val preview = input.parsePreview(0) { EmitterDeclaration.parse(input, emptyList()) }
+
+        assertEquals(raw.indexOf("nope"), preview.errorStart)
+        assertEquals(translation("command.preview.number").component(), preview.message)
+    }
+
+    @Test fun emitterUsageFollowsTheCurrentArgument() {
+        val head = "/pdraw particle emitter "
+        val cases = listOf(
+            Triple("", "name", 0),
+            Triple("my_emitter", "name", 0),
+            Triple("my_emitter with vari", null, null),
+            Triple("my_emitter with variable", null, null),
+            Triple("my_emitter with variable ", "variable", 25),
+            Triple("my_emitter with variable var", "variable", 25),
+            Triple("my_emitter with variable var ", "value", 29),
+            Triple("my_emitter with variable var -", "value", 29),
+            Triple("my_emitter with variable var 1e-", "value", 29),
+            Triple("my_emitter with variable var 1", "value", 29),
+            Triple("my_emitter with variable var 1 at", null, null),
+            Triple("my_emitter with variable var 1 at ", "position", 34),
+            Triple("my_emitter with variable var 1 at ~ ~", "position", 34),
+            Triple("my_emitter with variable var 1 at 1 2 ", "position", 34),
+            Triple("my_emitter with variable var 1 at ~ ~ ~ ", null, null),
+        )
+        for ((raw, hint, start) in cases) {
+            val input = CommandInput(raw, suggesting = true)
+            val preview = input.parsePreview(head.length) {
+                input.name(listOf("my_emitter"), argument = CommandInput.Argument.NAME)
+                EmitterDeclaration.parse(input, emptyList())
+                input.end()
+            }
+            val text = head + raw
+            val suggestions = input.buildSuggestions(SuggestionsBuilder(text, head.length)).join()
+            val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(suggestions, text.length))
+            val result = CommandPreview.decode(packet.toSuggestions().list.single(CommandPreview::isMarker), text.length)!!
+            assertEquals(hint?.let { translation("command.preview.argument.$it").component() }, result.message, raw)
+            assertNull(result.errorStart, raw)
+            assertEquals(head.length + (start ?: raw.length), result.usageStart, raw)
+            when {
+                hint == "value" -> assertTrue(suggestions.isEmpty, raw)
+                raw.endsWith(" vari") -> assertEquals(listOf(text + "able"), suggestions.list.map { it.apply(text) })
+                raw.endsWith("at ~ ~") -> assertEquals(listOf("$text ~"), suggestions.list.map { it.apply(text) })
+            }
+        }
+    }
+
+    @Test fun emitterReportsTheInvalidFieldAfterEditingMovesPastIt() {
+        val raw = "my_emitter with variable var - "
+        val input = CommandInput(raw, suggesting = true)
+        val preview = input.parsePreview(0) {
+            input.name(argument = CommandInput.Argument.NAME)
+            EmitterDeclaration.parse(input, emptyList())
+        }
+        assertEquals(raw.indexOf('-'), preview.errorStart)
+        assertEquals(translation("command.preview.number").component(), preview.message)
+    }
+
+    @Test fun formulaCompletionReplacesOnlyTheIdentifierInsideAnOpenQuote() {
+        val raw = """spawn "vec3(0, si"""
+        val input = CommandInput(raw, suggesting = true)
+        val preview = input.parsePreview(0) {
+            input.expect("spawn")
+            input.formula("position")
+        }
+        val candidate = input.suggestions(SuggestionsBuilder(raw, 0)).build().list.single { it.text == "sin(" }
+        assertEquals(raw.indexOf("si"), candidate.range.start)
+        assertEquals("""spawn "vec3(0, sin(""", candidate.apply(raw))
+        assertTrue(candidate.tooltip.string.trimEnd().last() !in ".。")
+        assertTrue(preview.spans.any { it.kind == CommandPreview.Kind.FUNCTION && raw.substring(it.start, it.end) == "vec3" })
+        assertTrue(preview.spans.any { it.kind == CommandPreview.Kind.NUMBER && raw.substring(it.start, it.end) == "0" })
+    }
+
+    @Test fun velocityCompletionReplacesTheTypedPrefixAndPreservesTheRestOfTheCommand() {
+        val head = "/pdraw particle emitter demo " + "move \"veloc"
+        val suffix = ".x\""
+        val raw = head + suffix
+        val input = CommandInput("move \"veloc", suggesting = true)
+        input.parsePreview(head.indexOf("move")) { EmitterDeclaration.parse(input, emptyList()) }
+        val candidate = input.suggestions(SuggestionsBuilder(head, head.indexOf("move")))
+            .build().list.single { it.text == "velocity" }
+        assertEquals(head.replace("veloc", "velocity") + suffix, candidate.apply(raw))
+
+        val insertion = Suggestion(StringRange.at(head.length), candidate.text, candidate.tooltip)
+        val replacement = CommandSuggestionRange.forInput(raw, insertion)
+        assertEquals(candidate, replacement)
+
+        val blank = head.substringBefore("veloc")
+        val afterQuote = Suggestion(StringRange.at(blank.length), candidate.text, candidate.tooltip)
+        assertEquals(afterQuote, CommandSuggestionRange.forInput(blank, afterQuote))
+    }
+
+    @Test fun acceptingAndCyclingACompletionKeepTheArgumentColorsUntilTheNextPreview() {
+        val old = """life 40 move "veloc.x" rate 2"""
+        val accepted = old.replace("veloc", "velocity")
+        val alternative = accepted.replace("velocity", "speed")
+        val preview = CommandPreview(
+            listOf(
+                CommandPreview.Span(5, 7, CommandPreview.Kind.NUMBER),
+                CommandPreview.Span(old.indexOf('"'), old.lastIndexOf('"') + 1, CommandPreview.Kind.STRING),
+                CommandPreview.Span(old.indexOf("veloc"), old.indexOf(".x"), CommandPreview.Kind.VARIABLE),
+                CommandPreview.Span(old.lastIndex, old.length, CommandPreview.Kind.NUMBER),
+            ),
+            errorStart = old.indexOf(".x"),
+            message = translation("command.preview.trailing").component(),
+        )
+        val acceptedPreview = preview.afterEdit(old, accepted)
+        val cycledPreview = acceptedPreview.afterEdit(accepted, alternative)
+        assertEquals(listOf("40", "\"velocity.x\"", "velocity", "2"),
+            acceptedPreview.spans.map { accepted.substring(it.start, it.end) })
+        assertEquals(listOf("40", "\"speed.x\"", "speed", "2"),
+            cycledPreview.spans.map { alternative.substring(it.start, it.end) })
+        assertNull(cycledPreview.errorStart)
+        assertNull(cycledPreview.message)
+    }
+
+    @Test fun updatingAnEmitterOffersDeclaredVariableNamesAndThenAnExpression() {
+        val declared = "with variable angle 0 with state ageOffset 0 let scaleFactor 1 update set"
+        val cases = mapOf(
+            "$declared " to "variable",
+            "$declared an" to "variable",
+            "$declared angle " to "expression",
+            "$declared angle \"angle + " to "expression",
+        )
+        for ((raw, expected) in cases) {
+            val input = CommandInput(raw, suggesting = true)
+            val preview = input.parsePreview(0) { EmitterDeclaration.parse(input, emptyList(), setOf("inherited")) }
+            assertEquals(translation("command.preview.argument.$expected").component(), preview.message, raw)
+            assertNull(preview.errorStart, raw)
+            val candidates = input.buildSuggestions(SuggestionsBuilder(raw, 0)).join().list.map { it.text }
+            if (raw == "$declared ") assertEquals(setOf("angle", "inherited"), candidates.toSet())
+            if (raw.endsWith(" an")) assertEquals(listOf("angle"), candidates)
+        }
+    }
+
+    @Test fun removingInheritedVariablesKeepsOnlyAvailableUpdateTargets() {
+        val variables = setOf("angle", "speed")
+        val input = CommandInput("without variable.angle with variable phase 0 update set ", suggesting = true)
+        input.parsePreview(0) {
+            val without = EmitterDeclaration.without(input, variables)
+            EmitterDeclaration.parse(input, emptyList(), without.variablesAfterRemoval(variables))
+        }
+        val candidates = input.buildSuggestions(SuggestionsBuilder(input.raw, 0)).join().list.map { it.text }
+        assertEquals(setOf("speed", "phase"), candidates.toSet())
+    }
+
+    @Test fun emitterClausePrefixesRemainEditableAcrossTheDeclarationGrammar() {
+        val clauses = listOf(
+            "at ~ ~1 ~ offset 0 1 0", "at ^ ^1 ^", "at @s local", "at emitter parent",
+            "sample count 4", "sample range 0 1 .25", "sample grid from 0 0 0 to 1 1 1 step .5",
+            "sample image file sprite.png pixel_spacing .1 alpha .5 stride 2 plane xy",
+            "sample mesh file shape.obj count 32 seed 2", "sample pointset points",
+            "sample text \"Hello world\" count 20 height 2",
+            "sample curve vec3(u,0,0) adaptive max_gap .2 limit 32 live duration 20",
+            "sample curve vec3(u,0,0) count 8", "let angle 0", "spawn vec3(i,0,0)",
+            "spawn set pos vec3(i,0,0)", "move set vx .1", "update set angle \"angle + dt\"",
+            "filter \"i > 0\"", "kill \"age > 10\"", "orbit vec3(0,0,0)",
+            "look texture sprite.png glow size .5", "strand 1", "life 40", "rate 2", "interval 3",
+            "max 20", "window 10 until 30", "spacing .25", "sim_range 32 preserve true", "follow true",
+            "collide solid bounce .2 friction .5 half_size .1 steps 2",
+            "subemit count 2 life 10 speed .1 scale .5", "subemit off",
+            "with variable angle 0", "with state phase 0", "with select \"i > 0\"", "with change size 2",
+            "with group points", "with environment entity_radius 2", "with environment neighbor_radius 3",
+            "with probe add solid direction 0 1 0 3 origin 1 0 0 halfsize .1",
+            "with probe set 0 solid velocity 3", "with probe remove 0", "with probe clear",
+            "with on birth child", "with on death child", "with on contact child decal .5 wrap repeat",
+            "with on clear",
+        )
+        val errors = mutableListOf<String>()
+        for (clause in clauses) {
+            val stops = clause.indices.filter { clause[it] == ' ' }.flatMap { listOf(it, it + 1) } + clause.length
+            for (end in stops) {
+                val raw = "demo " + clause.take(end)
+                val input = CommandInput(raw, suggesting = true)
+                val preview = input.parsePreview(0) {
+                    input.name(argument = CommandInput.Argument.NAME)
+                    EmitterDeclaration.parse(input, emptyList())
+                    input.finish()
+                }
+                if (preview.errorStart != null) errors += "$raw → ${preview.message?.string}"
+            }
+        }
+        assertTrue(errors.isEmpty(), errors.joinToString("\n"))
+    }
+
+    @Test fun formulaDiagnosticMapsDecodedNewlinesBackToTheCommand() {
+        val raw = """spawn "vec3(0,\n*,0)" """
+        val input = CommandInput(raw, suggesting = true)
+        val preview = input.parsePreview(0) {
+            input.expect("spawn")
+            input.formula("position")
+        }
+        assertEquals(raw.indexOf('*'), preview.errorStart)
+    }
+
+    @Test fun fieldSuggestionsHaveAKeywordDescriptionWithoutTerminalPunctuation() {
+        val raw = "sam"
+        val input = CommandInput(raw, suggesting = true)
+        input.takeChoice(listOf("sample", "life"))
+        val tooltip = input.suggestions(SuggestionsBuilder(raw, 0)).build().list.single().tooltip.string
+        assertTrue(tooltip.length > "sample".length)
+        assertTrue(tooltip.last() !in ".。")
     }
 
     @Test fun clientResourceSuggestionsPreserveTheArgumentRangeAndQuotes() {

@@ -39,6 +39,14 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
     val empty get() = changes.isEmpty()
     val changesSampling get() = changes.any { it.field == "sample" }
 
+    fun declaredVariables(): Set<String> =
+        changes.mapNotNullTo(linkedSetOf()) { change ->
+            change.field.takeIf { it.startsWith("variable.") }?.removePrefix("variable.")
+        }
+
+    fun variablesAfterRemoval(names: Set<String>): Set<String> =
+        if (changes.any { it.field == "variable" }) emptySet() else names - declaredVariables()
+
     fun apply(draft: Draft, binding: Binding, useAnchor: Boolean = true) {
         for ((field, change) in changes) {
             if (useAnchor || field != "at") draft.change(binding)
@@ -71,9 +79,12 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         private const val MAX_TEXT_HEIGHT = 1_000_000.0
         private val default get() = Draft(RecipeAnchor(CoreVec3.ZERO))
 
-        fun parse(input: CommandInput, names: List<String>): EmitterDeclaration {
+        fun parse(input: CommandInput, names: List<String>, inheritedVariables: Set<String> = emptySet()): EmitterDeclaration {
+            input.contextualHints()
             val changes = mutableListOf<Change>()
             val seen = hashSetOf<String>()
+            val variables = inheritedVariables.toMutableSet()
+            inheritedVariables.forEach(input::formulaName)
             fun add(field: String, repeat: Boolean = false, change: Draft.(Binding) -> Unit) {
                 if (!repeat && !seen.add(field)) input.invalid("distinct field", field)
                 changes += Change(field, change)
@@ -86,6 +97,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     "let" -> {
                         val name = input.identifier()
                         val formula = input.formula(field)
+                        input.formulaName(name)
                         add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
                     }
                     "spawn", "move" -> {
@@ -98,7 +110,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     }
                     "update" -> {
                         input.expect("set")
-                        val name = input.identifier()
+                        val name = input.identifier(variables)
                         val formula = input.formula("update $name")
                         add("update.$name") { recipe = recipe.copy(emitterUpdate = recipe.emitterUpdate + (name to formula)) }
                     }
@@ -178,7 +190,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         add(field) { recipe = recipe.copy(subEmit = value) }
                     }
                     "with" -> {
-                        val change = advanced(input, names)
+                        val change = advanced(input, names, variables)
                         add(change.field, change.field == "probe" || change.field == "on", change.apply)
                     }
                 }
@@ -186,11 +198,14 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             return EmitterDeclaration(changes)
         }
 
-        private fun CommandInput.identifier(): String = value("identifier").also {
-            if (!identifier.matches(it)) invalid("identifier", it)
-        }
+        private fun CommandInput.identifier(choices: Collection<String> = emptyList()): String =
+            value("identifier", choices, CommandInput.Argument.VARIABLE).also {
+                if (!identifier.matches(it)) {
+                    invalid("identifier", it, translation("command.preview.invalid_variable"))
+                }
+            }
 
-        private fun CommandInput.output(): String = value("output", outputFields).also {
+        private fun CommandInput.output(): String = value("output", outputFields, CommandInput.Argument.OUTPUT).also {
             if (it !in outputFields && !identifier.matches(it)) invalid("output", it)
         }
 
@@ -211,20 +226,20 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
 
         private fun anchor(input: CommandInput, names: List<String>): Draft.(Binding) -> Unit {
             if (input.take("emitter")) {
-                val target = input.name(names)
+                val target = input.name(names, argument = CommandInput.Argument.NAME)
                 return { anchorLink = target }
             }
             input.suggest(listOf("~ ~ ~", "^ ^ ^"))
             val first = input.peek()
             if (first.startsWith("~") || first.startsWith("^") || first.toDoubleOrNull() != null) {
-                val position = input.coordinates()
+                val position = input.coordinates(CommandInput.Argument.POSITION)
                 val offset = if (input.take("offset")) input.vector("offset") else Vec3.ZERO
                 return { binding ->
                     anchorLink = null
                     binding.source?.let { anchor = RecipeAnchor(position.getPosition(it).add(offset)) }
                 }
             }
-            val selector = input.entity()
+            val selector = input.entity(CommandInput.Argument.POSITION)
             val offset = if (input.take("offset")) input.vector("offset") else Vec3.ZERO
             val local = input.take("local")
             return { binding ->
@@ -313,7 +328,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         private fun asset(input: CommandInput, directory: String, suffix: String): SampleAsset =
             PointTargets.asset(input, directory, suffix)
 
-        private fun advanced(input: CommandInput, names: List<String>): Change =
+        private fun advanced(input: CommandInput, names: List<String>, variables: MutableSet<String>): Change =
             when (val kind = input.choice(listOf("variable", "state", "select", "change", "group", "environment", "probe", "on"))) {
                 "group" -> {
                     val dimension = input.suggestionSource?.let { ParticleUtils.dimensionUUID(it.level) }
@@ -322,7 +337,9 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 }
                 "variable", "state" -> {
                     val name = input.identifier()
-                    val value = input.number(kind)
+                    val value = input.variableValue(kind)
+                    if (kind == "variable") variables += name
+                    input.formulaName(name)
                     Change("$kind.$name") {
                         recipe = if (kind == "variable") recipe.copy(variables = recipe.variables + (name to value))
                         else recipe.copy(state = recipe.state + (name to value))
@@ -414,20 +431,22 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             return ResourceId.parse(input.value("material"))
         }
 
-        fun without(input: CommandInput): EmitterDeclaration {
+        fun without(input: CommandInput, variables: Set<String> = emptySet()): EmitterDeclaration {
+            input.contextualHints()
             val changes = mutableListOf<Change>()
             val seen = hashSetOf<String>()
             while (input.take("without")) {
                 input.valueSuggestions {
                     ((scalarSections + namedSections + setOf("look", "spawn", "move", "environment", "group")) +
                         CommandLook.fields.map { "look.$it" } + environmentFields.map { "environment.$it" } +
-                        outputFields.flatMap { listOf("spawn.$it", "move.$it") }).filterNot {
+                        outputFields.flatMap { listOf("spawn.$it", "move.$it") } +
+                        variables.map { "variable.$it" }).filterNot {
                         val section = it.substringBefore('.')
                         val field = it.substringAfter('.', "")
                         "$section.${if (section == "look") CommandLook.slot(field) else field}" in seen
                     }
                 }
-                val path = input.value("path")
+                val path = input.value("path", argument = CommandInput.Argument.PATH)
                 val section = path.substringBefore('.')
                 val field = path.substringAfter('.', "")
                 val slot = if (section == "look") CommandLook.slot(field) else field
