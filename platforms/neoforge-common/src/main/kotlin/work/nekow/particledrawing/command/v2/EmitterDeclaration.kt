@@ -6,6 +6,7 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.ParticleEvent
 import work.nekow.particledrawing.animation.recipe.RecipeCollision
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
+import work.nekow.particledrawing.api.CurveSampling
 import work.nekow.particledrawing.api.ParticleImageSampler
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.animation.recipe.ParticleProbe
@@ -230,7 +231,8 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         }
 
         private fun sampling(input: CommandInput): Draft.(Binding) -> Unit =
-            when (input.choice(listOf("count", "range", "grid", "image", "mesh", "text", "pointset"))) {
+            when (input.choice(listOf("count", "range", "grid", "image", "mesh", "text", "pointset", "curve"))) {
+                "curve" -> curveSampling(input)
                 "count" -> {
                     val count = input.integer("count", 1, Int.MAX_VALUE)
                     sampleChange { range = null; this.count = count; sampling = Sampling.PARAMETER }
@@ -278,6 +280,27 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     sampleChange { this.text = text; textCount = count; textHeight = height; sampling = Sampling.TEXT }
                 }
             }
+
+        private fun curveSampling(input: CommandInput): Draft.(Binding) -> Unit {
+            val expression = input.formula("curve")
+            val strategy = when (input.takeChoice(listOf("count", "adaptive"))) {
+                "count" -> CurveSampling.Fixed(input.integer("count", 1, ParticleRecipe.MAX_SEEDS))
+                "adaptive" -> {
+                    input.expect("max_gap")
+                    val gap = input.number("max_gap")
+                    if (gap <= 0.0) input.invalid("positive max_gap")
+                    val limit = if (input.take("limit")) input.integer("limit", 2, ParticleRecipe.MAX_SEEDS)
+                        else CurveSampling.DEFAULT_LIMIT
+                    CurveSampling.Adaptive(gap, limit)
+                }
+                else -> CurveSampling.Fixed(CurveSampling.DEFAULT_COUNT)
+            }
+            val live = input.take("live")
+            val duration = if (input.take("duration")) input.integer("duration", 1, ParticleRecipe.MAX_EMIT_TICK)
+                else CurveSampling.DEFAULT_DURATION
+            val curve = CurveSampling(expression, strategy, live, duration)
+            return sampleChange { this.curve = curve; sampling = Sampling.CURVE }
+        }
 
         private fun sampleChange(change: Draft.(Binding) -> Unit) = change
 
@@ -430,7 +453,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     anchorLink = null
                     binding.source?.let { anchor = RecipeAnchor(it.position) }
                 }
-                "sample" -> { sampling = Sampling.PARAMETER; count = 1; range = null }
+                "sample" -> { sampling = Sampling.PARAMETER; count = 1; range = null; curve = null }
                 "look" -> appearance.keys.removeAll { field.isEmpty() || CommandLook.slot(it) == field }
                 "spawn" -> rawBirth = birth().omit()
                 "change" -> {

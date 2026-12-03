@@ -779,6 +779,8 @@ trail.isActive()
 
 大范围网格可把 `ParticleSampling.gridSequence(min, max, step)` 直接作为 `ParticleRecipe` 的 `seeds`。配方按 `rate` 取样并运行 `where`，联机只发送网格参数。`rangeSequence` 和 `countSequence` 采用同样的调度。
 
+命令发射器的 [曲线采样](particle-commands.md#曲线采样)支持固定点数或按间距细分。动态模式保留已有点的参数，只在需要更密的区间加入新点。
+
 用 `source.motionWhere("age > 10", mapOf("vy" to "0.2"))` 替换当前选中粒子的后续运动公式，后续出生仍使用配方的 `motion`。传 `null` 恢复当前配方的运动公式。
 
 下面的函数用 32 个样本一次发出圆周状的点。出生位置相对锚点，`vy` 让粒子出生后向上漂移。

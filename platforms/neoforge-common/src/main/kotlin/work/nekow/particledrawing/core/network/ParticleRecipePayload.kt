@@ -30,6 +30,7 @@ data class ParticleRecipePayload(
     val deleteSelected: Boolean = false,
     val variables: Map<String, Double> = emptyMap(),
     val mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD,
+    val curveElapsed: Int = 0,
 ) : CustomPacketPayload {
     override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
 
@@ -40,10 +41,12 @@ data class ParticleRecipePayload(
                 buf.writeUUID(p.id); buf.writeVarInt(p.operation.ordinal)
                 when (p.operation) {
                     RecipeOperation.START -> {
-                        RecipeCodec.write(buf, requireNotNull(p.recipe))
+                        val recipe = requireNotNull(p.recipe)
+                        RecipeCodec.write(buf, recipe)
                         RecipeCodec.writeAnchor(buf, requireNotNull(p.anchor))
                         buf.writeBoolean(p.burst)
                         buf.writeVarInt(p.mode.ordinal)
+                        if (recipe.seeds is ProceduralSamples.Curve) buf.writeVarInt(p.curveElapsed)
                     }
                     RecipeOperation.UPDATE -> RecipeCodec.write(buf, requireNotNull(p.recipe))
                     RecipeOperation.ANCHOR -> RecipeCodec.writeAnchor(buf, requireNotNull(p.anchor))
@@ -67,7 +70,11 @@ data class ParticleRecipePayload(
                         val burst = buf.readBoolean()
                         val mode = ParticleRecipeMode.entries.getOrNull(buf.readVarInt())
                             ?: throw LocalizedArgumentException(translation("error.packet.recipe_operation"))
-                        ParticleRecipePayload(id, operation, recipe, anchor, burst, mode = mode)
+                        val curve = (recipe.seeds as? ProceduralSamples.Curve)?.sampling
+                        val elapsed = if (curve == null) 0 else buf.readVarInt().also {
+                            requireLocalized(it in 0 until curve.duration) { translation("error.packet.recipe_size") }
+                        }
+                        ParticleRecipePayload(id, operation, recipe, anchor, burst, mode = mode, curveElapsed = elapsed)
                     }
                     RecipeOperation.UPDATE -> ParticleRecipePayload(id, operation, recipe = RecipeCodec.read(buf))
                     RecipeOperation.ANCHOR -> ParticleRecipePayload(id, operation, anchor = RecipeCodec.readAnchor(buf))
@@ -93,6 +100,18 @@ internal object RecipeCodec {
             is ProceduralSamples.Range -> {
                 buf.writeVarInt(RANGE_SEQUENCE)
                 buf.writeDouble(seeds.begin); buf.writeDouble(seeds.end); buf.writeDouble(seeds.step)
+                return
+            }
+            is ProceduralSamples.Curve -> {
+                val curve = seeds.sampling
+                buf.writeVarInt(CURVE_SEQUENCE)
+                buf.writeUtf(curve.expression, ParticleRecipe.MAX_EXPRESSION)
+                buf.writeBoolean(curve.live)
+                buf.writeVarInt(curve.duration)
+                buf.writeVarInt(curve.strategy.limit)
+                val adaptive = curve.strategy as? CurveSampling.Adaptive
+                buf.writeBoolean(adaptive != null)
+                adaptive?.let { buf.writeDouble(it.maxGap) }
                 return
             }
             is ProceduralSamples.Grid -> {
@@ -186,6 +205,16 @@ internal object RecipeCodec {
             COUNT_SEQUENCE -> ParticleSampling.countSequence(buf.readVarInt())
             RANGE_SEQUENCE -> ParticleSampling.rangeSequence(buf.readDouble(), buf.readDouble(), buf.readDouble())
             GRID_SEQUENCE -> ParticleSampling.gridSequence(StreamCodecs.readVec(buf).toCore(), StreamCodecs.readVec(buf).toCore(), buf.readDouble())
+            CURVE_SEQUENCE -> {
+                requireLocalized(allowChildren) { translation("error.packet.recipe_size") }
+                val expression = buf.readUtf(ParticleRecipe.MAX_EXPRESSION)
+                val live = buf.readBoolean()
+                val duration = buf.readVarInt()
+                val limit = buf.readVarInt()
+                val strategy = if (buf.readBoolean()) CurveSampling.Adaptive(buf.readDouble(), limit)
+                    else CurveSampling.Fixed(limit)
+                ProceduralSamples.Curve(CurveSampling(expression, strategy, live, duration))
+            }
             else -> null
         }
         if (sequence != null) {
@@ -316,6 +345,7 @@ internal object RecipeCodec {
     private const val COUNT_SEQUENCE = -1
     private const val RANGE_SEQUENCE = -2
     private const val GRID_SEQUENCE = -3
+    private const val CURVE_SEQUENCE = -4
 
     private fun count(buf: FriendlyByteBuf, max: Int) = buf.readVarInt().also { requireLocalized(it in 0..max) { translation("error.packet.recipe_size") } }
 }

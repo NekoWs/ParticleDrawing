@@ -162,6 +162,15 @@ data class ParticleRecipe(
         }
         requireLocalized(lifetime == -1 || lifetime in 1..MAX_LIFETIME) { translation("error.recipe.lifetime", MAX_LIFETIME) }
         requireLocalized(maxAlive in 1..MAX_ALIVE) { translation("error.recipe.max_alive", MAX_ALIVE) }
+        (seeds as? ProceduralSamples.Curve)?.sampling?.let { curve ->
+            curve.initial
+            requireLocalized(maxAlive >= curve.strategy.limit) {
+                translation("error.recipe.curve_capacity", curve.strategy.limit)
+            }
+            requireLocalized(spacing == 0.0 && emitFromTick == 0 && emitUntilTick < 0 && strandSamples == 0) {
+                translation("error.recipe.curve_schedule")
+            }
+        }
         requireLocalized(emitFromTick in 0..MAX_EMIT_TICK) { translation("error.recipe.emit_from", MAX_EMIT_TICK) }
         requireLocalized(emitUntilTick == -1 || emitUntilTick in (emitFromTick + 1)..MAX_EMIT_TICK) {
             translation("error.recipe.emit_window", MAX_EMIT_TICK)

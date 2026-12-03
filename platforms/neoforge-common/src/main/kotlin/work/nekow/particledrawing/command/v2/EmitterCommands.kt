@@ -68,6 +68,9 @@ internal object EmitterCommands {
                     if (declaration != null) {
                         val preview = fresh(null)
                         declaration.apply(preview, EmitterDeclaration.Binding(null, name))
+                        if (preview.sampling == CommandParticleRecipes.Sampling.CURVE) {
+                            preview.recipe = preview.recipe.copy(seeds = preview.samples(source.level))
+                        }
                         preview.prepareRecipe()
                         if (preview.sampling == CommandParticleRecipes.Sampling.PARAMETER ||
                             preview.sampling == CommandParticleRecipes.Sampling.GRID) preview.samples(source.level)
@@ -342,6 +345,10 @@ internal object EmitterCommands {
             translation("command.v2.emitter", action, name, draft.recipe.seeds.size,
                 if (dryrun) translation("command.v2.dryrun") else "").component()
         })
+        val curve = (draft.recipe.seeds as? ProceduralSamples.Curve)?.sampling
+        if (curve?.initial?.limited == true) {
+            source.reply({ translation("command.v2.curve_limited", curve.strategy.limit).component() })
+        }
         return 1
     }
 

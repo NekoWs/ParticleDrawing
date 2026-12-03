@@ -100,6 +100,8 @@
 | `ParticleRecipe.strandSamples` | 普通爆发每条光带的样本数。相邻样本共享柔边截面，颜色和尺寸沿段插值 |
 | `ParticleSources.startInstanced(level, recipe, anchor, burst)` / `burstGpu(level, recipe, anchor)` | 使用客户端配方和常驻实例数据绘制四边形、透明粒子与网格，或在 GPU 上推进四边形弹道 |
 
+[曲线采样](particle-commands.md#曲线采样)可在发射器命令中使用。它沿用配方的出生、运动和外观处理，曲线声明由命令构建。
+
 ### 配方和发射器签名
 
 | 调用 | 参数与返回值 |

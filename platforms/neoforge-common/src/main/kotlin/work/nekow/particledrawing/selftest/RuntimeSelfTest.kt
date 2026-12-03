@@ -142,6 +142,37 @@ object RuntimeSelfTest {
                 server.commands.dispatcher.parse(command, source),
             ).join().list.map { it.text }
 
+            check("Live curve command and completions") {
+                val prefix = "pdraw particle emitter"
+                val formula = """sample curve "vec3(u,t,0)""""
+                val command = """pdraw particle emitter wave at ~ ~3 ~ sample curve "vec3((u-0.5)*16,2*sin(u*2*PI*(2+0.0005*t)),0)" adaptive max_gap 0.08 limit 2048 live duration 200 start"""
+                if ("curve" !in suggest("$prefix wave sample ") ||
+                    !suggest("$prefix wave $formula ").containsAll(listOf("count", "adaptive", "live", "duration")) ||
+                    "max_gap" !in suggest("$prefix wave $formula adaptive ") ||
+                    "limit" !in suggest("$prefix wave $formula adaptive max_gap 0.08 ") ||
+                    "duration" !in suggest("$prefix wave $formula count 3 live ") ||
+                    run("$prefix bad_curve sample curve 1 count 2 start") != 0 ||
+                    run("$prefix bad_curve $formula adaptive max_gap 0 limit 8 start") != 0 ||
+                    run(command) != 1
+                ) return@check false
+                val dimension = work.nekow.particledrawing.util.ParticleUtils.dimensionUUID(level)
+                val draft = CommandParticleRecipes.get(dimension, "wave")
+                try {
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(draft.recipe, burst = false)
+                    val active = draft.activeHandles().single()
+                    repeat(200) { runtime.tick() }
+                    if (!active.isActive() || runtime.curveLimited || runtime.particles.isEmpty()) return@check false
+                    runtime.tick()
+                    runtime.finished && runtime.particles.isEmpty() &&
+                        run("$prefix curve_static $formula count 3 duration 4 spawn set z 2 move set vx 1 look color red start") == 1
+                } finally {
+                    CommandParticleRecipes.remove(dimension, "wave")
+                    if (CommandParticleRecipes.find(dimension, "curve_static") != null) {
+                        CommandParticleRecipes.remove(dimension, "curve_static")
+                    }
+                }
+            }
+
             check("变量重名回显包含具体字段并复用错误 ID") {
                 val feedback = ArrayList<Component>()
                 val output = object : CommandSource {

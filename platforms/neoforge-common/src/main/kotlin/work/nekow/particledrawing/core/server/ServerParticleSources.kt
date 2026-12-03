@@ -27,6 +27,8 @@ internal object ServerParticleSources {
         val dimension: UUID, var recipe: ParticleRecipe, var anchor: RecipeAnchor, val burst: Boolean,
         val synced: ServerSyncedRecipe?, val mode: ParticleRecipeMode,
     ) {
+        val curve = (recipe.seeds as? ProceduralSamples.Curve)?.sampling
+        var warnedCurveLimit = false
         val sent = hashSetOf<UUID>()
         var emitting = true
         var ticks = 0L
@@ -139,6 +141,9 @@ internal object ServerParticleSources {
         RecipeRuntime.requireCadence(recipe, e.burst)
         ParticleRecipeExecution.validate(recipe, e.anchor, e.burst, e.mode)
         requireLocalized(e.recipe.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
+        requireLocalized(e.curve == (recipe.seeds as? ProceduralSamples.Curve)?.sampling) {
+            translation("error.command.v2.live_sample")
+        }
         val frozen = freeze(recipe)
         if (e.synced != null) {
             SyncedRecipe.validate(frozen)
@@ -244,7 +249,7 @@ internal object ServerParticleSources {
     fun active(id: UUID) = id in entries
 
     /** 已停止、仅在等待后续 clear/delete 发 REMOVE 的无限寿命来源。 */
-    private fun isStoppedOnly(entry: Entry): Boolean = !entry.emitting && entry.maxLifetime <= 0
+    private fun isStoppedOnly(entry: Entry): Boolean = !entry.emitting && entry.maxLifetime <= 0 && entry.curve == null
 
     /** 活跃来源数（不含仅等清理的停止来源）。 */
     internal fun activeCount(): Int = entries.values.count { !isStoppedOnly(it) }
@@ -265,11 +270,14 @@ internal object ServerParticleSources {
     private fun sync(id: UUID, e: Entry, player: ServerPlayer, initial: Boolean = false) {
         // burst 只有首次投递一次；owner 可见性门控与一次性语义冲突，在 prepareStart 已显式拒绝组合。
         if (e.synced != null || (e.burst && !initial) || e.dimension != ParticleUtils.dimensionUUID(player.level()) ||
-            !e.emitting) return
+            !e.emitting || (e.curve != null && e.ticks >= e.curve.duration)) return
         // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
         if (!RuntimeServer.allowSourceSync(id, player)) return
         if (!e.sent.add(player.uuid)) return
-        LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.START, e.recipe, e.anchor, e.burst, mode = e.mode))
+        LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(
+            id, RecipeOperation.START, e.recipe, e.anchor, e.burst,
+            mode = e.mode, curveElapsed = if (e.curve == null) 0 else e.ticks.toInt(),
+        ))
     }
 
     fun sync(player: ServerPlayer) { for ((id, e) in entries) sync(id, e, player) }
@@ -283,7 +291,16 @@ internal object ServerParticleSources {
         val expired = arrayListOf<UUID>()
         for ((id, e) in entries) {
             val synced = e.synced
+            val curve = e.curve
+            if (curve != null) {
+                if (e.ticks >= curve.duration) {
+                    expired += id
+                    continue
+                }
+                e.ticks++
+            }
             if (synced == null) {
+                if (curve != null) continue
                 // 无限寿命来源 stop 后必须保留 entry 供后续 remove 清理客户端粒子；
                 // 但该维度已无在线玩家时客户端状态已卸载，entry 可以安全回收，避免永久占用 1024 额度。
                 if (!e.emitting && e.maxLifetime <= 0) {
@@ -298,6 +315,10 @@ internal object ServerParticleSources {
             }
             try {
                 synced.tick(e.anchor)
+                if (synced.simulation.runtime.curveLimited && !e.warnedCurveLimit) {
+                    logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
+                    e.warnedCurveLimit = true
+                }
                 if (synced.simulation.finished) expired += id
             } catch (error: RuntimeException) {
                 logger.error(translation("log.recipe.instance").resolve(), id, error.message, error)
@@ -311,7 +332,8 @@ internal object ServerParticleSources {
                 continue
             }
             val level = server.allLevels.firstOrNull { ParticleUtils.dimensionUUID(it) == e.dimension } ?: continue
-            send(e, level, ParticleRecipePayload(id, RecipeOperation.STOP))
+            val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
+            send(e, level, ParticleRecipePayload(id, operation))
         }
         // 运行时可见性：已经下发过的玩家如果不再满足策略，要撤销（发 STOP 并移出 sent），
         // 否则 standard/instanced 来源会永久继续向该玩家同步更新。
@@ -327,7 +349,8 @@ internal object ServerParticleSources {
             for (uuid in e.sent.toList()) {
                 val player = online[uuid] ?: continue
                 if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) {
-                    LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, RecipeOperation.STOP))
+                    val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
+                    LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, operation))
                     e.sent.remove(uuid)
                     work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "visibility_revocations")
                 }

@@ -4,6 +4,7 @@ import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.math.Vec3
@@ -43,7 +44,8 @@ internal object ParticleRecipeExecution {
         val unsupportedInput = RecipeExpressions(recipe).externalInputs.any {
             it.needsWorld || it.readsNeighbors || it.ordinal >= RecipeInput.EVENT_X.ordinal
         }
-        requireLocalized(burst && anchor.entity == null && anchor.position.add(anchor.offset).lengthSqr().isFinite() &&
+        requireLocalized(burst && recipe.seeds !is ProceduralSamples.Curve &&
+            anchor.entity == null && anchor.position.add(anchor.offset).lengthSqr().isFinite() &&
             !recipe.follow && recipe.orbit.isBlank() &&
             recipe.emitFromTick == 0 && recipe.emitUntilTick < 0 &&
             recipe.collision == RecipeCollision.NONE && recipe.probes.isEmpty() && recipe.emissions.isEmpty() &&

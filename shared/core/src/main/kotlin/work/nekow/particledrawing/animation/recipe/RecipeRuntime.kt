@@ -6,6 +6,7 @@ import work.nekow.particledrawing.api.ParticleEvent
 import work.nekow.particledrawing.api.RecipeEmission
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSeed
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -69,6 +70,12 @@ class RecipeRuntime(
     private val triggers = arrayListOf<Trigger>()
     internal val events: List<Trigger> get() = triggers
     private val listens = BooleanArray(ParticleEvent.entries.size)
+    private val curve = (recipe.seeds as? ProceduralSamples.Curve)?.sampling
+    private val liveCurve = curve?.takeIf { it.live }?.cursor()
+    private var curveFrame = curve?.initial
+    internal val curveLimited get() = curveFrame?.limited == true
+    internal val curveExpired get() = curve != null && ticks >= curve.duration
+    private val sampleCount get() = curveFrame?.seeds?.size ?: recipe.seeds.size
     private var distance = distanceAdvance(recipe)
     private var previousOrigin: Vec3? = null
     private val spawnPositions = arrayListOf<Vec3>()
@@ -104,6 +111,9 @@ class RecipeRuntime(
         next.validate()
         requireCadence(next, burst)
         requireLocalized(next.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
+        requireLocalized(curve == (next.seeds as? ProceduralSamples.Curve)?.sampling) {
+            translation("error.command.v2.live_sample")
+        }
         val ordered = next.copy(state = recipe.state.keys.associateWith(next.state::getValue))
         val compiled = RecipeExpressions(ordered, preferFast)
         if (next.emissions != recipe.emissions) for (particle in particles) particle.triggered = 0
@@ -169,9 +179,25 @@ class RecipeRuntime(
     /** 旧粒子先推进，再生成本刻的新粒子；新生粒子保留 age=0 的完整首帧。 */
     fun tick(allowBirth: Boolean = true) = tickInFrame(if (allowBirth) RecipeFrame.IDENTITY else null)
 
+    // A newly visible client starts at the source's current time; suspension preserves that clock.
+    internal fun startCurveAt(elapsed: Int) {
+        if (curve != null) ticks = elapsed.toLong()
+    }
+
+    internal fun advanceSuspendedCurve() {
+        if (curve != null) ticks++
+    }
+
     internal fun tickInFrame(frame: RecipeFrame?, birthBudget: Int = ParticleRecipe.MAX_BIRTHS_PER_TICK) {
         this.frame = frame
         triggers.clear()
+        if (curveExpired) {
+            emitting = false
+            particles.forEach { it.alive = false }
+            collectRemoved()
+            return
+        }
+        if (emitting && ticks > 0 && liveCurve != null) updateCurve()
         neighbors?.let(::snapshotNeighbors)
         val fast = expressions.fast
         val hasDead = if (fast != null) advanceFast(fast) else advanceSlow()
@@ -179,8 +205,33 @@ class RecipeRuntime(
         if (listens[ParticleEvent.DEATH.ordinal]) for (particle in removed) {
             trigger(ParticleEvent.DEATH, particle, frameOf(particle))
         }
-        if (emitting) emitScheduled(frame, birthBudget)
+        if (emitting) {
+            if (curve == null) emitScheduled(frame, birthBudget)
+            else if (frame != null) emitCurve(frame, birthBudget)
+        }
         ticks++
+    }
+
+    private fun updateCurve() {
+        val previous = checkNotNull(curveFrame)
+        val next = checkNotNull(liveCurve).sample(ticks * 50.0)
+        for (particle in particles) {
+            val index = particle.seed.localIndex
+            val delta = next.seeds[index].position.subtract(previous.seeds[index].position)
+            particle.regs[Reg.X] += delta.x
+            particle.regs[Reg.Y] += delta.y
+            particle.regs[Reg.Z] += delta.z
+        }
+        curveFrame = next
+    }
+
+    private fun emitCurve(frame: RecipeFrame, budget: Int) {
+        val seeds = checkNotNull(curveFrame).seeds
+        val stop = minOf(seeds.size.toLong(), cursor + budget)
+        while (cursor < stop) {
+            spawn(seeds[cursor.toInt()], frame)
+            cursor++
+        }
     }
 
     private fun snapshotNeighbors(target: ParticleNeighbors) {
@@ -264,7 +315,8 @@ class RecipeRuntime(
         val fast = expressions.fast
         val regs = fast?.newRegs() ?: DoubleArray(regSize())
         initRegs(regs, seed, cursor)
-        val particle = Particle(cursor, seed, recipe.lifetime, regs, expressions.slots)
+        val lifetime = curve?.let { (it.duration - ticks).toInt() } ?: recipe.lifetime
+        val particle = Particle(cursor, seed, lifetime, regs, expressions.slots)
         particle.birthFrame = frame
         particle.event = event
         val accepted = if (fast != null) spawnFast(fast, particle) else spawnSlow(particle)
@@ -336,7 +388,7 @@ class RecipeRuntime(
 
     private fun advanceFastParticle(p: Particle, fast: RecipeFast, reader: RecipeInputReader) {
         val r = p.regs
-        r[Reg.N] = recipe.seeds.size.toDouble()
+        r[Reg.N] = sampleCount.toDouble()
         r[Reg.T] = ticks * 50.0
         r[RecipeExpressions.AGE] = p.age.toDouble()
         r[RecipeExpressions.PROGRESS] = if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0
@@ -528,7 +580,7 @@ class RecipeRuntime(
         inputs.readInto(p, space, neighbors, attrMap)
         expressions.prepare(
             attrMap,
-            p.index.toDouble(), recipe.seeds.size.toDouble(), p.seed.u, ticks * 50.0, 1.0,
+            p.index.toDouble(), sampleCount.toDouble(), p.seed.u, ticks * 50.0, 1.0,
             p.age.toDouble(), p.lifetime.toDouble(),
             if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0,
             p.initialPosition.x, p.initialPosition.y, p.initialPosition.z,
@@ -550,7 +602,7 @@ class RecipeRuntime(
         regs[Reg.GLOW] = if (recipe.visual.glowing) 1.0 else 0.0
         regs[Reg.LIGHT] = recipe.visual.lightLevel.toDouble()
         regs[Reg.I] = index.toDouble()
-        regs[Reg.N] = recipe.seeds.size.toDouble()
+        regs[Reg.N] = sampleCount.toDouble()
         regs[Reg.T] = ticks * 50.0
         regs[RecipeExpressions.U] = seed.u
         regs[RecipeExpressions.DT] = 1.0

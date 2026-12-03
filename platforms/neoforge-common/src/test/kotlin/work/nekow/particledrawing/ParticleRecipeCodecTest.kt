@@ -47,6 +47,19 @@ class ParticleRecipeCodecTest {
         assertFailsWith<IllegalArgumentException> { source.copy(strandSamples = 5).validate() }
     }
 
+    @Test fun curveDescriptorAndElapsedTimeRoundTrip() {
+        val curve = CurveSampling("vec3(u,t/100,0)", CurveSampling.Adaptive(0.08, 2048), live = true, duration = 200)
+        val seeds = ProceduralSamples.Curve(curve)
+        val packet = roundTrip(ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, ParticleRecipe(seeds),
+            RecipeAnchor(Vec3.ZERO), curveElapsed = 199))
+        assertEquals(199, packet.curveElapsed)
+        val decoded = assertNotNull(packet.recipe)
+        decoded.validate()
+        assertEquals(curve, (decoded.seeds as ProceduralSamples.Curve).sampling)
+        assertEquals(seeds.toList(), decoded.seeds.toList())
+        assertFailsWith<IllegalArgumentException> { roundTrip(packet.copy(curveElapsed = 200)) }
+    }
+
     private fun roundTrip(p: ParticleRecipePayload): ParticleRecipePayload {
         val buf = FriendlyByteBuf(Unpooled.buffer())
         try {

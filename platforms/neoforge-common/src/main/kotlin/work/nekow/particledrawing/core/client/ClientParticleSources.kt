@@ -33,10 +33,12 @@ internal object ClientParticleSources {
         val children = RecipeChildren(ClientParticleWorld)
         val childViews = linkedMapOf<RecipeRuntime, Entry>()
         var suspension = Suspension.ACTIVE
+        var warnedCurveLimit = false
 
         fun particleIds(): List<UUID> = members.values.map { it.id } + childViews.values.flatMap(Entry::particleIds)
     }
     private val sources = linkedMapOf<UUID, Entry>()
+    private val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
 
     fun handle(p: ParticleRecipePayload) {
         try {
@@ -50,8 +52,11 @@ internal object ClientParticleSources {
                     // 调试旧管线时以 CPU 启动 GPU 配方。CPU 实例在渲染阶段按帧选择管线。
                     val legacy = ShaderCompat.legacyPipelines()
                     if (p.mode == ParticleRecipeMode.GPU && !legacy) ClientGpuParticles.start(p.id, recipe, anchor)
-                    else sources[p.id] = Entry(p.id, RecipeRuntime(recipe, p.burst, world = ClientParticleWorld), anchor,
-                        p.mode == ParticleRecipeMode.INSTANCED)
+                    else {
+                        val runtime = RecipeRuntime(recipe, p.burst, world = ClientParticleWorld)
+                        runtime.startCurveAt(p.curveElapsed)
+                        sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED)
+                    }
                 }
                 RecipeOperation.UPDATE -> sources[p.id]?.runtime?.update(requireNotNull(p.recipe))
                 RecipeOperation.ANCHOR -> sources[p.id]?.anchor = requireNotNull(p.anchor)
@@ -85,6 +90,10 @@ internal object ClientParticleSources {
         var camera: CoreVec3? = null
         for ((id, e) in sources.toList()) {
             try {
+                if (e.runtime.curveExpired) {
+                    remove(id)
+                    continue
+                }
                 val anchor = resolveRecipeAnchor(e.anchor)
                 val range = e.runtime.recipe.simulationRange
                 if (range > 0.0) {
@@ -97,6 +106,7 @@ internal object ClientParticleSources {
                                 e.suspension = Suspension.PRESERVED
                             }
                         } else if (e.suspension != Suspension.RESET) resetOutsideRange(e)
+                        e.runtime.advanceSuspendedCurve()
                         continue
                     }
                 }
@@ -106,6 +116,10 @@ internal object ClientParticleSources {
                 }
                 e.suspension = Suspension.ACTIVE
                 e.runtime.tickInFrame(e.runtime.orbitFrame(anchor, orbitOut))
+                if (e.runtime.curveLimited && !e.warnedCurveLimit) {
+                    logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
+                    e.warnedCurveLimit = true
+                }
                 sync(e)
                 childBudget -= e.children.tick(e.runtime.events, childBudget)
                 for (child in e.children.active) sync(e.childViews.getOrPut(child) { Entry(e.id, child, e.anchor, e.instanced) }, allowCapacityDrop = true)
@@ -238,12 +252,14 @@ internal object ClientParticleSources {
         e.strandMembers.clear()
         e.children.clear()
         e.childViews.clear()
+        val elapsed = e.runtime.ticks
         e.runtime = RecipeRuntime(e.runtime.recipe, burst = false, world = ClientParticleWorld)
+        e.runtime.startCurveAt(elapsed.toInt())
         e.suspension = Suspension.RESET
     }
 
     internal fun error(id: UUID, e: RuntimeException) {
-        org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing").error("{} {}", translation("log.recipe.instance").resolve(), id, e)
+        logger.error("{} {}", translation("log.recipe.instance").resolve(), id, e)
     }
 
     private fun remove(id: UUID) {

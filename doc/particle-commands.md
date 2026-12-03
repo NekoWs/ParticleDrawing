@@ -177,6 +177,20 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 
 `window 10 until 240` 在第 10 刻开始发射，第 240 刻停止。`interval` 设按刻发射的间隔，`rate` 控制每次最多尝试的样本数。样本量大于 `max` 时满额等待空位。`burst` 遍历一轮采样，可以跨多刻。
 
+### 曲线采样
+
+这条命令在锚点上方画出频率逐渐增加的波形。命令方块直接粘贴，聊天栏在开头加 `/`。
+
+```mcfunction
+pdraw particle emitter wave at ~ ~3 ~ sample curve "vec3((u-0.5)*16,2*sin(u*2*PI*(2+0.0005*t)),0)" adaptive max_gap 0.08 limit 2048 live duration 200 start
+```
+
+`u` 是从 0 到 1 的曲线参数，`t` 是发射器运行毫秒。默认在 `t=0` 采样一次；`live` 让每个在场的点按自己的 `u` 逐刻更新位置。用 `count 128` 可取固定数量的均匀参数点。自适应模式从最多 32 个初始区间开始，在区间内探测弯曲，优先细分估算距离最大且超过 `max_gap` 的区间。已有点始终保留原来的 `u`。
+
+`limit` 限制整个效果累计采纳的采样点数。触顶时保留点并继续更新，残留间距可能大于 `max_gap`。初次采样触顶会反馈到命令输出，运行中触顶会记入日志。间距由有限探测估算，公式中极窄的弯曲仍可能落在探测点之间。
+
+`duration 200` 从启动计时，所有点共用截止刻，包括后补的点。曲线点的寿命等于出生时距截止刻的剩余游戏刻。其他配置项见[命令参考](command-v2-design.md#42-锚点与采样)。
+
 ### 分组修改现存粒子
 
 ```mcfunction

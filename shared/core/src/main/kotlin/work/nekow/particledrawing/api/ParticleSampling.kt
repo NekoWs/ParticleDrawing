@@ -52,6 +52,12 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
 
     protected fun fraction(index: Int): Double = if (size == 1) 0.0 else index.toDouble() / (size - 1)
 
+    class Curve(val sampling: CurveSampling) : ProceduralSamples() {
+        override val descriptor = listOf(sampling)
+        override val size: Int get() = sampling.initial.seeds.size
+        override fun get(index: Int): ParticleSeed = sampling.initial.seeds[index]
+    }
+
     class Count(override val size: Int) : ProceduralSamples() {
         init { requireLocalized(size > 0) { translation("error.sampling.count", Int.MAX_VALUE) } }
         override val descriptor = listOf(size)
@@ -96,6 +102,7 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
     companion object {
         fun same(left: List<ParticleSeed>, right: List<ParticleSeed>): Boolean = when {
             left === right -> true
+            left is Curve || right is Curve -> left is Curve && right is Curve && left.sampling == right.sampling
             left is ProceduralSamples && right is ProceduralSamples && left.descriptor == right.descriptor -> true
             left.size > ParticleRecipe.MAX_SEEDS || right.size > ParticleRecipe.MAX_SEEDS -> false
             else -> left == right
