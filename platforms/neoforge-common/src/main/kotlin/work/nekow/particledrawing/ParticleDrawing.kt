@@ -4,10 +4,14 @@ import net.neoforged.bus.api.IEventBus
 import net.neoforged.fml.ModContainer
 import net.neoforged.fml.common.Mod
 import net.neoforged.fml.config.ModConfig
+import net.neoforged.neoforge.common.NeoForge
+import net.neoforged.neoforge.event.RegisterCommandsEvent
 import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent
+import work.nekow.particledrawing.command.ParticleDrawCommands
 import work.nekow.particledrawing.config.ConfigPlatform
 import work.nekow.particledrawing.core.network.NeoForgeNetwork
 import work.nekow.particledrawing.core.server.AnimationSyncConfigTask
+import work.nekow.particledrawing.platform.InstallationMode
 
 /**
  * ParticleDrawing 模组入口，在构造时注册服务端与客户端配置。
@@ -24,8 +28,14 @@ class ParticleDrawing(bus: IEventBus, container: ModContainer) {
         container.registerConfig(ModConfig.Type.CLIENT, ConfigPlatform.clientSpec)
 
         bus.addListener(NeoForgeNetwork::register)
-        // 动画文件同步任务，配置阶段由服务端向客户端下发动画与贴图
-        bus.addListener(::onRegisterConfigurationTasks)
+        if (InstallationMode.isStandalone()) {
+            NeoForge.EVENT_BUS.addListener(::registerCommands)
+            bus.addListener(::onRegisterConfigurationTasks)
+        }
+    }
+
+    private fun registerCommands(event: RegisterCommandsEvent) {
+        ParticleDrawCommands.register(event.dispatcher)
     }
 
     private fun onRegisterConfigurationTasks(event: RegisterConfigurationTasksEvent) {

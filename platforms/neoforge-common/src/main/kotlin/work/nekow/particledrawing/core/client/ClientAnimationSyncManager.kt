@@ -6,6 +6,7 @@ import work.nekow.particledrawing.animation.AnimationLoader
 import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.core.network.AnimationSyncRequestPayload
 import work.nekow.particledrawing.core.server.AnimationSyncService
+import work.nekow.particledrawing.platform.InstallationMode
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -35,8 +36,8 @@ object ClientAnimationSyncManager {
         pendingFiles.clear()
         pendingBytes = 0
         currentRoot = null
-        if (context.connection.isMemoryConnection) {
-            // 单机 / LAN 主机：服务器与客户端共享同一目录，无需同步文件
+        if (!InstallationMode.isStandalone() || context.connection.isMemoryConnection) {
+            // Reply so a server that started the task can finish configuration.
             context.reply(AnimationSyncRequestPayload(emptyMap()))
             return
         }

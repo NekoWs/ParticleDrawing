@@ -16,20 +16,24 @@ import work.nekow.particledrawing.config.ConfigPlatform
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.core.server.ServerParticleHandler
+import work.nekow.particledrawing.platform.InstallationMode
 import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.selftest.RuntimeSelfTest
 
 class ParticleDrawingFabric : ModInitializer {
     override fun onInitialize() {
         FabricNetwork.register()
-        CommandRegistrationCallback.EVENT.register { dispatcher, _, _ -> ParticleDrawCommands.register(dispatcher) }
+        val standalone = InstallationMode.isStandalone()
+        if (standalone) {
+            CommandRegistrationCallback.EVENT.register { dispatcher, _, _ -> ParticleDrawCommands.register(dispatcher) }
+        }
         ServerLifecycleEvents.SERVER_STARTING.register { server ->
             LoaderPlatform.currentServer = server
             ConfigPlatform.loadServer(server.getWorldPath(LevelResource.ROOT))
         }
         ServerLifecycleEvents.SERVER_STARTED.register { server ->
             RuntimeServer.onServerStarted(server)
-            if (server.isDedicatedServer && java.lang.Boolean.getBoolean("pd.selftest.exit")) {
+            if (standalone && server.isDedicatedServer && java.lang.Boolean.getBoolean("pd.selftest.exit")) {
                 RuntimeSelfTest.onServerStarted(server)
                 server.halt(false)
             }

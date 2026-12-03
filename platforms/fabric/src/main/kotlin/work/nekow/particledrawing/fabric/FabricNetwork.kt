@@ -20,6 +20,7 @@ import work.nekow.particledrawing.core.network.PayloadRegistry
 import work.nekow.particledrawing.mixin.fabric.ClientConnectionAccessor
 import work.nekow.particledrawing.mixin.fabric.ConfigurationListenerAccessor
 import work.nekow.particledrawing.mixin.fabric.ServerConnectionAccessor
+import work.nekow.particledrawing.platform.InstallationMode
 
 internal object FabricNetwork : PayloadRegistry {
     private val clientReceivers = mutableListOf<() -> Unit>()
@@ -35,7 +36,7 @@ internal object FabricNetwork : PayloadRegistry {
         FabricMinecraftHooks.clientboundConfiguration.register(ProtocolPayload.TYPE, StreamCodec.unit(ProtocolPayload))
         ServerConfigurationConnectionEvents.CONFIGURE.register { listener, _ ->
             if (ServerConfigurationNetworking.canSend(listener, ProtocolPayload.TYPE)) {
-                FabricMinecraftHooks.addAnimationTask(listener, taskType)
+                if (InstallationMode.isStandalone()) FabricMinecraftHooks.addAnimationTask(listener, taskType)
             } else {
                 listener.disconnect(Component.literal("ParticleDrawing requires a matching Fabric build (protocol ${NetworkHandler.PROTOCOL})."))
             }

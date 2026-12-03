@@ -82,6 +82,8 @@ Fabric 模组使用对应版本的 Fabric JAR，在 Loom 中通过 `modImplement
 引入 1.21 系列构建。26.x 的 Loom 工程使用 `implementation(files("libs/<Fabric JAR>"))`。
 在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。构建命令见 [Fabric 构建](multiversion.md#fabric)。
 
+NeoForge Jar-in-Jar 和 Fabric Loom `include` 内嵌加载时自动进入库模式。库模式保留粒子 API、联机载荷、运行时事件和渲染。独立加载时启用 `/pdraw`、客户端命令补全、`#particledrawing:block_place` 数据包函数和动画目录自动同步。API 播放动画仍会随播放请求下发所需动画数据。
+
 ### Kotlin 的第一个圆环
 
 从现有的服务端命令、游戏事件或物品逻辑传入 `ServerLevel` 和 Minecraft 原生 `Vec3`。在该事件的服务端主线程调用函数。圆环以传入坐标为中心，寿命 80 刻，可用返回的组句柄提前取消。

@@ -73,9 +73,11 @@ internal object RuntimeDefinitions {
     }
 
     fun tick(server: MinecraftServer) {
-        if (!dirty) return
-        if (server.tickCount % SAVE_INTERVAL != 0) return
-        saveToDisk(server)
+        if (server.tickCount % SAVE_INTERVAL == 0) flush(server)
+    }
+
+    fun flush(server: MinecraftServer) {
+        if (dirty) saveToDisk(server)
     }
 
     /**

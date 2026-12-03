@@ -12,7 +12,6 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.RenderFrameEvent
 import net.neoforged.neoforge.client.event.ViewportEvent
-import net.neoforged.neoforge.event.RegisterCommandsEvent
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent
 import net.neoforged.neoforge.event.entity.ProjectileImpactEvent
@@ -24,7 +23,6 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent
 import net.neoforged.neoforge.event.tick.PlayerTickEvent
 import net.neoforged.neoforge.event.tick.ServerTickEvent
 import work.nekow.particledrawing.ParticleDrawing
-import work.nekow.particledrawing.command.ParticleDrawCommands
 import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
 import work.nekow.particledrawing.core.client.ClientTextureLifecycle
 import work.nekow.particledrawing.core.client.ParticleRenderHandler
@@ -35,9 +33,6 @@ import work.nekow.particledrawing.selftest.RuntimeSelfTest
 @EventBusSubscriber(modid = ParticleDrawing.MODID)
 @Suppress("unused", "UNUSED_PARAMETER")
 internal object NeoForgeGameplayEvents {
-    @SubscribeEvent @JvmStatic
-    fun registerCommands(event: RegisterCommandsEvent) = ParticleDrawCommands.register(event.dispatcher)
-
     @SubscribeEvent @JvmStatic
     fun tick(event: ServerTickEvent.Post) = ServerParticleHandler.onServerTick(event.server)
 
@@ -93,6 +88,7 @@ internal object NeoForgeGameplayEvents {
 internal object NeoForgeSelfTest {
     @SubscribeEvent @JvmStatic
     fun start(event: ServerStartedEvent) {
+        if (!InstallationMode.isStandalone()) return
         val server = event.server
         RuntimeSelfTest.onServerStarted(server)
         if (server.isDedicatedServer && java.lang.Boolean.getBoolean("pd.selftest.exit")) {

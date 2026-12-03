@@ -7,6 +7,7 @@ import net.minecraft.world.level.storage.LevelResource
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.platform.InstallationMode
 import work.nekow.particledrawing.runtime.BudgetLedger
 import work.nekow.particledrawing.runtime.BudgetScope
 import work.nekow.particledrawing.runtime.DimensionScheduler
@@ -80,7 +81,7 @@ internal object RuntimeServer {
     fun onServerStopping() {
         server?.let { current ->
             RuntimeInstances.shutdown(current)
-            RuntimeDefinitions.saveToDisk(current)
+            RuntimeDefinitions.flush(current)
         }
         RuntimeInstances.clear()
         RuntimeEvents.clear()
@@ -202,7 +203,7 @@ internal object RuntimeServer {
         newBlock: ResourceId?,
         oldBlock: ResourceId?,
     ) {
-        BlockPlacementFunctions.enqueue(level, position, newBlock)
+        if (InstallationMode.isStandalone()) BlockPlacementFunctions.enqueue(level, position, newBlock)
         RuntimeEvents.handleBlockPlace(level, position, newBlock, oldBlock)
     }
 

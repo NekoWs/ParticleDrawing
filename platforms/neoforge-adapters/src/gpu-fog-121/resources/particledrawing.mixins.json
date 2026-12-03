@@ -1,6 +1,7 @@
 {
   "required": true,
   "package": "work.nekow.particledrawing.mixin",
+  "plugin": "work.nekow.particledrawing.mixin.ParticleDrawingMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [],
   "client": [

@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.network
 
 import work.nekow.particledrawing.animation.ServerEffectManager
 import net.minecraft.network.Connection
+import work.nekow.particledrawing.platform.InstallationMode
 import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.core.network.PayloadContext
 import work.nekow.particledrawing.api.EffectRegistry
@@ -27,6 +28,7 @@ internal object ServerPayloadHandler {
     // 客户端「动画同步请求」：比对差异，分块下发缺失或变化的文件，最后发完成信号并结束配置任务。
     // 内存连接（单机 / LAN）与客户端共享目录，直接回完成信号；重复请求忽略。
     fun handleSyncRequest(payload: AnimationSyncRequestPayload, context: PayloadContext) {
+        if (!InstallationMode.isStandalone()) return
         context.enqueueWork {
             val connection = context.connection
             if (!handledConnections.add(connection)) return@enqueueWork
