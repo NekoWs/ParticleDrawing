@@ -272,7 +272,7 @@ pdraw particle draw dot at ~ ~1 ~ also dot at ~ ~2 ~
 
 <声明> =
     [at <锚点>] [sample <采样>]
-    {let <名字> <公式>} {spawn <输出>} {move <输出>}
+    {let <名字> <公式>} {update set <变量> <公式>} {spawn <输出>} {move <输出>}
     [filter <条件>] [kill <条件>] [orbit <vec3 公式>]
     [look <外观字段>…]
     [life <刻>] [rate <数量>] [interval <刻>] [max <数量>]
@@ -317,6 +317,8 @@ sample curve <vec3 公式> [count <数量> | adaptive max_gap <格数> [limit <�
 
 ```text
 let <名字> <公式>
+with variable <名字> <数值初值>
+update set <变量> <公式>
 spawn <vec3 公式>                        等同 spawn set pos …
 spawn set <属性> <公式>
 move <vec3 公式>                         等同 move set velocity …
@@ -328,6 +330,8 @@ orbit <vec3 公式>
 
 - `spawn` 和 `move` 可分别写多次。属性集合由 `RecipeExpressions.OUTPUTS` 提供，包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错。
 - 复用样本和配方输入。`i/n/u` 表示采样索引、样本数和采样参数，`t` 是发射器运行毫秒，`age/life/dt` 以刻计。属性和世界输入只在现有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
+- `with variable` 为每个发射器实例提供独立的数值初值。`update set` 只能写入已声明的变量，公式可读这些变量、`t`、`dt` 及只依赖这些输入的 `let`。逐粒子的 `with state`、样本属性和世界查询属于粒子阶段。
+- 每个模拟刻先执行一次 `update`，即使这一刻没有粒子出生。首刻的 `t` 为 0，`dt` 固定为 1。多条更新都读该刻开始时的旧值，全部求值成功后统一提交。随后 `orbit`、`spawn`、`filter`、`kill`、`move` 读取更新后的值。暂停模拟时也暂停更新。
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
 - 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色写 RGBA，颜色公式写 RGB，各自与已声明的对应出生分量互斥。静态 `look scale` 与 `spawn set scale` 互斥。
 
@@ -374,12 +378,15 @@ orbit <vec3 公式>
 | `instanced` | 客户端模拟并复用实例绘制，支持四边形和网格。配方不能使用场景折射、深度淡出、仅光源模式或印记，子配方遵循同样限制。传统 `subemit` 不可用。实例光带须全亮加色 |
 | `gpu` | 一次爆发、固定锚点、有限寿命，最多 8192 个候选点。使用 `look glow additive` 的广告牌，不投光，无拖尾、网格和寿命曲线。运动段只支持常量 `ax/ay/az`，可另给出生速度。碰撞、事件、世界查询、逐刻状态和发射窗口需改用其他模式 |
 
+`update` 支持 `standard`、`instanced` 和 `synced`。前两种由各客户端分别模拟，后者由服务端统一求值。
+
 各平台的显示限制见 [已知限制](known-issues.md)。
 
 ### 4.5 发射示例
 
 ```mcfunction
 pdraw particle emitter rising at ~ ~1 ~ move vec3(0,0.04,0) life 20 rate 1 start
+pdraw particle emitter wave at ~ ~1 ~ sample count 8 with variable phase 0 update set phase "phase + 0.1" spawn vec3(i*0.1,sin(phase),0) rate 8 life 20 start
 pdraw particle emitter delayed at ~ ~1 ~ sample count 1 life 10 window 20 burst
 pdraw particle emitter image at ~ ~2 ~ sample image file "example.png" stride 2 life 40 max 8192 burst
 ```
@@ -490,6 +497,8 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 ```
 
 `edit` 至少提供一个配置变更，覆盖规则与 `use` 一致。它保留实例 ID、已有粒子、当前发射进度和运行时状态。采样布局、状态字段集合等不支持热更新的改动，要在实例停止并完全回收后执行，或用完整声明重建。校验需覆盖目标配置及该名称下所有活跃实例。`apply` 使用配置中已保存的 `with change`，只改已有粒子。`remove_selected` 删除选中的已有粒子。省略 `where` 时使用已保存的 `with select`，默认 `true`。模式不支持运行期编辑时返回错误。
+
+用 `edit <名字> update set <变量> <公式>` 替换更新公式，当前变量值继续累积。改动变量的初值会将该变量重置为新的初值。`without update.<变量>` 移除一条更新并恢复该变量的配置值，`without update` 移除所有更新。
 
 `motion` 在模拟端收到操作时筛选已有粒子，从下一刻起替换其整套 `move` 公式。`none` 停用公式，保留当前速度、加速度和物理积分。`reset` 恢复发射器当前的 `move`。粒子的寿命、`kill` 和碰撞仍按发射器推进。覆盖公式使用选中时的变量值、`let` 和查询配置，以及执行时的粒子和世界状态。后续出生的粒子使用发射器的 `move`。`standard` 和 `instanced` 由各客户端筛选，`synced` 由服务端统一筛选。
 

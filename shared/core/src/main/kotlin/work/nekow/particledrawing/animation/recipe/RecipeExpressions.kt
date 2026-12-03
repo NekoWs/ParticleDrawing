@@ -21,7 +21,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     /** 锚点偏移公式每 tick 求一次，不参与逐粒子求值。 */
     private val orbit: ScriptRuntime.ExpressionRunner?
-    private val orbitVariables = recipe.variables
+    private val initialVariables = recipe.variables
+    private val emitterLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    private val emitterUpdate: List<OutputGroup>
     private val orbitState = recipe.state
     internal val externalInputs: Set<RecipeInput>
 
@@ -41,11 +43,34 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         val used = linkedSetOf<RecipeInput>()
         val known = (INPUTS + recipe.variables.keys + recipe.state.keys + probeKeys).toMutableSet()
         fun validateFormula(node: Node) = validate(node, known, used)
+        val emitterInputs = (ANCHOR_INPUTS + recipe.variables.keys).toMutableSet()
+        val emitterDependencies = mutableMapOf<String, Set<String>>()
         lets = recipe.lets.map { (name, expr) ->
-            val runner = formulaAt("let $name") { compile(expr, false).also { validateFormula(it.node) } }
+            val references = if (recipe.emitterUpdate.isEmpty()) null else mutableSetOf<String>()
+            val runner = formulaAt("let $name") {
+                compile(expr, false).also { validate(it.node, known, used, references) }
+            }
             known += name
+            if (references != null && emitterInputs.containsAll(references)) {
+                emitterInputs += name
+                emitterDependencies[name] = references
+            }
             name to runner
         }
+        for (name in recipe.emitterUpdate.keys) {
+            requireLocalized(name in recipe.variables) { translation("error.expression.read_only", name) }
+        }
+        val emitterReferences = mutableSetOf<String>()
+        emitterUpdate = compileOutputs(recipe.emitterUpdate, "update") {
+            validate(it, emitterInputs, references = emitterReferences)
+        }
+        emitterLets = lets.asReversed().filter { (name, _) ->
+            if (name !in emitterReferences) false
+            else {
+                emitterReferences.addAll(emitterDependencies.getValue(name))
+                true
+            }
+        }.asReversed()
         birth = compileOutputs(recipe.birth, "spawn", ::validateFormula)
         motion = compileOutputs(recipe.motion, "move", ::validateFormula)
         where = formulaAt("filter") { compile(recipe.where, true).also { validateFormula(it.node) } }
@@ -153,17 +178,28 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
      * 求锚点偏移：只填发射器级的量（`t`、variable、state、let），样本级输入不参与。
      * 每 tick 调一次，不进逐粒子热路径。
      */
-    fun prepareAnchor(t: Double) {
+    fun prepareAnchor(t: Double, variables: Map<String, Double> = initialVariables) {
         values.clear()
         values["t"] = t
         values["dt"] = 1.0
-        for ((k, v) in orbitVariables) values[k] = v
+        for ((k, v) in variables) values[k] = v
         for ((k, v) in orbitState) values[k] = v
         for ((name, runner) in lets) {
             // let 可能引用样本级输入（u/i 等），锚点求值时没有这些值；跳过即可，逐粒子路径会自己算。
             val value = try { finiteLet(name, runner.evalAny(ctx)) } catch (error: RuntimeException) { null }
             if (value != null) values[name] = value
         }
+    }
+
+    internal fun updateEmitter(t: Double, variables: MutableMap<String, Double>, out: MutableMap<String, Double>) {
+        if (emitterUpdate.isEmpty()) return
+        values.clear()
+        values["t"] = t
+        values["dt"] = 1.0
+        values.putAll(variables)
+        for ((name, runner) in emitterLets) values[name] = finiteLet(name, runner.evalAny(ctx))
+        evaluateInto(emitterUpdate, out)
+        variables.putAll(out)
     }
 
     /** 把 [prepareAnchor] 之后求出的偏移写进 out[0..2]。 */
@@ -185,7 +221,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     val slots: RecipeSlots = buildSlots(recipe)
 
     /** 本刻输入槽（u 起，共 14 项）之后接 state；再往后是各程序的临时槽。 */
-    private val base = Reg.VAR_START + BUILTIN_INPUT_SLOTS.size + recipe.state.size + externalInputs.size + probeKeys.size
+    private val base = Reg.VAR_START + BUILTIN_INPUT_SLOTS.size + recipe.state.size + externalInputs.size + probeKeys.size + recipe.emitterUpdate.size
 
     /** 编译成功的热路径；null 表示该配方只能走解释器。 */
     val fast: RecipeFast? = if (preferFast) buildFast(recipe) else null
@@ -214,16 +250,18 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         for (name in recipe.state.keys) map[name] = s++
         for (input in externalInputs) map[input.key] = s++
         for (key in probeKeys) map[key] = s++
+        for (name in recipe.emitterUpdate.keys) map[name] = s++
         return RecipeSlots(map)
     }
 
     private fun buildFast(recipe: ParticleRecipe): RecipeFast? {
+        val constants = recipe.variables - recipe.emitterUpdate.keys
         val lets = lets.map { (name, runner) -> name to runner.node }
 
         val birthAssigns = ArrayList(lets)
         val birthConds = HashSet<String>()
         if (!appendOutputs(birthAssigns, this.birth, birthConds)) return null
-        val birth = compileRegisterCode(birthAssigns, slots.map, base, birthConds, recipe.variables) ?: return null
+        val birth = compileRegisterCode(birthAssigns, slots.map, base, birthConds, constants) ?: return null
 
         // 每刻：先算 kill（看的是推进前的状态），再算 motion
         val tickAssigns = ArrayList(lets)
@@ -232,7 +270,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         tickConds += KILL_TEMP
         if (!appendOutputs(tickAssigns, this.motion, tickConds)) return null
         val tick = compileRegisterCode(
-            tickAssigns, slots.map + mapOf(KILL_TEMP to base), base + 1, tickConds, recipe.variables,
+            tickAssigns, slots.map + mapOf(KILL_TEMP to base), base + 1, tickConds, constants,
         ) ?: return null
 
         // 出生后的筛选与销毁（看的是出生后的状态）
@@ -244,7 +282,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             checkAssigns,
             slots.map + mapOf(WHERE_TEMP to base, KILL_TEMP to base + 1),
             base + 2,
-            checkConds, recipe.variables,
+            checkConds, constants,
         ) ?: return null
 
         val motion = recipe.motion
@@ -416,12 +454,14 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         root: Node,
         known: Set<String>,
         used: MutableSet<RecipeInput>? = null,
+        references: MutableSet<String>? = null,
     ) {
         fun visit(node: Node) {
             when (node) {
                 is NumNode, is BoolNode -> Unit
                 is VarNode -> {
                     requireLocalized(node.name in known) { translation("error.expression.unknown_variable", node.name) }
+                    references?.add(node.name)
                     RecipeInput.byKey[node.name]?.let { input -> used?.add(input) }
                 }
                 is UnaryNode -> visit(node.operand)

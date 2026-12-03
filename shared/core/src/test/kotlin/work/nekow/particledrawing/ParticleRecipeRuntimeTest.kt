@@ -6,6 +6,7 @@ import work.nekow.particledrawing.i18n.LocalizedFailure
 import work.nekow.particledrawing.i18n.LocalizedText
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
+import work.nekow.particledrawing.animation.recipe.RecipeFrame
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.script.BuiltinRegistry
 import work.nekow.particledrawing.api.*
@@ -13,6 +14,52 @@ import kotlin.test.*
 
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
+
+    @Test fun `发射器变量在出生运动与锚点前每刻统一更新一次`() {
+        val spec = recipe(count = 3, rate = 3).copy(
+            emitFromTick = 1,
+            variables = linkedMapOf("counter" to 0.0, "previous" to 10.0),
+            state = mapOf("steps" to 0.0),
+            lets = linkedMapOf("increment" to "dt", "next" to "counter + increment", "perParticle" to "i"),
+            emitterUpdate = linkedMapOf("counter" to "next", "previous" to "counter"),
+            birth = mapOf("pos.x" to "counter", "pos.z" to "previous + perParticle"),
+            motion = mapOf("pos.y" to "counter", "steps" to "steps + 1"),
+            orbit = "vec3(counter,0,0)",
+        )
+        assertNotNull(RecipeExpressions(spec).fast)
+        for (fast in listOf(true, false)) {
+            val runtime = RecipeRuntime(spec, burst = false, preferFast = fast)
+            val orbit = DoubleArray(3)
+            runtime.tickInFrame(null, orbitOut = orbit)
+            assertTrue(runtime.particles.isEmpty())
+            runtime.tickInFrame(RecipeFrame.IDENTITY, orbitOut = orbit)
+            val first = runtime.particles.toList()
+            assertEquals(listOf(2.0, 2.0, 2.0), first.map { it.x })
+            assertEquals(listOf(1.0, 2.0, 3.0), first.map { it.z })
+            assertEquals(2.0, runtime.frame?.origin?.x)
+
+            runtime.update(spec.copy(rate = 1))
+            runtime.tick()
+            assertEquals(listOf(3.0, 3.0, 3.0), first.map { it.y })
+            assertEquals(listOf(1.0, 1.0, 1.0), first.map { it.value("steps") })
+            runtime.update(spec.copy(emitterUpdate = emptyMap()))
+            runtime.tick()
+            assertEquals(listOf(0.0, 0.0, 0.0), first.map { it.y })
+        }
+    }
+
+    @Test fun `发射器更新拒绝逐粒子输入和未声明的目标`() {
+        val spec = recipe().copy(variables = mapOf("gain" to 1.0), state = mapOf("phase" to 0.0))
+        for (name in listOf("phase", "missing")) {
+            assertFailsWith<IllegalArgumentException> { spec.copy(emitterUpdate = mapOf(name to "1")).validate() }
+        }
+        for (formula in listOf("i", "phase", "world.pos.x", "indirect")) {
+            assertFailsWith<IllegalArgumentException> {
+                spec.copy(lets = mapOf("sampleIndex" to "i", "indirect" to "sampleIndex"),
+                    emitterUpdate = mapOf("gain" to formula)).validate()
+            }
+        }
+    }
 
     @Test fun `过程网格按刻筛选超过显式样本表的候选点`() {
         val seeds = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(99.0, 0.0, 99.0), 1.0)

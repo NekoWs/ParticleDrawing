@@ -149,6 +149,7 @@ internal object RecipeCodec {
         buf.writeBoolean(r.follow)
         writeNumbers(buf, r.variables); writeNumbers(buf, r.state)
         writeStrings(buf, r.lets); writeStrings(buf, r.birth); writeStrings(buf, r.motion)
+        writeStrings(buf, r.emitterUpdate)
         buf.writeUtf(r.where, ParticleRecipe.MAX_EXPRESSION); buf.writeUtf(r.kill, ParticleRecipe.MAX_EXPRESSION)
         ParticleVisualCodec.write(buf, r.visual)
         buf.writeByte(r.visual.lightLevel or if (r.visual.glowing) 16 else 0)
@@ -247,12 +248,18 @@ internal object RecipeCodec {
         val emitFromTick = buf.readVarInt()
         val emitUntilTick = buf.readVarInt()
         val follow = buf.readBoolean()
+        val variables = readNumbers(buf)
+        val state = readNumbers(buf)
+        val lets = readStrings(buf)
+        val birth = readStrings(buf)
+        val motion = readStrings(buf)
+        val emitterUpdate = readStrings(buf)
         val recipe = ParticleRecipe(seeds, rate, interval, lifetime, maxAlive, follow,
-            readNumbers(buf), readNumbers(buf), readStrings(buf), readStrings(buf), readStrings(buf),
+            variables, state, lets, birth, motion,
             buf.readUtf(ParticleRecipe.MAX_EXPRESSION), buf.readUtf(ParticleRecipe.MAX_EXPRESSION),
             readVisual(buf), ParticleCurveCodec.read(buf),
             buf.readUtf(ParticleRecipe.MAX_EXPRESSION),
-            emitFromTick = emitFromTick, emitUntilTick = emitUntilTick)
+            emitFromTick = emitFromTick, emitUntilTick = emitUntilTick, emitterUpdate = emitterUpdate)
         val modeOrdinal = buf.readVarInt()
         requireLocalized(modeOrdinal in RecipeCollision.entries.indices) { translation("error.packet.recipe_size") }
         val bounce = buf.readDouble()

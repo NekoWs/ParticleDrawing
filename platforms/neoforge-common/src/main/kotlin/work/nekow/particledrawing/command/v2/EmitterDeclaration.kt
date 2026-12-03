@@ -52,7 +52,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             "both" to RecipeCollision.SOLID_AND_LIQUID, "entity" to RecipeCollision.ENTITY, "all" to RecipeCollision.ALL,
         )
         private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
-        private val namedSections = setOf("let", "variable", "state", "change")
+        private val namedSections = setOf("let", "variable", "state", "change", "update")
         private val scalarSections = setOf("at", "sample", "filter", "kill", "orbit", "window", "collide", "subemit",
             "sim_range", "strand", "life", "rate", "interval", "max", "spacing", "follow", "select", "probe", "on")
         private val environmentFields = setOf("entity_radius", "entity_type", "neighbor_radius")
@@ -63,7 +63,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             "max" to 1..ParticleRecipe.MAX_ALIVE,
         )
         private val declarationFields = setOf(
-            "at", "sample", "let", "spawn", "move", "filter", "kill", "orbit", "look", "strand",
+            "at", "sample", "let", "spawn", "move", "update", "filter", "kill", "orbit", "look", "strand",
             "life", "rate", "interval", "max", "window", "spacing", "sim_range", "follow", "collide", "subemit", "with",
         )
         private val emitterLook = CommandLook.fields - "gradient"
@@ -95,6 +95,12 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                             if (field == "spawn") rawBirth = birth() + (output to formula)
                             else recipe = recipe.copy(motion = recipe.motion + (output to formula))
                         }
+                    }
+                    "update" -> {
+                        input.expect("set")
+                        val name = input.identifier()
+                        val formula = input.formula("update $name")
+                        add("update.$name") { recipe = recipe.copy(emitterUpdate = recipe.emitterUpdate + (name to formula)) }
                     }
                     "filter", "kill", "orbit" -> {
                         val formula = input.formula(field)
@@ -466,6 +472,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     "move" -> recipe.copy(motion = recipe.motion.omit())
                     "variable" -> recipe.copy(variables = recipe.variables.omit())
                     "state" -> recipe.copy(state = recipe.state.omit())
+                    "update" -> recipe.copy(emitterUpdate = recipe.emitterUpdate.omit())
                     "filter" -> recipe.copy(where = defaults.where)
                     "kill" -> recipe.copy(kill = defaults.kill)
                     "orbit" -> recipe.copy(orbit = defaults.orbit)

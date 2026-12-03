@@ -115,7 +115,7 @@ internal object ClientParticleSources {
                     setPresentationSuspended(e, false)
                 }
                 e.suspension = Suspension.ACTIVE
-                e.runtime.tickInFrame(e.runtime.orbitFrame(anchor, orbitOut))
+                e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
                 if (e.runtime.curveLimited && !e.warnedCurveLimit) {
                     logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
                     e.warnedCurveLimit = true

@@ -46,7 +46,7 @@ internal object ParticleRecipeExecution {
         }
         requireLocalized(burst && recipe.seeds !is ProceduralSamples.Curve &&
             anchor.entity == null && anchor.position.add(anchor.offset).lengthSqr().isFinite() &&
-            !recipe.follow && recipe.orbit.isBlank() &&
+            !recipe.follow && recipe.orbit.isBlank() && recipe.emitterUpdate.isEmpty() &&
             recipe.emitFromTick == 0 && recipe.emitUntilTick < 0 &&
             recipe.collision == RecipeCollision.NONE && recipe.probes.isEmpty() && recipe.emissions.isEmpty() &&
             recipe.subEmit == null && recipe.state.isEmpty() && recipe.kill.trim() == "false" &&

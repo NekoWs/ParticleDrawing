@@ -153,6 +153,8 @@ data class ParticleRecipe(
     val emitUntilTick: Int = -1,
     /** 相邻多少个出生样本构成一条光带。0 时各样本独立绘制。 */
     val strandSamples: Int = 0,
+    /** 每个模拟刻开始时，从同一份旧值计算并提交发射器变量。 */
+    val emitterUpdate: Map<String, String> = emptyMap(),
 ) {
     fun validate() {
         requireLocalized(seeds is ProceduralSamples || seeds.size in 1..MAX_SEEDS) { translation("error.recipe.seed_count", MAX_SEEDS) }
@@ -179,7 +181,7 @@ data class ParticleRecipe(
             !visual.lightOnly && visual.model == null && visual.trailTicks == 0 && !visual.sceneMaterial.active &&
             subEmit == null && emissions.isEmpty())) { translation("error.recipe.strand_appearance") }
         requireLocalized(visual.lightLevel in 0..15) { translation("error.expression.light") }
-        requireLocalized(listOf(variables, state, lets, birth, motion).all { it.size <= MAX_FIELDS }) { translation("error.recipe.fields_limit", MAX_FIELDS) }
+        requireLocalized(listOf(variables, state, lets, birth, motion, emitterUpdate).all { it.size <= MAX_FIELDS }) { translation("error.recipe.fields_limit", MAX_FIELDS) }
         requireLocalized(orbit.length <= MAX_EXPRESSION) { translation("error.recipe.anchor_length", MAX_EXPRESSION) }
         requireLocalized(collisionHalfSize in 0.0..MAX_COLLISION_HALF_SIZE) {
             translation("error.recipe.sweep_size", MAX_COLLISION_HALF_SIZE)

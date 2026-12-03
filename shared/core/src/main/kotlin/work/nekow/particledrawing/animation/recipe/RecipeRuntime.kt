@@ -63,6 +63,9 @@ class RecipeRuntime(
     )
 
     private var expressions = RecipeExpressions(recipe, preferFast)
+    private var variables = recipe.variables.toMutableMap()
+    private val emitterOutput = linkedMapOf<String, Double>()
+    private var variableSlots = variableSlots()
     private var inputs = RecipeInputReader(expressions, world, recipe.entityQuery, recipe.probes)
     private var checksKill = recipe.kill.trim() != "false"
     private var neighbors = if (inputs.readsNeighbors) ParticleNeighbors(recipe.neighborRadius) else null
@@ -121,8 +124,12 @@ class RecipeRuntime(
             distance = distanceAdvance(ordered)
             previousOrigin = null
         }
+        variables = ordered.variables.mapValuesTo(linkedMapOf()) { (name, initial) ->
+            if (name in ordered.emitterUpdate && recipe.variables[name] == initial) variables.getValue(name) else initial
+        }
         recipe = ordered
         expressions = compiled
+        variableSlots = variableSlots()
         inputs = RecipeInputReader(compiled, world, ordered.entityQuery, ordered.probes)
         checksKill = ordered.kill.trim() != "false"
         refreshNeighbors()
@@ -142,9 +149,15 @@ class RecipeRuntime(
     private fun rebuildLayout() {
         listens.fill(false)
         for (rule in recipe.emissions) listens[rule.event.ordinal] = true
-        persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS }
+        persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS && it !in recipe.emitterUpdate }
         checkSlots = persistent.values.toIntArray()
         checkNames = persistent.keys.toTypedArray()
+    }
+
+    private fun variableSlots() = recipe.emitterUpdate.keys.map { it to expressions.slots.slot(it) }
+
+    private fun writeVariables(regs: DoubleArray) {
+        for ((name, slot) in variableSlots) regs[slot] = variables.getValue(name)
     }
 
     /** 有没有锚点偏移公式。 */
@@ -156,12 +169,12 @@ class RecipeRuntime(
      */
     fun orbitOffset(out: DoubleArray, partialTick: Float): Boolean {
         if (!expressions.hasOrbit) return false
-        expressions.prepareAnchor(ticks * 50.0 + partialTick * 50.0)
+        expressions.prepareAnchor(ticks * 50.0 + partialTick * 50.0, variables)
         expressions.orbitInto(out)
         return true
     }
 
-    internal fun orbitFrame(anchor: RecipeFrame?, out: DoubleArray): RecipeFrame? {
+    private fun orbitFrame(anchor: RecipeFrame?, out: DoubleArray): RecipeFrame? {
         if (anchor == null || !orbitOffset(out, 0f)) return anchor
         return anchor.at(anchor.origin.add(out[0], out[1], out[2]))
     }
@@ -188,15 +201,22 @@ class RecipeRuntime(
         if (curve != null) ticks++
     }
 
-    internal fun tickInFrame(frame: RecipeFrame?, birthBudget: Int = ParticleRecipe.MAX_BIRTHS_PER_TICK) {
-        this.frame = frame
+    internal fun tickInFrame(
+        anchor: RecipeFrame?,
+        birthBudget: Int = ParticleRecipe.MAX_BIRTHS_PER_TICK,
+        orbitOut: DoubleArray? = null,
+    ) {
         triggers.clear()
         if (curveExpired) {
+            this.frame = anchor
             emitting = false
             particles.forEach { it.alive = false }
             collectRemoved()
             return
         }
+        expressions.updateEmitter(ticks * 50.0, variables, emitterOutput)
+        val frame = if (orbitOut != null) orbitFrame(anchor, orbitOut) else anchor
+        this.frame = frame
         if (emitting && ticks > 0 && liveCurve != null) updateCurve()
         neighbors?.let(::snapshotNeighbors)
         val fast = expressions.fast
@@ -382,8 +402,10 @@ class RecipeRuntime(
 
     private fun advanceFast(fast: RecipeFast): Boolean = advanceParticles { p ->
         val override = p.motionOverride
-        if (override == null) advanceFastParticle(p, fast, inputs)
-        else advanceOverride(p, override)
+        if (override == null) {
+            writeVariables(p.regs)
+            advanceFastParticle(p, fast, inputs)
+        } else advanceOverride(p, override)
     }
 
     private fun advanceFastParticle(p: Particle, fast: RecipeFast, reader: RecipeInputReader) {
@@ -424,6 +446,7 @@ class RecipeRuntime(
     private fun spawnFast(fast: RecipeFast, p: Particle): Boolean {
         val regs = p.regs
         inputs.prepare(p, p.birthFrame, neighbors)
+        writeVariables(regs)
         fast.birth.program.exec(regs, fast.birthStack, null)
         validateParticle(p)
         p.initialPosition = p.position
@@ -572,7 +595,7 @@ class RecipeRuntime(
         p: Particle, space: RecipeFrame? = inputFrame(p),
         expressions: RecipeExpressions = this.expressions, inputs: RecipeInputReader = this.inputs,
         neighbors: ParticleNeighbors? = this.neighbors,
-        variables: Map<String, Double> = recipe.variables,
+        variables: Map<String, Double> = this.variables,
     ) {
         attrMap.clear()
         for ((name, slot) in persistent) attrMap[name] = p.regs[slot]
@@ -650,8 +673,9 @@ class RecipeRuntime(
         if (selected.isEmpty()) return { 0 }
 
         val override = motion?.let {
-            val compiled = RecipeExpressions(plan.copy(where = "true"), preferFast)
-            MotionOverride(compiled, RecipeInputReader(compiled, world, recipe.entityQuery, recipe.probes), recipe.variables.toMap())
+            val captured = variables.toMap()
+            val compiled = RecipeExpressions(plan.copy(where = "true", variables = captured, emitterUpdate = emptyMap()), preferFast)
+            MotionOverride(compiled, RecipeInputReader(compiled, world, recipe.entityQuery, recipe.probes), captured)
         }
         val size = override?.expressions?.fast?.regCount ?: 0
         return {

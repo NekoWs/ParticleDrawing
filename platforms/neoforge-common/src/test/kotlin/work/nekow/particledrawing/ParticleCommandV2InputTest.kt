@@ -97,6 +97,24 @@ class ParticleCommandV2InputTest {
         }
     }
 
+    @Test fun emitterUpdatesCanBeDeclaredOverriddenAndRemoved() {
+        val draft = Draft(RecipeAnchor(Vec3.ZERO))
+        val binding = EmitterDeclaration.Binding(null, "oscillator")
+        val input = CommandInput("""update set gain "gain + dt" with variable gain 1 start""")
+        EmitterDeclaration.parse(input, emptyList()).apply(draft, binding)
+        input.expect("start")
+        input.finish()
+        draft.prepareRecipe()
+        assertEquals(mapOf("gain" to "gain + dt"), draft.recipe.emitterUpdate)
+        val remove = CommandInput("without update.gain")
+        EmitterDeclaration.without(remove).apply(draft, binding)
+        remove.finish()
+        assertTrue(draft.recipe.emitterUpdate.isEmpty())
+        assertFailsWith<CommandSyntaxException> {
+            EmitterDeclaration.parse(CommandInput("update set gain 1 update set gain 2"), emptyList())
+        }
+    }
+
     @Test fun declarationCompletionUsesTheCurrentFieldPosition() {
         val raw = "life 40 sa"
         val input = CommandInput(raw, suggesting = true)

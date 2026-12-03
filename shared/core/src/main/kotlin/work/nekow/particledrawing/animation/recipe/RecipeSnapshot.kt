@@ -43,7 +43,7 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
     init { validate(recipe) }
 
     fun tick(anchor: RecipeFrame?) {
-        runtime.tickInFrame(runtime.orbitFrame(anchor, orbit), MAX_PARENT)
+        runtime.tickInFrame(anchor, MAX_PARENT, orbit)
         detached.values.removeIf { runtime.ticks - it.tick >= it.sample.look.visual.trailStyle.lingerTicks }
         children.tick(runtime.events, MAX_CHILDREN, MAX_CHILDREN)
         updateMembers(runtime)
