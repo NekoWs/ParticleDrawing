@@ -232,6 +232,6 @@ class DefinitionStore(private val maxDefinitions: Int = MAX_DEFINITIONS) {
     }
 
     companion object {
-        const val MAX_DEFINITIONS = 2048
+        const val MAX_DEFINITIONS = 1_000_000
     }
 }

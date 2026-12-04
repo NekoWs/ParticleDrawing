@@ -322,6 +322,11 @@ object RuntimeSelfTest {
                     suggest("pdraw draw circle ").containsAll(listOf("as", "at", "radius", "count", "look", "life")) &&
                     suggest("pdraw draw circle radius 2 ").contains("count")
             }
+            check("普通绘制和发射器可超过旧容量") {
+                run("pdraw draw circle count 8193 dryrun") == 1 &&
+                    run("pdraw draw circle count 8193 then delay 1 dryrun") == 0 &&
+                    run("pdraw particle emitter wide at 0 60 0 sample count 100000 rate all max 2000000 burst dryrun") == 1
+            }
             check("立方体按棱逐颗入场、角点去重") {
                 val draw = "pdraw particle draw cuboid as cube at 0 60 0 size 2 density 7 edges"
                 if (run("$draw edge_gap 2 stagger 1 enter fade_grow 8") != 68) return@check false
@@ -500,10 +505,12 @@ object RuntimeSelfTest {
                     run("pdraw particle emitter v2_gpu at 0 60 0 sample count 64 look style soft_dot additive glow life 10 burst gpu") == 1 &&
                     run("pdraw particle emitter v2_sync at 0 60 0 sample count 4 life 10 max 64 burst synced") == 1
             }
-            check("发射参数只保留安全上限") {
+            check("发射参数接受高容量并校验取值边界") {
                 run("pdraw particle template v2_limits sample count 1 look style soft_dot color aqua life 100000 " +
                     "rate 4096 interval 100 max 10000 spacing 0.001 subemit count 512 life 900 speed 48 scale 32") == 1 &&
-                    run("pdraw particle template v2_limits sample count 1 max 1000001") == 0 &&
+                    run("pdraw particle template v2_limits sample count 1 max 2147483647") == 1 &&
+                    run("pdraw particle template v2_limits sample count 1 rate 1048577") == 0 &&
+                    run("pdraw particle template v2_limits sample count 1 max 0") == 0 &&
                     run("pdraw particle delete template v2_limits") == 1
             }
             check("多支投射物独立绑定，首次碰撞结束拖尾") {

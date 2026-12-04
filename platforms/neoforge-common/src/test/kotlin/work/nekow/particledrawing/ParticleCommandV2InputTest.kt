@@ -9,6 +9,7 @@ import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
 import work.nekow.particledrawing.command.CommandPreview
 import work.nekow.particledrawing.command.CommandSuggestionCatalog
@@ -174,7 +175,7 @@ class ParticleCommandV2InputTest {
         copy.prepareRecipe()
         assertEquals(8, copy.recipe.strandSamples)
         assertEquals(2, copy.recipe.rate)
-        assertEquals(4096, copy.recipe.maxAlive)
+        assertEquals(ParticleRecipe.MAX_ALIVE, copy.recipe.maxAlive)
         assertFailsWith<CommandSyntaxException> {
             EmitterDeclaration.parse(CommandInput("window 999999 for 2"), emptyList())
         }

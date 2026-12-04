@@ -8,7 +8,6 @@ import work.nekow.particledrawing.core.server.AnimationScheduler
 import java.util.UUID
 import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.component
-import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /** 命令创建的粒子组；匿名组使用临时名称，随成员到期回收。 */
@@ -35,17 +34,7 @@ internal object CommandParticleGroups {
         var lastPlayerUuid: java.util.UUID? = null,
     )
 
-    /** 每维度命名组上限，避免命令无限建组把服务端内存吃满。 */
-    private const val MAX_GROUPS = 1024
-
     private val dimensions = HashMap<UUID, LinkedHashMap<String, Entry>>()
-
-    fun checkCapacity(dimension: UUID, name: String) {
-        val groups = dimensions[dimension].orEmpty()
-        requireLocalized(groups[name]?.anonymous == false || groups.values.count { !it.anonymous } < MAX_GROUPS) {
-            translation("error.group.limit", MAX_GROUPS)
-        }
-    }
 
     fun install(dimension: UUID, name: String?, group: ParticleGroup): Entry {
         val key = name ?: "anon:${group.id}"

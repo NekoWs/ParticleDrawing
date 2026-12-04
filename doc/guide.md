@@ -769,8 +769,8 @@ trail.isActive()
   `velocity(...)` 给每颗粒子一个出生速度，默认静止。
 - 运行期改参数：`spawn()` 返回的句柄上重新调同名方法即可，变更走分档小包，已生成的粒子不受影响。锚点
   变更只发锚点段，密度变更只发口径段，其余整份参数替换。
-- 上限：`maxAlive(n)`（默认 4096）限制单个发射器同时存活的粒子数，客户端另有全局
-  `maxRenderParticles` 兜底。到客户端上限时新粒子被丢弃，日志每 10 秒汇总一条并给出被丢颗数。
+- `maxAlive(n)` 限制单个发射器的存活粒子数，默认 2,147,483,647。距离发射每帧最多取 4096 个位置。
+  客户端达到全局 `maxRenderParticles` 时会丢弃新粒子，日志每 10 秒汇总一次丢弃量。
 - 后进服或切维度的玩家收到发射器声明，从当前锚点开始生成。若需要补发已经存在的粒子和尾迹，使用[服务端同步配方](#配方生命周期)。
 - 拖尾长度按格给、寿命等于长度除以速度、总强度倍率这类游戏语义仍由调用方计算，发射器只提供机制。
 
@@ -781,11 +781,14 @@ trail.isActive()
 
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
-| `maxRenderParticles` | 1000000 | 客户端渲染管线里的粒子总数上限，先降这个（例如 12000） |
+| `maxRenderParticles` | 2147483647 | 客户端渲染管线里的粒子总数上限，先降这个（例如 12000） |
 | `maxDynamicLights` / `maxDynamicLightsPerCell` | 4096 / 256 | 动态光源数量，再降这个（例如 128 / 4） |
 | `dynamicLightMaxDistance` | 64 | 光影响半径，调小会明显减少区块重烘焙 |
 | `enableDynamicLights` | true | 还卡就整个关掉；没有发光粒子时这一整段本来就会每帧跳过 |
 | `particleBatchSize` | 65536 | 每 tick 同步多少颗粒子的缓动（公平轮转，掉到很小时缓动会变慢，不要先降它） |
+
+服务端的 `maxParticlesPerDimension`、`maxParticlesPerPlayer` 与客户端的 `maxRenderParticles`
+在新配置中默认都是 2,147,483,647。已有配置继续使用已保存的值，可按需调高。
 
 配合光影包时另有三处可单独关掉的兼容开关（`customAdditivePipeline`、`sceneMaterials`、`terrainDynamicLights`），
 见[光影包](known-issues.md#光影包)。

@@ -99,7 +99,7 @@ class ParticleManager private constructor(val level: ServerLevel) {
 
     internal fun startEmitter(emitter: ParticleEmitter, anchor: Anchor, params: EmitterParams): EmitterHandle {
         // 达到上限时服务端拒绝登记并打 ERROR，句柄仍可用，但 isActive() 为 false
-        val id = ServerEmitterManager.start(dimensionId, anchor, params, getPlayers()) ?: UUID.randomUUID()
+        val id = ServerEmitterManager.start(dimensionId, anchor, params, getPlayers())
         return EmitterHandle(id, this, emitter).init(anchor)
     }
 

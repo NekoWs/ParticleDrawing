@@ -40,7 +40,7 @@ class ParticleEmitter internal constructor(
     private var glowing: Boolean = false
     private var lightLevel: Int = 0
     private var velocity: Vec3 = Vec3.ZERO
-    private var maxAlive: Int = 4096
+    private var maxAlive: Int = Int.MAX_VALUE
     private var jitterBlocks: Double = 0.0
     private var offsetAlongBlocks: Double = 0.0
     private var visualSpec: ParticleVisual? = null

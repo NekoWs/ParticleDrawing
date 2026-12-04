@@ -34,7 +34,7 @@ internal object ClientGpuParticles {
         val shots = ParticleRecipeExecution.bake(recipe, anchor)
         if (shots.isEmpty()) return
         val engine = ClientParticleEngine.instance()
-        requireLocalized((engine?.activeCount() ?: reserved) + shots.size <= ParticleDrawingConfig.CLIENT.maxRenderParticles.get()) {
+        requireLocalized(shots.size <= ParticleDrawingConfig.CLIENT.maxRenderParticles.get() - (engine?.activeCount() ?: reserved)) {
             translation("error.recipe.client_limit")
         }
         val texture = recipe.visual.texture?.let { name ->

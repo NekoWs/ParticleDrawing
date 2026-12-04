@@ -21,7 +21,7 @@ class ParticleRecipeCodecTest {
             ParticleSampling.gridSequence(CoreVec3.ZERO, CoreVec3(99.0, 0.0, 99.0), 1.0),
         )
         for (seeds in sequences) {
-            val recipe = ParticleRecipe(seeds)
+            val recipe = ParticleRecipe(seeds, rate = ParticleRecipe.MAX_RATE, maxAlive = Int.MAX_VALUE)
             val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe, RecipeAnchor(Vec3.ZERO))
             val buf = FriendlyByteBuf(Unpooled.buffer())
             try {
@@ -30,6 +30,8 @@ class ParticleRecipeCodecTest {
                 val decoded = assertNotNull(ParticleRecipePayload.STREAM_CODEC.decode(buf).recipe)
                 assertEquals(0, buf.readableBytes())
                 decoded.validate()
+                assertEquals(recipe.rate, decoded.rate)
+                assertEquals(Int.MAX_VALUE, decoded.maxAlive)
                 assertEquals(seeds.size, decoded.seeds.size)
                 assertEquals(seeds.last(), decoded.seeds.last())
             } finally { buf.release() }

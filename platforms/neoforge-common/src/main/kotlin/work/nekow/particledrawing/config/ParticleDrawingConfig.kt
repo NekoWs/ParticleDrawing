@@ -28,10 +28,10 @@ object ParticleDrawingConfig {
             builder.push("particle_limits")
             maxParticlesPerDimension = builder
                 .comment("The maximum total number of particles alive at once per dimension.")
-                .defineInRange("maxParticlesPerDimension", 1_000_000, 1, 10_000_000)
+                .defineInRange("maxParticlesPerDimension", Int.MAX_VALUE, 1, Int.MAX_VALUE)
             maxParticlesPerPlayer = builder
                 .comment("The maximum number of particles visible to a single player at once.")
-                .defineInRange("maxParticlesPerPlayer", 500_000, 1, 5_000_000)
+                .defineInRange("maxParticlesPerPlayer", Int.MAX_VALUE, 1, Int.MAX_VALUE)
             builder.pop()
 
             builder.push("visibility")
@@ -95,7 +95,7 @@ object ParticleDrawingConfig {
             builder.push("rendering")
             maxRenderParticles = builder
                 .comment("The maximum number of particles the client keeps in its render pipeline.")
-                .defineInRange("maxRenderParticles", 1_000_000, 1, 5_000_000)
+                .defineInRange("maxRenderParticles", Int.MAX_VALUE, 1, Int.MAX_VALUE)
             maxParticleGeometryQuads = builder
                 .comment("Maximum quads submitted by particle trails and models per frame")
                 .defineInRange("maxParticleGeometryQuads", 2_000_000, 1_000, 20_000_000)

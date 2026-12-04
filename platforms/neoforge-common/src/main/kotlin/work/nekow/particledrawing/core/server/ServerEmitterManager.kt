@@ -13,7 +13,6 @@ import work.nekow.particledrawing.core.network.EmitterUpdatePayload
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import work.nekow.particledrawing.i18n.translation
 
 /**
  * 服务端发射器登记表：发射行为全部在客户端发生，这里只在声明时登记、变更时更新，
@@ -23,13 +22,8 @@ import work.nekow.particledrawing.i18n.translation
  */
 object ServerEmitterManager {
 
-    private val LOGGER = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
-
     /** 补发扫描间隔（tick）：后进服或走进范围的玩家在该周期内收到声明。 */
     private const val CATCH_UP_INTERVAL = 20
-
-    /** 同时活跃的发射器上限，用于限制声明泄漏。 */
-    private const val MAX_ACTIVE_EMITTERS = 512
 
     private class Record(
         val dimensionId: UUID,
@@ -62,21 +56,9 @@ object ServerEmitterManager {
         is Anchor.Movable -> anchor.pos
     }
 
-    /**
-     * 声明一个发射器：向维度内可见玩家下发，返回发射器 id；已达数量上限时返回 null。
-     *
-     * 上限用于限制声明泄漏：发射器不消失（服务端一直留着登记、客户端一直发），
-     * 漏掉 `stop()` 就会越攒越多。到顶时打 ERROR 并拒绝登记，`EmitterHandle.isActive()` 会返回 false。
-     */
+    /** 登记发射器并向维度内可见玩家下发声明，直到显式停止或关卡卸载。 */
     fun start(dimensionId: UUID, anchor: Anchor, params: EmitterParams,
-              players: Collection<ServerPlayer>): UUID? {
-        if (records.size >= MAX_ACTIVE_EMITTERS) {
-            LOGGER.error(
-                translation("log.emitter.capacity").resolve(),
-                MAX_ACTIVE_EMITTERS,
-            )
-            return null
-        }
+              players: Collection<ServerPlayer>): UUID {
         val emitterId = UUID.randomUUID()
         val record = Record(dimensionId, emitterId, anchor, params)
         records[emitterId] = record

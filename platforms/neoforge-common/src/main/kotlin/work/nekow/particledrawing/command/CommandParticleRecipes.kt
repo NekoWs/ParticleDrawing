@@ -94,11 +94,6 @@ internal object CommandParticleRecipes {
 
     fun snapshot(dimension: UUID): Map<String, Draft> = dimensions[dimension].orEmpty()
 
-    fun checkCapacity(dimension: UUID, name: String) {
-        val drafts = snapshot(dimension)
-        requireLocalized(name in drafts || drafts.size < 256) { translation("error.recipe.config_limit") }
-    }
-
     fun install(dimension: UUID, name: String, draft: Draft) {
         dimensions.getOrPut(dimension) { linkedMapOf() }[name] = draft
     }

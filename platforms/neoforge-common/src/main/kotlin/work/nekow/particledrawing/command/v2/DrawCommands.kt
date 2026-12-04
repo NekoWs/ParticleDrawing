@@ -63,7 +63,8 @@ internal object DrawCommands {
     private val planeFigures = setOf("circle", "disc", "triangle", "hexagram", "rect", "sin")
     private val beamLook = setOf("color", "gradient", CommandLook.COLOR_EXPRESSION, "texture", "additive", "glow", "through_blocks",
         "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve")
-    private const val MAX_MEMBERS = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
+    private const val MAX_DRAW_MEMBERS = 1_000_000
+    private const val MAX_PROGRAM_MEMBERS = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
 
     fun parse(input: CommandInput, source: CommandSourceStack, quick: Boolean = false): () -> Int {
         val shape = input.choice(shapes)
@@ -75,8 +76,8 @@ internal object DrawCommands {
         val dryrun = input.end()
         return {
             val pivot = anchor?.getPosition(source) ?: figures.first().start?.getPosition(source) ?: source.position
-            if (name != null) CommandParticleGroups.checkCapacity(dimension, name)
-            val particles = prepare(figures, source, pivot)
+            val memberLimit = if (program.isEmpty()) MAX_DRAW_MEMBERS else MAX_PROGRAM_MEMBERS
+            val particles = prepare(figures, source, pivot, memberLimit)
             val maxDelay = particles.maxOf { it.placement.delay }
             val readyDelay = if (maxDelay == 0) 0 else maxDelay + 1
             val steps = ProgramCommands.prepareMorphs(
@@ -107,7 +108,6 @@ internal object DrawCommands {
     private fun figures(input: CommandInput, shape: String, quick: Boolean = false): List<Figure> = buildList {
         add(figure(input, shape, quick))
         while (input.take("also")) {
-            if (size == MAX_MEMBERS) input.invalid("figure count")
             add(figure(input, input.choice(shapes), quick))
         }
     }
@@ -139,7 +139,8 @@ internal object DrawCommands {
             numbers[field] = value
         }
         fun integer(field: String, default: Int, min: Int = 1) {
-            val value = if (geometryField(field)) input.integer(field, min, MAX_MEMBERS) else default
+            val max = if (field == "count") MAX_DRAW_MEMBERS else MAX_PROGRAM_MEMBERS
+            val value = if (geometryField(field)) input.integer(field, min, max) else default
             numbers[field] = value.toDouble()
         }
         when (shape) {
@@ -188,7 +189,7 @@ internal object DrawCommands {
                 }
                 text = input.value("text")
                 if (input.take("size")) numbers["height"] = input.number("size")
-                if (input.take("count")) numbers["count"] = input.integer("count", 1, MAX_MEMBERS).toDouble()
+                if (input.take("count")) numbers["count"] = input.integer("count", 1, ParticleRecipe.MAX_SEEDS).toDouble()
                 textFacing = if (input.take("facing")) input.choice(listOf("source", "north", "south", "east", "west"))
                     else if (quick) "source" else "south"
             }
@@ -255,7 +256,9 @@ internal object DrawCommands {
         })
     }
 
-    private fun prepare(figures: List<Figure>, source: CommandSourceStack, pivot: Vec3): List<Particle> {
+    private fun prepare(
+        figures: List<Figure>, source: CommandSourceStack, pivot: Vec3, memberLimit: Int,
+    ): List<Particle> {
         val manager = ParticleManager.of(source.level)
         val result = ArrayList<Particle>()
         val scratch = ParticleGroup(UUID(0, 0), pivot, manager)
@@ -270,10 +273,14 @@ internal object DrawCommands {
                 "line", "beam" -> mapOf("start" to start, "end" to checkNotNull(end))
                 else -> mapOf("center" to start)
             }
+            val remaining = memberLimit - result.size
+            requireLocalized((figure.numbers["count"] ?: 0.0) <= remaining) {
+                translation("error.group.capacity_unnamed", memberLimit)
+            }
             val raw = ArrayList<Draw.Placement>()
             scratch.drawCollector = {
-                requireLocalized(result.size + raw.size < MAX_MEMBERS) {
-                    translation("error.group.capacity_unnamed", MAX_MEMBERS)
+                requireLocalized(raw.size < remaining) {
+                    translation("error.group.capacity_unnamed", memberLimit)
                 }
                 raw.add(it)
             }
@@ -430,7 +437,6 @@ internal object DrawCommands {
                 val pivot = input.coordinates()
                 val dryrun = input.end()
                 command {
-                    CommandParticleGroups.checkCapacity(dimension, name)
                     requireLocalized(op == "reset" || CommandParticleGroups.get(dimension, name) == null) {
                         translation("error.group.exists", name)
                     }
@@ -446,11 +452,9 @@ internal object DrawCommands {
                     val entry = entry(dimension, name, source)
                     requireLocalized(!entry.programmed) { translation("error.command.v2.group_programmed", name) }
                     val manager = entry.group.manager
-                    val particles = prepare(figures, source, entry.group.pivot)
-                    val pending = ServerParticleEngine.get(dimension)?.pendingDrawCount(entry.group.id) ?: 0
-                    requireLocalized(entry.group.size() + pending + particles.size <= MAX_MEMBERS) {
-                        translation("error.group.capacity", name, MAX_MEMBERS)
-                    }
+                    val remaining = MAX_DRAW_MEMBERS - readyMembers(entry)
+                    requireLocalized(remaining > 0) { translation("error.group.capacity", name, MAX_DRAW_MEMBERS) }
+                    val particles = prepare(figures, source, entry.group.pivot, remaining)
                     checkCapacity(manager, particles.size)
                     if (!dryrun) {
                         spawn(entry, particles)
@@ -538,6 +542,7 @@ internal object DrawCommands {
         }
         requireLocalized(!replace || !entry.group.hasDeliveredProgram()) { translation("error.command.v2.program_delivered", name) }
         val members = readyMembers(entry)
+        requireLocalized(members <= MAX_PROGRAM_MEMBERS) { translation("error.group.capacity", name, MAX_PROGRAM_MEMBERS) }
         val steps = ProgramCommands.prepareMorphs(
             ProgramCommands.expand(nodes, source, dimension, members), members, source,
         )

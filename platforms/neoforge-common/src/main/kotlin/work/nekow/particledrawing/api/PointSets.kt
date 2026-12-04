@@ -18,7 +18,7 @@ object PointSets {
     /** 一条点集记录；[revision] 每次覆盖递增，消费方可用它判断缓存是否过期。 */
     data class Entry(val points: PointSet, val source: String, val revision: Int)
 
-    private const val MAX_ENTRIES = 256
+    private const val MAX_ENTRIES = 1_000_000
 
     private val dimensions = hashMapOf<UUID, LinkedHashMap<String, Entry>>()
     private var revisions = 0

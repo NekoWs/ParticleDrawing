@@ -511,7 +511,7 @@ class InstanceRegistry(private val maxInstances: Int = MAX_INSTANCES) {
     }
 
     companion object {
-        const val MAX_INSTANCES = 4096
+        const val MAX_INSTANCES = 1_000_000
     }
 }
 

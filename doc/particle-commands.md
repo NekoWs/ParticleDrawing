@@ -264,7 +264,7 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 ### 服务端同步
 
-`start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，服务端最多同时保留 64 个同步源。
+`start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，服务端最多同时运行 4096 个同步源。
 
 ### 读取场景的粒子外观
 

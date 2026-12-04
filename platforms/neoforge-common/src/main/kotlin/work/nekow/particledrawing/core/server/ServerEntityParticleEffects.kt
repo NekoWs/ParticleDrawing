@@ -26,7 +26,7 @@ internal object ServerEntityParticleEffects {
         }
     }
 
-    private const val MAX_BINDINGS = 1024
+    private const val MAX_BINDINGS = 1_000_000
     private const val MAX_EVENTS = 16
     private val bindings = hashMapOf<Entity, MutableMap<String, Binding>>()
     private var bindingCount = 0

@@ -89,7 +89,7 @@ Nostalgia、Kappa 和 Chocapic13 在低内部分辨率下保留了裁剪后的�
 - `member.present` 只对带方块 ID 的成员有效：区域来源与 `from block` 会记录方块 ID；实体/点集成员、API 直接构造的成员恒为 `1`。`block_break` 在方块移除前触发，事件驱动守卫在同一次事件里读到的仍是 `1`，要跟“变空气”请用周期守卫。
 - `member_*` 输入只对成员级守卫有效；实例级守卫与事件过滤器在编译期拒绝引用，不会静默失效。
 - `member.present` 每次读取消耗 `queries_per_tick` 预算，且只在条件真正引用该变量时才读世界；预算耗尽按未知（`1`）处理。
-- 无限寿命来源 `stop` 后条目会保留给后续 `clear/delete` 发 `REMOVE`；该维度没有在线玩家时条目会自动回收。停止条目与活跃来源分开计额（活跃 1024 + 停止待清理 256；同步来源 64 + 32），超出保留上限时最旧的停止条目会被强制 `REMOVE` 后回收，后续 `clear/delete` 对它变成 no-op。
+- 无限寿命来源 `stop` 后条目会保留给后续 `clear/delete` 发 `REMOVE`；该维度没有在线玩家时条目会自动回收。待清理的条目不占活跃来源名额。
 - standard/instanced 来源的运行时可见性撤销发送 `STOP`（现有粒子走完寿命），重新允许后重发 `START`；`burst` 一次性来源不重放、也不支持 owner 可见性门控。
 - 同维度重生不重发 standard 来源、不重复触发玩家事件；跨维度重生会补发 `player_leave`/`player_join`/`dimension_change`（NeoForge 的 `PlayerRespawnEvent` 不触发换维度事件）。
 - 运行时事件驱动守卫使用事件发生的 tick 作为 grace/fade 起点；`block_break`/`block_place` 在方块状态变更前触发。

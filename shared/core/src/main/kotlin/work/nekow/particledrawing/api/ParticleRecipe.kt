@@ -104,7 +104,7 @@ data class ParticleRecipe(
     val rate: Int = 8,
     val interval: Int = 1,
     val lifetime: Int = 80,
-    val maxAlive: Int = 4096,
+    val maxAlive: Int = MAX_ALIVE,
     val follow: Boolean = false,
     val variables: Map<String, Double> = emptyMap(),
     val state: Map<String, Double> = emptyMap(),
@@ -227,10 +227,10 @@ data class ParticleRecipe(
         /** 出生样本表随声明整体下发，受单个自定义包大小约束，不能无限放大。 */
         const val MAX_SEEDS = 8192
         /** 同时存活的粒子数上限；只是安全上界，实际由服务端与客户端配置决定。 */
-        const val MAX_ALIVE = 1_000_000
-        const val MAX_RATE = 65_536
+        const val MAX_ALIVE = Int.MAX_VALUE
+        const val MAX_RATE = 1_048_576
         /** 单刻出生尝试上限；走里程发射时按 `budget / rate` 折算成位置数。 */
-        const val MAX_BIRTHS_PER_TICK = 65_536
+        const val MAX_BIRTHS_PER_TICK = MAX_RATE
         const val MIN_SPACING = 0.001
         const val MAX_SPACING = 4096.0
         const val MAX_COLLISION_HALF_SIZE = 64.0

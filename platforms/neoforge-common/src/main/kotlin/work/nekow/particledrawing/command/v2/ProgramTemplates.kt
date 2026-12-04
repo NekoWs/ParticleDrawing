@@ -14,7 +14,7 @@ import java.util.UUID
 internal object ProgramTemplates {
     data class Template(val name: String, val parameters: LinkedHashMap<String, String>, val body: String)
 
-    private const val MAX_TEMPLATES = 256
+    private const val MAX_TEMPLATES = 1_000_000
 
     private val dimensions = hashMapOf<UUID, LinkedHashMap<String, Template>>()
 

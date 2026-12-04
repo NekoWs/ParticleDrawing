@@ -85,8 +85,6 @@ internal object EmitterCommands {
                         }
                         preview.prepareRecipe(samplesResolved)
                     }
-                    val entries = templates[dimension].orEmpty()
-                    requireLocalized(name in entries || entries.size < 1024) { translation("error.command.v2.template_limit") }
                     if (!dryrun) templates.getOrPut(dimension) { linkedMapOf() }[name] = Template(declaration, snapshot, body)
                     success(source, name, if (dryrun) "dryrun" else "template")
                 }
@@ -241,7 +239,6 @@ internal object EmitterCommands {
         source: CommandSourceStack, dimension: UUID, name: String, draft: Draft,
         launch: Launch?, dryrun: Boolean,
     ): Int {
-        CommandParticleRecipes.checkCapacity(dimension, name)
         val existing = CommandParticleRecipes.find(dimension, name)
         val updates = anchorUpdates(dimension, name, draft)
         draft.recipe = draft.recipe.copy(seeds = draft.samples(source.level))

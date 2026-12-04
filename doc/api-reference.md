@@ -114,7 +114,7 @@
 | --- | --- |
 | `ParticleSampling.count(count: Int): List<ParticleSeed>` | 1..8192 个归一化采样，公式可用 `i`、`n`、`u`。`range(begin, end, step)` 和 `grid(min, max, step)` 可生成区间或网格 |
 | `ParticleSampling.countSequence` / `rangeSequence` / `gridSequence` | 按索引生成样本，联机只发送采样参数。把返回值直接传给 `ParticleRecipe` 可使用大范围采样 |
-| `ParticleRecipe(seeds, rate = 8, interval = 1, lifetime = 80, maxAlive = 4096, …)` | Kotlin 用命名参数设置 `birth`、`motion`、`lets`、`variables`、`state`、`where`、`kill` 等。`birth/motion/lets` 使用 `Map<String, String>`，`where/kill` 是独立表达式字符串，状态和变量用 `Map<String, Double>` |
+| `ParticleRecipe(seeds, rate = 8, interval = 1, lifetime = 80, maxAlive = Int.MAX_VALUE, …)` | Kotlin 用命名参数设置 `birth`、`motion`、`lets`、`variables`、`state`、`where`、`kill` 等。`birth/motion/lets` 使用 `Map<String, String>`，`where/kill` 是独立表达式字符串，状态和变量用 `Map<String, Double>` |
 | `RecipeAnchor(position: CoreVec3, entity: UUID? = null, entityId: Int = -1, offset: CoreVec3 = ZERO, local: Boolean = false)` | 固定锚点只给位置。实体锚点使用 UUID，数字 ID 为客户端查找提示。游戏坐标可先 `toCore()` |
 | `ParticleSources.start(level, recipe, anchor, burst: Boolean = false): ParticleSourceHandle` | 客户端本地推进。`burst = true` 消费一轮采样。Java 可用三参或四参静态重载 |
 | `ParticleSources.startSynced(level, recipe, anchor, burst = false)` | 服务端推进并补发当前状态。它和 `startInstanced(level, recipe, anchor, burst = false)` 都有三参和四参 Java 静态重载 |

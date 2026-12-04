@@ -20,8 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 // 锚点位置取相邻两个服务器样本的插值。
 internal object ClientEmitterManager {
 
-    /** 单帧最多发射多少颗，避免掉帧或锚点瞬移时一帧炸出几百颗。 */
-    private const val MAX_EMIT_PER_FRAME = 64
+    /** 单帧距离采样上限，限制锚点瞬移时的临时缓冲区。 */
+    private const val MAX_DISTANCE_EMISSIONS_PER_FRAME = 4096
 
     /** 单帧计入的时间上限（毫秒）：切窗口回来或长卡顿时不补发一大段。 */
     private const val MAX_FRAME_MS = 250.0
@@ -55,19 +55,10 @@ internal object ClientEmitterManager {
         val scratch = ArrayList<CoreVec3>(8)
     }
 
-    /** 同时运行的发射器上限。 */
-    private const val MAX_EMITTERS = 1024
-
-    private val LOGGER = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
-
     private val emitters = ConcurrentHashMap<UUID, Active>()
     private var lastFrameNanos = 0L
 
     fun spawn(payload: EmitterSpawnPayload) {
-        if (!emitters.containsKey(payload.emitterId) && emitters.size >= MAX_EMITTERS) {
-            LOGGER.warn("[ParticleDrawing] emitter limit reached ({}); dropping {}", MAX_EMITTERS, payload.emitterId)
-            return
-        }
         val p = payload.params
         val active = Active(
             payload.emitterId,
@@ -154,19 +145,22 @@ internal object ClientEmitterManager {
         active.lastPos = pos
         if (prev == null) return // 第一帧只建立基准，不从上次位置补发
 
+        val nowTick = ClientParticleEngine.tickSequence()
+        while (active.alive.isNotEmpty() && active.alive.first() <= nowTick) active.alive.removeFirst()
+        val available = (active.params.maxAlive - active.alive.size).coerceAtLeast(0)
         val dir = frameDirection(active, pos, prev)
         if (active.params.mode == EmitMode.DISTANCE) {
             val advance = active.distance
                 ?: DistanceAdvance(active.params.spacing).also { active.distance = it }
             active.scratch.clear()
-            advance.advance(prev, pos, active.scratch)
-            val count = minOf(active.scratch.size, MAX_EMIT_PER_FRAME)
-            for (i in 0 until count) emitOne(active, engine, active.scratch[i], dir, partialTick)
+            val limit = minOf(MAX_DISTANCE_EMISSIONS_PER_FRAME, available)
+            advance.advance(prev, pos, active.scratch, limit)
+            for (point in active.scratch) emitOne(active, engine, point, dir, partialTick, nowTick)
         } else {
             val advance = active.time
-                ?: TimeAdvance(active.params.intervalMs.toDouble(), MAX_EMIT_PER_FRAME).also { active.time = it }
-            val count = advance.advance(deltaMs)
-            for (i in 0 until count) emitOne(active, engine, pos, dir, partialTick)
+                ?: TimeAdvance(active.params.intervalMs.toDouble(), Int.MAX_VALUE).also { active.time = it }
+            val count = minOf(advance.advance(deltaMs), available)
+            for (i in 0 until count) emitOne(active, engine, pos, dir, partialTick, nowTick)
         }
     }
 
@@ -200,11 +194,9 @@ internal object ClientEmitterManager {
         pos: CoreVec3,
         dir: CoreVec3,
         partialTick: Float,
+        nowTick: Long,
     ) {
         val p = active.params
-        val nowTick = ClientParticleEngine.tickSequence()
-        while (active.alive.isNotEmpty() && active.alive.first() <= nowTick) active.alive.removeFirst()
-        if (active.alive.size >= p.maxAlive) return
 
         val index = active.emissionIndex++
         val offset = EmitterSampling.offset(active.seed, index, dir, p.jitter, p.offsetAlong)

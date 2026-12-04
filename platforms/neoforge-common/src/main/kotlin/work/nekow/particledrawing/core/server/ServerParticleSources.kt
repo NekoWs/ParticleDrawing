@@ -62,11 +62,8 @@ internal object ServerParticleSources {
     }
     private val entries = linkedMapOf<UUID, Entry>()
     private val logger = LogManager.getLogger("ParticleDrawing")
-    private const val MAX_SYNCED_SOURCES = 64
-    private const val MAX_SOURCES = 1024
-    // 已 stop 且无限寿命的来源仅用于保留 REMOVE 能力，和活跃来源分开计额，避免把容量吃满。
-    private const val MAX_STOPPED_SOURCES = 256
-    private const val MAX_STOPPED_SYNCED_SOURCES = 32
+    private const val MAX_SYNCED_SOURCES = 4096
+    private const val MAX_SOURCES = 1_000_000
 
     fun start(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, synced: Boolean = false,
               mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD, owner: UUID? = null): UUID {
@@ -81,13 +78,15 @@ internal object ServerParticleSources {
         requireLocalized(!(burst && owner != null)) { translation("error.recipe.burst_owner") }
         RecipeRuntime.requireCadence(recipe, burst)
         ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
-        requireLocalized(entries.count { (id, entry) -> id !in replacing && !isStoppedOnly(entry) } < MAX_SOURCES) {
-            translation("error.recipe.active_limit")
+        requireLocalized(entries.size < MAX_SOURCES ||
+            entries.count { (id, entry) -> id !in replacing && !isStoppedOnly(entry) } < MAX_SOURCES) {
+            translation("error.recipe.active_limit", MAX_SOURCES)
         }
         if (synced) {
             SyncedRecipe.validate(recipe)
             requireLocalized(
-                entries.count { (id, entry) -> id !in replacing && entry.synced != null && !isStoppedOnly(entry) } < MAX_SYNCED_SOURCES,
+                entries.size < MAX_SYNCED_SOURCES ||
+                    entries.count { (id, entry) -> id !in replacing && entry.synced != null && !isStoppedOnly(entry) } < MAX_SYNCED_SOURCES,
             ) {
                 translation("error.recipe.synced_sources", MAX_SYNCED_SOURCES)
             }
@@ -180,7 +179,7 @@ internal object ServerParticleSources {
             } else {
                 e.emitting = false
                 e.synced.simulation.runtime.emitting = false
-                enforceStoppedCapacity(level)
+                refreshSourceGauges()
             }
             return
         }
@@ -193,31 +192,9 @@ internal object ServerParticleSources {
             return
         }
         send(e, level, ParticleRecipePayload(id, RecipeOperation.STOP))
-        // 无限寿命来源无法自然结束，停止后必须限制“等清理”条目数量；超出时最旧的条目强制 REMOVE。
-        if (isStoppedOnly(e)) enforceStoppedCapacity(level)
         refreshSourceGauges()
     }
 
-    /** 停止来源超出保留上限时，淘汰最旧的停止来源并尽力向已授予玩家发 REMOVE。 */
-    private fun enforceStoppedCapacity(level: ServerLevel) {
-        val stopped = entries.entries.filter { isStoppedOnly(it.value) }.toMutableList()
-        val syncedStopped = stopped.count { it.value.synced != null }
-        var standardOver = stopped.count { it.value.synced == null } - MAX_STOPPED_SOURCES
-        var syncedOver = syncedStopped - MAX_STOPPED_SYNCED_SOURCES
-        val iterator = stopped.iterator()
-        while ((standardOver > 0 || syncedOver > 0) && iterator.hasNext()) {
-            val (id, entry) = iterator.next()
-            val over = if (entry.synced == null) standardOver else syncedOver
-            if (over <= 0) continue
-            if (entry.synced == null) standardOver-- else syncedOver--
-            send(entry, level, ParticleRecipePayload(id, RecipeOperation.REMOVE))
-            entry.synced?.close()
-            entries.remove(id)
-            RuntimeServer.metrics.increment("global", "stopped_sources_evicted")
-            refreshSourceGauges()
-            logger.warn("{}", translation("log.recipe.stopped_evicted", id).resolve())
-        }
-    }
     fun edit(id: UUID, predicate: String, changes: Map<String, String>, remove: Boolean, level: ServerLevel) {
         val e = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(e)
