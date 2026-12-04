@@ -140,6 +140,7 @@ internal object ClientAnimationProgramManager {
 
         /** 表达式自己的有限时长终点（程序相对毫秒）；-1 = 一直求值。 */
         var expressionEndMs: Long = -1L
+        var expressionFrameHeld = false
         var compiled: CompiledExpression? = null
 
         // 可移动轴心：BindPivot(Movable) 绑定，位置走 ProgramAnchorPayload 逐 tick 更新
@@ -416,6 +417,7 @@ internal object ClientAnimationProgramManager {
             p.expressionStartMs = ins.startMs.toLong()
             // 有限时长的表达式也算一笔账（到期即完成）；0 = 一直求值
             p.expressionEndMs = if (ins.durationMs > 0) ins.startMs.toLong() + ins.durationMs else -1L
+            p.expressionFrameHeld = false
             recompileExpression(p)
             return
         }
@@ -676,8 +678,14 @@ internal object ClientAnimationProgramManager {
             p.anchorHidden = true
             return
         }
-        // 有限时长的表达式到期后不再求值，粒子停在最后一帧
-        if (p.expressionEndMs >= 0L && now > p.expressionEndMs) return
+        // 先让最后一帧正常插值，下一 tick 再把两端收齐，避免之后每 tick 重播最后一段。
+        if (p.expressionEndMs >= 0L && now > p.expressionEndMs) {
+            if (!p.expressionFrameHeld) {
+                for (uuid in p.states.keys) engine.holdProgramFrame(uuid)
+                p.expressionFrameHeld = true
+            }
+            return
+        }
         if (p.regs.size != cf.regCount) prepareExpressionBuffers(p)
         val local = (now - p.expressionStartMs).coerceAtLeast(0).toDouble()
         fillExternal(p)

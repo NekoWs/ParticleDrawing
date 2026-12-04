@@ -217,9 +217,13 @@ class BridgeParticle(
     }
 
     internal fun holdRecipeFrame() {
+        holdFrame()
+        recipeFrameHeld = true
+    }
+
+    internal fun holdFrame() {
         xo = x; yo = y; zo = z
         blend.hold()
-        recipeFrameHeld = true
     }
 
     fun syncPosition(x: Double, y: Double, z: Double, snap: Boolean = false, resetEffects: Boolean = snap) {

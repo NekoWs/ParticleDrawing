@@ -985,6 +985,14 @@ class ClientParticleEngine {
         }
     }
 
+    /** 让到期程序的渲染端点停在当前值，保留尾迹和粒子年龄。 */
+    internal fun holdProgramFrame(id: UUID) {
+        if (!takeover.hasAppearance(id)) return
+        val rp = particles[id] ?: return
+        rp.setPositionDirect(rp.currentPosition(), snap = true)
+        bridges[id]?.holdFrame()
+    }
+
     /** 当前有没有会发光的粒子；动态光照据此整段跳过，别为没有光的场面付收集成本。 */
     fun hasLightEmitters(): Boolean = !lightIndex.isEmpty
 

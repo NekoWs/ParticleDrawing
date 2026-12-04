@@ -223,9 +223,13 @@ class BridgeParticle(
     }
 
     internal fun holdRecipeFrame() {
+        holdFrame()
+        recipeFrameHeld = true
+    }
+
+    internal fun holdFrame() {
         xo = x; yo = y; zo = z
         blend.hold()
-        recipeFrameHeld = true
     }
 
     /**
