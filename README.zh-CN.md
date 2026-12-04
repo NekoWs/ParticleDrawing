@@ -17,6 +17,11 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 内置柔边圆点、线条和原版粒子贴图可直接使用，无需自定义资源包。ParticleDrawing 还支持自定义 PNG 贴图、
 逐粒子 UV、独立宽高、固定朝向、加法混合和动态光照。
 
+## 网页工具
+
+- 在浏览器中以 3D 预览 `/pdraw` 命令和 `.mcfunction` 片段，可打开 [ParticleViewer](https://nekows.github.io/ParticleViewer/)。
+- 用时间轴编辑粒子动画并导出供游戏播放的 `.pdrawc` 文件，可打开 [ParticleEditor](https://viewer.nekow.work/)。
+
 ## 安装
 
 | Minecraft | 最低 NeoForge | Java |
@@ -129,7 +134,7 @@ jarJar(implementation("work.nekow:particledrawing-neoforge-26.3:<version>"))
 编辑器将项目保存为 `.pdraw`，并导出供游戏播放的 `.pdrawc`。动画可以包含时间轴轨道、摄像机轨道、
 OGG/WAV 音频和带脚本的函数对象。
 
-1. 从 [ParticleDrawing 编辑器](https://viewer.nekow.work/)导出 `.pdrawc` 文件。
+1. 从 ParticleEditor 导出 `.pdrawc` 文件。
 2. 将文件放到游戏目录或专用服务端工作目录下的 `animations/`。
 3. 在聊天栏运行 `/pdraw animation play meteor`，播放 `meteor.pdrawc`。
 

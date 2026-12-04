@@ -20,6 +20,11 @@ Built-in soft dots and lines work without a custom resource pack, as do vanilla 
 ParticleDrawing also supports custom PNG textures, per-particle UVs, independent width and height, fixed
 orientation, additive blending, and dynamic lighting.
 
+## Web tools
+
+- Preview `/pdraw` commands and `.mcfunction` snippets in 3D with [ParticleViewer](https://nekows.github.io/ParticleViewer/).
+- Edit particle animations on a timeline and export `.pdrawc` files for in-game playback with [ParticleEditor](https://viewer.nekow.work/).
+
 ## Installation
 
 | Minecraft | Minimum NeoForge | Java |
@@ -133,7 +138,7 @@ Older releases use `work.nekow:particledrawing:<version>`. [Multi-version layout
 The editor saves projects as `.pdraw` and exports `.pdrawc` files for in-game playback. Animations can
 include timeline tracks, camera tracks, OGG/WAV audio, and scripted function objects.
 
-1. Export a `.pdrawc` file from the [ParticleDrawing editor](https://viewer.nekow.work/).
+1. Export a `.pdrawc` file from ParticleEditor.
 2. Put the file in `animations/` under the game directory or the dedicated server's working directory.
 3. In chat, run `/pdraw animation play meteor` to play `meteor.pdrawc`.
 
