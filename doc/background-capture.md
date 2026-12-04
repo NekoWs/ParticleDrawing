@@ -132,6 +132,4 @@ python -B tools/recording/record.py --pack-video 'local-examples/recordings/manu
 
 窗口不在前台也能渲染，但不要最小化。
 
-为了完全不影响正在用电脑的人，可以把客户端放到一个不可见的 Windows 桌面上启动：
-`CreateDesktopW` 建桌面，`CreateProcessW` 的 `STARTUPINFO.lpDesktop` 指向它，窗口从创建起就不在交互桌面，
-不抢焦点也不出现在任务栏。录帧走 `PD_CAPTURE_DIR`，录完直接结束进程即可。
+自动化视觉测试可用 `tools/recording/hidden_desktop.py` 的 `launch` 在独立的 Windows 桌面上启动客户端。把测试和等待退出放在 `with launch(...)` 内，并为启动和每个测试阶段设置超时。Gradle 命令使用 `runClient --no-daemon`，让客户端留在本次测试的进程树中。离开 `with` 时，Windows 会清理该进程树。

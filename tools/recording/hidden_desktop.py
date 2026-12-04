@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from ctypes import wintypes as wt
 import msvcrt
 import os
+import time
 import uuid
 
 
@@ -40,6 +41,15 @@ class JobExtendedLimits(ct.Structure):
     ]
 
 
+class JobAccounting(ct.Structure):
+    _fields_ = [
+        ("total_user_time", ct.c_int64), ("total_kernel_time", ct.c_int64),
+        ("period_user_time", ct.c_int64), ("period_kernel_time", ct.c_int64),
+        ("page_faults", wt.DWORD), ("total_processes", wt.DWORD),
+        ("active_processes", wt.DWORD), ("terminated_processes", wt.DWORD),
+    ]
+
+
 def bind(library, name, result, *arguments):
     function = getattr(library, name)
     function.restype = result
@@ -59,6 +69,9 @@ create_process = bind(kernel, "CreateProcessW", wt.BOOL, wt.LPCWSTR, wt.LPWSTR,
 assign_job = bind(kernel, "AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
 set_job_limits = bind(kernel, "SetInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
                       ct.POINTER(JobExtendedLimits), wt.DWORD)
+query_job = bind(kernel, "QueryInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
+                 ct.POINTER(JobAccounting), wt.DWORD, ct.c_void_p)
+terminate_job = bind(kernel, "TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
 terminate_process = bind(kernel, "TerminateProcess", wt.BOOL, wt.HANDLE, wt.UINT)
 resume = bind(kernel, "ResumeThread", wt.DWORD, wt.HANDLE)
 wait = bind(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
@@ -70,6 +83,7 @@ CREATE_UNICODE_ENVIRONMENT = 0x400
 CREATE_NO_WINDOW = 0x08000000
 STARTF_USESTDHANDLES = 0x100
 DESKTOP_ACCESS = 0x01FF
+JOB_BASIC_ACCOUNTING_INFORMATION = 1
 JOB_EXTENDED_LIMIT_INFORMATION = 9
 JOB_LIMIT_KILL_ON_CLOSE = 0x2000
 
@@ -95,6 +109,19 @@ class Process:
         return status.value
 
 
+def stop_job(job):
+    checked(terminate_job(job, 1))
+    info = JobAccounting()
+    deadline = time.monotonic() + 10
+    while True:
+        checked(query_job(job, JOB_BASIC_ACCOUNTING_INFORMATION, ct.byref(info), ct.sizeof(info), None))
+        if not info.active_processes:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Hidden desktop still has {info.active_processes} active processes")
+        time.sleep(0.05)
+
+
 @contextmanager
 def launch(executable, commandline, cwd, environment, log):
     desktop_name = f"PDRecording-{uuid.uuid4().hex}"
@@ -111,6 +138,10 @@ def launch(executable, commandline, cwd, environment, log):
         startup.cb = ct.sizeof(startup)
         startup.desktop = desktop_name
         startup.flags = STARTF_USESTDHANDLES
+        # Gradle must not hand the client off to a daemon outside this job.
+        environment = dict(environment)
+        gradle_opts = next((key for key in environment if key.upper() == "GRADLE_OPTS"), "GRADLE_OPTS")
+        environment[gradle_opts] = (environment.get(gradle_opts, "") + " -Dorg.gradle.daemon=false").strip()
         env = ct.create_unicode_buffer("\0".join(
             f"{key}={value}" for key, value in sorted(environment.items(), key=lambda item: item[0].upper())
         ) + "\0")
@@ -128,12 +159,21 @@ def launch(executable, commandline, cwd, environment, log):
             raise ct.WinError(ct.get_last_error())
         yield Process(process.process)
     finally:
-        if not assigned and process.process:
-            terminate_process(process.process, 1)
-        if job:
-            close(job)
-        if process.process:
-            wait(process.process, 10000)
-            close(process.process)
-            close(process.thread)
-        close_desktop(desktop)
+        try:
+            if assigned:
+                stop_job(job)
+            elif process.process:
+                checked(terminate_process(process.process, 1))
+            if process.process:
+                result = wait(process.process, 10000)
+                if result == 258:
+                    raise TimeoutError("Hidden desktop launcher did not exit")
+                if result != 0:
+                    raise ct.WinError(ct.get_last_error())
+        finally:
+            if job:
+                close(job)
+            if process.process:
+                close(process.process)
+                close(process.thread)
+            close_desktop(desktop)
