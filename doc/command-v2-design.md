@@ -273,11 +273,11 @@ pdraw particle draw dot at ~ ~1 ~ also dot at ~ ~2 ~
 
 <声明> =
     [at <锚点>] [sample <采样>]
-    {let <名字> <公式>} {update set <变量> <公式>} {spawn <输出>} {move <输出>}
+    {let <名字> <公式>} {update set <变量> <公式>} {spawn|move|both <输出>}
     [filter <条件>] [kill <条件>] [orbit <vec3 公式>]
     [look <外观字段>…]
-    [life <刻>] [rate <数量>] [interval <刻>] [max <数量>]
-    [window <开始刻> [until <结束刻>]] [spacing <格>]
+    [life <刻>] [rate <数量|all>] [interval <刻>] [max <数量|all>]
+    [window <开始刻> [until <结束刻> | for <持续刻数>]] [spacing <格>]
     [sim_range <格> [preserve [true|false]]] [follow true|false]
     [collide <碰撞>] [subemit <子发射>]
     {with <高级配置>}
@@ -324,17 +324,19 @@ spawn <vec3 公式>                        等同 spawn set pos …
 spawn set <属性> <公式>
 move <vec3 公式>                         等同 move set velocity …
 move set <属性> <公式>
+both <vec3 公式>                         同时设置出生与逐刻位置
+both set <属性> <公式>
 filter <条件>
 kill <条件>
 orbit <vec3 公式>
 ```
 
-- `spawn` 和 `move` 可分别写多次。属性集合由 `RecipeExpressions.OUTPUTS` 提供，包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错。
+- `spawn`、`move` 和 `both` 可分别写多次，也可在同一段连续写 `set <属性> <公式>`。`both` 的公式在出生和后续逐刻阶段分别求值，各自读取该阶段的输入。属性包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错，`both` 在两个阶段参与检查。
 - 复用样本和配方输入。`i/n/u` 表示采样索引、样本数和采样参数，`t` 是发射器运行毫秒，`age/life/dt` 以刻计。属性和世界输入只在现有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
 - `with variable` 为每个发射器实例提供独立的数值初值。`update set` 只能写入已声明的变量，公式可读这些变量、`t`、`dt` 及只依赖这些输入的 `let`。逐粒子的 `with state`、样本属性和世界查询属于粒子阶段。
 - 每个模拟刻先执行一次 `update`，即使这一刻没有粒子出生。首刻的 `t` 为 0，`dt` 固定为 1。多条更新都读该刻开始时的旧值，全部求值成功后统一提交。随后 `orbit`、`spawn`、`filter`、`kill`、`move` 读取更新后的值。暂停模拟时也暂停更新。
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
-- 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色写 RGBA，颜色公式写 RGB，各自与已声明的对应出生分量互斥。静态 `look scale` 与 `spawn set scale` 互斥。
+- 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色提供 RGB 和缺省 alpha，`spawn set color.a` 或 `both set color.a` 可以覆盖 alpha。`look` 的颜色与显式出生 RGB 分量互斥。静态 `look scale` 与出生 `scale` 公式互斥。
 
 除已声明的变量、状态和 `let` 外，可读取以下字段。写在命令里的公式若有空格，要用双引号包住。`then if` 直接读取到下一个分支关键字。下表中用斜线连接的写法表示多个独立字段，例如 `world.pos.x/y/z` 展开为 `world.pos.x`、`world.pos.y`、`world.pos.z`。
 
@@ -359,11 +361,12 @@ orbit <vec3 公式>
 | --- | --- |
 | `strand` | 光带分组长度。0 使用独立粒子，非零值须为 2..8192 且整除采样总数。支持 `burst`，以及带 `window 0 until 1`、足够容纳全部样本的 `rate/max`、关闭距离发射与模拟范围的 `start`。实例化光带须设置 `glow additive`，光照等级为 0 |
 | `strand <samples> edge_pairs` | 普通模式使用成对的世界坐标样本。每带至少 4 个样本且为偶数。每对是同一截面的左、右顶点，UV 沿带长展开。可以使用场景材质 |
+| `strand all [edge_pairs]` | 把整组样本组成一条带，沿用点数、模式和材质限制 |
 | `life` | `-1` 或 `1..1000000`。默认 80。`-1` 的粒子仍可被公式、碰撞或显式清理移除 |
 | `rate` | `1..65536`。默认 8。是每次发射最多尝试的样本数 |
 | `interval` | `1..1000000`。默认 1。按刻发射模式的间隔 |
 | `max` | `1..1000000`。默认 4096。满额时等待空位，保留采样游标 |
-| `window` | 起点 `0..1000000`，终点须大于起点且不超过 1000000。含起点，终点不含。默认从 0 开始，无终点 |
+| `window` | 起点 `0..1000000`，终点须大于起点且不超过 1000000。含起点，终点不含。`window 8 for 1` 等同 `window 8 until 9`。默认从 0 开始，无终点 |
 | `spacing` | `0` 或 `0.001..4096`。默认 0。为正时按距离发射，`interval` 仅在改回按刻发射后生效。沿用世界步进预算 |
 | `sim_range` | `0..1000000`。默认 0，即不限制。`preserve` 默认 `false`，出范围后保留模拟由 `true` 启用 |
 | `follow` | 默认 `false`。为 `true` 时已有粒子继续使用当前锚点的坐标系。实体锚点本身总是跟随所绑定的实体 |
@@ -371,6 +374,8 @@ orbit <vec3 公式>
 | `subemit` | `off` 或 `count <1..1024> [life <1..1000000>] [speed <0..64>] [scale <0.001..64>]`。默认 `off`，启用时省略的值使用 `SubEmit` 默认值 |
 
 `start` 持续遍历样本，`burst` 按当前节奏遍历一轮，可能跨多刻，受发射窗口和存活上限影响。`burst` 要求 `spacing` 和 `sim_range` 为 0。动作默认 `standard`。`gpu` 只用于 `burst`，继续使用现有的有限寿命、无实体锚点和弹道约束。三种特殊模式按下表选用。可以在执行前追加 `dryrun` 校验整条声明。
+
+`rate all` 和 `max all` 分别把单次尝试数和存活容量设为采样总数。曲线用采样策略的点数上限。模板覆盖采样布局或重新读取资源样本时会重算，仍受各自的数值上限和发射限制。
 
 常驻光带可用 `window 0 until 1 life -1 start instanced`。每位收到该来源的玩家只生成一轮样本，晚加入也能收到，直到来源被移除。
 
@@ -398,14 +403,16 @@ pdraw particle emitter image at ~ ~2 ~ sample image file "example.png" stride 2 
 ## 5. 模板与覆盖
 
 ```text
-/pdraw particle template <名字> <声明> [dryrun]
+/pdraw particle template <名字> {param <参数> <缺省值>} <声明> [dryrun]
 /pdraw particle template <名字> from emitter <发射器> [dryrun]
-/pdraw particle use <模板> as <名字> {without <路径>} <声明> [<动作>] [dryrun]
+/pdraw particle use <模板> as <名字> {arg <参数> <值>} {without <路径>} <声明> [<动作>] [dryrun]
 ```
 
 模板是同维度的内存配置，存声明、参数和顺序。模板定义检查语法、可独立判定的默认值和公式，实体、名称链接及资源的实际解析发生在 `use`。模板的 `~`、`^`、省略的 `at` 和选择器都使用 `use` 的执行上下文。`from emitter` 保存当前配置的独立快照。已经绑定的固定坐标和实体保持原值，`at emitter` 保留名字链接。样本布局和公式配置可以复用，现有粒子、运行中的计时、状态变量的当前值和实例句柄不会复制。
 
-`use` 先复制模板，再应用 `without`，最后应用显式覆盖并校验完整结果。成功后按 `emitter` 的覆盖规则保存目标配置。模板变更仅影响以后执行的 `use`。
+模板最多声明 16 个 `param`。在数字、名称、文字和公式等参数值里用 `{参数}`，例如 `sample count {points}` 或 `both "vec3(u,{height},0)"`。带空白的缺省值或实参用双引号括起。占位符在参数值内部展开，替换一次，然后按所在字段校验。`at` 的原版坐标和选择器、命令关键字不接受这种占位符。未传实参时使用缺省值，未知参数和重复赋值报错。实体绑定使用缺省值。
+
+`use` 先用 `arg` 展开模板，再应用 `without`，最后应用显式覆盖并校验完整结果。成功后按 `emitter` 的覆盖规则保存目标配置。模板变更仅影响以后执行的 `use`。
 
 | 覆盖项 | 合并规则 |
 | --- | --- |
@@ -414,11 +421,11 @@ pdraw particle emitter image at ~ ~2 ~ sample image file "example.png" stride 2 
 | `look` | 字段级替换。别名归一化。颜色与渐变、世界与相对尺寸分别作为一项替换 |
 | `life/rate/interval/max/spacing/follow` | 对应标量替换 |
 | `let`、`with variable/state/change` | 按名称替换，保留旧项位置。新项按声明顺序追加 |
-| `spawn/move` | 按输出字段替换。向量与对应分量的交叉写入须先清除，确保写入顺序和公式求值次数明确 |
+| `spawn/move/both` | 按输出字段替换，`both` 同时替换出生与逐刻公式。向量与对应分量的交叉写入须先清除 |
 | `with environment/select` | 按子字段替换 |
 | `with probe/on` | 按指令应用追加、设置或清除，保留声明顺序 |
 
-`without` 接受上述段名和具名字段，例如 `without orbit`、`without let.radius`、`without spawn.position`、`without look.trail`、`without on`。整段清除恢复缺省行为，删除一项保留同段其他项。别名归一后校验路径，未知路径或重复清除报错，已缺省的合法路径可重复执行。合并后仍引用被删 `let` 或其他声明时，拒绝整个 `use`。
+`without` 接受上述段名和具名字段，例如 `without orbit`、`without let.radius`、`without spawn.pos`、`without both.color.a`、`without look.trail`、`without on`。整段清除恢复缺省行为，删除一项保留同段其他项。`without both` 清空两个阶段的输出。别名归一后校验路径，未知路径或重复清除报错，已缺省的合法路径可重复执行。合并后仍引用被删 `let` 或其他声明时，拒绝整个 `use`。
 
 ```mcfunction
 pdraw particle template colored_dot at ~ ~1 ~ sample count 1 look color red life 20

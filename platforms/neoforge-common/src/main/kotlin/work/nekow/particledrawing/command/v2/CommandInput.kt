@@ -52,7 +52,7 @@ internal class CommandInput(
     private var hintStart = 0
     private val formulaNames = mutableSetOf<String>()
     private val entityHandles = mutableSetOf<String>()
-    private var templateParameters = emptyMap<String, String>()
+    private var substituteTemplateValue: (String) -> String = { it }
     private var catalog: CommandSuggestionCatalog? = null
     private var catalogStart = -1
     private var selectorStart = -1
@@ -256,18 +256,15 @@ internal class CommandInput(
             val value = readQuoted(label, hint, from)
             if (reader.canRead() && !reader.peek().isWhitespace()) invalid(label)
             recordArgument(from, if (kind == Kind.VALUE) Kind.STRING else kind, hint)
-            return previewValue(value)
+            return substituteTemplateValue(value)
         }
         while (reader.canRead() && !reader.peek().isWhitespace()) {
             if (reader.peek() == '"') invalid(label)
             reader.skip()
         }
         recordArgument(from, kind, hint)
-        return previewValue(reader.string.substring(from, reader.cursor))
+        return substituteTemplateValue(reader.string.substring(from, reader.cursor))
     }
-
-    private fun previewValue(value: String): String =
-        if (templateParameters.isEmpty()) value else ProgramCommands.substitute(value, templateParameters)
 
     /** 引号字符串：除 `\"` 与 `\\` 外也接受 `\n`、`\t`，与脚本文本使用同一套写法。 */
     private fun readQuoted(label: String, hint: Argument?, from: Int): String {
@@ -459,8 +456,8 @@ internal class CommandInput(
         if (suggesting) entityHandles += name
     }
 
-    fun previewTemplate(parameters: Map<String, String>) {
-        templateParameters = parameters
+    fun templateValues(parameters: Map<String, String>, missing: ((String) -> String)? = null) {
+        substituteTemplateValue = { value -> ProgramCommands.substitute(value, parameters, missing) }
     }
 
     private fun StringReader.peekOrNull(): Char? = if (canRead()) peek() else null

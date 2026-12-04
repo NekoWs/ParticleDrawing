@@ -41,7 +41,7 @@ internal object ProgramTemplateCommands {
         }
         if (input.suggesting) {
             // 在原始命令上补全，避免参数替换导致候选位置偏移。
-            input.previewTemplate(parameters + ("r" to "0"))
+            input.templateValues(parameters + ("r" to "0"))
             if (ProgramCommands.chain(input).isEmpty() && !input.hasNext()) input.invalid("then")
             input.finish()
             return { 0 }

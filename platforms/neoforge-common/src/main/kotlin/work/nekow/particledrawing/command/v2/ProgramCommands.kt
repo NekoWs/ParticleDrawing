@@ -112,9 +112,12 @@ internal object ProgramCommands {
         return nodes
     }
 
-    /** 文本替换：只替换已知的 `{参数}`，其余原样保留给后续语法报错。 */
-    internal fun substitute(text: String, parameters: Map<String, String>): String =
-        placeholder.replace(text) { match -> parameters[match.groupValues[1]] ?: match.value }
+    /** 文本替换：未指定缺失处理时，保留未知占位符。 */
+    internal fun substitute(text: String, parameters: Map<String, String>, missing: ((String) -> String)? = null): String =
+        placeholder.replace(text) { match ->
+            val key = match.groupValues[1]
+            parameters[key] ?: missing?.invoke(key) ?: match.value
+        }
 
     /**
      * 在服务端把 `then` 节点展开成线性指令。

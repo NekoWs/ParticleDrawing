@@ -8,6 +8,7 @@ import com.mojang.brigadier.suggestion.Suggestions
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.api.RecipeAnchor
+import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
 import work.nekow.particledrawing.command.CommandPreview
 import work.nekow.particledrawing.command.CommandSuggestionCatalog
@@ -120,6 +121,62 @@ class ParticleCommandV2InputTest {
         assertTrue(draft.recipe.emitterUpdate.isEmpty())
         assertFailsWith<CommandSyntaxException> {
             EmitterDeclaration.parse(CommandInput("update set gain 1 update set gain 2"), emptyList())
+        }
+    }
+
+    @Test fun sharedOutputsKeepPhaseSemanticsAndCanBeClearedTogether() {
+        val binding = EmitterDeclaration.Binding(null, "band")
+        val draft = Draft(RecipeAnchor(Vec3.ZERO))
+        val input = CommandInput("both vec3(u,age,0) set color.a age/life set scale 0.5 look color #20D9FF")
+        EmitterDeclaration.parse(input, emptyList()).apply(draft, binding)
+        input.finish()
+        draft.prepareRecipe()
+        val shared = mapOf("pos" to "vec3(u,age,0)", "color.a" to "age/life", "scale" to "0.5")
+        assertEquals(shared, draft.recipe.motion)
+        assertEquals(shared, draft.recipe.birth.filterKeys { it in shared })
+        assertEquals("1.0", draft.recipe.birth["color.b"])
+
+        val edit = CommandInput("without both.color.a without move.pos move set pos.x 1")
+        EmitterDeclaration.without(edit).apply(draft, binding)
+        EmitterDeclaration.parse(edit, emptyList()).apply(draft, binding)
+        edit.finish()
+        draft.prepareRecipe()
+        assertEquals("1.0", draft.recipe.birth["color.a"])
+        assertEquals(shared["pos"], draft.recipe.birth["pos"])
+        assertEquals(mapOf("scale" to "0.5", "pos.x" to "1"), draft.recipe.motion)
+
+        assertFailsWith<CommandSyntaxException> {
+            EmitterDeclaration.parse(CommandInput("spawn set color.a 1 both set color.a 0.5"), emptyList())
+        }
+        assertFailsWith<CommandSyntaxException> {
+            EmitterDeclaration.without(CommandInput("without both.color.a without move.color.a"))
+        }
+        EmitterDeclaration.parse(CommandInput("both vec3(0,0,0) move set pos.x 1"), emptyList()).apply(draft, binding)
+        assertFailsWith<IllegalArgumentException> { draft.prepareRecipe() }
+    }
+
+    @Test fun sampleCountsAreResolvedAgainAfterOverrides() {
+        val binding = EmitterDeclaration.Binding(null, "band")
+        val draft = Draft(RecipeAnchor(Vec3.ZERO))
+        EmitterDeclaration.parse(CommandInput("sample count 6 strand all edge_pairs rate all max all window 4 for 1"),
+            emptyList()).apply(draft, binding)
+        draft.recipe = draft.recipe.copy(seeds = ParticleSampling.countSequence(draft.count))
+        draft.prepareRecipe()
+        assertEquals(listOf(6, 6, 6), listOf(draft.recipe.strandSamples, draft.recipe.rate, draft.recipe.maxAlive))
+        assertEquals(4, draft.recipe.emitFromTick)
+        assertEquals(5, draft.recipe.emitUntilTick)
+
+        val copy = draft.copyDraft()
+        val edit = CommandInput("without max sample count 8 rate 2")
+        EmitterDeclaration.without(edit).apply(copy, binding)
+        EmitterDeclaration.parse(edit, emptyList()).apply(copy, binding)
+        copy.recipe = copy.recipe.copy(seeds = ParticleSampling.countSequence(copy.count))
+        copy.prepareRecipe()
+        assertEquals(8, copy.recipe.strandSamples)
+        assertEquals(2, copy.recipe.rate)
+        assertEquals(4096, copy.recipe.maxAlive)
+        assertFailsWith<CommandSyntaxException> {
+            EmitterDeclaration.parse(CommandInput("window 999999 for 2"), emptyList())
         }
     }
 

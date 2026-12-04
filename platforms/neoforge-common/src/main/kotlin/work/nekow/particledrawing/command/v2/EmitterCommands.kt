@@ -12,6 +12,7 @@ import work.nekow.particledrawing.command.CommandParticleRecipes
 import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
 import work.nekow.particledrawing.command.v2.EmitterDeclaration.Companion.prepareRecipe
 import work.nekow.particledrawing.core.server.ServerParticleSources
+import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -22,7 +23,11 @@ import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 
 internal object EmitterCommands {
-    private data class Template(val declaration: EmitterDeclaration?, val snapshot: Draft?)
+    private data class Template(val declaration: EmitterDeclaration?, val snapshot: Draft?, val body: ParameterizedBody?)
+    private data class ParameterizedBody(val defaults: Map<String, String>, val text: String)
+
+    private const val MAX_PARAMETERS = 16
+    private val parameterName = Regex("[A-Za-z_][A-Za-z0-9_]*")
     private val templates = hashMapOf<UUID, LinkedHashMap<String, Template>>()
     private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected", "motion")
     private val startModes = setOf("standard", "instanced", "synced")
@@ -62,23 +67,27 @@ internal object EmitterCommands {
                     input.expect("emitter")
                     input.name(names)
                 } else null
+                val parameters = if (copied == null) input.parameterValues("param") else emptyMap()
+                val bodyStart = input.mark()
+                if (parameters.isNotEmpty()) input.emitterTemplateValues(parameters)
                 val declaration = if (copied == null) EmitterDeclaration.parse(input, names) else null
+                val body = if (parameters.isEmpty()) null else ParameterizedBody(parameters, input.rawSince(bodyStart))
                 val dryrun = input.end()
                 command {
                     val snapshot = copied?.let { CommandParticleRecipes.get(dimension, it).copyDraft() }
                     if (declaration != null) {
                         val preview = fresh(null)
                         declaration.apply(preview, EmitterDeclaration.Binding(null, name))
-                        if (preview.sampling == CommandParticleRecipes.Sampling.CURVE) {
+                        val samplesResolved = preview.sampling in setOf(CommandParticleRecipes.Sampling.PARAMETER,
+                            CommandParticleRecipes.Sampling.GRID, CommandParticleRecipes.Sampling.CURVE)
+                        if (samplesResolved) {
                             preview.recipe = preview.recipe.copy(seeds = preview.samples(source.level))
                         }
-                        preview.prepareRecipe()
-                        if (preview.sampling == CommandParticleRecipes.Sampling.PARAMETER ||
-                            preview.sampling == CommandParticleRecipes.Sampling.GRID) preview.samples(source.level)
+                        preview.prepareRecipe(samplesResolved)
                     }
                     val entries = templates[dimension].orEmpty()
                     requireLocalized(name in entries || entries.size < 1024) { translation("error.command.v2.template_limit") }
-                    if (!dryrun) templates.getOrPut(dimension) { linkedMapOf() }[name] = Template(declaration, snapshot)
+                    if (!dryrun) templates.getOrPut(dimension) { linkedMapOf() }[name] = Template(declaration, snapshot, body)
                     success(source, name, if (dryrun) "dryrun" else "template")
                 }
             }
@@ -87,6 +96,7 @@ internal object EmitterCommands {
                 input.expect("as")
                 val name = input.name(names)
                 val saved = templates[dimension]?.get(template).takeIf { input.suggesting }
+                val arguments = input.parameterValues("arg", saved?.body?.defaults?.keys.orEmpty())
                 val variables = saved?.snapshot?.recipe?.variables?.keys.orEmpty() + saved?.declaration?.declaredVariables().orEmpty()
                 val without = EmitterDeclaration.without(input, variables)
                 val declaration = EmitterDeclaration.parse(input, names, without.variablesAfterRemoval(variables))
@@ -94,7 +104,7 @@ internal object EmitterCommands {
                 val dryrun = input.end()
                 command {
                     val binding = EmitterDeclaration.Binding(source, name)
-                    val draft = resolveTemplate(source, template, binding)
+                    val draft = resolveTemplate(source, template, binding, arguments = arguments)
                     without.apply(draft, binding)
                     declaration.apply(draft, binding)
                     install(source, dimension, name, draft, launch, dryrun)
@@ -111,6 +121,7 @@ internal object EmitterCommands {
                     }
                     val prepared = draft.copyDraft()
                     prepared.recipe = prepared.recipe.copy(seeds = prepared.samples(source.level))
+                    prepared.prepareRecipe()
                     val start = launch.prepare(source, prepared)
                     if (!dryrun) {
                         draft.record(ParticleSourceHandle(start(), source.level))
@@ -143,12 +154,40 @@ internal object EmitterCommands {
 
     private fun resolveTemplate(
         source: CommandSourceStack, name: String, binding: EmitterDeclaration.Binding, useAnchor: Boolean = true,
+        arguments: Map<String, String> = emptyMap(),
     ): Draft {
-        val saved = requireNotNullLocalized(templates[ParticleUtils.dimensionUUID(source.level)]?.get(name)) {
+        val dimension = ParticleUtils.dimensionUUID(source.level)
+        val saved = requireNotNullLocalized(templates[dimension]?.get(name)) {
             translation("error.command.v2.template_missing", name)
         }
+        val defaults = saved.body?.defaults.orEmpty()
+        arguments.keys.firstOrNull { it !in defaults }?.let { key ->
+            throw LocalizedArgumentException(translation("error.command.v2.template_parameter", key))
+        }
+        val declaration = if (arguments.isEmpty()) saved.declaration else {
+            val input = CommandInput(checkNotNull(saved.body).text)
+            input.emitterTemplateValues(defaults + arguments)
+            EmitterDeclaration.parse(input, CommandParticleRecipes.names(dimension)).also { input.finish() }
+        }
         return (saved.snapshot?.copyDraft() ?: fresh(source)).also {
-            saved.declaration?.apply(it, binding, useAnchor)
+            declaration?.apply(it, binding, useAnchor)
+        }
+    }
+
+    private fun CommandInput.parameterValues(keyword: String, names: Set<String> = emptySet()): Map<String, String> {
+        val values = linkedMapOf<String, String>()
+        while (take(keyword)) {
+            if (values.size == MAX_PARAMETERS) invalid("up to $MAX_PARAMETERS parameters")
+            val key = value("parameter", names - values.keys, CommandInput.Argument.VARIABLE)
+            if (!parameterName.matches(key) || key in values) invalid("distinct parameter", key)
+            values[key] = value(if (keyword == "param") "default" else "value")
+        }
+        return values
+    }
+
+    private fun CommandInput.emitterTemplateValues(parameters: Map<String, String>) {
+        templateValues(parameters) { key ->
+            throw LocalizedArgumentException(translation("error.command.v2.template_parameter", key))
         }
     }
 

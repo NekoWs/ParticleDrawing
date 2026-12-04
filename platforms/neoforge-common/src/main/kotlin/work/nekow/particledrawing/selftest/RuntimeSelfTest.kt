@@ -443,6 +443,27 @@ object RuntimeSelfTest {
                             it.anchor.position.x == 50.0 && it.anchor.position.y == 72.0 && it.anchor.position.z == -4.0
                     }
             }
+            check("带参数的发射器模板可复用公式和采样布局") {
+                val template = "v2_parameterized"
+                val definition = """pdraw particle template $template param samples 4 param lift "age * 0.1" param tint red sample count {samples} strand all edge_pairs rate all max all both "vec3(u,{lift},0)" set color.a 0.5 look color {tint} window 4 for 1"""
+                run(definition) == 1 &&
+                    run("pdraw particle use $template as v2_defaults") == 1 &&
+                    run("""pdraw particle use $template as v2_args arg samples 8 arg lift "age + 1" arg tint blue""") == 1 &&
+                    run("pdraw particle use $template as v2_args arg unknown 1") == 0 &&
+                    run("pdraw particle use $template as v2_args arg samples 7") == 0 &&
+                    run("pdraw particle use $template as v2_args arg lift \"0\" arg lift 1") == 0 &&
+                    run("pdraw particle template $template param lift 1 both {typo}") == 0 &&
+                    run("pdraw particle use $template as v2_defaults dryrun") == 1 &&
+                    CommandParticleRecipes.get(dimension, "v2_defaults").recipe.let {
+                        it.birth["pos"] == "vec3(u,age * 0.1,0)" && it.seeds.size == 4
+                    } &&
+                    CommandParticleRecipes.get(dimension, "v2_args").recipe.let {
+                        it.seeds.size == 8 && it.strandSamples == 8 && it.rate == 8 && it.maxAlive == 8 &&
+                            it.emitFromTick == 4 && it.emitUntilTick == 5 &&
+                            it.birth["pos"] == "vec3(u,age + 1,0)" && it.motion["pos"] == it.birth["pos"] &&
+                            it.birth["color.b"] == "1.0" && it.birth["color.a"] == "0.5" && it.motion["color.a"] == "0.5"
+                    }
+            }
             check("模板快照保留锚点与布局") {
                 run("pdraw particle template v2_snapshot from emitter v2_blue") == 1 &&
                     run("pdraw particle use v2_snapshot as v2_copy") == 1 &&

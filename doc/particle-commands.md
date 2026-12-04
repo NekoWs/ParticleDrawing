@@ -162,9 +162,19 @@ pdraw particle delete emitter rising
 
 `spawn` 默认写出生位置，`move` 默认写逐刻速度。用 `spawn set velocity …` 写出生速度，或用 `move set pos …` 直接控制逐刻位置。`let` 按声明顺序求值，公式中的 `u` 是采样参数，`t` 是运行毫秒，`age` 和 `life` 是刻数。带空格的公式用双引号括起。
 
+`both` 把同一公式用于出生和后续每刻。`both <公式>` 写位置，可继续接 `set <属性> <公式>`。静态 `look color` 可与 `both set color.a` 一起使用，给固定色的粒子做淡出。
+
 ```mcfunction
-pdraw particle template colored_dot at ~ ~1 ~ sample count 1 look color red life 20
-pdraw particle use colored_dot as blue_dot look color blue burst
+pdraw particle emitter drifting_line sample count 24 both "vec3(4*u,age*0.03,0)" set color.a "1-age/life" look color cyan life 40 rate all max all burst
+```
+
+### 带参数的模板
+
+定义时用 `param <名字> <缺省值>`，在公式等参数值里引用 `{名字}`。`use … as …` 后用 `arg <名字> <值>` 覆盖缺省值。下面实例沿用模板的采样数和位置公式，并把高度改为随年龄上升。
+
+```mcfunction
+pdraw particle template wave param height 1 sample count 24 both "vec3(4*u,{height},0)" life 40 rate all max all
+pdraw particle use wave as blue_wave arg height "1 + age*0.03" look color blue burst
 ```
 
 模板中的坐标和选择器在 `use` 时按当时的命令源解析。用 `without orbit`、`without look.trail` 等清除继承值。要在原有效果上修改参数，可用 `emitter edit <名字> …`。需要复用所有设置时可用 `template <名字> from emitter <发射器>` 保存快照。
@@ -175,7 +185,7 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 
 `sample count` 在 0 到 1 之间取参数，`sample range` 以指定步长取值，`sample grid` 以给定边界和步长取点。这三种采样按发射预算生成候选点，超过 8192 点的网格也能在一条命令内提交。图片和 OBJ 可从工作目录的 `particleImages`、`particleMeshes` 读取，也可用 `resource` 引用数据包资源。图片、模型等显式样本表最多 8192 点。图片用 `pixel_spacing` 调整像素间距，独立的 `spacing` 控制按锚点移动距离发射。
 
-`window 10 until 240` 在第 10 刻开始发射，第 240 刻停止。`interval` 设按刻发射的间隔，`rate` 控制每次最多尝试的样本数。样本量大于 `max` 时满额等待空位。`burst` 遍历一轮采样，可以跨多刻。
+`window 10 until 240` 在第 10 刻开始发射，第 240 刻停止。`window 10 for 1` 只在第 10 刻发射。`interval` 设按刻发射的间隔，`rate` 控制每次最多尝试的样本数。样本量大于 `max` 时满额等待空位。`burst` 遍历一轮采样，可以跨多刻。用 `rate all max all` 按采样数设置这两个值。
 
 ### 曲线采样
 
@@ -213,10 +223,10 @@ pdraw particle emitter motion group scene set velocity vec3(0,0.2,0) where "age 
 pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 8 life 60 burst
 ```
 
-`strand <每条样本数> edge_pairs` 让样本按左、右成对指定带面顶点。每条至少有两对。贴图从第一对铺到最后一对，也可以给带面设置折射和泛光。下面用四个顶点创建一个折射面。
+`strand <每条样本数> edge_pairs` 让样本按左、右成对指定带面顶点。每条至少有两对。`strand all` 把全部样本组成一条带。贴图从第一对铺到最后一对，也可以给带面设置折射和泛光。下面用四个顶点创建一个折射面。
 
 ```mcfunction
-pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i/2),0) strand 4 edge_pairs look glow distortion 8 dispersion 0.4 life 80 burst
+pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i/2),0) strand all edge_pairs look glow distortion 8 dispersion 0.4 life 80 burst
 ```
 
 ### GPU 弹道

@@ -11,6 +11,7 @@ import work.nekow.particledrawing.api.ParticleImageSampler
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.animation.recipe.ParticleProbe
 import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.RecipeEmission
 import work.nekow.particledrawing.api.SampleAsset
@@ -60,6 +61,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             "both" to RecipeCollision.SOLID_AND_LIQUID, "entity" to RecipeCollision.ENTITY, "all" to RecipeCollision.ALL,
         )
         private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
+        private val phases = listOf("spawn", "move")
         private val namedSections = setOf("let", "variable", "state", "change", "update")
         private val scalarSections = setOf("at", "sample", "filter", "kill", "orbit", "window", "collide", "subemit",
             "sim_range", "strand", "life", "rate", "interval", "max", "spacing", "follow", "select", "probe", "on")
@@ -70,8 +72,9 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             "interval" to 1..ParticleRecipe.MAX_EMIT_TICK,
             "max" to 1..ParticleRecipe.MAX_ALIVE,
         )
+        private val sampleCounts = setOf("rate", "max")
         private val declarationFields = setOf(
-            "at", "sample", "let", "spawn", "move", "update", "filter", "kill", "orbit", "look", "strand",
+            "at", "sample", "let", "spawn", "move", "both", "update", "filter", "kill", "orbit", "look", "strand",
             "life", "rate", "interval", "max", "window", "spacing", "sim_range", "follow", "collide", "subemit", "with",
         )
         private val emitterLook = CommandLook.fields - "gradient"
@@ -100,13 +103,19 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         input.formulaName(name)
                         add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
                     }
-                    "spawn", "move" -> {
-                        val output = if (input.take("set")) input.output() else if (field == "spawn") "pos" else "velocity"
-                        val formula = input.formula(output)
-                        add("$field.$output") {
-                            if (field == "spawn") rawBirth = birth() + (output to formula)
-                            else recipe = recipe.copy(motion = recipe.motion + (output to formula))
-                        }
+                    "spawn", "move", "both" -> {
+                        var output = if (input.take("set")) input.output() else if (field == "move") "velocity" else "pos"
+                        val targets = if (field == "both") phases else listOf(field)
+                        do {
+                            val key = output
+                            val formula = input.formula(key)
+                            for (phase in targets) add("$phase.$key") {
+                                if (phase == "spawn") rawBirth = birth() + (key to formula)
+                                else recipe = recipe.copy(motion = recipe.motion + (key to formula))
+                            }
+                            if (!input.take("set")) break
+                            output = input.output()
+                        } while (true)
                     }
                     "update" -> {
                         input.expect("set")
@@ -133,14 +142,21 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         }
                     }
                     "strand" -> {
-                        val samples = input.integer(field, 0, ParticleRecipe.MAX_SEEDS)
+                        val all = input.take("all")
+                        val samples = if (all) 0 else input.integer(field, 0, ParticleRecipe.MAX_SEEDS)
                         val edgePairs = input.take("edge_pairs")
-                        add(field) { recipe = recipe.copy(strandSamples = samples, strandEdgePairs = edgePairs) }
+                        add(field) {
+                            strandFromSamples = all
+                            recipe = recipe.copy(strandSamples = samples, strandEdgePairs = edgePairs)
+                        }
                     }
                     "life", "rate", "interval", "max" -> {
                         val range = boundedFields.getValue(field)
-                        val value = input.integer(field, range.first, range.last)
+                        val all = field in sampleCounts && input.take("all")
+                        val value = if (all) 1 else input.integer(field, range.first, range.last)
                         add(field) {
+                            if (field == "rate") rateFromSamples = all
+                            if (field == "max") maxFromSamples = all
                             recipe = when (field) {
                                 "life" -> recipe.copy(lifetime = value)
                                 "rate" -> recipe.copy(rate = value)
@@ -151,7 +167,11 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     }
                     "window" -> {
                         val from = input.integer(field, 0, ParticleRecipe.MAX_EMIT_TICK)
-                        val until = if (input.take("until")) input.integer("until", from + 1, ParticleRecipe.MAX_EMIT_TICK) else -1
+                        val until = when {
+                            input.take("until") -> input.integer("until", from + 1, ParticleRecipe.MAX_EMIT_TICK)
+                            input.take("for") -> from + input.integer("for", 1, ParticleRecipe.MAX_EMIT_TICK - from)
+                            else -> -1
+                        }
                         add(field) { recipe = recipe.copy(emitFromTick = from, emitUntilTick = until) }
                     }
                     "spacing" -> {
@@ -438,13 +458,14 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             val seen = hashSetOf<String>()
             while (input.take("without")) {
                 input.valueSuggestions {
-                    ((scalarSections + namedSections + setOf("look", "spawn", "move", "environment", "group")) +
+                    ((scalarSections + namedSections + setOf("look", "spawn", "move", "both", "environment", "group")) +
                         CommandLook.fields.map { "look.$it" } + environmentFields.map { "environment.$it" } +
-                        outputFields.flatMap { listOf("spawn.$it", "move.$it") } +
+                        outputFields.flatMap { listOf("spawn.$it", "move.$it", "both.$it") } +
                         variables.map { "variable.$it" }).filterNot {
                         val section = it.substringBefore('.')
                         val field = it.substringAfter('.', "")
-                        "$section.${if (section == "look") CommandLook.slot(field) else field}" in seen
+                        val slot = if (section == "look") CommandLook.slot(field) else field
+                        (if (section == "both") phases else listOf(section)).any { "$it.$slot" in seen }
                     }
                 }
                 val path = input.value("path", argument = CommandInput.Argument.PATH)
@@ -453,19 +474,21 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 val slot = if (section == "look") CommandLook.slot(field) else field
                 val valid = when (section) {
                     "look" -> field.isEmpty() || CommandLook.key(field) in CommandLook.fields
-                    "spawn", "move" -> field.isEmpty() || identifier.matches(field)
+                    "spawn", "move", "both" -> field.isEmpty() || field in outputFields || identifier.matches(field)
                     "environment" -> field.isEmpty() || field in environmentFields
                     "group" -> field.isEmpty() || field.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))
                     in namedSections -> field.isEmpty() || identifier.matches(field)
                     else -> section in scalarSections && field.isEmpty()
                 }
-                if (!valid || path.endsWith('.') || !seen.add("$section.$slot")) input.invalid("distinct configuration path", path)
-                changes += Change(path) { binding ->
-                    requireLocalized(section !in setOf("spawn", "move") || slot.isEmpty() ||
-                        slot in outputFields || slot in recipe.state) {
-                        translation("error.command.v2.expected", "output field", slot)
+                if (!valid || path.endsWith('.')) input.invalid("distinct configuration path", path)
+                for (target in if (section == "both") phases else listOf(section)) {
+                    if (!seen.add("$target.$slot")) input.invalid("distinct configuration path", path)
+                    changes += Change("$target.$slot".trimEnd('.')) { binding ->
+                        requireLocalized(target !in phases || slot.isEmpty() || slot in outputFields || slot in recipe.state) {
+                            translation("error.command.v2.expected", "output field", slot)
+                        }
+                        clear(target, slot, binding)
                     }
-                    clear(section, slot, binding)
                 }
             }
             return EmitterDeclaration(changes)
@@ -501,11 +524,11 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         collisionHalfSize = defaults.collisionHalfSize, collisionSteps = defaults.collisionSteps)
                     "subemit" -> recipe.copy(subEmit = null)
                     "sim_range" -> recipe.copy(simulationRange = 0.0, preserveSimulation = false)
-                    "strand" -> recipe.copy(strandSamples = 0, strandEdgePairs = false)
+                    "strand" -> recipe.copy(strandSamples = 0, strandEdgePairs = false).also { strandFromSamples = false }
                     "life" -> recipe.copy(lifetime = defaults.lifetime)
-                    "rate" -> recipe.copy(rate = defaults.rate)
+                    "rate" -> recipe.copy(rate = defaults.rate).also { rateFromSamples = false }
                     "interval" -> recipe.copy(interval = defaults.interval)
-                    "max" -> recipe.copy(maxAlive = defaults.maxAlive)
+                    "max" -> recipe.copy(maxAlive = defaults.maxAlive).also { maxFromSamples = false }
                     "spacing" -> recipe.copy(spacing = defaults.spacing)
                     "follow" -> recipe.copy(follow = defaults.follow)
                     "probe" -> recipe.copy(probes = emptyList())
@@ -524,7 +547,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
 
         fun Draft.birth(): Map<String, String> = rawBirth ?: recipe.birth
 
-        fun Draft.prepareRecipe() {
+        fun Draft.prepareRecipe(samplesResolved: Boolean = true) {
             val options = CommandLook.options(appearance)
             val authored = birth()
             rawBirth = authored
@@ -532,12 +555,21 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             appearance["color"]?.let {
                 val color = ParticleCommandOptionParser.parseColor(it)
                 writes += mapOf("color.r" to color.r.toString(), "color.g" to color.g.toString(),
-                    "color.b" to color.b.toString(), "color.a" to color.a.toString())
+                    "color.b" to color.b.toString())
+                if ("color.a" !in authored) writes["color.a"] = color.a.toString()
             }
             appearance[CommandLook.COLOR_EXPRESSION]?.let { writes["color"] = it }
             if ("scale" in appearance) writes["scale"] = options.scale.toString()
             requireLocalized(writes.keys.none { it in authored }) { translation("error.command.v2.look_conflict") }
-            recipe = recipe.copy(birth = authored + writes, visual = options.visual, lifeCurve = options.lifeCurve)
+            val curve = recipe.seeds as? ProceduralSamples.Curve
+            val sampleCapacity = curve?.sampling?.strategy?.limit ?: recipe.seeds.size
+            recipe = recipe.copy(
+                birth = authored + writes, visual = options.visual, lifeCurve = options.lifeCurve,
+                rate = if (rateFromSamples && samplesResolved) sampleCapacity else recipe.rate,
+                maxAlive = if (maxFromSamples && samplesResolved) sampleCapacity else recipe.maxAlive,
+                strandSamples = if (strandFromSamples && samplesResolved) recipe.seeds.size else recipe.strandSamples,
+                strandEdgePairs = recipe.strandEdgePairs && (samplesResolved || !strandFromSamples),
+            )
             recipe.validate()
             recipe.copy(birth = changes, where = selector).validate()
         }

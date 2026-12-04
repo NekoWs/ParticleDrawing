@@ -13,7 +13,7 @@ internal object CommandTooltips {
         as at group_pivot from to radius width height depth count density spacing size facing also
         look color expr gradient glow additive billboard style light light_intensity light_falloff
         life rate interval max stagger enter dryrun then ease ticks duration
-        sample adaptive live max_gap limit let spawn move update set orbit kill window until
+        sample adaptive live max_gap limit let spawn move both update set orbit kill window until for all param arg
         with without variable state select change environment probe on follow
         if else end repeat call delay fade_in fade_out fade_out_keep destroy_after retire
         morph slots target space world local expression entity
