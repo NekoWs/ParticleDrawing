@@ -138,7 +138,8 @@ class ServerParticleEngine(
         val maxTotal = ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
 
         val created = ArrayList<ParticleData?>(specs.size)
-        val payloads = ArrayList<ParticleSpawnPayload>(specs.size)
+        val hasPlayers = playersInDimension.isNotEmpty()
+        val payloads = ArrayList<ParticleSpawnPayload>(if (hasPlayers) specs.size else 0)
         for (spec in specs) {
             if (particles.size + reservedDrawCount >= maxTotal) {
                 warnWhenOverCapacity()
@@ -154,12 +155,13 @@ class ServerParticleEngine(
             particles[id] = data
             if (groupId != null) groups[groupId]?.addMember(id)
             created.add(data)
+            if (!hasPlayers) continue
             payloads.add(
                 ParticleSpawnPayload(
                     id, spec.position.x, spec.position.y, spec.position.z,
                     spec.color.r, spec.color.g, spec.color.b, spec.color.a,
                     spec.scale, spec.lifetime, groupId, spec.glowing, spec.lightLevel,
-                    visual, spec.resolvedLifeCurve(), spec.prev,
+                    visual, data.lifeCurve(), spec.prev,
                 )
             )
         }
@@ -167,27 +169,26 @@ class ServerParticleEngine(
         // 逐玩家裁剪：可见性与每玩家上限都和单发同一套判定，再按 MAX_BATCH 拆包
         val maxPerPlayer = ParticleDrawingConfig.SERVER.maxParticlesPerPlayer.get()
         for (player in playersInDimension) {
+            val remaining = maxPerPlayer - (playerParticles[player.uuid]?.size ?: 0)
+            if (remaining <= 0) continue
             val firstForGroup = groupId != null && !playerTracksGroup(player.uuid, groupId)
-            val batch = ArrayList<ParticleSpawnPayload>(payloads.size)
+            val view = ParticleVisibilityManager.snapshot(player)
+            val exitIds = if (groupId != null && ServerExitCompletion.isShrinking(groupId)) ArrayList<UUID>() else null
+            val sender = ParticleSpawnBatchPayload.Sender { packet ->
+                LoaderPlatform.sendToPlayer(player, packet)
+                for (payload in packet.entries) track(player.uuid, payload.particleId, groupId)
+            }
+            var sent = 0
             for (payload in payloads) {
-                if (!ParticleVisibilityManager.isWithinViewDistance(player, payload.position())) continue
-                val trackedCount = (playerParticles[player.uuid]?.size ?: 0) + batch.size
-                if (trackedCount >= maxPerPlayer) break
-                batch.add(payload)
+                if (!view.contains(payload.x, payload.y, payload.z)) continue
+                sender.add(payload)
+                exitIds?.add(payload.particleId)
+                if (++sent == remaining) break
             }
-            var index = 0
-            while (index < batch.size) {
-                val end = minOf(index + ParticleSpawnBatchPayload.MAX_BATCH, batch.size)
-                val chunk = batch.subList(index, end)
-                LoaderPlatform.sendToPlayer(player, ParticleSpawnBatchPayload(chunk.toList()))
-                for (payload in chunk) track(player.uuid, payload.particleId, groupId)
-                index = end
-            }
-            if (groupId != null && batch.isNotEmpty()) {
+            sender.flush()
+            if (groupId != null && sent != 0) {
                 ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
-                if (ServerExitCompletion.isShrinking(groupId)) {
-                    deliverExitMembers(groupId, player, batch.map { it.particleId })
-                }
+                if (exitIds != null) deliverExitMembers(groupId, player, exitIds)
             }
         }
         return created
@@ -590,6 +591,7 @@ class ServerParticleEngine(
         // 实体锚点：位置每 tick 由锚点解析，不逐 tick 发包。无玩家在线时没有关卡可查，
         // 保持上次位置即可，没有玩家也就没有渲染。
         val level = playersInDimension.firstOrNull()?.level()
+        val expiredByPlayer = HashMap<UUID, MutableList<UUID>>()
         val it = particles.entries.iterator()
         while (it.hasNext()) {
             val entry = it.next()
@@ -609,18 +611,25 @@ class ServerParticleEngine(
                 if (groupId != null) {
                     groups[groupId]?.removeMember(entry.key)
                 }
-                val payload = ParticleDestroyPayload.single(entry.key)
-                sendToTracked(playersInDimension, listOf(entry.key), payload)
-                val previouslyTracking = visibleTo[entry.key]?.toList() ?: emptyList()
-                untrackParticle(entry.key, groupId)
-                if (groupId != null) {
+                val previouslyTracking = visibleTo.remove(entry.key)
+                if (previouslyTracking != null) {
                     for (playerId in previouslyTracking) {
+                        expiredByPlayer.getOrPut(playerId) { ArrayList() }.add(entry.key)
+                        playerParticles[playerId]?.remove(entry.key)
+                        if (groupId == null) continue
+                        releaseGroupCount(playerId, groupId)
                         if (!playerTracksGroup(playerId, groupId)) {
                             ServerProgramDelivery.onUntracked(groupId, playerId)
                         }
                     }
                 }
                 it.remove()
+            }
+        }
+        if (expiredByPlayer.isNotEmpty()) {
+            for (player in playersInDimension) {
+                val ids = expiredByPlayer[player.uuid] ?: continue
+                sendDestroyed(player, ids)
             }
         }
 
@@ -763,7 +772,7 @@ class ServerParticleEngine(
 
     private fun track(playerId: UUID, particleId: UUID, groupId: UUID? = null) {
         playerParticles.computeIfAbsent(playerId) { ConcurrentHashMap.newKeySet() }.add(particleId)
-        visibleTo.computeIfAbsent(particleId) { ConcurrentHashMap.newKeySet() }.add(playerId)
+        visibleTo.computeIfAbsent(particleId) { ConcurrentHashMap.newKeySet(1) }.add(playerId)
         if (groupId != null) addGroupCount(playerId, groupId)
     }
 
@@ -825,52 +834,72 @@ class ServerParticleEngine(
         val maxPerPlayer = ParticleDrawingConfig.SERVER.maxParticlesPerPlayer.get()
 
         for (player in players) {
+            val playerId = player.uuid
+            val view = ParticleVisibilityManager.snapshot(player)
             // 没有追踪记录不等于「不用管」：后进服、传送进维度、或者刚从视距外走回来的玩家
             // 都没有记录，他们正是需要首次补发的人。按空集合处理，让下面的补发循环正常跑。
-            val tracked = playerParticles[player.uuid]
+            val tracked = playerParticles[playerId]
 
             if (tracked != null) {
                 val toRemove = ArrayList<UUID>()
-                for (particleId in tracked) {
+                val iterator = tracked.iterator()
+                while (iterator.hasNext()) {
+                    val particleId = iterator.next()
                     val data = particles[particleId]
-                    if (data == null || !ParticleVisibilityManager.isWithinViewDistance(player, data.position())) {
-                        toRemove.add(particleId)
+                    if (data != null && view.contains(data.position())) continue
+                    toRemove.add(particleId)
+                    iterator.remove()
+                    val watchers = visibleTo[particleId]
+                    if (watchers != null && watchers.remove(playerId) && watchers.isEmpty()) {
+                        visibleTo.remove(particleId, watchers)
+                    }
+                    val groupId = data?.groupId
+                    if (groupId != null) {
+                        releaseGroupCount(playerId, groupId)
+                        if (!playerTracksGroup(playerId, groupId)) {
+                            ServerProgramDelivery.onUntracked(groupId, playerId)
+                        }
                     }
                 }
-                for (particleId in toRemove) {
-                    val groupId = particles[particleId]?.groupId
-                    tracked.remove(particleId)
-                    visibleTo[particleId]?.remove(player.uuid)
-                    if (groupId != null) releaseGroupCount(player.uuid, groupId)
-                    LoaderPlatform.sendToPlayer(player, ParticleDestroyPayload.single(particleId))
-                    if (groupId != null && !playerTracksGroup(player.uuid, groupId)) {
-                        ServerProgramDelivery.onUntracked(groupId, player.uuid)
-                    }
-                }
+                sendDestroyed(player, toRemove)
             }
 
             var count = tracked?.size ?: 0
             if (count < maxPerPlayer) {
+                val sender = ParticleSpawnBatchPayload.Sender { LoaderPlatform.sendToPlayer(player, it) }
+                val enteredGroups = LinkedHashMap<UUID, Boolean>()
                 val exitMembers = HashMap<UUID, MutableList<UUID>>()
                 for ((particleId, data) in particles) {
                     if (count >= maxPerPlayer) break
                     if (tracked?.contains(particleId) == true) continue
-                    if (!ParticleVisibilityManager.isWithinViewDistance(player, data.position())) continue
+                    if (!view.contains(data.position())) continue
 
                     val groupId = data.groupId
-                    val firstForGroup = groupId != null && !playerTracksGroup(player.uuid, groupId)
-                    LoaderPlatform.sendToPlayer(player, spawnPayload(data))
-                    track(player.uuid, particleId, groupId)
+                    sender.add(spawnPayload(data))
                     if (groupId != null) {
-                        ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
+                        enteredGroups.putIfAbsent(groupId, !playerTracksGroup(playerId, groupId))
                         if (ServerExitCompletion.isShrinking(groupId)) {
                             exitMembers.getOrPut(groupId) { ArrayList() }.add(particleId)
                         }
                     }
+                    track(playerId, particleId, groupId)
                     count++
+                }
+                sender.flush()
+                for ((groupId, firstForGroup) in enteredGroups) {
+                    ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
                 }
                 for ((groupId, ids) in exitMembers) deliverExitMembers(groupId, player, ids)
             }
+        }
+    }
+
+    private fun sendDestroyed(player: ServerPlayer, ids: List<UUID>) {
+        var start = 0
+        while (start < ids.size) {
+            val end = minOf(start + ParticleDestroyPayload.MAX_BATCH, ids.size)
+            LoaderPlatform.sendToPlayer(player, ParticleDestroyPayload.batch(ids.subList(start, end)))
+            start = end
         }
     }
 

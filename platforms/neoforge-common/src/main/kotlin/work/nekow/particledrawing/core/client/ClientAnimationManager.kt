@@ -29,15 +29,15 @@ import kotlin.math.floor
  */
 object ClientAnimationManager {
 
+    private class MountedParticle(val uuid: UUID, var live: Boolean = true, var lastSeen: Long = 0L)
+
     private class Entry(
         val id: UUID,
         val player: ClientAnimationPlayer,
-        val particleUuids: MutableMap<String, UUID>,
+        val mounted: MutableMap<String, MountedParticle>,
         val animation: ParticleAnimation,
         // 播放原点（世界坐标）：摄像机预览姿态需加此偏移才与粒子同处一个世界
         val origin: Vec3,
-        // 当前已生成（在场）的状态 id 集合：st 门控的生成/回收以它做差分
-        val liveIds: HashSet<String> = HashSet(),
         // 特效锚点解析器（null = 固定 origin 路径）
         val anchor: EffectAnchorResolver? = null,
         // 特效播放时钟（null = 按 gameTime 推进）
@@ -50,6 +50,7 @@ object ClientAnimationManager {
         var resetAtTick = false
         var resetAtFrame = false
         var lastFrameMs = Double.NaN
+        var syncPass = 0L
 
         fun resetRenderHistory() {
             resetAtTick = true
@@ -175,16 +176,14 @@ object ClientAnimationManager {
         // 服务端权威进度：以当前维度 gameTime 计算起始帧
         val currentGameTick = Minecraft.getInstance().level?.gameTime ?: startGameTick
         val player: ClientAnimationPlayer
-        val uuids = HashMap<String, UUID>()
-        val liveIds = HashSet<String>()
+        val mounted = HashMap<String, MountedParticle>()
         try {
             player = ClientAnimationPlayer(animation, origin, startGameTick, currentGameTick)
             for (state in player.currentStates()) {
                 // st 门控：未出场粒子不生成（隐藏 = 渲染管线中不存在）
                 if (!state.visible) continue
                 val uuid = UUID.randomUUID()
-                uuids[state.id] = uuid
-                liveIds.add(state.id)
+                mounted[state.id] = MountedParticle(uuid)
                 ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, animationId) }
             }
         } catch (error: Exception) {
@@ -192,7 +191,7 @@ object ClientAnimationManager {
             LOGGER.warn("[ParticleDrawing] failed to build animation {}: {}", animationId, error.message)
             return
         }
-        entries[animationId] = Entry(animationId, player, uuids, animation, origin, liveIds)
+        entries[animationId] = Entry(animationId, player, mounted, animation, origin)
         initAudioPlayers(animationId, animation)
     }
 
@@ -337,16 +336,14 @@ object ClientAnimationManager {
         // startTick 是 game tick、speed 是倍速，时钟内部统一按毫秒。
         val clock = PlaybackClock(options.startTick() * 50, playing = true, speed = options.speed() * 50)
 
-        val uuids = HashMap<String, UUID>()
-        val liveIds = HashSet<String>()
+        val mounted = HashMap<String, MountedParticle>()
         for (state in player.currentStates()) {
             if (!state.visible) continue
             val uuid = UUID.randomUUID()
-            uuids[state.id] = uuid
-            liveIds.add(state.id)
+            mounted[state.id] = MountedParticle(uuid)
             ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, playbackId, resolver, clock) }
         }
-        entries[playbackId] = Entry(playbackId, player, uuids, animation, Vec3.ZERO, liveIds, resolver, clock)
+        entries[playbackId] = Entry(playbackId, player, mounted, animation, Vec3.ZERO, resolver, clock)
         initAudioPlayers(playbackId, animation)
     }
 
@@ -441,7 +438,11 @@ object ClientAnimationManager {
             if (step == 0.0 && t == entry.lastFrameMs && !entry.resetAtFrame) continue
             player.advanceFrame(t)
             entry.lastFrameMs = t
-            syncDerivedFrame(entry, t)
+            if (player.hasFrameSyncedParticles()) {
+                syncDerivedFrame(entry, t)
+            } else {
+                entry.resetAtFrame = false
+            }
         }
     }
 
@@ -454,57 +455,13 @@ object ClientAnimationManager {
     @JvmStatic
     fun snapDirectWrite(derived: Boolean): Boolean = derived
 
-    /** 每渲染帧同步 frameSync=true 的派生粒子；其余粒子由 [sync] 按游戏 tick 同步。 */
+    /** 每渲染帧同步 frameSync=true 的派生粒子。 */
     private fun syncDerivedFrame(entry: Entry, atMs: Double) {
         val engine = ClientParticleEngine.instance() ?: return
-        val currentIds = HashSet<String>()
-        for (state in entry.player.currentStates()) {
-            if (!state.derived || !entry.player.isFrameSyncDerived(state.id)) continue
-            currentIds.add(state.id)
-            var uuid = entry.particleUuids[state.id]
-            val live = state.id in entry.liveIds
-            when {
-                uuid == null -> {
-                    if (state.visible) {
-                        uuid = UUID.randomUUID()
-                        entry.particleUuids[state.id] = uuid
-                        spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
-                        entry.liveIds.add(state.id)
-                    }
-                }
-                !state.visible && live -> {
-                    entry.retire(engine, arrayOf(uuid), atMs, entry.resetAtFrame)
-                    entry.liveIds.remove(state.id)
-                }
-                state.visible && !live -> {
-                    spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
-                    entry.liveIds.add(state.id)
-                }
-                state.visible && live -> {
-                    val pos = entry.anchor?.apply(state.pos.toMinecraft()) ?: state.pos.toMinecraft()
-                    engine.updateParticleDirectArray(
-                        uuid, pos, state.color, state.scale, state.glowing, state.lightLevel, snap = true,
-                        billboard = state.billboard, spin = state.spin, spinLocal = state.spinLocal,
-                        resetEffects = entry.resetAtFrame,
-                    )
-                    engine.updateScriptLight(uuid, state.lightShape, state.lightIntensity)
-                    engine.updateParticleUv(uuid, state.uv)
-                }
-            }
-        }
-        // 已消失的帧级同步派生粒子：销毁桥接粒子并清理索引
-        val deadIds = entry.particleUuids.keys.filter { entry.player.isFrameSyncDerived(it) && it !in currentIds }
-        if (deadIds.isNotEmpty()) {
-            entry.retire(engine, deadIds.map { entry.particleUuids[it]!! }.toTypedArray(), atMs, entry.resetAtFrame)
-            for (id in deadIds) {
-                entry.particleUuids.remove(id)
-                entry.liveIds.remove(id)
-            }
-        }
+        syncStates(engine, entry, atMs, frame = true, reset = entry.resetAtFrame)
         entry.resetAtFrame = false
     }
 
-    /** 刷新「切换到摄像机」预览姿态；绑定的播放已不存在时自动退出预览。 */
     private fun updateCameraPreview() {
         val animId = CameraController.activeAnimationId() ?: run { CameraController.updatePose(null); return }
         val entry = entries[animId] ?: run { CameraController.detach(); return }
@@ -530,69 +487,67 @@ object ClientAnimationManager {
     }
 
     private fun sync(entry: Entry) {
-        // 回卷标记仅用于重置；普通粒子的 xo 保留上一 tick 位置，原版渲染在 xo→x 间线性插值。
-        // 派生粒子例外：位置由 process 逐渲染帧整体重写，插值会把相邻两幅迹线混成重影，一律 snap
-        // （见 [snapDirectWrite]）；这里只处理未开启帧级同步的派生粒子。
         if (entry.player.consumeJustLooped()) entry.resetRenderHistory()
         val engine = ClientParticleEngine.instance() ?: return
-        val atMs = entry.player.currentMsValue.toDouble()
-        val currentIds = HashSet<String>()
-        for (state in entry.player.currentStates()) {
-            if (state.derived && entry.player.isFrameSyncDerived(state.id)) continue
-            currentIds.add(state.id)
-            var uuid = entry.particleUuids[state.id]
-            val live = state.id in entry.liveIds
-            when {
-                // 新出现的状态：首次可见时创建 uuid 并生成桥接粒子
-                uuid == null -> {
-                    if (state.visible) {
-                        uuid = UUID.randomUUID()
-                        entry.particleUuids[state.id] = uuid
-                        spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
-                        entry.liveIds.add(state.id)
-                    }
-                }
-                // 出场窗口结束 → 回收；循环回卷后再次满足 st 时重新生成
-                !state.visible && live -> {
-                    entry.retire(engine, arrayOf(uuid), atMs, entry.resetAtTick)
-                    entry.liveIds.remove(state.id)
-                }
-                // 刚到达 st → 生成
-                state.visible && !live -> {
-                    spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
-                    entry.liveIds.add(state.id)
-                }
-                state.visible && live -> {
-                    val pos = entry.anchor?.apply(state.pos.toMinecraft()) ?: state.pos.toMinecraft()
-                    engine.updateParticleDirectArray(
-                        uuid, pos, state.color, state.scale, state.glowing, state.lightLevel,
-                        // 派生粒子按帧重写的图形不做 tick 间插值
-                        snap = snapDirectWrite(state.derived) || entry.resetAtTick,
-                        billboard = state.billboard, spin = state.spin, spinLocal = state.spinLocal,
-                        resetEffects = entry.resetAtTick,
-                    )
-                    engine.updateScriptLight(uuid, state.lightShape, state.lightIntensity)
-                    engine.updateParticleUv(uuid, state.uv)
-                }
-            }
-        }
-        // 已不在当前状态中的粒子：销毁桥接粒子并清理索引（帧级同步派生粒子除外）
-        val deadIds = entry.particleUuids.keys.filter { !entry.player.isFrameSyncDerived(it) && it !in currentIds }
-        if (deadIds.isNotEmpty()) {
-            entry.retire(engine, deadIds.map { entry.particleUuids[it]!! }.toTypedArray(), atMs, entry.resetAtTick)
-            for (id in deadIds) {
-                entry.particleUuids.remove(id)
-                entry.liveIds.remove(id)
-            }
-        }
+        syncStates(engine, entry, entry.player.currentMsValue.toDouble(), frame = false, reset = entry.resetAtTick)
         entry.resetAtTick = false
+    }
+
+    private fun syncStates(engine: ClientParticleEngine, entry: Entry, atMs: Double, frame: Boolean, reset: Boolean) {
+        val player = entry.player
+        val pass = ++entry.syncPass
+        for (state in player.currentStates()) {
+            if ((state.derived && player.isFrameSyncDerived(state.id)) != frame) continue
+            val member = entry.mounted[state.id]
+            if (member == null) {
+                if (state.visible) {
+                    val uuid = UUID.randomUUID()
+                    entry.mounted[state.id] = MountedParticle(uuid, lastSeen = pass)
+                    spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
+                }
+                continue
+            }
+
+            member.lastSeen = pass
+            val uuid = member.uuid
+            if (!state.visible) {
+                if (member.live) {
+                    entry.retire(engine, arrayOf(uuid), atMs, reset)
+                    member.live = false
+                }
+            } else if (!member.live) {
+                spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
+                member.live = true
+            } else {
+                val local = state.pos.toMinecraft()
+                val pos = entry.anchor?.apply(local) ?: local
+                engine.updateParticleDirectArray(
+                    uuid, pos, state.color, state.scale, state.glowing, state.lightLevel,
+                    snap = snapDirectWrite(state.derived) || reset,
+                    billboard = state.billboard, spin = state.spin, spinLocal = state.spinLocal, resetEffects = reset,
+                )
+                engine.updateScriptLight(uuid, state.lightShape, state.lightIntensity)
+                engine.updateParticleUv(uuid, state.uv)
+            }
+        }
+
+        // 只摘掉由当前时钟负责且已经从求值结果消失的状态。
+        val removed = ArrayList<UUID>()
+        val iterator = entry.mounted.entries.iterator()
+        while (iterator.hasNext()) {
+            val (id, particle) = iterator.next()
+            if (particle.lastSeen == pass || player.isFrameSyncDerived(id) != frame) continue
+            removed.add(particle.uuid)
+            iterator.remove()
+        }
+        if (removed.isNotEmpty()) entry.retire(engine, removed.toTypedArray(), atMs, reset)
     }
 
     private fun stopInternal(animationId: UUID) {
         val entry = entries.remove(animationId) ?: return
         if (CameraController.activeAnimationId() == animationId) CameraController.detach()
         ClientParticleEngine.instance()?.let { engine ->
-            engine.destroyParticles(entry.particleUuids.values.toTypedArray())
+            engine.destroyParticles(entry.mounted.values.map { it.uuid }.toTypedArray())
             engine.clearDetachedTrails(animationId)
         }
         for (ap in entry.audioPlayers.values) ap.close()

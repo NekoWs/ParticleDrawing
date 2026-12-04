@@ -111,18 +111,19 @@ class ParticleCurve(
         val first = k[0]
         if (ticks <= first.tTicks) return first.value
         val last = k[k.size - 1]
-        if (ticks >= last.tTicks) return last.value
-        for (i in 0 until k.size - 1) {
-            val a = k[i]
-            val b = k[i + 1]
-            if (ticks >= a.tTicks && ticks <= b.tTicks) {
-                val dur = b.tTicks - a.tTicks
-                if (dur <= 0f) return b.value
-                val f = (ticks - a.tTicks) / dur
-                return a.value + (b.value - a.value) * b.easing.evaluate(f)
-            }
+        if (ticks >= last.tTicks || ticks.isNaN()) return last.value
+
+        // 取第一个达到采样时刻的关键帧，保留同刻关键帧的原有边界顺序。
+        var lo = 1
+        var hi = k.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (ticks <= k[mid].tTicks) hi = mid else lo = mid + 1
         }
-        return last.value
+        val a = k[lo - 1]
+        val b = k[lo]
+        val f = (ticks - a.tTicks) / (b.tTicks - a.tTicks)
+        return a.value + (b.value - a.value) * b.easing.evaluate(f)
     }
 
     /** 复制一份。 */

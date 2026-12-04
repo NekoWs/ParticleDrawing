@@ -2,21 +2,24 @@ package work.nekow.particledrawing.core.client
 
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
+import org.apache.logging.log4j.LogManager
 import org.joml.Matrix4fc
 import org.joml.Quaternionfc
 import org.joml.Vector3d
 import org.joml.Vector4f
 import org.lwjgl.system.MemoryUtil
 import work.nekow.particledrawing.api.Color
+import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.render.InstanceFrameCache
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import java.nio.ByteBuffer
 import kotlin.math.floor
 
-/** CPU 快照和 GPU 弹道共用实例页。透明顺序单独提交，不搬动实例记录。 */
+/** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，交错的四边形按此顺序装入连续页。 */
 internal object ParticleInstanceDraws {
     const val CAPACITY = 128
-    const val BLOCK_BYTES = CAPACITY * 8 * 16
+    private const val RECORD_BYTES = 8 * 16
+    const val BLOCK_BYTES = CAPACITY * RECORD_BYTES
     const val FRAME_BYTES = 2 * 16 + CAPACITY * Int.SIZE_BYTES
 
     enum class Blend { OPAQUE, ALPHA, ADDITIVE }
@@ -114,6 +117,13 @@ internal object ParticleInstanceDraws {
 
         fun bytes(): ByteBuffer = data.duplicate().order(data.order()).clear()
 
+        fun appendRecord(source: Block, index: Int) {
+            val offset = data.position()
+            data.put(offset, source.data, index * RECORD_BYTES, RECORD_BYTES)
+            data.position(offset + RECORD_BYTES)
+            count++
+        }
+
         fun reset() {
             data.clear()
             count = 0
@@ -176,7 +186,13 @@ internal object ParticleInstanceDraws {
 
     private data class Key(val material: Material, val origin: Vec3)
     private class Page(val key: Key, val block: Block)
-    private class Ordered(val page: Page, val index: Int, val from: Vec3, val to: Vec3, val id: java.util.UUID) {
+    private class Ordered(val page: Page, val index: Int, sample: Sample, val id: java.util.UUID) {
+        val x = sample.from.x
+        val y = sample.from.y
+        val z = sample.from.z
+        val dx = sample.to.x - x
+        val dy = sample.to.y - y
+        val dz = sample.to.z - z
         var depth = 0.0
     }
 
@@ -195,8 +211,15 @@ internal object ParticleInstanceDraws {
     private val available = ArrayDeque<Block>()
     private val sample = Sample()
     private val transparent = arrayListOf<Ordered>()
-    private val depthOrder = compareByDescending<Ordered> { it.depth }.thenBy { it.id }
+    private val depthOrder = Comparator<Ordered> { a, b ->
+        val depth = java.lang.Double.compare(b.depth, a.depth)
+        if (depth == 0) a.id.compareTo(b.id) else depth
+    }
     private val order = IntArray(CAPACITY)
+    private val compactPages = arrayListOf<Page>()
+    private val compactData = CpuPages()
+    private val logger = LogManager.getLogger("ParticleDrawing")
+    private var nextAlphaReport = 0L
 
     fun offer(bridge: BridgeParticle, sampledAppearance: Boolean, changed: Boolean) {
         val target = if (sampledAppearance) sampled else fixed
@@ -221,7 +244,6 @@ internal object ParticleInstanceDraws {
             val strand = sample.strand != null
             if (!strand && maxOf(sample.color0.w, sample.color1.w) <= 0f) continue
             val from = sample.from
-            val to = sample.to
             val x = cell(from.x); val y = cell(from.y); val z = cell(from.z)
             val prior = lastKey
             val key = if (prior != null && prior.origin.x == x && prior.origin.y == y && prior.origin.z == z &&
@@ -238,8 +260,7 @@ internal object ParticleInstanceDraws {
                     batch.data.add(it.block)
                 }
             val block = page.block
-            if (sample.blend == Blend.ALPHA) batch.transparent += Ordered(page, block.count,
-                Vec3(from.x, from.y, from.z), Vec3(to.x, to.y, to.z), bridge.particleId)
+            if (sample.blend == Blend.ALPHA) batch.transparent += Ordered(page, block.count, sample, bridge.particleId)
             if (strand) block.appendStrand(sample, bridge, key.origin) else block.append(sample, key.origin)
         }
     }
@@ -265,32 +286,96 @@ internal object ParticleInstanceDraws {
         transparent.clear()
         for (batch in batches) transparent.addAll(batch.transparent)
         if (transparent.isNotEmpty()) {
+            val viewX = matrix.m02()
+            val viewY = matrix.m12()
+            val viewZ = matrix.m22()
             for (entry in transparent) {
-                val a = entry.from
-                val b = entry.to
-                val x = a.x + (b.x - a.x) * partialTick - camera.x
-                val y = a.y + (b.y - a.y) * partialTick - camera.y
-                val z = a.z + (b.z - a.z) * partialTick - camera.z
-                entry.depth = -(matrix.m02() * x + matrix.m12() * y + matrix.m22() * z)
+                val x = entry.x + entry.dx * partialTick - camera.x
+                val y = entry.y + entry.dy * partialTick - camera.y
+                val z = entry.z + entry.dz * partialTick - camera.z
+                entry.depth = -(viewX * x + viewY * y + viewZ * z)
             }
             transparent.sortWith(depthOrder)
-            var page = transparent.first().page
-            var count = 0
-            for (entry in transparent) {
-                if (entry.page !== page) {
-                    submit(page, order, count)
-                    page = entry.page
-                    count = 0
+            if (shouldCompactTransparent()) {
+                compactTransparent()
+                for (page in compactPages) submit(page, null, page.block.count)
+            } else {
+                var page = transparent.first().page
+                var count = 0
+                for (entry in transparent) {
+                    if (entry.page !== page) {
+                        submit(page, order, count)
+                        page = entry.page
+                        count = 0
+                    }
+                    order[count++] = entry.index
                 }
-                order[count++] = entry.index
+                submit(page, order, count)
             }
-            submit(page, order, count)
         }
         submitUnordered(Blend.ADDITIVE)
         ClientGpuParticles.forEach(camera) { texture, blocks, frame, throughBlocks ->
             val material = Material(texture, null, Blend.ADDITIVE, throughBlocks = throughBlocks)
             for (block in blocks) draw(material, block, frame, null, block.count)
         }
+    }
+
+    private fun shouldCompactTransparent(): Boolean {
+        if (transparent.size < CAPACITY * 2) return false
+        var sourceRuns = 0
+        var packedRuns = 0
+        var packedCount = CAPACITY
+        var previous: Page? = null
+        for (entry in transparent) {
+            val page = entry.page
+            if (page.key.material.model != null || page.key.material.strand) return false
+            if (previous !== page) sourceRuns++
+            if (packedCount == CAPACITY || previous?.key != page.key) {
+                packedRuns++
+                packedCount = 0
+            }
+            previous = page
+            packedCount++
+        }
+        val compact = sourceRuns > packedRuns * 2
+        if (ParticleDrawingConfig.CLIENT.debugLogFps.get()) {
+            val now = System.nanoTime()
+            if (now >= nextAlphaReport) {
+                nextAlphaReport = now + 5_000_000_000L
+                logger.info(
+                    "[PD-perf] alpha={} draws={} pageRuns={}", transparent.size,
+                    if (compact) packedRuns else sourceRuns, sourceRuns,
+                )
+            }
+        }
+        return compact
+    }
+
+    /** 深度顺序交错时，把同材质、同原点的相邻四边形连续写入页，减少绘制调用。 */
+    private fun compactTransparent() {
+        recycleCompactPages()
+        var current: Page? = null
+        for (entry in transparent) {
+            val key = entry.page.key
+            var page = current
+            if (page == null || page.block.count == CAPACITY || page.key != key) {
+                page = Page(key, available.removeFirstOrNull() ?: Block())
+                compactPages.add(page)
+                compactData.add(page.block)
+                current = page
+            }
+            page.block.appendRecord(entry.page.block, entry.index)
+        }
+    }
+
+    private fun recycleCompactPages() {
+        if (compactPages.isEmpty()) return
+        for (page in compactPages) {
+            page.block.reset()
+            available.addLast(page.block)
+        }
+        compactPages.clear()
+        compactData.reset()
     }
 
     fun endFrame() {
@@ -303,6 +388,7 @@ internal object ParticleInstanceDraws {
             batch.appearanceChanged = false
         }
         transparent.clear()
+        recycleCompactPages()
     }
 
     private fun recyclePages(batch: Batches) {
@@ -324,6 +410,8 @@ internal object ParticleInstanceDraws {
             batch.data.close()
         }
         transparent.clear()
+        recycleCompactPages()
+        compactData.close()
         for (block in available) block.close()
         available.clear()
     }

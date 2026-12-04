@@ -71,7 +71,7 @@ class ClientParticleEngine {
     private class Attachment(val entityId: Int, val uuid: UUID?, val offset: Vec3, val local: Boolean)
 
     private var syncCursor = 0
-    private var cachedIds: Array<UUID?> = arrayOfNulls(0)
+    private var cachedParticles: Array<RenderParticle?> = arrayOfNulls(0)
     private var cachedCount = 0
     /** 粒子集合版本：增删都自增。同数量替换时只有版本能发现轮转表过期。 */
     private var particleVersion = 0L
@@ -102,8 +102,10 @@ class ClientParticleEngine {
 
         // lightOnly 的粒子一定是光源，免得调用方漏设 emitsLight 就完全没光
         val emits = emitsLight || lightOnly
-        val rp = RenderParticle(id, Vec3(x, y, z),
-            Color.of(r, g, b, a), scale, glowing, lightLevel, lifetimeTicks, uv, lifeCurve, prev, lightIntensity,
+        val position = Vec3(x, y, z)
+        val color = Color.of(r, g, b, a)
+        val rp = RenderParticle(id, position,
+            color, scale, glowing, lightLevel, lifetimeTicks, uv, lifeCurve, prev, lightIntensity,
             emits, lightOnly, lightShape)
         if (scaleArray != null) rp.setScaleArrayDirect(scaleArray)
         rp.captureSpawnSize()
@@ -113,18 +115,18 @@ class ClientParticleEngine {
         if (lightsUp(emits || lightShape != null, lightLevel)) lightIndex.add(id)
         if (lifeCurve != null && !lifeCurve.isEmpty()) curveIds.add(id)
 
-        val pe: ParticleEngine = Minecraft.getInstance().particleEngine
-        val level = Minecraft.getInstance().level
+        val client = Minecraft.getInstance()
+        val level = client.level
         if (level != null) {
             // 有 prev 就先把桥接粒子放在 prev，再按非跳变写当前位置，
             // 于是 xo/x 是一对「上一 tick → 本 tick」的端点，原版渲染按 partialTick 扫掠
-            val start = prev ?: Vec3(x, y, z)
+            val start = prev ?: position
             val bp = BridgeParticle(id, level, start.x, start.y, start.z,
-                Color.of(r, g, b, a), scale, glowing, uv, additive, rp, lightOnly)
+                color, scale, glowing, uv, additive, rp, lightOnly)
             if (scaleArray != null) bp.syncScaleArray(scaleArray)
             bp.syncOrientation(billboard, spin, spinLocal)
             if (prev != null) bp.syncPosition(x, y, z, snap = false)
-            if (deferBridgeAdmission) pendingBridges.addLast(bp) else pe.add(bp)
+            if (deferBridgeAdmission) pendingBridges.addLast(bp) else client.particleEngine.add(bp)
             bridges[id] = bp
         }
     }
@@ -536,7 +538,8 @@ class ClientParticleEngine {
         syncParticlesInBatches(motionIds)
 
         deadIds.clear()
-        for ((id, rp) in particles) {
+        for (i in 0 until cachedCount) {
+            val rp = cachedParticles[i] ?: continue
             if (rp.recipeSuspended) continue
             // 寿命与缓动都按引擎时钟（这里每 tick 推一次）：关卡暂停时不流逝。
             // 出生在本 tick 的粒子先跳过一帧，让渲染先看到 age 0；否则 1～2t 尾迹会在第一次
@@ -548,7 +551,7 @@ class ClientParticleEngine {
                 // 只对末端为零的粒子这样做，普通粒子仍按原寿命移除。
                 rp.markExpiring()
             } else {
-                deadIds.add(id)
+                deadIds.add(rp.id())
             }
         }
         for (id in deadIds) removeOne(id, keepTrail = true)
@@ -651,10 +654,10 @@ class ClientParticleEngine {
     private fun syncParticlesInBatches(motionParticles: Set<UUID>) {
         if (particleVersion != cachedVersion) {
             val n = particles.size
-            if (cachedIds.size < n) cachedIds = arrayOfNulls(maxOf(n, cachedIds.size * 2))
+            if (cachedParticles.size < n) cachedParticles = arrayOfNulls(maxOf(n, cachedParticles.size * 2))
             var i = 0
-            for (id in particles.keys) cachedIds[i++] = id
-            if (i < cachedCount) cachedIds.fill(null, i, cachedCount)
+            for (particle in particles.values) cachedParticles[i++] = particle
+            if (i < cachedCount) cachedParticles.fill(null, i, minOf(cachedCount, cachedParticles.size))
             cachedCount = n
             cachedVersion = particleVersion
             if (syncCursor >= cachedCount) syncCursor = 0
@@ -667,12 +670,11 @@ class ClientParticleEngine {
         val limit = minOf(batch, n)
         var processed = 0
         while (processed < limit) {
-            val id = cachedIds[syncCursor]
-            syncCursor = (syncCursor + 1) % n
+            val rp = cachedParticles[syncCursor]
+            if (++syncCursor == n) syncCursor = 0
             processed++
-            if (id == null) continue
-
-            val rp = particles[id] ?: continue
+            if (rp == null) continue
+            val id = rp.id()
             if (id in motionParticles) continue
             if (takeover.hasPosition(id)) continue
 
@@ -803,7 +805,7 @@ class ClientParticleEngine {
         curveIds.clear()
         scaleEaseIds.clear()
         exitWatches.clear()
-        cachedIds = arrayOfNulls(0)
+        cachedParticles = arrayOfNulls(0)
         cachedCount = 0
         cachedVersion = -1L
         syncCursor = 0

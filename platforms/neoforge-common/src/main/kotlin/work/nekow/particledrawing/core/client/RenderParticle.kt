@@ -113,7 +113,7 @@ class RenderParticle(
     // 位置 / 颜色 / 缩放（直接缓动）
     private val pos = EaseVar(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
     private val col = EaseVar(Color.BLACK, Color.BLACK, Color.BLACK)
-    private val scl = EaseVar(0f, 0f, 0f)
+    private var scaleX = scale
 
     // 非均匀缩放三分量 [sx, sy, sz]；标量路径写 [s, s, 1]（粒子模型的 Z 恒为 1）
     private var sclArray: FloatArray = floatArrayOf(0f, 0f, 0f)
@@ -125,7 +125,7 @@ class RenderParticle(
     private var scaleToY: Float = 0f
 
     /** 光照包络采样尺寸的复用缓冲，避免每颗每帧分配。 */
-    private val lightScaleBuf = FloatArray(3)
+    private var lightScaleBuf: FloatArray? = null
 
     // 旋转 / 平移 / 偏移（绕轴心独立缓动后叠加）
     private val rot = EaseVar(DoubleArray(3), DoubleArray(3), DoubleArray(3))
@@ -216,8 +216,6 @@ class RenderParticle(
         pos.tgt = position
         col.cur = color
         col.tgt = color
-        scl.cur = scale
-        scl.tgt = scale
         sclArray[0] = scale; sclArray[1] = scale; sclArray[2] = 1f
         val start = prev ?: position
         prevX = start.x
@@ -377,8 +375,9 @@ class RenderParticle(
         }
         val alpha = (col.cur.a * if (lifeCurve != null) mulA else 1f).coerceIn(0f, 1f)
         val curveScale = if (lifeCurve != null) mulScale else 1f
-        visualScaleAt(partialTick, lightScaleBuf, applyCurve = false)
-        val baseSize = max(abs(lightScaleBuf[0]), abs(lightScaleBuf[1]))
+        val sizeBuffer = lightScaleBuf ?: FloatArray(3).also { lightScaleBuf = it }
+        visualScaleAt(partialTick, sizeBuffer, applyCurve = false)
+        val baseSize = max(abs(sizeBuffer[0]), abs(sizeBuffer[1]))
         val size = (baseSize / max(spawnSize, 1e-6f)).coerceIn(0f, 1f)
         val value = lightLevel * baseLightIntensity * curveLight * alpha * size * curveScale.coerceIn(0f, 1f)
         return if (value.isFinite()) value.coerceAtLeast(0f) else 0f
@@ -539,7 +538,7 @@ class RenderParticle(
     fun g(): Float = col.cur.g
     fun b(): Float = col.cur.b
     fun a(): Float = col.cur.a
-    fun scale(): Float = scl.cur
+    fun scale(): Float = scaleX
     /** 非均匀缩放三分量 [sx, sy, sz]（动画系统使用）。 */
     fun scaleArray(): FloatArray = sclArray
 
@@ -653,9 +652,7 @@ class RenderParticle(
             scaleToX = fromX * factor
             scaleToY = fromY * factor
         }
-        scl.start = fromX
-        scl.cur = fromX
-        scl.tgt = scaleToX
+        scaleX = fromX
         scaleEase.easing = easingType.curve
         scaleEase.startMs = engineMs
         scaleEase.durationMs = durationMs
@@ -803,9 +800,7 @@ class RenderParticle(
         scaleToX = scale
         scaleToY = height
         setScaleTriple(scale, height, 1f)
-        scl.start = scale
-        scl.cur = scale
-        scl.tgt = scale
+        scaleX = scale
     }
 
     /** 直接设置非均匀缩放（三分量数组 [sx, sy, sz]）；就地写入，避免每颗粒子每帧新分配数组。 */
@@ -817,9 +812,7 @@ class RenderParticle(
         scaleFromY = sclArray[1]
         scaleToX = sclArray[0]
         scaleToY = sclArray[1]
-        scl.start = sclArray[0]
-        scl.cur = sclArray[0]
-        scl.tgt = sclArray[0]
+        scaleX = sclArray[0]
     }
 
     /** 就地写三分量缩放，数组实例全程复用。 */
@@ -966,7 +959,7 @@ class RenderParticle(
                 val x = lerp(scaleFromX, scaleToX, e)
                 val y = lerp(scaleFromY, scaleToY, e)
                 setScaleTriple(x, y, sclArray[2])
-                scl.cur = x
+                scaleX = x
             }
         }
     }
@@ -974,8 +967,7 @@ class RenderParticle(
     /** 把缓动终点落到 [sclArray]，并让标量接口读到落地值。 */
     private fun applyScaleTarget() {
         setScaleTriple(scaleToX, scaleToY, sclArray[2])
-        scl.cur = scaleToX
-        scl.tgt = scaleToX
+        scaleX = scaleToX
     }
 
     /** 按 X→Y→Z 顺序旋转偏移向量。 */

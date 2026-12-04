@@ -64,6 +64,8 @@ class ClientAnimationPlayer(
         var lightIntensity: Float = 1f,
         val renderOptions: ParticleRenderOptions = ParticleRenderOptions.DEFAULT,
     ) {
+        internal var lastReconcile = 0L
+
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (javaClass != other?.javaClass) return false
@@ -230,8 +232,13 @@ class ClientAnimationPlayer(
 
     // UV 字段表达式：普通粒子 index=全局序号、count=粒子总数（普通 + 派生）；
     // 派生粒子 index=spawn 序号、uv=(0,0)。
-    private val particleGlobalIndex: Map<String, Int> = animation.particles.mapIndexed { i, p -> p.id to i }.toMap()
-    private val animationParticleById: Map<String, AnimParticle> = animation.particles.associateBy { it.id }
+    private val particleGlobalIndex by lazy(LazyThreadSafetyMode.NONE) {
+        buildMap(animation.particles.size) {
+            animation.particles.forEachIndexed { i, particle -> put(particle.id, i) }
+        }
+    }
+    private val animationParticleById by lazy(LazyThreadSafetyMode.NONE) { animation.particles.associateBy { it.id } }
+    private val expressionUvs = LinkedHashMap<String, UvData>()
 
     // UV 表达式 runner 缓存：同一表达式字符串跨粒子复用编译产物。
     private val uvExprCache = HashMap<String, ScriptRuntime.ExpressionRunner>()
@@ -292,6 +299,7 @@ class ClientAnimationPlayer(
 
     // 函数对象脚本运行时：setup 一次、tick 补跑、process 每帧一次
     private val fxById: Map<String, FunctionObject> = animation.functions.associateBy { it.id }
+    private var lastParticleFunction: FunctionObject? = null
 
     private class FxRuntime(
         val fx: FunctionObject,
@@ -323,6 +331,7 @@ class ClientAnimationPlayer(
             override val index: Int,
             var spawnMs: Double,
         ) : ParticleHost {
+            val renderId = fx.id + ":p" + index
             override val pos = DoubleArray(3)
             override val color = doubleArrayOf(1.0, 1.0, 1.0, 1.0)
             override val vel = DoubleArray(3)
@@ -503,8 +512,9 @@ class ClientAnimationPlayer(
     /** 所有函数对象共用的派生粒子预算，避免 N 个对象各自 10 万把客户端撑爆。 */
     private val fxBudget = FxBudget(MAX_TOTAL_FX_PARTICLES)
     private val fxRuntimes: MutableMap<String, FxRuntime?> = buildFxRuntimes()
-    private val derivedByFx: HashMap<String, HashSet<String>> = HashMap()
+    private val derivedByFx = HashMap<String, ArrayList<ParticleState>>()
     private val derivedHosts: HashMap<String, FxRuntime.FxParticleHost> = HashMap()
+    private var reconcilePass = 0L
 
     // 视觉会随时间变化的普通粒子（有轨道/速度/入场过渡）；其余静态粒子每 tick 只更新可见性。
     private val dynamicParticleIds: Set<String> = buildDynamicParticleIds()
@@ -672,7 +682,9 @@ class ClientAnimationPlayer(
     private fun particleFunction(id: String): FunctionObject? {
         val marker = id.indexOf(":p")
         if (marker <= 0) return null
-        return fxById[id.substring(0, marker)]
+        val last = lastParticleFunction
+        if (last != null && marker == last.id.length && id.startsWith(last.id)) return last
+        return fxById[id.substring(0, marker)]?.also { lastParticleFunction = it }
     }
 
     // 标记「视觉会随时间变化」的普通粒子（有轨道/速度/入场过渡）；其余静态粒子每 tick 只更新 st/life 可见性。
@@ -699,8 +711,10 @@ class ClientAnimationPlayer(
 
     init {
         for (p in animation.particles) {
+            val fx = particleFunction(p.id)
+            val uv = indexedUv(p.id, if (fx == null) p.uv else fx.uv)
             states[p.id] = ParticleState(
-                p.id, origin.add(p.pos), p.color, p.scale.copyOf(), p.glowing, p.lightLevel, resolveUV(p.id, p.uv),
+                p.id, origin.add(p.pos), p.color, p.scale.copyOf(), p.glowing, p.lightLevel, uv,
                 billboard = p.billboard, spinLocal = p.spinLocal, renderOptions = p.renderOptions,
             )
         }
@@ -826,6 +840,12 @@ class ClientAnimationPlayer(
     /** 该派生粒子所属函数对象是否开启帧级同步（false=按 game tick 同步，与普通粒子渲染一致）。 */
     fun isFrameSyncDerived(id: String): Boolean {
         val fx = particleFunction(id) ?: return false
+        return isFrameSync(fx)
+    }
+
+    internal fun hasFrameSyncedParticles(): Boolean = animation.functions.any(::isFrameSync)
+
+    private fun isFrameSync(fx: FunctionObject): Boolean {
         val runtime = fxRuntimes[fx.id]
         return fx.frameSync || fx.renderOptions.trailLingerMs > 0 || runtime?.frameSyncLight == true || runtime?.objState?.morph != null
     }
@@ -1016,44 +1036,38 @@ class ClientAnimationPlayer(
     /** UV 字段表达式求值（普通 + 派生粒子统一；n=总粒子数）。 */
     private fun advanceUv(t: Double) {
         val n = states.size.toDouble()
-        for ((id, s) in states) {
+        for ((id, resolvedUv) in expressionUvs) {
+            val s = states.getValue(id)
             val host = derivedHosts[id]
-            val fx = particleFunction(id)
-            val ownUv = if (fx != null) fx.uv else animationParticleById[id]?.uv
-            val resolvedUv = resolveUV(id, ownUv)
-            if (resolvedUv != null && resolvedUv.hasExpressions()) {
-                // 先把 out 归到默认值，再逐字段镜像本粒子状态；rotation/billboard/spinSpace 不镜像（与编辑器一致）。
-                // 这次重置保证上一个粒子写过的值不会串到下一个粒子。
-                uvCtx.resetOut()
-                uvCtx.i = host?.index?.toDouble() ?: (particleGlobalIndex[id] ?: 0).toDouble()
-                uvCtx.n = n
-                uvCtx.t = t
-                uvCtx.dt = 0.0
-                uvCtx.duration = maxMs.toDouble()
-                uvCtx.life = host?.life ?: (animationParticleById[id]?.life?.toDouble() ?: -1.0)
-                uvCtx.uv_x = 0.0
-                uvCtx.uv_y = 0.0
-                uvCtx.out.pos[0] = s.pos.x; uvCtx.out.pos[1] = s.pos.y; uvCtx.out.pos[2] = s.pos.z
-                uvCtx.out.color[0] = s.color.r.toDouble(); uvCtx.out.color[1] = s.color.g.toDouble()
-                uvCtx.out.color[2] = s.color.b.toDouble(); uvCtx.out.color[3] = s.color.a.toDouble()
-                if (host != null) {
-                    uvCtx.out.vel[0] = host.vel[0]; uvCtx.out.vel[1] = host.vel[1]; uvCtx.out.vel[2] = host.vel[2]
-                } else {
-                    val p = animationParticleById[id]
-                    if (p != null) {
-                        uvCtx.out.vel[0] = componentValueAt(p, TrackPr.VEL_X, t)
-                        uvCtx.out.vel[1] = componentValueAt(p, TrackPr.VEL_Y, t)
-                        uvCtx.out.vel[2] = componentValueAt(p, TrackPr.VEL_Z, t)
-                    }
-                }
-                uvCtx.out.scale = s.scale[0].toDouble()
-                uvCtx.out.glow = s.glowing
-                uvCtx.out.light = s.lightLevel.toDouble()
-                uvCtx.out.life = uvCtx.life
-                s.uv = evalUv(resolvedUv, uvCtx)
+            // 先把 out 归到默认值，再逐字段镜像本粒子状态；rotation/billboard/spinSpace 不镜像（与编辑器一致）。
+            // 这次重置保证上一个粒子写过的值不会串到下一个粒子。
+            uvCtx.resetOut()
+            uvCtx.i = host?.index?.toDouble() ?: (particleGlobalIndex[id] ?: 0).toDouble()
+            uvCtx.n = n
+            uvCtx.t = t
+            uvCtx.dt = 0.0
+            uvCtx.duration = maxMs.toDouble()
+            uvCtx.life = host?.life ?: (animationParticleById[id]?.life?.toDouble() ?: -1.0)
+            uvCtx.uv_x = 0.0
+            uvCtx.uv_y = 0.0
+            uvCtx.out.pos[0] = s.pos.x; uvCtx.out.pos[1] = s.pos.y; uvCtx.out.pos[2] = s.pos.z
+            uvCtx.out.color[0] = s.color.r.toDouble(); uvCtx.out.color[1] = s.color.g.toDouble()
+            uvCtx.out.color[2] = s.color.b.toDouble(); uvCtx.out.color[3] = s.color.a.toDouble()
+            if (host != null) {
+                uvCtx.out.vel[0] = host.vel[0]; uvCtx.out.vel[1] = host.vel[1]; uvCtx.out.vel[2] = host.vel[2]
             } else {
-                s.uv = resolvedUv
+                val p = animationParticleById[id]
+                if (p != null) {
+                    uvCtx.out.vel[0] = componentValueAt(p, TrackPr.VEL_X, t)
+                    uvCtx.out.vel[1] = componentValueAt(p, TrackPr.VEL_Y, t)
+                    uvCtx.out.vel[2] = componentValueAt(p, TrackPr.VEL_Z, t)
+                }
             }
+            uvCtx.out.scale = s.scale[0].toDouble()
+            uvCtx.out.glow = s.glowing
+            uvCtx.out.light = s.lightLevel.toDouble()
+            uvCtx.out.life = uvCtx.life
+            s.uv = evalUv(resolvedUv, uvCtx)
         }
     }
 
@@ -1164,16 +1178,26 @@ class ClientAnimationPlayer(
         val dy = opDeltaAt(TrackPr.POS_Y, "f:" + fx.id, t)
         val dz = opDeltaAt(TrackPr.POS_Z, "f:" + fx.id, t)
 
-        val newIds = HashSet<String>()
+        val fkey = "f:" + fx.id
+        val scaleX = scaleOverride(TrackPr.SCL_X, fkey, t)
+        val scaleY = scaleOverride(TrackPr.SCL_Y, fkey, t)
+        val scaleZ = scaleOverride(TrackPr.SCL_Z, fkey, t)
+        val deltaX = opDeltaAt(TrackPr.SCL_X, fkey, t)
+        val deltaY = opDeltaAt(TrackPr.SCL_Y, fkey, t)
+        val deltaZ = opDeltaAt(TrackPr.SCL_Z, fkey, t)
+        val rendered = derivedByFx.getOrPut(fx.id) { ArrayList() }
+        val pass = ++reconcilePass
         for (particle in rt.particles) {
             val host = particle as FxRuntime.FxParticleHost
-            val id = fx.id + ":p" + host.index
-            newIds.add(id)
+            val id = host.renderId
             derivedHosts[id] = host
             val s = states.getOrPut(id) {
-                ParticleState(id, Vec3.ZERO, Color.WHITE, floatArrayOf(1f, 1f, 1f), false, 0, null, visible = true, derived = true, additive = fx.additive,
-                    renderOptions = fx.renderOptions)
+                val uv = indexedUv(id, particleFunction(id)?.uv)
+                ParticleState(id, Vec3.ZERO, Color.WHITE, floatArrayOf(1f, 1f, 1f), false, 0, uv,
+                    visible = true, derived = true, additive = fx.additive, renderOptions = fx.renderOptions)
             }
+            if (s.lastReconcile == 0L) rendered.add(s)
+            s.lastReconcile = pass
             s.additive = fx.additive   // 已在状态里时也保持跟随函数对象
             // 函数对象级视图变换（脚本 this.viewScale / this.viewOffset）：整条迹线的全局增益与偏移。
             // 套在粒子自己的局部坐标上，即下面这条链路（center → 自转 →
@@ -1199,7 +1223,9 @@ class ClientAnimationPlayer(
                 ),
                 fx.ent, fxLocalT,
             )
-            fxScaleInto(fx.id, host.scale, t, s.scale)
+            s.scale[0] = ((scaleX ?: finiteOrOne(host.scale[0])) + deltaX).toFloat().coerceAtLeast(0.01f)
+            s.scale[1] = ((scaleY ?: finiteOrOne(host.scale[1])) + deltaY).toFloat().coerceAtLeast(0.01f)
+            s.scale[2] = ((scaleZ ?: finiteOrOne(host.scale[2])) + deltaZ).toFloat().coerceAtLeast(0.01f)
             // 尺寸同样按全局增益均匀缩放（脚本用 width = lineW / viewScale 补偿线宽）
             if (vs != 1.0) {
                 val vsf = vs.toFloat()
@@ -1223,14 +1249,15 @@ class ClientAnimationPlayer(
             s.spin[0] = host.rotation[0]; s.spin[1] = host.rotation[1]; s.spin[2] = host.rotation[2]
         }
         // 删除已消失（被 kill / 重建后未再 spawn）的派生粒子状态
-        val oldIds = derivedByFx[fx.id] ?: emptySet()
-        for (id in oldIds) {
-            if (id !in newIds) {
-                states.remove(id)
-                derivedHosts.remove(id)
+        if (rendered.size != rt.particles.size) {
+            rendered.removeIf { state ->
+                if (state.lastReconcile == pass) return@removeIf false
+                states.remove(state.id)
+                derivedHosts.remove(state.id)
+                expressionUvs.remove(state.id)
+                true
             }
         }
-        derivedByFx[fx.id] = newIds
     }
 
     /** 入场预设的 alpha 系数（仅 fade：localT ∈ [0,dur) 线性 0→1）；其余/超窗恒 1。 */
@@ -1543,16 +1570,16 @@ class ClientAnimationPlayer(
         return v
     }
 
-    /**
-     * 函数对象整体缩放（三分量）：代码块输出的尺寸 [base]（标量写法是 [s, s, 1]，vec2 的 z 也已是 1），
-     * 再叠加作用于 `f:fxId` 的 `scl.x/y/z` 轨道（存在则覆盖对应分量）。
-     */
-    private fun fxScaleInto(fxId: String, base: DoubleArray, t: Double, out: FloatArray) {
-        // 就地写进状态里那份数组，避免每帧每粒子新建
-        val fkey = "f:" + fxId
-        out[0] = (scalarAt(TrackPr.SCL_X, fkey, t, finiteOrOne(base[0])) + opDeltaAt(TrackPr.SCL_X, fkey, t)).toFloat().coerceAtLeast(0.01f)
-        out[1] = (scalarAt(TrackPr.SCL_Y, fkey, t, finiteOrOne(base[1])) + opDeltaAt(TrackPr.SCL_Y, fkey, t)).toFloat().coerceAtLeast(0.01f)
-        out[2] = (scalarAt(TrackPr.SCL_Z, fkey, t, finiteOrOne(base[2])) + opDeltaAt(TrackPr.SCL_Z, fkey, t)).toFloat().coerceAtLeast(0.01f)
+    /** 无关键帧时保留每颗派生粒子的脚本尺寸。 */
+    private fun scaleOverride(pr: TrackPr, id: String, t: Double): Double? {
+        val track = findTrackByPr(pr, id) ?: return null
+        return if (track.keyframes.isEmpty()) null else trackValueAt(track, t, 0.0)
+    }
+
+    private fun indexedUv(id: String, ownUv: UvData?): UvData? {
+        val uv = resolveUV(id, ownUv)
+        if (uv != null && uv.hasExpressions()) expressionUvs[id] = uv else expressionUvs.remove(id)
+        return uv
     }
 
     /** 脚本给的尺寸可能是 NaN/Inf（表达式算爆了）：按 1 兜底，避免坏尺寸进渲染。 */

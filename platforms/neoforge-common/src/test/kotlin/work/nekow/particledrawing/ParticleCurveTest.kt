@@ -54,6 +54,31 @@ class ParticleCurveTest {
     }
 
     @Test
+    fun `批量出生按字节拆分长曲线并保留顺序`() {
+        val easing = EasingType.custom(0.1, 0.2, 0.3, 0.4)
+        val keys = List(ParticleCurve.MAX_KEYS) { CurveKey.at(it, 1f, easing) }
+        val life = ParticleLifeCurve(List(ParticleLifeCurve.MAX_CURVES) { ParticleCurve(CurveChannel.ALPHA, keys) })
+        val particles = List(17) { spawnPayload(life) }
+        val batches = ArrayList<ParticleSpawnBatchPayload>()
+        val sender = ParticleSpawnBatchPayload.Sender { batches.add(it) }
+        for (particle in particles) sender.add(particle)
+        sender.flush()
+        assertTrue(batches.size > 1)
+        val received = batches.flatMap { packet ->
+            val buffer = buf()
+            try {
+                ParticleSpawnBatchPayload.STREAM_CODEC.encode(buffer, packet)
+                assertTrue(buffer.readableBytes() <= ParticleSpawnBatchPayload.MAX_BATCH_BYTES)
+                ParticleSpawnBatchPayload.STREAM_CODEC.decode(buffer).entries
+            } finally {
+                buffer.release()
+            }
+        }
+        assertEquals(particles.map { it.particleId }, received.map { it.particleId })
+        assertTrue(received.all { it.lifeCurve?.curves?.last()?.keys?.size == ParticleCurve.MAX_KEYS })
+    }
+
+    @Test
     fun `关键帧排序、端点外取端点值、段内用后一帧的缓动`() {
         val curve = ParticleCurve.alpha(
             CurveKey.at(10, 0f),
@@ -70,6 +95,22 @@ class ParticleCurveTest {
         )
         assertEquals(0f, step.valueAt(9.9f), "阶跃段内不该插值")
         assertEquals(1f, step.valueAt(10f))
+    }
+
+    @Test
+    fun `同刻关键帧在阶跃边界保留原顺序`() {
+        val curve = ParticleCurve.alpha(
+            CurveKey.at(0, 0f),
+            CurveKey.step(5, 1f),
+            CurveKey.at(5, 2f),
+            CurveKey.at(10, 3f),
+            CurveKey.at(10, 4f),
+        )
+        assertEquals(0f, curve.valueAt(4.99f))
+        assertEquals(1f, curve.valueAt(5f))
+        assertEquals(2.5f, curve.valueAt(7.5f))
+        assertEquals(4f, curve.valueAt(10f))
+        assertEquals(4f, curve.valueAt(Float.NaN))
     }
 
     @Test

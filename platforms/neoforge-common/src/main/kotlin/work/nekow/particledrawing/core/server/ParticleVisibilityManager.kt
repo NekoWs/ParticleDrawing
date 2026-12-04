@@ -8,6 +8,26 @@ import net.minecraft.world.phys.Vec3
  */
 object ParticleVisibilityManager {
 
+    internal class View(
+        private val x: Double, private val y: Double, private val z: Double, private val radiusSquared: Double,
+    ) {
+        fun contains(pos: Vec3): Boolean = contains(pos.x, pos.y, pos.z)
+
+        fun contains(x: Double, y: Double, z: Double): Boolean {
+            val dx = this.x - x
+            val dy = this.y - y
+            val dz = this.z - z
+            return dx * dx + dy * dy + dz * dz <= radiusSquared
+        }
+    }
+
+    internal fun snapshot(player: ServerPlayer): View {
+        val radius = radius(player)
+        return View(player.x, player.y, player.z, radius * radius)
+    }
+
+    private fun radius(player: ServerPlayer): Double = player.requestedViewDistance().coerceAtLeast(2) * 16.0
+
     /**
      * 判断粒子与玩家的欧氏距离是否在玩家渲染距离内。
      * @param particlePos 粒子世界坐标
@@ -18,8 +38,7 @@ object ParticleVisibilityManager {
         isWithinViewDistance(player, particlePos.x, particlePos.y, particlePos.z)
 
     internal fun isWithinViewDistance(player: ServerPlayer, x: Double, y: Double, z: Double): Boolean {
-        val chunks = player.requestedViewDistance().coerceAtLeast(2)
-        val radius = chunks * 16.0
+        val radius = radius(player)
         val dx = player.x - x
         val dy = player.y - y
         val dz = player.z - z

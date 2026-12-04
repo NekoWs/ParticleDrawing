@@ -25,8 +25,12 @@ internal object ClientParticleSources {
 
     private class Member(
         val binding: ClientParticleEngine.RecipeBinding, var position: Vec3, var color: Color, var scale: Float,
+        var glow: Boolean, var light: Int,
     ) {
         val id: UUID get() = binding.particle.id()
+        // 帧内速度、尾迹和寿命曲线仍由原同步路径采样。
+        val needsAppearanceSync = binding.visual.renderOptions.active || binding.particle.hasAppearanceCurve()
+        var settled = false
     }
     private class Entry(val id: UUID, var runtime: RecipeRuntime, var anchor: RecipeAnchor, val instanced: Boolean) {
         val members = linkedMapOf<RecipeRuntime.Particle, Member>()
@@ -139,6 +143,7 @@ internal object ClientParticleSources {
         val hidden = e.runtime.recipe.follow && frame == null
         val subEmit = e.runtime.recipe.subEmit
         val dead = removeDead(engine, e, keepTrails = emitChildren)
+        var birthVisual: ResolvedVisual? = null
 
         for (p in e.runtime.particles) {
             var member = e.members[p]
@@ -162,7 +167,7 @@ internal object ClientParticleSources {
                 previousColor.b == b && previousColor.a == alpha) previousColor else Color.of(r, g, b, alpha)
             if (member == null) {
                 val id = UUID.randomUUID()
-                val look = ResolvedVisual.of(e.runtime.recipe.visual, 1f)
+                val look = birthVisual ?: ResolvedVisual.of(e.runtime.recipe.visual, 1f).also { birthVisual = it }
                 val event = p.event
                 val decal = if (event != null && event.decalRadius > 0.0) {
                     ParticleModelRenderer.decal(position.toCore(), event.position, event.normal, event.decalRadius, event.wrapDecal)
@@ -185,12 +190,24 @@ internal object ClientParticleSources {
                     it.instanced = e.instanced
                     if (look.trailStyle.lingerTicks > 0) it.trailOwner = e.id
                 }
-                member = Member(binding, position, color, scale)
+                member = Member(binding, position, color, scale, glow, light)
                 e.members[p] = member
+                engine.applyRecipeFrame(binding, position, color, scale, glow, light)
+                continue
             }
-            member.position = position
-            member.color = color
-            member.scale = scale
+            val same = member.position === position && member.color === color &&
+                member.scale.toRawBits() == scale.toRawBits() && member.glow == glow && member.light == light
+            if (same) {
+                if (member.settled && emitChildren && !member.needsAppearanceSync && member.binding.particle.exitFade == null) continue
+            } else {
+                member.position = position
+                member.color = color
+                member.scale = scale
+                member.glow = glow
+                member.light = light
+            }
+            // 同值仍同步一次，合拢上一刻和这一刻的插值端点。帧内编辑由下一个游戏刻合拢。
+            member.settled = same && emitChildren
             engine.applyRecipeFrame(member.binding, position, color, scale, glow, light)
         }
 
@@ -237,8 +254,12 @@ internal object ClientParticleSources {
     private fun setPresentationSuspended(entry: Entry, suspend: Boolean) {
         val engine = ClientParticleEngine.instance() ?: return
         engine.suspendDetachedTrails(entry.id, suspend)
-        for (member in entry.members.values) engine.setRecipeSuspended(member.binding, suspend)
+        for (member in entry.members.values) {
+            member.settled = false
+            engine.setRecipeSuspended(member.binding, suspend)
+        }
         for (child in entry.childViews.values) for (member in child.members.values) {
+            member.settled = false
             engine.setRecipeSuspended(member.binding, suspend)
         }
     }
