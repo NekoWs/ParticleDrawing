@@ -110,9 +110,10 @@ class MorphRuntime(
         start(particles, slots)
     }
 
-    private fun start(particles: List<MorphParticle>, slots: List<MorphSlot>) {
+    private fun start(worldParticles: List<MorphParticle>, slots: List<MorphSlot>) {
         tracks.clear()
         byId.clear()
+        val particles = if (local) worldParticles.map { it.copy(position = localOf(it.position)) } else worldParticles
         val allocation = MorphAllocator.allocateIndexed(particles, slots, options.allocation)
         val slotOf = allocation.slotOfParticle
         _unmatched = allocation.unmatchedSlots.asList()
@@ -125,7 +126,7 @@ class MorphRuntime(
                 _waiting.add(particles[i].id)
                 distances[i] = 0.0
             } else {
-                distances[i] = localOf(particles[i].position).distanceTo(slot.position)
+                distances[i] = particles[i].position.distanceTo(slot.position)
             }
         }
 
@@ -140,7 +141,7 @@ class MorphRuntime(
             val slotIndex = slotOf[i]
             val slot = if (slotIndex >= 0) slots[slotIndex] else null
             val order = if (p.order >= 0) p.order else i
-            val start = localOf(p.position)
+            val start = p.position
             val delay = if (slot == null || options.staggerTicks == 0) 0.0
             else options.staggerTicks.toDouble() * (rankOf[i].toDouble() / lastRank)
             val duration = if (slot == null) 0.0 else durationTicksFor(start, slot, order)

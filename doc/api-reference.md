@@ -73,6 +73,8 @@
 | `ParticleVisual`、`ParticleStyle`、`ParticleTextures` | 设置尺寸、朝向、混合、贴图、换帧、速度拉丝、软化距离与丝带长度。`glowing` 只让片元免光照；向外投光用 `emitsLight` / `lightLevel`（默认 0），两者互不隐式联动 |
 | `ParticleVisual.throughBlocks(Boolean)` | 开启后忽略场景深度和表面淡出。粒子生成、批量生成、发射器和配方均可设置，默认关闭 |
 | `ParticleTrailStyle` | 设置尾端与头部的宽度倍率、RGBA 和停留刻数。命令与配方使用 `ParticleVisual.trailStyle`，独立动画粒子与函数对象使用 `ParticleRenderOptions.trailStyle` |
+| `ParticleTrailGeometry` | 通过 `ParticleTrailStyle.geometry` 指定截面、尾端累计扭转角、路径最大格数和是否隐藏粒子头部。长度 0 取完整的刻级历史 |
+| `ParticleTrailProfile`、`ParticleTrailProfile.Point` | 有序的横截面顶点。开放截面沿顶点顺序连边，闭合截面再连接首尾。坐标以拖尾半宽为单位，纹理按轮廓弧长分配 |
 | `particleVisual`、`ParticleAppearance`、`Light`、`Blend`、`Facing` | Kotlin DSL 和 Java Builder，分别描述全亮与对外照明 |
 | `ParticleCurve`、`CurveKey`、`CurveChannel`、`ParticleLifeCurve` | 逐粒子的外观和光强寿命曲线 |
 | `lifeCurve`、`LifeCurves` | 用 DSL 或 Java 入口创建关键帧和淡出包络 |

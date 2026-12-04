@@ -80,7 +80,7 @@ internal object DrawCommands {
             val maxDelay = particles.maxOf { it.placement.delay }
             val readyDelay = if (maxDelay == 0) 0 else maxDelay + 1
             val steps = ProgramCommands.prepareMorphs(
-                ProgramCommands.expand(program, source, dimension, particles.size), particles.size, source, pivot,
+                ProgramCommands.expand(program, source, dimension, particles.size), particles.size, source,
             )
             val state = ProgramCommands.validate(steps)
             if (steps.isNotEmpty()) {
@@ -480,7 +480,10 @@ internal object DrawCommands {
                 command {
                     val entry = entry(dimension, name, source)
                     ProgramCommands.validateMorph(morph)
-                    if (!dryrun) entry.morphDraft = morph
+                    if (!dryrun) {
+                        entry.morphDraft = morph
+                        entry.morphDraftPointCount = null
+                    }
                     EmitterCommands.success(source, name, if (dryrun) "dryrun" else op)
                 }
             }
@@ -493,11 +496,10 @@ internal object DrawCommands {
                     }
                     val steps = ProgramCommands.prepareMorphs(
                         listOf(ProgramCommands.Step(GroupActions.Action.MorphStart, draft)),
-                        readyMembers(entry), source, entry.group.pivot,
+                        readyMembers(entry), source,
                     )
-                    // 记下这次求出的点数与采样点，inspect 能看到实际值；start 之间也不会重复采样。
-                    if (!dryrun) entry.morphDraft = steps.single().morph
                     program(source, dimension, name, ProgramCommands.literal(steps), false, dryrun)
+                    if (!dryrun) entry.morphDraftPointCount = steps.single().morph?.preparedTarget?.count
                     1
                 }
             }
@@ -505,12 +507,15 @@ internal object DrawCommands {
                 input.finish()
                 command {
                     val entry = entry(dimension, name, source)
-                    if (op == "reset") entry.morphDraft = null
+                    if (op == "reset") {
+                        entry.morphDraft = null
+                        entry.morphDraftPointCount = null
+                    }
                     val draft = entry.morphDraft
                     if (draft == null) EmitterCommands.success(source, name, op)
                     else {
                         val slots = draft.target?.let { spec ->
-                            val count = draft.preparedTarget?.count ?: 0
+                            val count = entry.morphDraftPointCount ?: 0
                             if (count <= 0) translation("command.v2.morph.target.pending", spec.label())
                             else translation("command.v2.morph.target", spec.label(), count)
                         } ?: if (draft.autoSlots) translation("command.v2.morph.slots.all")
@@ -534,7 +539,7 @@ internal object DrawCommands {
         requireLocalized(!replace || !entry.group.hasDeliveredProgram()) { translation("error.command.v2.program_delivered", name) }
         val members = readyMembers(entry)
         val steps = ProgramCommands.prepareMorphs(
-            ProgramCommands.expand(nodes, source, dimension, members), members, source, entry.group.pivot,
+            ProgramCommands.expand(nodes, source, dimension, members), members, source,
         )
         val state = ProgramCommands.validate(steps, if (replace) null else ProgramCommands.state(entry))
         if (!dryrun) ProgramCommands.apply(dimension, entry, steps, state, replace)

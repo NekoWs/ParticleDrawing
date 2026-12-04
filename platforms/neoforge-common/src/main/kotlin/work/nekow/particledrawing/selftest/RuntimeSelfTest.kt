@@ -405,6 +405,16 @@ object RuntimeSelfTest {
                     run("pdraw particle emitter remove_selected list where true") == 1 &&
                     run("pdraw particle delete emitter list") == 1
             }
+            check("发射器拖尾的自定义截面、扭转与限长") {
+                val prefix = "pdraw particle emitter v2_trail sample count 1 life 20 look trail 16"
+                run("$prefix trail_profile open -1,0:0,1:2,0 trail_twist 180 trail_length 6 trail_head false") == 1 &&
+                    CommandParticleRecipes.get(dimension, "v2_trail").recipe.visual.trailStyle.geometry.let { geometry ->
+                        geometry.profile?.let { !it.closed && it.points.size == 3 } == true &&
+                            geometry.twistDegrees == 180f && geometry.maxLength == 6f && geometry.hideHead
+                    } &&
+                    run("pdraw particle emitter edit v2_trail look trail_profile closed -1,0:1,0") == 0 &&
+                    run("pdraw particle delete emitter v2_trail") == 1
+            }
             check("大网格和多组发射器支持运行时运动覆盖") {
                 val first = "v2_grid_groups"
                 val second = "v2_small_groups"
@@ -620,6 +630,24 @@ object RuntimeSelfTest {
                     run("pdraw particle draw line as v2_wave_b from 0 70 0 to 1 70 0 count 4 then call v2_wave rx 3") == 4 &&
                     CommandParticleGroups.get(dimension, "v2_wave_a")?.programState?.cursor == 100L &&
                     CommandParticleGroups.get(dimension, "v2_wave_b")?.programState?.cursor == 150L
+            }
+            check("自定义点集连续形变与草稿重新取点") {
+                val set = "pdraw particle pointset define v2_manual points"
+                val group = "pdraw particle group v2_manual"
+                run("$set 3 -1 0 0 0 1 0 1 0 0") == 1 &&
+                    run("$group create at 1000 70 20") == 1 &&
+                    run("$group append pointset v2_manual at 1000 70 20") == 3 &&
+                    run("$group program then morph target points 3 0 0 0 0 1 0 0 2 0 space local ticks 8 " +
+                        "then delay 8 then morph target pointset v2_manual space local ticks 12") == 3 &&
+                    CommandParticleGroups.get(dimension, "v2_manual")?.programState?.cursor == 400L &&
+                    run("$group morph configure target pointset v2_manual space local ticks 4") == 1 &&
+                    run("$group morph start") == 1 &&
+                    CommandParticleGroups.get(dimension, "v2_manual")?.morphDraftPointCount == 3 &&
+                    run("$set 2 -1 2 0 1 2 0") == 1 &&
+                    run("$group morph start") == 1 &&
+                    CommandParticleGroups.get(dimension, "v2_manual")?.morphDraftPointCount == 2 &&
+                    run("pdraw particle delete group v2_manual") == 1 &&
+                    run("pdraw particle pointset delete v2_manual") == 1
             }
             check("程序 if 分支") {
                 run("pdraw particle draw line as v2_branch_a from 0 70 0 to 1 70 0 count 4 then if n >= 4 then delay 1 else then delay 3 end") == 4 &&

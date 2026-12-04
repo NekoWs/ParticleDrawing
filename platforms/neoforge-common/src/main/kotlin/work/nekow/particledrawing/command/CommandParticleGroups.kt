@@ -24,6 +24,7 @@ internal object CommandParticleGroups {
         var flushScheduled: Boolean = false,
         var programState: ProgramCommands.State? = null,
         var morphDraft: GroupActions.MorphConfig? = null,
+        var morphDraftPointCount: Int? = null,
         val pendingPrograms: MutableList<() -> Unit> = arrayListOf(),
         /** 最近一次延迟或异步动作失败原因，可通过 group <name> status 查看。 */
         var lastError: String? = null,

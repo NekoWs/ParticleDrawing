@@ -3,13 +3,14 @@ package work.nekow.particledrawing.api
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
-/** 拖尾两端的宽度倍率、颜色与粒子结束后的淡出时长。 */
+/** 拖尾两端的宽度倍率、颜色、独立淡出时长与截面几何。 */
 data class ParticleTrailStyle @JvmOverloads constructor(
     val lingerTicks: Int = 0,
     val tailWidth: Float = 0f,
     val headWidth: Float = 1f,
     val tailColor: Color? = null,
     val headColor: Color? = null,
+    val geometry: ParticleTrailGeometry = ParticleTrailGeometry.DEFAULT,
 ) {
     init {
         requireLocalized(lingerTicks in 0..MAX_LINGER_TICKS) { translation("error.visual.trail_linger", MAX_LINGER_TICKS) }
@@ -21,8 +22,10 @@ data class ParticleTrailStyle @JvmOverloads constructor(
         }) { translation("error.visual.trail_color") }
     }
 
-    internal val byDistance get() = tailWidth != 0f || headWidth != 1f || tailColor != null || headColor != null
+    internal val byDistance get() = tailWidth != 0f || headWidth != 1f || tailColor != null || headColor != null ||
+        geometry.profile != null || geometry.twistDegrees != 0f || geometry.maxLength > 0f
     internal val maxWidth get() = maxOf(tailWidth, headWidth)
+    internal val maxRadius get() = maxWidth * (geometry.profile?.radius ?: 1f)
 
     internal fun widthAt(progress: Float) = tailWidth + (headWidth - tailWidth) * progress
 

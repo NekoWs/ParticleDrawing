@@ -397,7 +397,8 @@ class BridgeParticle(
         return sampledAlpha(partialTick) < 1f || texEntry?.translucent == true || effects?.translucent == true
     }
 
-    private fun usesInstancePipeline(): Boolean = instanced && !ShaderCompat.legacyPipelines()
+    private fun usesInstancePipeline(): Boolean =
+        instanced && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
 
     internal fun renderGeometry(consumer: VertexConsumer, camera: Camera, partialTick: Float, scenePass: Boolean = false) {
         if (lightOnly || textureClock?.recipeSuspended == true || effects?.trailPaused == true) return
@@ -418,9 +419,9 @@ class BridgeParticle(
         val entry = texEntry
         val effect = effects
         val trail = effect?.trail
-        val trailOnly = effect?.trailOnly == true
+        val hideHead = effect?.hideHead == true
         val submitInstances = usesInstancePipeline()
-        if (submitInstances && !trailOnly && !scenePass) {
+        if (submitInstances && !hideHead && !scenePass) {
             var uvChanged = false
             val animated = entry != null && (entry.animation != null || uv?.mode == UvData.Mode.ANIMATED)
             if (animated) {
@@ -447,7 +448,7 @@ class BridgeParticle(
         }
         alpha *= effect?.alpha(x, y, z, f) ?: 1f
         try {
-            if (!submitInstances && !trailOnly && (alpha > 0f || effect == null)) {
+            if (!submitInstances && !hideHead && (alpha > 0f || effect == null)) {
                 // Sodium 可在原版入口直接写正方形，桥接粒子需要自己的宽高和朝向。
                 val rotation = camera.rotation()
                 val facing = if (roll == 0f) rotation else Quaternionf(rotation).rotateZ(Mth.lerp(partialTick, oRoll, roll))

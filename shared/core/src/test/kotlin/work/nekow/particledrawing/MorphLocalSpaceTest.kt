@@ -66,6 +66,29 @@ class MorphLocalSpaceTest {
     }
 
     @Test
+    fun `连续局域形变按相对锚点的当前粒子位置选最近槽位`() {
+        val anchor = Vec3(1000.0, 64.0, -300.0)
+        val options = MorphOptions(ticks = 4, space = MorphSpace.LOCAL)
+        val first = MorphRuntime(
+            listOf(MorphParticle(id, anchor.add(0.2, 0.0, 0.0))),
+            listOf(MorphSlot(Vec3.ZERO), MorphSlot(Vec3(8.0, 0.0, 0.0))),
+            options, { anchor },
+        )
+        repeat(4) { first.tick() }
+        assertEquals(anchor, first.positionOf(id))
+
+        val second = MorphRuntime(
+            listOf(MorphParticle(id, checkNotNull(first.positionOf(id)))),
+            listOf(MorphSlot(Vec3(8.0, 0.0, 0.0)), MorphSlot(Vec3(0.0, 2.0, 0.0))),
+            options, { anchor },
+        )
+        second.tick()
+        assertEquals(anchor.add(0.0, 0.5, 0.0), second.positionOf(id))
+        repeat(3) { second.tick() }
+        assertEquals(anchor.add(0.0, 2.0, 0.0), second.positionOf(id))
+    }
+
+    @Test
     fun `世界坐标模式忽略锚点`() {
         val anchor = Vec3(1000.0, 80.0, 0.0)
         val runtime = MorphRuntime(

@@ -24,6 +24,7 @@ import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.api.ParticleTrailGeometry
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ParticleAnimationCodec
 import kotlin.test.Test
@@ -58,7 +59,8 @@ class ParticleAnimationCodecTest {
             life = 20,
             billboard = false,     // v8
             spinLocal = false,     // v8
-            renderOptions = ParticleRenderOptions(trailTicks = 6, trailStyle = ParticleTrailStyle(2, 0.5f, 1.25f, Color.RED, null)),
+            renderOptions = ParticleRenderOptions(trailTicks = 6, trailStyle = ParticleTrailStyle(2, 0.5f, 1.25f, Color.RED,
+                geometry = ParticleTrailGeometry(twistDegrees = 360f, maxLength = 8f, hideHead = true))),
         )
         val track = AnimTrack(
             pr = TrackPr.POS_X, ids = listOf("p0"),

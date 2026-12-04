@@ -26,7 +26,8 @@ internal class RibbonVertices {
         val alpha = color ushr 24
         val customColor = style.tailColor != null || style.headColor != null
         if ((!customColor && alpha == 0) || history.size < 2 || width <= 0f || opacity <= 0f || style.maxWidth <= 0f) return
-        val cost = (history.size - 1) * maxOf(1, sides)
+        val profile = RibbonHistory.profile(sides, style)
+        val cost = (history.size - 1) * (profile?.edges ?: 1)
         if (!ParticleGeometryBudget.reserve(cost)) return
         val rgb = color and 0xFFFFFF
         val original = if (customColor) Color.ofInt(rgb shr 16, rgb shr 8 and 255, rgb and 255, alpha) else null
@@ -38,15 +39,15 @@ internal class RibbonVertices {
         fun vertex(position: Vec3, u: Float, v: Float, tint: Int) =
             addVertex(position, camera, u, v, tint, light)
 
-        if (sides > 0) {
-            history.forEachTubeSegment(head, width, partialTick, sides, style) { a, b ->
+        if (profile != null) {
+            history.forEachProfileSegment(head, width, partialTick, profile, style) { a, b ->
                 val au = u0 + (u1 - u0) * a.progress
                 val bu = u0 + (u1 - u0) * b.progress
                 val ac = tint(a.progress); val bc = tint(b.progress)
-                for (i in 0 until sides) {
-                    val next = (i + 1) % sides
-                    val low = v0 + (v1 - v0) * (i.toFloat() / sides)
-                    val high = v0 + (v1 - v0) * ((i + 1f) / sides)
+                for (i in 0 until profile.edges) {
+                    val next = (i + 1) % profile.points.size
+                    val low = v0 + (v1 - v0) * profile.textureV[i]
+                    val high = v0 + (v1 - v0) * profile.textureV[i + 1]
                     vertex(a.vertices[next], au, high, ac)
                     vertex(a.vertices[i], au, low, ac)
                     vertex(b.vertices[i], bu, low, bc)

@@ -1,6 +1,7 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.math.Vec3
+import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.render.ParticleDistanceLod
 import work.nekow.particledrawing.render.RibbonHistory
 import kotlin.test.Test
@@ -50,7 +51,8 @@ class ParticleRenderEffectsTest {
         trail.record(Vec3(0.0, 0.0, 1.0))
         trail.record(Vec3(0.0, 0.0, 2.0))
         val sections = mutableListOf<Pair<RibbonHistory.Ring, RibbonHistory.Ring>>()
-        trail.forEachTubeSegment(Vec3(0.0, 0.0, 2.0), 0.5f, 0.5f, 6) { a, b -> sections += a to b }
+        val profile = checkNotNull(RibbonHistory.profile(6, ParticleTrailStyle.DEFAULT))
+        trail.forEachProfileSegment(Vec3(0.0, 0.0, 2.0), 0.5f, 0.5f, profile) { a, b -> sections += a to b }
         assertEquals(2, sections.size)
         val start = sections.first().first
         val tail = sections.last().second

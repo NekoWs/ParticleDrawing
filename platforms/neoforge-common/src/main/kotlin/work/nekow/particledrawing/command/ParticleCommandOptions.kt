@@ -9,6 +9,9 @@ import work.nekow.particledrawing.api.ParticleCurve
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleStyle
+import work.nekow.particledrawing.api.ParticleTrailGeometry
+import work.nekow.particledrawing.api.ParticleTrailProfile
+import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.light.LightFalloff
 import work.nekow.particledrawing.core.easing.EasingType
@@ -37,7 +40,7 @@ internal object ParticleCommandOptionParser {
         "spin_space", "additive", "through_blocks", "glow", "light", "light_only", "light_intensity", "alpha_curve",
         "size_curve", "red_curve", "green_curve", "blue_curve", "light_curve", "spot",
         "light_dir", "light_range", "light_falloff", "align_velocity", "stretch", "soft", "trail", "trail_sides",
-        "trail_linger", "trail_width", "trail_color", "model",
+        "trail_linger", "trail_width", "trail_color", "trail_profile", "trail_twist", "trail_length", "trail_head", "model",
         "depth_fade", "distortion", "dispersion", "refraction_tint", "emission",
     )
     fun parse(values: Map<String, String>): ParticleCommandOptions {
@@ -121,12 +124,16 @@ internal object ParticleCommandOptionParser {
             requireLocalized(pair.size == 2) { translation("error.command.trail_color") }
             pair.map { color -> color.takeUnless { value -> value.equals("inherit", ignoreCase = true) }?.let(::parseColor) }
         }
-        if (trailWidth != null || trailColors != null || "trail_linger" in values) {
-            visual.trailStyle = work.nekow.particledrawing.api.ParticleTrailStyle(
-                values["trail_linger"]?.let { int(it, "trail_linger") } ?: 0,
-                trailWidth?.get(0) ?: 0f, trailWidth?.get(1) ?: 1f, trailColors?.get(0), trailColors?.get(1),
-            )
-        }
+        visual.trailStyle = ParticleTrailStyle(
+            values["trail_linger"]?.let { int(it, "trail_linger") } ?: 0,
+            trailWidth?.get(0) ?: 0f, trailWidth?.get(1) ?: 1f, trailColors?.get(0), trailColors?.get(1),
+            ParticleTrailGeometry(
+                profile = values["trail_profile"]?.let(::trailProfile),
+                twistDegrees = values["trail_twist"]?.let { float(it, "trail_twist") } ?: 0f,
+                maxLength = values["trail_length"]?.let { float(it, "trail_length") } ?: 0f,
+                hideHead = values["trail_head"]?.let { !bool(it, "trail_head") } ?: false,
+            ),
+        )
         values["model"]?.let { if (it != "none") visual.model = ResourceId.parse(it) }
         values["stretch"]?.let { visual.stretch = float(it, "stretch").toDouble() }
         visual.alignVelocity = values["align_velocity"]?.let { bool(it, "align_velocity") }
@@ -166,6 +173,23 @@ internal object ParticleCommandOptionParser {
             hollow = values["hollow"]?.let { bool(it, "hollow") } ?: false,
             thickness = thickness,
         )
+    }
+
+    private fun trailProfile(raw: String): ParticleTrailProfile {
+        val parts = raw.split(' ', limit = 2)
+        requireLocalized(parts.size == 2 && parts[0] in listOf("open", "closed")) {
+            translation("error.command.trail_profile")
+        }
+        val closed = parts[0] == "closed"
+        val min = if (closed) 3 else 2
+        val points = parts[1].split(':', limit = ParticleTrailProfile.MAX_POINTS + 1)
+        requireLocalized(points.size in min..ParticleTrailProfile.MAX_POINTS) {
+            translation("error.visual.trail_profile_count", min, ParticleTrailProfile.MAX_POINTS)
+        }
+        return ParticleTrailProfile(points.map {
+            val (x, y) = floats(it, 2, "trail_profile")
+            ParticleTrailProfile.Point(x, y)
+        }, closed)
     }
 
     /** CSS 颜色名到 #RRGGBB 的映射；解析时和十六进制颜色走同一条路径。 */

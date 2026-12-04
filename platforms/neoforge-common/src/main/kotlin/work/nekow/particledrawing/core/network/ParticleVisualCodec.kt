@@ -4,8 +4,12 @@ import net.minecraft.network.FriendlyByteBuf
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleSceneMaterial
+import work.nekow.particledrawing.api.ParticleTrailGeometry
+import work.nekow.particledrawing.api.ParticleTrailProfile
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.Color
+import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.light.LightFalloff
 import work.nekow.particledrawing.light.LightShape
@@ -42,6 +46,7 @@ internal object ParticleVisualCodec {
     private const val FLAG_SCENE_MATERIAL = 1 shl 18
     private const val FLAG_TRAIL_STYLE = 1 shl 19
     private const val FLAG_THROUGH_BLOCKS = 1 shl 20
+    private const val FLAG_TRAIL_GEOMETRY = 1 shl 21
 
     fun write(buf: FriendlyByteBuf, visual: ParticleVisual?) {
         if (visual == null) {
@@ -82,6 +87,8 @@ internal object ParticleVisualCodec {
         if (visual.model != null) flags = flags or FLAG_MODEL
         if (visual.sceneMaterial != ParticleSceneMaterial.NONE) flags = flags or FLAG_SCENE_MATERIAL
         if (visual.trailStyle != ParticleTrailStyle.DEFAULT) flags = flags or FLAG_TRAIL_STYLE
+        val trailGeometry = visual.trailStyle.geometry
+        if (trailGeometry != ParticleTrailGeometry.DEFAULT) flags = flags or FLAG_TRAIL_GEOMETRY
 
         buf.writeVarInt(flags)
         if (flags == 0) return
@@ -114,6 +121,7 @@ internal object ParticleVisualCodec {
         if (flags and FLAG_TRAIL_STYLE != 0) {
             writeTrailStyle(buf, visual.trailStyle)
         }
+        if (flags and FLAG_TRAIL_GEOMETRY != 0) writeTrailGeometry(buf, trailGeometry)
     }
 
     fun read(buf: FriendlyByteBuf): ParticleVisual? {
@@ -179,6 +187,9 @@ internal object ParticleVisualCodec {
         if (flags and FLAG_TRAIL_STYLE != 0) {
             visual.trailStyle = readTrailStyle(buf)
         }
+        if (flags and FLAG_TRAIL_GEOMETRY != 0) {
+            visual.trailStyle = visual.trailStyle.copy(geometry = readTrailGeometry(buf))
+        }
         return visual
     }
 
@@ -192,6 +203,37 @@ internal object ParticleVisualCodec {
 
     fun readTrailStyle(buf: FriendlyByteBuf) =
         ParticleTrailStyle(buf.readVarInt(), buf.readFloat(), buf.readFloat(), readColor(buf), readColor(buf))
+
+    fun writeTrailGeometry(buf: FriendlyByteBuf, geometry: ParticleTrailGeometry) {
+        buf.writeFloat(geometry.twistDegrees)
+        buf.writeFloat(geometry.maxLength)
+        buf.writeBoolean(geometry.hideHead)
+        val profile = geometry.profile
+        buf.writeByte(profile?.points?.size ?: 0)
+        if (profile != null) {
+            buf.writeBoolean(profile.closed)
+            for ((x, y) in profile.points) {
+                buf.writeFloat(x)
+                buf.writeFloat(y)
+            }
+        }
+    }
+
+    fun readTrailGeometry(buf: FriendlyByteBuf): ParticleTrailGeometry {
+        val twist = buf.readFloat()
+        val length = buf.readFloat()
+        val hideHead = buf.readBoolean()
+        val count = buf.readUnsignedByte().toInt()
+        val profile = if (count == 0) null else {
+            val closed = buf.readBoolean()
+            val min = if (closed) 3 else 2
+            requireLocalized(count in min..ParticleTrailProfile.MAX_POINTS) {
+                translation("error.visual.trail_profile_count", min, ParticleTrailProfile.MAX_POINTS)
+            }
+            ParticleTrailProfile(List(count) { ParticleTrailProfile.Point(buf.readFloat(), buf.readFloat()) }, closed)
+        }
+        return ParticleTrailGeometry(profile, twist, length, hideHead)
+    }
 
     private fun writeColor(buf: FriendlyByteBuf, color: Color?) {
         buf.writeBoolean(color != null)

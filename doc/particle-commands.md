@@ -107,6 +107,19 @@ pdraw particle draw text as hello at ~ ~2 ~ text "HELLO" size 2 count 512 then m
 
 删除用 `pointset delete <名称或模式>`。
 
+### 自定义点集连续形变
+
+把手写的三个点作为组的初始形状，然后让同一组粒子先排成竖线，20 刻后再变回原来的形状。
+
+```mcfunction
+pdraw particle pointset define chevron points 3 -1 0 0 0 1 0 1 0 0
+pdraw particle group mark create at ~ ~2 ~
+pdraw particle group mark append pointset chevron at ~ ~2 ~
+pdraw particle group mark program then morph target points 3 0 0 0 0 1 0 0 2 0 space local ticks 20 then delay 20 then morph target pointset chevron space local ticks 20
+```
+
+两段各自分配落点。需要固定第几颗粒子去第几个点时，每段加 `allocation index`。
+
 ### 程序模板与组内控制流
 
 重复出现的 `then` 动作可以存成带参数的程序模板，再用 `call` 展开；模板参数用 `{名称}` 占位，可出现在公式、文字、数字与点源名称里：
@@ -159,6 +172,16 @@ pdraw particle delete emitter rising
 ```
 
 `emitter` 定义完整配方。省略 `start` 或 `burst` 时只存配置。同名完整声明成功后清除旧实例。`stop` 停止出生，已有粒子按寿命运行。`clear` 清理实例并保留配置，`delete` 连同配置一起删除。`dryrun` 校验整条声明并回显样本数。声明段落可按任意顺序填写，例如 `emitter rising life 20 at ~ ~1 ~ start`。
+
+### 自定义截面拖尾
+
+单颗粒子向上运动，拉出扭转的 V 形带面。末端按路径长度裁到 6 格，粒子到期后带面再淡出 12 刻。
+
+```mcfunction
+pdraw particle emitter twist at ~ ~1 ~ sample count 1 move vec3(0,0.4,0) life 24 look size 0.32 glow additive trail 24 trail_profile open -1,0:0,1:1,0 trail_twist 180 trail_length 6 trail_head false trail_width 0.25 1 trail_color #22AAFF00 aqua trail_linger 12 burst
+```
+
+`closed` 会连接截面的首尾，适合三角管和星形管。要快速生成规则管，可直接设置 `trail_sides`。[拖尾参数](command-v2-design.md#32-外观-look)
 
 `spawn` 默认写出生位置，`move` 默认写逐刻速度。用 `spawn set velocity …` 写出生速度，或用 `move set pos …` 直接控制逐刻位置。`let` 按声明顺序求值，公式中的 `u` 是采样参数，`t` 是运行毫秒，`age` 和 `life` 是刻数。带空格的公式用双引号括起。
 

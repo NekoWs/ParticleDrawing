@@ -426,9 +426,9 @@ class BridgeParticle(
         val entry = texEntry
         val effect = effects
         val trail = effect?.trail
-        val trailOnly = effect?.trailOnly == true
+        val hideHead = effect?.hideHead == true
         val submitInstances = usesInstancePipeline()
-        if (submitInstances && !trailOnly) {
+        if (submitInstances && !hideHead) {
             var uvChanged = false
             val animated = entry != null && (entry.animation != null || uv?.mode == UvData.Mode.ANIMATED)
             if (animated) {
@@ -458,7 +458,7 @@ class BridgeParticle(
         }
         alpha *= effect?.alpha(x, y, z, f) ?: 1f
         try {
-            if (!submitInstances && !trailOnly && (alpha > 0f || effect == null)) super.extract(state, camera, partialTick)
+            if (!submitInstances && !hideHead && (alpha > 0f || effect == null)) super.extract(state, camera, partialTick)
             if (trail != null && state is OrientedQuadRenderState) {
                 state.ribbonVertices(getLayer()).append(
                     trail, CoreVec3(sampledX(f), sampledY(f), sampledZ(f)),
@@ -515,7 +515,8 @@ class BridgeParticle(
     private var layerTranslucent = false
     private var layerCustomBlend = false
 
-    private fun usesInstancePipeline(): Boolean = instanced && !ShaderCompat.legacyPipelines()
+    private fun usesInstancePipeline(): Boolean =
+        instanced && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
 
     internal fun postShaderAdditive(): Boolean = additive && ShaderCompat.postShaderParticles() &&
         ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !usesInstancePipeline()

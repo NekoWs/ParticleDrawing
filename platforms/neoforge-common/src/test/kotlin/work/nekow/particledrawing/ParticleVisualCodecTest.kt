@@ -9,6 +9,9 @@ import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.api.ParticleTrailGeometry
+import work.nekow.particledrawing.api.ParticleTrailProfile
+import work.nekow.particledrawing.api.ParticleTrailProfile.Point
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.core.TextureRegistry
@@ -85,7 +88,9 @@ class ParticleVisualCodecTest {
     fun `拖尾淡出和两端宽度颜色独立下发`() {
         val visual = ParticleVisual().apply {
             trailTicks = 12
-            trailStyle = ParticleTrailStyle(24, 0.3f, 1.6f, Color.BLUE.withAlpha(0.25f), Color.ORANGE)
+            trailStyle = ParticleTrailStyle(24, 0.3f, 1.6f, Color.BLUE.withAlpha(0.25f), Color.ORANGE,
+                ParticleTrailGeometry(ParticleTrailProfile(listOf(Point(-1f, 0f), Point(0f, 1f), Point(1f, 0f))),
+                    twistDegrees = 270f, maxLength = 6f, hideHead = true))
         }
         val read = assertNotNull(roundTrip(visual.copy()).visual)
         assertEquals(visual.trailStyle, read.trailStyle)

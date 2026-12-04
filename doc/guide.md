@@ -330,6 +330,7 @@ Java 可调用 `Draw.textPoints("变换形状", center, 602, 2.4)`，也可传�
 需要更复杂的点来源时，把采样结果包成 `PointSource`（`Text` / `Image` / `Mesh` / `GroupRef` / `NamedSet`）
 或用 `PointSet` 先做变换、拼接、筛选，再交给 `group.morph(source)` / `group.morph(pointSet)`；
 命名点集可用 `PointSets.define` 登记后重复消费。命令层写法见[命令参考](command-v2-design.md#34-形变)。
+同一个组可链式调用 `group.morph(first, options).delay(20).morph(second, options)`。第二段从切换时的实际位置开始，`delay` 决定切换时刻。
 需要每刻更新目标时，可同时启用 `dynamicSlots`。
 组表达式会接管位置，使用形变的成员应放在专用粒子组里。
 
@@ -529,19 +530,35 @@ ParticleManager.registerTexture("mymod:glow", pngBytes)   // 幂等，字节上�
 
 需要让墙后的粒子可见时，用 `ParticleVisual().throughBlocks(true)`，或在 `particleVisual { throughBlocks = true }` 中设置。该外观会忽略场景深度及表面淡出，碰撞规则照常计算。
 
-为已启用的拖尾设置颜色、粗细和独立淡出时间，可在 Kotlin 或 Java 中使用
-`ParticleVisual.trailStyle(ParticleTrailStyle(...))`。两端颜色和宽度按实际路径长度插值。
+通过 `ParticleTrailStyle` 设置两端颜色、宽度和独立淡出时间。下面让开放的 V 形截面随轨迹扭转，最多保留 6 格路径，并隐藏粒子头部。截面的两个坐标以拖尾半宽为单位。
 
 ```kotlin
 val visual = ParticleVisual().apply {
     trailTicks = 24
-    trailStyle = ParticleTrailStyle(30, 0.2f, 1.5f, Color.CYAN.withAlpha(0.25f), Color.WHITE)
+    trailStyle = ParticleTrailStyle(
+        lingerTicks = 12,
+        tailWidth = 0.25f,
+        headColor = Color.CYAN,
+        geometry = ParticleTrailGeometry(
+            profile = ParticleTrailProfile(
+                listOf(
+                    ParticleTrailProfile.Point(-1f, 0f),
+                    ParticleTrailProfile.Point(0f, 1f),
+                    ParticleTrailProfile.Point(1f, 0f),
+                ),
+                closed = false,
+            ),
+            twistDegrees = 180f,
+            maxLength = 6f,
+            hideHead = true,
+        ),
+    )
 }
 ```
 
 配方可通过 `ParticleSources.startInstanced` 批量绘制透明粒子和 `visual.model` 网格。绘制帧从相邻两刻的实例数据插值得到外观。
 
-动画同样可使用上例的 `visual.trailStyle`。在 `particle` 或 `function` 中设置 `renderOptions = ParticleRenderOptions(trailTicks = 24, trailStyle = visual.trailStyle)`，或在编辑器的拖尾设置里填写两端宽度、颜色与停留刻数。导出的 v21 动画会在粒子寿命结束或函数块结束时留下渐隐的尾迹。[动画播放与构建](animation.md)
+代码构建的动画也可在 `particle` 或 `function` 中设置 `renderOptions = ParticleRenderOptions(trailTicks = 24, trailStyle = visual.trailStyle)`。编辑器导出的动画支持两端宽度、颜色与停留刻数。[动画播放与构建](animation.md)
 
 ### 原版与模组粒子贴图
 

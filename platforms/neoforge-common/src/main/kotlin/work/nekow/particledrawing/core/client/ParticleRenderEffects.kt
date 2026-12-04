@@ -28,6 +28,8 @@ internal class ParticleRenderEffects(
     val translucent: Boolean get() = visual.softFade > 0.0 || trail != null
     private var afterlife: TrailAfterlife? = null
     val trailOnly get() = afterlife != null
+    val hideLiveHead get() = trail != null && trailStyle.geometry.hideHead
+    val hideHead get() = trailOnly || hideLiveHead
     val trailPaused get() = afterlife?.paused == true
     private var lastTrailFrame = 1f
     private val clockHeld get() = clock != null && (!clock.playing || clock.speed == 0.0)
@@ -129,7 +131,7 @@ internal class ParticleRenderEffects(
             maxY = maxOf(maxY, position.y)
             maxZ = maxOf(maxZ, position.z)
         }
-        val margin = half * maxOf(1f, trailStyle.maxWidth)
+        val margin = half * maxOf(1f, trailStyle.maxRadius)
         return AABB(minX - margin, minY - margin, minZ - margin, maxX + margin, maxY + margin, maxZ + margin)
     }
 

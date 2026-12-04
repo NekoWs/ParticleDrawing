@@ -137,8 +137,11 @@
 | `spot` / `light_dir` / `light_range` / `light_falloff` | `<外角[,内角[,边缘]]>`、`<偏航> <俯仰>`、`<距离>`、`<衰减曲线>` |
 | `alpha_curve` / `size_curve` / `red_curve` / `green_curve` / `blue_curve` / `light_curve` | 一个曲线参数，`刻:值[:缓动],刻:值[:缓动],…` |
 | `soft` | `<0..4>` 格，软粒子采样半径，0 关闭 |
-| `trail` / `trail_sides` / `trail_linger` | `<0..32>` 刻、`<0 或 3..12>` 边、`<脱离后保留刻数>` |
-| `trail_width` / `trail_color` | `<起宽> <末宽>`、`<起色或inherit> <末色或inherit>` |
+| `trail` / `trail_sides` / `trail_linger` | `<0..32>` 刻、`<0 或 3..12>` 边、`<0..200>` 脱离淡出刻数。边数 0 为面向镜头的丝带 |
+| `trail_width` / `trail_color` | `<尾端倍率> <头部倍率>`、`<尾端颜色或 inherit> <头部颜色或 inherit>` |
+| `trail_profile` | `open\|closed <x,y:x,y:…>`。用有序点指定截面，开放截面 2–16 点，闭合截面 3–16 点。坐标以拖尾半宽为单位，取值 −4 至 4。闭合时自动连回首点。自定义截面优先于 `trail_sides` |
+| `trail_twist` | `<-3600..3600>` 度，沿轨迹从头部向尾端累计旋转。无显式截面且边数为 0 时，使用随轨迹定向的平带 |
+| `trail_length` / `trail_head` | `<最大路径格数>`、`true\|false`。长度默认 0，直接采用刻级历史。头部默认可见，设为 `false` 可单独保留拖尾 |
 | `stretch` / `depth_fade` / `distortion` | `<0..10>` 拉丝强度、`<0..16>` 深度淡出、`<0..32>` 场景折射（像素）。`stretch` 大于 0 且 `align_velocity` 省略时启用速度对齐 |
 | `dispersion` / `refraction_tint` / `emission` | 色散 `<0..1>`、折射染色比例 `<0..1>`、泛光发光强度 `<0..8>`。前两项随折射生效，发光可独立使用 |
 
@@ -211,6 +214,7 @@ then morph target <点源> {<形变选项>}
 <点源> =
     text <文字> [size <高度>] [count <数量>]
   | formula <数量|all> <vec3 公式>
+  | points <数量> <x y z>…
   | image file|resource <路径> [pixel_spacing <数>] [alpha <数>] [stride <数>] [plane xy|xz|yz]
   | mesh file|resource <路径> [count <数量>] [seed <数>]
   | group <组名>
@@ -220,10 +224,11 @@ then morph target <点源> {<形变选项>}
 `target formula` 与 `morph slots` 完全等价，`slots` 写法保留。其余点源：
 
 - `text` 在服务端按字形采样，`size` 是文字高度（默认 2），`count` 省略时取组成员数；`image` 的点数由采样器决定；`mesh` 的 `count` 省略时取组成员数。
-- `group` 快照目标组成员当前的世界坐标，不要求它同时可见；`pointset` 取[第 6 节](#6-控制命令与对象生命周期)定义的点集，用它自己的相对坐标。
-- `space world`（默认）把文字、图片、模型与点集放到当前组锚点上；`space local` 保持相对锚点，锚点移动时目标跟着平移。`group` 相反：世界坐标直接使用，`local` 换算成相对锚点的偏移。
+- `points` 按书写顺序读取指定数量的 XYZ 偏移，支持 1–8192 点。`group` 取目标组成员的服务端世界坐标快照。`pointset` 读取命名点集。[点集命令](#6-控制命令与对象生命周期)
+- `space world`（默认）把相对点源放到当前组锚点上，得到固定的世界位置。`space local` 保留相对偏移，锚点移动时目标跟着平移。对 `group` 的世界坐标快照，世界模式直接使用，局部模式先换算成相对锚点的偏移。
 - 点源目标只改位置，不能写 `yaw`、`pitch`、`size` 或 `attributes`，也不支持 `dynamic`；需要逐槽位外观或动态公式时改用 `slots`。
 - 目标点数少于成员时，多出的成员留在原地；多于成员时，多余目标不参与配对。`slots` 与点源目标共用同一套时长账本。
+- 已有组可以用 `group <名称> program then morph … then delay <刻> then morph …` 连续切换多个点源。同一组粒子从切换时的位置开始下一段。同刻写多次时，最后一条生效。要等一段完成再切换，留出其过渡时间、错峰和往返时间，限速也可能延长过渡。
 
 ### 3.5 有界控制流与程序模板
 
@@ -467,7 +472,7 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 /pdraw particle pointset delete <名称或模式>
 ```
 
-- `define` 的点源写法和形变目标相同（`text` / `image` / `mesh` / `formula` / `group` / `pointset`），其中 `group` 取该组相对自己轴心的形状，`pointset` 复制现有点集。点集存相对坐标，被消费时才落锚点，所以同一份点集可以在不同位置复用。数量省略时，`text` 取 1024 点、`mesh` 取 256 点；公式必须写数量。
+- `define` 与形变目标共用点源语法，支持逐点填写的 `points`、公式、文字、图片、模型、组和已有点集。`group` 取该组相对自己轴心的形状，`pointset` 复制现有点集。点集用相对坐标保存，可以在不同位置复用。数量省略时，`text` 取 1024 点、`mesh` 取 256 点，`formula` 和 `points` 须填写数量。
 - `transform` 的变换按顺序应用：`translate <向量>`、`rotate x|y|z <角度>`、`scale <倍率>`、`mirror x|y|z`；旋转与缩放相对原点。
 - `combine` 的 `merge` 与 `sequence` 都按顺序拼接，`sequence` 供光带/路径消费；`filter` 的公式可用 `x` / `y` / `z` / `i` / `n` / `u`，布尔 true 或非 0 保留；`sort` 影响 `allocation index` 的配对顺序，`shuffle` 用固定种子可复现。
 - 点集操作用 `into <名称>` 标出结果写入的目标，目标与源同名时即原地更新。`draw … as <组名>` 和 `particle use <模板> as <名称>` 中的 `as` 用于给创建的组或发射器命名。为兼容已有数据包，点集操作也接受旧写法 `as <名称>`，补全只提供 `into`。

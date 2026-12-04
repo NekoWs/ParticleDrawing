@@ -9,6 +9,7 @@ import work.nekow.particledrawing.command.CommandSuggestionCatalog
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.pointset.PointSet
 import work.nekow.particledrawing.util.ParticleUtils
 import java.nio.file.Files
@@ -36,6 +37,9 @@ internal sealed class PointTarget {
     data class NamedSet(val name: String) : PointTarget() {
         override val count: Int? get() = null
     }
+    data class Points(val points: PointSet) : PointTarget() {
+        override val count: Int get() = points.size
+    }
 
     /** 绑定到当前维度，转成 API 点源；组名在这里解析成组 id。 */
     fun toSource(source: CommandSourceStack): PointSource = when (this) {
@@ -51,6 +55,7 @@ internal sealed class PointTarget {
             PointSource.GroupRef(dimension, group.id, name)
         }
         is NamedSet -> PointSource.NamedSet(ParticleUtils.dimensionUUID(source.level), name)
+        is Points -> PointSource.Points(points)
     }
 
     /** inspect、dryrun 与反馈用的短描述。 */
@@ -65,12 +70,13 @@ internal sealed class PointTarget {
         is Mesh -> "mesh ${asset.path}"
         is Group -> "group $name"
         is NamedSet -> "pointset $name"
+        is Points -> "points"
     }
 }
 
 /** 点源语法的解析：只做语法与补全，取值交给 [PointTarget.toSource]。 */
 internal object PointTargets {
-    val kinds = listOf("formula", "text", "image", "mesh", "group", "pointset")
+    val kinds = listOf("formula", "points", "text", "image", "mesh", "group", "pointset")
 
     /** 点集定义里数量省略时的默认值，与发射器采样的默认一致。 */
     const val TEXT_DEFAULT_COUNT = 1024
@@ -85,6 +91,10 @@ internal object PointTargets {
         val dimension = input.suggestionSource?.let { ParticleUtils.dimensionUUID(it.level) }
         return when (val kind = input.choice(kinds)) {
             "formula" -> PointTarget.Formula(count(input, kind, allowAll), input.formula("position"))
+            "points" -> {
+                val count = input.integer("count", 1, MAX_POINTS)
+                PointTarget.Points(PointSet.of(List(count) { input.vector("point").toCore() }))
+            }
             "text" -> {
                 val text = input.value("text")
                 if (text.isBlank()) input.invalid("nonempty text")

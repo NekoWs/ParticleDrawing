@@ -429,13 +429,13 @@ internal object ProgramCommands {
      * 点源目标求出点数并缓存采样点。之后的校验、时长账本与下发都用同一份结果；
      * [GroupActions.applyAction] 还会在真正开始时按成员数再兜一次底。
      */
-    fun prepareMorphs(steps: List<Step>, members: Int, source: CommandSourceStack, anchor: Vec3): List<Step> {
+    fun prepareMorphs(steps: List<Step>, members: Int, source: CommandSourceStack): List<Step> {
         val resolved = resolveAutoSlots(steps, members)
         if (resolved.none { it.morph?.target != null }) return resolved
         return resolved.map { step ->
             val morph = step.morph ?: return@map step
             val target = morph.target ?: return@map step
-            // 已经求过值的采样点在重复 start 时直接复用，不必重新采样。
+            // 一个 start 请求中的验证与下发共用同一份采样。
             if (morph.preparedTarget != null) return@map step
             val context = PointSourceContext(source.level)
             val prepared = target.toSource(source).prepare(context, members)

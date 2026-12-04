@@ -564,7 +564,7 @@ internal class CommandInput(
 internal fun EntitySelector.resolve(source: CommandSourceStack) = findSingleEntity(source)
 
 internal object CommandLook {
-    private val toggles = setOf("glow", "additive", "through_blocks", "billboard", "light_only", "align_velocity")
+    private val toggles = setOf("glow", "additive", "through_blocks", "billboard", "light_only", "align_velocity", "trail_head")
     private val widths = mapOf("uv" to 4, "spin" to 3, "light_dir" to 2, "trail_width" to 2)
     private val aliases = mapOf("glowing" to "glow", "intensity" to "light_intensity")
     val fields = ParticleCommandOptionParser.appearanceKeys
@@ -613,6 +613,11 @@ internal object CommandLook {
                 field == "trail_color" -> values[field] = List(2) {
                     input.value(field, ParticleCommandOptionParser.colorNames + "inherit")
                 }.joinToString(":")
+                field == "trail_profile" -> {
+                    val kind = input.choice(listOf("open", "closed"))
+                    values[field] = "$kind ${input.value(field)}"
+                }
+                field == "trail_length" || field == "trail_twist" -> values[field] = input.number(field).toString()
                 field in widths -> values[field] = List(widths.getValue(field)) { input.number(field) }.joinToString(",")
                 else -> values[field] = input.value(field)
             }

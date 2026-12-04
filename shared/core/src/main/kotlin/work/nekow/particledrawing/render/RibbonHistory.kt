@@ -1,7 +1,11 @@
 package work.nekow.particledrawing.render
 
-import work.nekow.particledrawing.math.Vec3
+import work.nekow.particledrawing.api.ParticleTrailProfile
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.math.Vec3
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** 固定长度的刻级世界坐标历史。首点由渲染器按分数刻插值。 */
 internal class RibbonHistory(private val ticks: Int, start: Vec3) {
@@ -51,41 +55,56 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
     data class Ring(val vertices: List<Vec3>, val progress: Float)
 
     /** 标量归一化：只在需要时构造一个 Vec3，省掉 subtract/normalize 的中间对象。 */
-    private inline fun normalized(x: Double, y: Double, z: Double): Vec3 {
-        val length = kotlin.math.sqrt(x * x + y * y + z * z)
+    private fun normalized(x: Double, y: Double, z: Double): Vec3 {
+        val length = sqrt(x * x + y * y + z * z)
         return if (length < 1.0E-4) Vec3.ZERO else Vec3(x / length, y / length, z / length)
     }
 
     /** 标量叉积后归一化（拖尾每段的热路径）。 */
-    private inline fun crossNormalized(
+    private fun crossNormalized(
         ax: Double, ay: Double, az: Double,
         bx: Double, by: Double, bz: Double,
     ): Vec3 = normalized(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
 
-    private inline fun walk(head: Vec3, partialTick: Float, byDistance: Boolean, visit: (Vec3, Vec3, Float, Boolean) -> Unit) {
+    private inline fun walk(head: Vec3, partialTick: Float, style: ParticleTrailStyle, visit: (Vec3, Vec3, Float, Boolean) -> Unit) {
+        val limit = style.geometry.maxLength.toDouble()
         var length = 0.0
-        if (byDistance) {
+        if (style.byDistance) {
             var last = head
             for (i in 1 until size) {
                 val point = sample(i)
-                length += last.distanceTo(point)
+                length += sqrt(last.distanceToSqr(point))
+                if (limit > 0.0 && length >= limit) {
+                    length = limit
+                    break
+                }
                 last = point
             }
         }
         var travelled = 0.0
         var previous = head
         for (i in 0 until size) {
-            val point = if (i == 0) head else sample(i)
-            val older = if (i + 1 < size) sample(i + 1) else point
+            var point = if (i == 0) head else sample(i)
+            if (length > 0.0) {
+                val distance = sqrt(previous.distanceToSqr(point))
+                if (limit > 0.0 && travelled + distance > limit) {
+                    point = previous.lerp(point, (limit - travelled) / distance)
+                    travelled = limit
+                } else {
+                    travelled += distance
+                }
+            }
+            val atLimit = limit > 0.0 && travelled >= limit
+            val older = if (!atLimit && i + 1 < size) sample(i + 1) else point
             val tangent = normalized(
                 previous.x - older.x, previous.y - older.y, previous.z - older.z,
             )
             val age = if (i == 0) 0f else i - 1f + partialTick
             val progress = if (length > 0.0) {
-                travelled += previous.distanceTo(point)
                 (1.0 - travelled / length).toFloat().coerceIn(0f, 1f)
             } else (1f - age / ticks).coerceIn(0f, 1f)
             visit(point, tangent, progress, point != previous)
+            if (atLimit) break
             previous = point
         }
     }
@@ -99,7 +118,7 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
         if (size < 2 || width <= 0f) return
         var side = Vec3.ZERO
         var edge: Edge? = null
-        walk(head, partialTick, style.byDistance) { point, tangent, progress, moved ->
+        walk(head, partialTick, style) { point, tangent, progress, moved ->
             val up = if (kotlin.math.abs(tangent.y) < 0.9) UP else RIGHT
             var nextSide = crossNormalized(
                 tangent.x, tangent.y, tangent.z,
@@ -129,14 +148,14 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
         }
     }
 
-    fun forEachTubeSegment(head: Vec3, width: Float, partialTick: Float, sides: Int,
-                          style: ParticleTrailStyle = ParticleTrailStyle.DEFAULT, emit: (Ring, Ring) -> Unit) {
+    fun forEachProfileSegment(head: Vec3, width: Float, partialTick: Float, profile: ParticleTrailProfile,
+                             style: ParticleTrailStyle = ParticleTrailStyle.DEFAULT, emit: (Ring, Ring) -> Unit) {
         if (size < 2 || width <= 0f) return
-        val profile = requireNotNull(profiles.getOrNull(sides))
         var ring: Ring? = null
         var lastTangent = Vec3.ZERO
         var normal = Vec3.ZERO
-        walk(head, partialTick, style.byDistance) { point, tangent, progress, moved ->
+        val twist = Math.toRadians(style.geometry.twistDegrees.toDouble())
+        walk(head, partialTick, style) { point, tangent, progress, moved ->
             val forward = if (tangent != Vec3.ZERO) tangent else lastTangent
             if (forward != Vec3.ZERO) {
                 val along = normal.x * forward.x + normal.y * forward.y + normal.z * forward.z
@@ -154,8 +173,17 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
                     )
                 val binormal = crossNormalized(forward.x, forward.y, forward.z, normal.x, normal.y, normal.z)
                 val radius = width.toDouble() * style.widthAt(progress)
-                val vertices = profile.map { (x, y) ->
-                    point.add(normal.scale(x * radius)).add(binormal.scale(y * radius))
+                val angle = twist * (1f - progress)
+                val c = if (angle == 0.0) 1.0 else cos(angle)
+                val s = if (angle == 0.0) 0.0 else sin(angle)
+                val vertices = profile.points.map { (x, y) ->
+                    val side = (x * c - y * s) * radius
+                    val up = (x * s + y * c) * radius
+                    point.add(
+                        normal.x * side + binormal.x * up,
+                        normal.y * side + binormal.y * up,
+                        normal.z * side + binormal.z * up,
+                    )
                 }
                 val next = Ring(vertices, progress)
                 ring?.let { if (moved) emit(it, next) }
@@ -165,14 +193,20 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
         }
     }
 
-    private companion object {
-        val UP = Vec3(0.0, 1.0, 0.0)
-        val RIGHT = Vec3(1.0, 0.0, 0.0)
-        val profiles = List(13) { sides ->
-            if (sides < 3) null else List(sides) { i ->
+    companion object {
+        private val UP = Vec3(0.0, 1.0, 0.0)
+        private val RIGHT = Vec3(1.0, 0.0, 0.0)
+        private val strip = ParticleTrailProfile(
+            listOf(ParticleTrailProfile.Point(-1f, 0f), ParticleTrailProfile.Point(1f, 0f)), closed = false,
+        )
+        private val profiles = List(13) { sides ->
+            if (sides < 3) null else ParticleTrailProfile(List(sides) { i ->
                 val angle = 2.0 * Math.PI * i / sides
-                kotlin.math.cos(angle) to kotlin.math.sin(angle)
-            }
+                ParticleTrailProfile.Point(cos(angle).toFloat(), sin(angle).toFloat())
+            })
         }
+
+        fun profile(sides: Int, style: ParticleTrailStyle): ParticleTrailProfile? =
+            style.geometry.profile ?: profiles.getOrNull(sides) ?: strip.takeIf { style.geometry.twistDegrees != 0f }
     }
 }
