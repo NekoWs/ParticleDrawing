@@ -43,7 +43,7 @@ def latest_world(game):
 
 def default_output(name, suffix):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    return ROOT / "build" / "recordings" / f"{name}-{stamp}.{suffix}"
+    return ROOT / "local-examples" / "recordings" / f"{name}-{stamp}.{suffix}"
 
 
 def parse_args():
@@ -54,7 +54,7 @@ def parse_args():
                                help="create a temporary flat world (requires --instance without --launch-args)")
     parser.add_argument("--setup", type=Path, help="commands to run before recording")
     parser.add_argument("--scene", type=Path, help="commands to run after the pre-roll")
-    parser.add_argument("--output", type=Path, help="new .png or .mp4 path (defaults to build/recordings)")
+    parser.add_argument("--output", type=Path, help="new .png or .mp4 path (defaults to local-examples/recordings)")
     parser.add_argument("--pack-video", nargs="?", const=True, type=Path, metavar="CAPTURE_DIR",
                         help="record an MP4, or pack an existing capture directory, and remove raw frames after verification")
     parser.add_argument("--filmstrip", type=filmstrip_count, nargs="?", const=6, metavar="FRAMES",

@@ -11,7 +11,7 @@ python -B tools/recording/record.py `
   --world 'run/neoforge-26.3/client/saves/PD Command v2 Smoke' `
   --setup path/to/setup.mcfunction `
   --scene path/to/scene.mcfunction --pack-video `
-  --output build/recordings/cube-entrance.mp4
+  --output local-examples/recordings/cube-entrance.mp4
 ```
 
 `--world` 指向任意已保存的单人存档。工具在临时开发配置中打开副本，使用独立的 Windows 桌面，不显示游戏窗口，也不抓取鼠标。录制工具退出或被终止时，Windows 会回收该次录制启动的进程树。`--java-home` 可指定 JDK，依赖已缓存时可加 `--offline`。
@@ -20,7 +20,7 @@ python -B tools/recording/record.py `
 
 默认分辨率为 1280×720，进入场景后等待 3 秒，再预录 0.5 秒并在触发后录 7 秒。`--width`、`--height`、`--warmup`、`--preroll`、`--seconds` 可分别调整。每个渲染帧都会录入，成片以可变帧率保留帧间时间。实际帧率取决于游戏渲染、显卡读回与磁盘吞吐，工具结束后会打印实测帧率。MP4 为无声视频，录制期间需要额外磁盘空间存放原始帧。用 `--help` 查看完整参数。
 
-`--pack-video` 录制结束后自动编码 MP4。省略 `--output` 时，在 `build/recordings/` 下生成带时间戳的视频。显式指定 `--output path.mp4` 也使用同一个打包流程。工具校验成片帧数并写入目标位置后，删除原始帧和编码用的临时 PNG。打包失败时会打印原始帧目录，可用 `--pack-video <采集目录>` 重试。
+`--pack-video` 录制结束后自动编码 MP4。省略 `--output` 时，在 `local-examples/recordings/` 下生成带时间戳的视频。显式指定 `--output path.mp4` 也使用同一个打包流程。工具校验成片帧数并写入目标位置后，删除原始帧和编码用的临时 PNG。打包失败时会打印原始帧目录，可用 `--pack-video <采集目录>` 重试。
 
 ## 用启动器实例录制
 
@@ -29,12 +29,12 @@ python -B tools/recording/record.py `
 ```powershell
 python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实例' `
   --scene path/to/scene.mcfunction `
-  --output build/recordings/effect.mp4
+  --output local-examples/recordings/effect.mp4
 ```
 
 工具默认选用 `saves/` 下最近写入的存档。找不到包含 `level.dat` 的存档时立即报错。可以用 `--world` 指定已有存档，或加上 `--create-world` 显式创建临时平坦世界。两者互斥。`--create-world` 依赖启动器的版本元数据，使用 `--launch-args` 时请提供已有存档。
 
-省略 `--output` 时，工具在仓库的 `build/recordings/` 输出带时间戳的 PNG，使用 `--pack-video` 时则输出 MP4。每次运行都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
+省略 `--output` 时，工具在仓库的 `local-examples/recordings/` 输出带时间戳的 PNG，使用 `--pack-video` 时则输出 MP4。每次运行都在隐藏桌面启动临时单人实例。游戏选项、模组、配置、资源包和光影包从原实例复制，游戏库和资源从启动器缓存读取。
 
 - 支持 Prism/MultiMC 的组件布局、PCL/HMCL 的版本目录、官方启动器的配置档案、CurseForge 的共享 `Install` 目录，以及 Modrinth 的 `profiles` 与 `meta` 缓存。工具从已安装的版本或组件元数据组装 JVM、类路径与游戏参数，并查找对应版本的 Java。
 - 分开存放的缓存可用 `--minecraft-root` 指定。版本无法唯一确定时，用 `--version-json` 指向已安装的版本 JSON。也可分别用 `--world`、`--java-home` 或 `--output` 覆盖默认选择。
@@ -46,10 +46,10 @@ python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实
 ```powershell
 python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实例' `
   --scene path/to/scene.mcfunction --seconds 3 --filmstrip 6 `
-  --width 320 --height 180 --output build/recordings/scene-strip.png
+  --width 320 --height 180 --output local-examples/recordings/scene-strip.png
 ```
 
-`--filmstrip` 沿用录像的预录和场景触发时序，默认取 6 帧，支持 2 到 64 帧。工具按实际帧时间均匀取样，保留首尾帧，再由 FFmpeg 拼成横向 PNG。`--width` 和 `--height` 控制每格的尺寸，省略 `--output` 时输出到 `build/recordings/`。
+`--filmstrip` 沿用录像的预录和场景触发时序，默认取 6 帧，支持 2 到 64 帧。工具按实际帧时间均匀取样，保留首尾帧，再由 FFmpeg 拼成横向 PNG。`--width` 和 `--height` 控制每格的尺寸，省略 `--output` 时输出到 `local-examples/recordings/`。
 
 ## 单帧截图
 
@@ -60,7 +60,7 @@ python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实
 在仓库目录启动测试存档。
 
 ```powershell
-$captureDir = (New-Item -ItemType Directory -Path 'build/visual-checks/frames' -Force).FullName
+$captureDir = (New-Item -ItemType Directory -Path 'local-examples/recordings/frames' -Force).FullName
 .\gradlew.bat -p platforms/neoforge-26.3 jar runClient -PpdQuickPlay=pdspotlight "-PpdCaptureDir=$captureDir"
 ```
 
@@ -68,7 +68,7 @@ $captureDir = (New-Item -ItemType Directory -Path 'build/visual-checks/frames' -
 客户端在下一帧完成后把 PNG 写入同一目录。
 
 ```powershell
-$captureDir = (Resolve-Path -LiteralPath 'build/visual-checks/frames').Path
+$captureDir = (Resolve-Path -LiteralPath 'local-examples/recordings/frames').Path
 $pending = Join-Path $captureDir 'capture.next'
 [IO.File]::WriteAllText($pending, 'particle-demo')
 Move-Item -LiteralPath $pending -Destination (Join-Path $captureDir 'capture.request')
@@ -82,14 +82,14 @@ Move-Item -LiteralPath $pending -Destination (Join-Path $captureDir 'capture.req
 再按顺序快速提交请求；客户端每帧最多处理一张，实际帧率受 PNG 编码和磁盘写入限制。
 
 ```powershell
-$captureDir = (Resolve-Path -LiteralPath 'build/visual-checks/frames').Path
+$captureDir = (Resolve-Path -LiteralPath 'local-examples/recordings/frames').Path
 .\gradlew.bat -p platforms/neoforge-26.3 runClient -PpdQuickPlay=pdlights "-PpdCaptureDir=$captureDir" -PpdCaptureIntervalMs=20
 ```
 
 下面的循环在请求被取走时立刻提交下一张，文件按序号命名，方便之后用 ffmpeg 按日志时间戳合成视频。
 
 ```powershell
-$captureDir = (Resolve-Path -LiteralPath 'build/visual-checks/frames').Path
+$captureDir = (Resolve-Path -LiteralPath 'local-examples/recordings/frames').Path
 for ($i = 0; $i -lt 500; $i++) {
     $request = Join-Path $captureDir 'capture.request'
     if (-not (Test-Path $request)) {
@@ -126,8 +126,8 @@ for ($i = 0; $i -lt 500; $i++) {
 等录制结束并写完 `frames.meta` 后，用下面的命令按实际帧时间打包。视频校验并写入目标位置后，工具会删除该目录的 `frames.raw`。
 
 ```powershell
-python -B tools/recording/record.py --pack-video 'build/manual-capture' `
-  --output build/recordings/manual-capture.mp4
+python -B tools/recording/record.py --pack-video 'local-examples/recordings/manual-capture' `
+  --output local-examples/recordings/manual-capture.mp4
 ```
 
 窗口不在前台也能渲染，但不要最小化。
