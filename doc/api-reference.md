@@ -128,6 +128,8 @@
 
 数据包的 `let`、`spawn`、`move` 和 `both` 赋值块使用同一套配方字段与公式规则。 [发射器赋值块](command-v2-design.md#43-公式与求值阶段)
 
+命令 `sample pointset <名> repeat_each <次数>` 会为每个源点连续创建多个 `ParticleSeed`。 [点集采样](command-v2-design.md#42-锚点与采样)
+
 ## 点源与点集
 
 | 类型 | 用途 |

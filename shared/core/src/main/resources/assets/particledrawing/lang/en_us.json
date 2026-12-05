@@ -15,6 +15,7 @@
   "particledrawing.command.suggest.keyword.emitter": "Declare or manage a particle emitter",
   "particledrawing.command.suggest.keyword.group": "Operate on a named particle group",
   "particledrawing.command.suggest.keyword.pointset": "Use or manage a named set of points",
+  "particledrawing.command.suggest.keyword.repeat_each": "Repeat each point consecutively in point set order",
   "particledrawing.command.suggest.keyword.program": "Use or manage a reusable sequence of actions",
   "particledrawing.command.suggest.keyword.template": "Save a declaration as a reusable template",
   "particledrawing.command.suggest.keyword.use": "Create an emitter using a saved template",

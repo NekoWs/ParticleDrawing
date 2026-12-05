@@ -344,7 +344,8 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 "pointset" -> {
                     val dimension = input.suggestionSource?.let { ParticleUtils.dimensionUUID(it.level) }
                     val name = input.name(dimension?.let { PointSets.names(it) }.orEmpty())
-                    sampleChange { pointSet = name; sampling = Sampling.POINTSET }
+                    val repeat = if (input.take("repeat_each")) input.integer("repeat_each", 1, ParticleRecipe.MAX_SEEDS) else 1
+                    sampleChange { pointSet = name; pointSetRepeat = repeat; sampling = Sampling.POINTSET }
                 }
                 else -> {
                     val text = input.value("text")

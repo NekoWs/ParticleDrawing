@@ -641,6 +641,25 @@ object RuntimeSelfTest {
                     run("pdraw particle pointset delete v2_word*") == 7 &&
                     PointSets.names(dimension).none { it.startsWith("v2_word") }
             }
+            check("点集按点连续展开出生样本") {
+                val points = "v2_seed_axes"
+                val template = "v2_repeat_axes"
+                val emitter = "v2_seed_streams"
+                if (run("pdraw particle pointset define $points points 2 1 0 0 -1 0 0") != 1 ||
+                    run("pdraw particle template $template param nodes 2 sample pointset $points " +
+                        "repeat_each {nodes} rate all max all") != 1 ||
+                    run("pdraw particle use $template as $emitter arg nodes 3 strand 3") != 1
+                ) return@check false
+                val before = CommandParticleRecipes.get(dimension, emitter)
+                before.recipe.let {
+                    it.seeds.map { seed -> seed.position.x } == listOf(1.0, 1.0, 1.0, -1.0, -1.0, -1.0) &&
+                        it.strandSamples == 3 && it.rate == 6 && it.maxAlive == 6
+                } && PointSets.find(dimension, points)?.points?.size == 2 &&
+                    run("pdraw particle emitter edit $emitter sample pointset $points repeat_each 4097") == 0 &&
+                    CommandParticleRecipes.get(dimension, emitter) === before &&
+                    run("pdraw particle emitter edit $emitter sample pointset $points strand 0") == 1 &&
+                    CommandParticleRecipes.get(dimension, emitter).recipe.seeds.size == 2
+            }
             check("程序模板定义与调用参数") {
                 run("pdraw particle program define v2_wave with rx 5 then delay {rx} then morph target text \"W\" size 1 ticks 5") == 1 &&
                     run("pdraw particle program inspect v2_wave") == 1 &&

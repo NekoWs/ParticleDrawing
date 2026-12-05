@@ -813,6 +813,8 @@ trail.isActive()
 
 在 `.mcfunction` 中，可用 `let { … }` 声明中间量，用 `both { … }` 为出生和逐刻阶段共用公式。 [用赋值块组织公式](particle-commands.md#用赋值块组织公式)
 
+多股光带可用公式生成方向点集，再在 `sample pointset` 后用 `repeat_each` 设置每个方向的节点数。 [采样与发射窗口](particle-commands.md#采样与发射窗口)
+
 用 `source.motionWhere("age > 10", mapOf("vy" to "0.2"))` 替换当前选中粒子的后续运动公式，后续出生仍使用配方的 `motion`。传 `null` 恢复当前配方的运动公式。
 
 下面的函数用 32 个样本一次发出圆周状的点。出生位置相对锚点，`vy` 让粒子出生后向上漂移。

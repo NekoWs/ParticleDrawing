@@ -15,6 +15,7 @@
   "particledrawing.command.suggest.keyword.emitter": "声明或管理粒子发射器",
   "particledrawing.command.suggest.keyword.group": "操作命名粒子组",
   "particledrawing.command.suggest.keyword.pointset": "使用或管理命名点集",
+  "particledrawing.command.suggest.keyword.repeat_each": "按点集顺序连续重复每个源点",
   "particledrawing.command.suggest.keyword.program": "使用或管理可复用的动作序列",
   "particledrawing.command.suggest.keyword.template": "将声明保存为可复用模板",
   "particledrawing.command.suggest.keyword.use": "使用已保存的模板创建发射器",

@@ -31,6 +31,7 @@ internal object CommandParticleRecipes {
         var textCount: Int = 1024,
         var textHeight: Double = 2.0,
         var pointSet: String? = null,
+        var pointSetRepeat: Int = 1,
         var curve: CurveSampling? = null,
         var recipe: ParticleRecipe = ParticleRecipe(ParticleSampling.count(1)),
         var rateFromSamples: Boolean = false,
@@ -63,7 +64,12 @@ internal object CommandParticleRecipes {
             }
             Sampling.POINTSET -> {
                 val name = requireNotNullLocalized(pointSet) { translation("error.recipe.pointset_source") }
-                PointSets.get(level, name).points.points.map { ParticleSeed(it) }
+                val points = PointSets.get(level, name).points.points
+                val expandedCount = points.size * pointSetRepeat
+                requireLocalized(expandedCount in 1..ParticleRecipe.MAX_SEEDS) {
+                    translation("error.recipe.seed_count", ParticleRecipe.MAX_SEEDS)
+                }
+                List(expandedCount) { ParticleSeed(points[it / pointSetRepeat]) }
             }
         }
 

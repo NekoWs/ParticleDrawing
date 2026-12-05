@@ -307,14 +307,15 @@ sample grid from <向量> to <向量> step <数>
 sample image file|resource <路径> [pixel_spacing <数>] [alpha <0..1>] [stride <数量>] [plane xy|xz|yz]
 sample mesh file|resource <路径> [count <数量>] [seed <整数>]
 sample text <文字> [count <数量>] [height <数>]
-sample pointset <名称>
+sample pointset <名称> [repeat_each <次数>]
 sample curve <vec3 公式> [count <数量> | adaptive max_gap <格数> [limit <数量>]] [live] [duration <游戏刻>]
 ```
 
 - `at` 省略时使用命令源的精确位置。显式坐标或选择器在执行定义时解析并绑定。固定锚点偏移使用世界轴。实体锚点绑定 UUID，`local` 使偏移和局部坐标随实体朝向变换，`offset` 省略时为零。
 - `at emitter` 使用同维度目标发射器的锚点绑定，允许链接到只保存配置的对象。名称链接保持到以后解析，目标换锚点时更新依赖者。拒绝未知对象、自引用和环。目标锚点变化若与正在运行的依赖者模式冲突，整次修改失败。被引用的锚点须先解除引用才能删除。
 - 省略 `sample` 使用 `count 1`。`count`、`range`、`grid` 仅保存采样参数，逐刻按 `rate` 尝试候选点，联机传输参数即可。候选点总数最多 2,147,483,647，`n` 是筛选前的候选点总数。`range` 的 `u` 是采样值，起点包含在内，终点在步长能到达时包含。步长为正，起点不大于终点。`grid` 的坐标是采样空间，各轴的下界不能大于上界，固定正步长作用于三个轴。其他采样的点序和属性沿用现有采样器，样本表最多 8192 点。
-- 文件从 `particleImages` 或 `particleMeshes` 读取，资源走当前服务端资源管理器。大小、路径、图片帧数和点数走现有读取上限。超限或读取失败会报错。图片默认 `pixel_spacing 0.05`、`alpha 0`、`stride 1`、`plane xy`。模型表面默认 `count 256`、`seed 0`。文字默认 `count 1024`、`height 2`。`sample pointset` 原样沿用命名点集的点与顺序，点数上限同样是 8192。
+- 文件从 `particleImages` 或 `particleMeshes` 读取，资源走当前服务端资源管理器。大小、路径、图片帧数和点数走现有读取上限。超限或读取失败会报错。图片默认 `pixel_spacing 0.05`、`alpha 0`、`stride 1`、`plane xy`。模型表面默认 `count 256`、`seed 0`。文字默认 `count 1024`、`height 2`。
+- `sample pointset` 按原点序取样。`repeat_each <次数>` 将每个源点连续重复若干次，例如 `A, B` 按 3 次得到 `A, A, A, B, B, B`。默认 1 次，展开后最多 8192 个样本，`i`、`n`、`rate all` 和 `max all` 按展开后的样本计算。展开后的样本属于发射器配方。
 - `pixel_spacing` 是图像像素间距。外层 `spacing` 只控制按距离发射。资源名、选择器和公式内部的字符不会被解析成段关键字。
 
 - `sample curve` 在锚点的局部空间求值，公式可用 `u`（0 到 1）、`t`（发射器毫秒）及脚本的常量与函数。固定采样默认 `count 128`，范围为 1 到 8192；一个点时取 `u=0`，多个点包含两端。自适应 `limit` 默认 1600，范围为 2 到 8192，同时受发射器 `max` 约束。

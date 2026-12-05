@@ -226,6 +226,8 @@ pdraw particle use wave as blue_wave arg height "1 + age*0.03" look color blue b
 
 `window 10 until 240` 在第 10 刻开始发射，第 240 刻停止。`window 10 for 1` 只在第 10 刻发射。`interval` 设按刻发射的间隔，`rate` 控制每次最多尝试的样本数。样本量大于 `max` 时满额等待空位。`burst` 遍历一轮采样，可以跨多刻。用 `rate all max all` 按采样数设置这两个值。
 
+用点集驱动多股光带时，可先用 `pointset define <名> formula <点数> "<vec3 公式>"` 生成方向，再用 `sample pointset <名> repeat_each 16 strand 16` 给每个方向分配 16 个连续节点。粒子公式用 `seed.pos.x/y/z` 读取源方向，用 `mod(i, 16) / 15` 取得当前节点在带内的进度。
+
 ### 曲线采样
 
 这条命令在锚点上方画出频率逐渐增加的波形。命令方块直接粘贴，聊天栏在开头加 `/`。
