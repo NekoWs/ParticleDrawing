@@ -7,6 +7,7 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import com.mojang.brigadier.suggestion.Suggestions
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import work.nekow.particledrawing.animation.morph.MorphSpace
+import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
@@ -123,6 +124,63 @@ class ParticleCommandV2InputTest {
         assertFailsWith<CommandSyntaxException> {
             EmitterDeclaration.parse(CommandInput("update set gain 1 update set gain 2"), emptyList())
         }
+    }
+
+    @Test fun emitterAssignmentsUseTheSameRecipeAsSeparateFields() {
+        fun draft(raw: String): Draft {
+            val result = Draft(RecipeAnchor(Vec3.ZERO))
+            val input = CommandInput(raw)
+            EmitterDeclaration.parse(input, emptyList()).apply(result, EmitterDeclaration.Binding(null, "band"))
+            input.finish()
+            result.prepareRecipe()
+            return result
+        }
+        val old = draft(
+            """with variable drift 1 with state elapsed 0 let step_size "drift / 2" let rise "age * step_size"
+               update set drift "drift + dt" both set pos.x u set pos.y rise move set elapsed "elapsed + 1"
+               spawn set color vec3(1,0,0) with change scale 1 with change color.a 0.5""",
+        )
+        val new = draft(
+            """with variable drift 1 with state elapsed 0
+               let { /* Offset on each tick; see rise. } */ step_size = drift / 2; rise = age * step_size; }
+               update { drift = drift + dt } both {pos.x=u; pos.y=rise}
+               move { elapsed = elapsed + 1; } spawn { color = vec3(1,0,0) }
+               with change { scale = 1; color.a = 0.5 }""",
+        )
+        assertEquals(old.recipe.lets.toList(), new.recipe.lets.toList())
+        assertEquals(old.recipe.emitterUpdate, new.recipe.emitterUpdate)
+        assertEquals(old.recipe.birth, new.recipe.birth)
+        assertEquals(old.recipe.motion, new.recipe.motion)
+        assertEquals(old.changes, new.changes)
+        assertEquals(mapOf("pos.y" to "age * 2"), EmitterDeclaration.selectedMotion(CommandInput("{ pos.y = age * 2 }")))
+    }
+
+    @Test fun emitterAssignmentsKeepTemplateValuesAndNestedFormulaSyntax() {
+        val code = """when (i) { 0 -> {height}; else -> ("};" == "};" ? 2 : 3) }"""
+        val input = CommandInput("both { pos.y = $code; } spawn {position}")
+        input.templateValues(mapOf("height" to "1 + 2", "position" to "vec3(0,0,0)"))
+        val draft = Draft(RecipeAnchor(Vec3.ZERO))
+        EmitterDeclaration.parse(input, emptyList()).apply(draft, EmitterDeclaration.Binding(null, "band"))
+        input.finish()
+        val expanded = draft.recipe.motion.getValue("pos.y")
+        assertEquals(code.replace("{height}", "1 + 2"), expanded)
+        parseExpression(expanded)
+        assertEquals("vec3(0,0,0)", draft.rawBirth?.get("pos"))
+    }
+
+    @Test fun emitterAssignmentsRejectIncompleteBlocksAndDuplicates() {
+        for (raw in listOf("let { }", "both { pos.x 1 }", "both { pos.x = }", "move { pos.x = 1;",
+            "let rise 1 let { rise = 2 }", "spawn { scale = 1 } both set scale 2")) {
+            assertFailsWith<CommandSyntaxException>(raw) {
+                EmitterDeclaration.parse(CommandInput(raw), emptyList())
+            }
+        }
+        val raw = "let { spread = 2; } both { pos.x = spre"
+        val input = CommandInput(raw, suggesting = true)
+        input.parsePreview(0) { EmitterDeclaration.parse(input, emptyList()) }
+        val suggestion = input.suggestions(SuggestionsBuilder(raw, 0)).build().list.single()
+        assertEquals("spread", suggestion.text)
+        assertEquals(raw.indexOf("spre", raw.indexOf("both")), suggestion.range.start)
     }
 
     @Test fun sharedOutputsKeepPhaseSemanticsAndCanBeClearedTogether() {

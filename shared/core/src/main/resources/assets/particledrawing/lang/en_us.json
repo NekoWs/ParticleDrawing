@@ -926,6 +926,7 @@
   "particledrawing.command.help.cmd.emitter.p2": "Sampling: count, range, grid, image, mesh or text.",
   "particledrawing.command.help.cmd.emitter.p3": "Birth position formula using i/n/u and sin/cos/rand.",
   "particledrawing.command.help.cmd.emitter.p4": "Per-tick velocity formula using t/age and other inputs.",
+  "particledrawing.command.help.cmd.emitter.assignments": "Use let { name = formula; … } for intermediate values and both { field = formula; … } to share birth and per-tick formulas.",
   "particledrawing.command.help.cmd.emitter.p5": "Look: color, size, texture, glow, trail and light.",
   "particledrawing.error.group.not_started_unnamed": "Start the group program first.",
   "particledrawing.error.group.capacity_unnamed": "Each group holds at most %1$s particles.",

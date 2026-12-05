@@ -64,7 +64,7 @@ return run pdraw particle draw circle as pd_demo:ring at ~ ~1 ~ radius 1.5 count
 return run pdraw particle delete group pd_demo:ring
 ```
 
-函数内每行一条命令，省略开头的 `/`。注释另起一行并以 `#` 开头。`return run` 结束函数并把该命令的返回值交给调用者。
+函数内的命令省略开头的 `/`。长命令可用行末的反斜杠 `\` 续行。注释另起一行并以 `#` 开头。`return run` 结束函数并把该命令的返回值交给调用者。
 
 ## 加载和验收
 
@@ -117,7 +117,8 @@ return run pdraw particle delete group pd_demo:ring
 ## 复用与管理
 
 - 多步效果可拆成 `start`、`stop` 和子函数。函数 ID 使用 `命名空间:路径`，粒子组、发射器和模板分别使用带项目专属前缀的运行时名称。命名对象按维度查找，同维度用同一个名字重播会覆盖。需要同维度并发时，为命名对象分配不同的名称，或用无 `as` 的匿名组做一次性绘制。
-- 多个发射器共用几何或寿命包络时，把声明提取成带 `param` 的发射器模板，并在各实例的 `use` 中填写 `arg`。在 `.mcfunction` 中可用行末的空格和反斜杠把长命令分行，每行放一个 `let` 或一组相关选项。跨原版命令与模组命令传参时，可以使用 Minecraft 的函数宏 `$` 行和 `$(参数)`。 [发射器模板](particle-commands.md#带参数的模板)
+- 在 `.mcfunction` 中用行末的空格和反斜杠 `\` 续写长命令。把中间量放进 `let { … }`，把出生和逐刻共用的公式放进 `both { … }`，每行写一项赋值。块内可用 `/* … */` 注释。 [发射器赋值块](particle-commands.md#用赋值块组织公式)
+- 多个发射器共用几何或寿命包络时，把声明提取成带 `param` 的发射器模板，并在各实例的 `use` 中填写 `arg`。跨原版命令与模组命令传参时，可以使用 Minecraft 的函数宏 `$` 行和 `$(参数)`。 [发射器模板](particle-commands.md#带参数的模板)
 - 要在加载时登记模板，把初始化函数注册到 `data/minecraft/tags/function/load.json`，内容形如 `{"values":["pd_demo:setup"]}`。加载函数在服务器启动和 `/reload` 时运行。需要多维度各自使用的模板，在初始化时分别 `execute in`，或在该维度的启动函数先登记。
 - 要在实体放置方块时触发函数，注册到 `data/particledrawing/tags/function/block_place.json`。执行位置是放置格中心。 [放置函数](atomic-runtime.md#45-事件与守卫)
 - `data/minecraft/tags/function/tick.json` 可以登记逐刻扫描或控制函数。每刻重放完整声明会不断替换同名效果，持续效果可用一次 `start`、实体绑定或游戏事件驱动。计划调用可用 `schedule clear <函数 ID>` 撤销。

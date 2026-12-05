@@ -44,6 +44,7 @@ internal object HelpCommands {
             HelpParam("sample", "command.help.cmd.emitter.p2"),
             HelpParam("spawn", "command.help.cmd.emitter.p3"),
             HelpParam("move", "command.help.cmd.emitter.p4"),
+            HelpParam("let / both", "command.help.cmd.emitter.assignments"),
             HelpParam("look", "command.help.cmd.emitter.p5"),
             HelpParam("list / inspect / edit / apply / remove_selected", "command.help.cmd.emitter.operations"),
             HelpParam("motion", "command.help.cmd.emitter.motion"),

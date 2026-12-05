@@ -27,7 +27,7 @@
 - 表格和代码块中的 `<…>` 是参数，`[…]` 可选，`{…}` 可重复，`|` 表示择一。关键字使用小写。命名对象按大小写区分，名称匹配 `[A-Za-z0-9_.:-]{1,64}`。发射器、模板、组分别在当前维度查找。和命令关键字同名时可加双引号，例如 `emitter "list" life 40`。补全应返回可直接执行的名称。
 - 数字使用有限十进制数。刻数和数量必须是整数，禁止自动取整。非退化尺寸、步长和成员上限按各段校验。角度为度，距离为世界格，速度为格/刻，加速度为格/刻²。
 - `<坐标>` 使用原版 `Vec3Argument` 的绝对、`~` 和 `^` 语义，包括绝对坐标的居中规则。`<向量>` 是三个普通数字，用于偏移、速度和轴。选择器沿用原版单实体参数，在实际命令源上检查权限并解析，支持 `execute as … at …`。
-- `<公式>` 是一个参数。无空白的公式可以裸写，包括括号和逗号。含空白的公式使用双引号，引号内支持 `\"`、`\\`、`\n` 和 `\t`。解析后的公式最多 2048 字符。字符串与资源引用同样支持双引号。文字中的 `\n` 转成换行，`|` 不再有特殊含义。
+- `<公式>` 作为独立参数时，无空白的公式可以裸写，包括括号和逗号。含空白的公式使用双引号，引号内支持 `\"`、`\\`、`\n` 和 `\t`。解析后的公式最多 2048 字符。字符串与资源引用同样支持双引号。文字中的 `\n` 转成换行，`|` 不再有特殊含义。
 - 除明确可重复的段外，同一段、字段或别名写两次均报错。多值参数按规定个数消费。`look`、形变选项和高级段按各自表中的键消费参数，再交回外层解析器。未知键、缺少参数和尾随字符均返回带具体位置的错误。
 - `dryrun` 只出现在支持它的命令末尾。聊天、命令方块和数据包仍受原版各入口的输入限制。长定义可放进 `.mcfunction`，v2 不另外改变原版限制。
 - 权限沿用现有粒子管理命令。建议由 Brigadier 注册固定入口和权限，共享段解析器负责声明尾部的解析与补全。构造坐标和实体参数时复用原版参数读取与建议，包括选择器内原版支持的引号。
@@ -279,7 +279,8 @@ pdraw particle draw dot at ~ ~1 ~ also dot at ~ ~2 ~
 
 <声明> =
     [at <锚点>] [sample <采样>]
-    {let <名字> <公式>} {update set <变量> <公式>} {spawn|move|both <输出>}
+    {let <名字> <公式> | let <赋值块>}
+    {update set <变量> <公式> | update <赋值块>} {spawn|move|both <输出或赋值块>}
     [filter <条件>] [kill <条件>] [orbit <vec3 公式>]
     [look <外观字段>…]
     [life <刻>] [rate <数量|all>] [interval <刻>] [max <数量|all>]
@@ -337,6 +338,17 @@ kill <条件>
 orbit <vec3 公式>
 ```
 
+`let`、`update`、`spawn`、`move`、`both` 和 `with change` 可接赋值块。`emitter motion <名字>` 也可用赋值块指定已有粒子的运动覆盖。
+
+```text
+let { radius = 2; angle = TAU * u; }
+both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - age/life; }
+```
+
+- 块内每项写 `<名字或属性> = <公式>`，以分号分隔，最后一项可省略分号。右侧直接写公式，允许空格、向量、条件表达式和 `/* 注释 */`。模板公式仍可引用 `{参数}`。
+- `let` 块从上到下声明中间量。`update` 块的目标是发射器变量。`spawn`、`move`、`both` 块可写粒子属性及该阶段支持的自定义变量和状态。块内的写入沿用各阶段的输入快照与冲突检查。
+- `template`、`use` 和 `emitter edit` 也使用这些声明段，可逐字段覆盖或用 `without` 清除继承的配置。块和单项写法可以混用。
+
 - `spawn`、`move` 和 `both` 可分别写多次，也可在同一段连续写 `set <属性> <公式>`。`both` 的公式在出生和后续逐刻阶段分别求值，各自读取该阶段的输入。属性包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错，`both` 在两个阶段参与检查。
 - 复用样本和配方输入。`i/n/u` 表示采样索引、样本数和采样参数，`t` 是发射器运行毫秒，`age/life/dt` 以刻计。属性和世界输入只在现有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
 - `with variable` 为每个发射器实例提供独立的数值初值。`update set` 只能写入已声明的变量，公式可读这些变量、`t`、`dt` 及只依赖这些输入的 `let`。逐粒子的 `with state`、样本属性和世界查询属于粒子阶段。
@@ -344,7 +356,7 @@ orbit <vec3 公式>
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
 - 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色提供 RGB 和缺省 alpha，`spawn set color.a` 或 `both set color.a` 可以覆盖 alpha。`look` 的颜色与显式出生 RGB 分量互斥。静态 `look scale` 与出生 `scale` 公式互斥。
 
-除已声明的变量、状态和 `let` 外，可读取以下字段。写在命令里的公式若有空格，要用双引号包住。`then if` 直接读取到下一个分支关键字。下表中用斜线连接的写法表示多个独立字段，例如 `world.pos.x/y/z` 展开为 `world.pos.x`、`world.pos.y`、`world.pos.z`。
+除已声明的变量、状态和 `let` 外，可读取以下字段。作为单个命令参数传入且包含空格的公式要用双引号包住。`then if` 直接读取到下一个分支关键字。下表中用斜线连接的写法表示多个独立字段，例如 `world.pos.x/y/z` 展开为 `world.pos.x`、`world.pos.y`、`world.pos.z`。
 
 | 类别 | 可读字段 |
 | --- | --- |
@@ -508,7 +520,7 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 /pdraw particle emitter edit <名字> {without <路径>} <声明> [dryrun]
 /pdraw particle emitter apply <名字|group <分组>> [where <条件>]
 /pdraw particle emitter remove_selected <名字|group <分组>> [where <条件>]
-/pdraw particle emitter motion <名字|group <分组>> (set <属性> <公式> [set <属性> <公式> …] | none | reset) [where <条件>]
+/pdraw particle emitter motion <名字|group <分组>> (set <属性> <公式> [set <属性> <公式> …] | <赋值块> | none | reset) [where <条件>]
 ```
 
 `edit` 至少提供一个配置变更，覆盖规则与 `use` 一致。它保留实例 ID、已有粒子、当前发射进度和运行时状态。采样布局、状态字段集合等不支持热更新的改动，要在实例停止并完全回收后执行，或用完整声明重建。校验需覆盖目标配置及该名称下所有活跃实例。`apply` 使用配置中已保存的 `with change`，只改已有粒子。`remove_selected` 删除选中的已有粒子。省略 `where` 时使用已保存的 `with select`，默认 `true`。模式不支持运行期编辑时返回错误。
@@ -525,7 +537,7 @@ pdraw particle use colored_dot as blue_dot look color blue burst
 with variable <名字> <数>
 with state <名字> <数>
 with select <条件>
-with change <属性> <公式>
+with change <属性> <公式> | with change <赋值块>
 with group <分组>
 
 with environment entity_radius <0..1024>

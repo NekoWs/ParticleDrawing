@@ -486,6 +486,17 @@ object RuntimeSelfTest {
                         it.recipe.seeds.size == 2 && it.anchor == CommandParticleRecipes.get(dimension, "v2_blue").anchor
                     }
             }
+            check("发射器赋值块支持模板参数和阶段覆盖") {
+                val template = "v2_assignment_blocks"
+                val emitter = "v2_assignment_instance"
+                run("pdraw particle template $template param lift 1 with state elapsed 0 " +
+                    "let { rise = {lift}; } both { pos.y = rise; scale = 1; } move { elapsed = elapsed + 1; }") == 1 &&
+                    run("pdraw particle use $template as $emitter arg lift 2 move { scale = 0.5; }") == 1 &&
+                    CommandParticleRecipes.get(dimension, emitter).recipe.let {
+                        it.lets["rise"] == "2" && it.birth["pos.y"] == "rise" && it.motion["pos.y"] == "rise" &&
+                            it.birth["scale"] == "1" && it.motion["scale"] == "0.5" && it.motion["elapsed"] == "elapsed + 1"
+                    }
+            }
             check("名字链拒绝循环与被引用的删除") {
                 run("pdraw particle emitter v2_child at emitter v2_blue") == 1 &&
                     run("pdraw particle emitter edit v2_blue at emitter v2_child") == 0 &&

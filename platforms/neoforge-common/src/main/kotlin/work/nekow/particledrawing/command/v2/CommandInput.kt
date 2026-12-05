@@ -448,6 +448,86 @@ internal class CommandInput(
         return code.ifEmpty { invalid("condition") }
     }
 
+    fun takeAssignmentBlock(
+        argument: Argument,
+        choices: Collection<String> = emptyList(),
+        read: (String, String) -> Unit,
+    ): Boolean {
+        suggest(listOf("{"))
+        val from = start()
+        if (!ASSIGNMENT_START.matchesAt(raw, from) &&
+            !(suggesting && PARTIAL_ASSIGNMENT_START.matches(reader.remaining))) return false
+        assignmentSymbol('{')
+        while (true) {
+            val target = assignmentTarget(argument, choices)
+            assignmentTrivia()
+            if (!assignmentSymbol('=')) invalid("=")
+            read(target, assignmentFormula(target))
+            assignmentTrivia()
+            if (assignmentSymbol('}')) return true
+            if (!assignmentSymbol(';')) invalid("; or }")
+            assignmentTrivia()
+            if (assignmentSymbol('}')) return true
+        }
+    }
+
+    private fun assignmentTarget(argument: Argument, choices: Collection<String>): String {
+        assignmentTrivia()
+        val from = reader.cursor
+        val name = ASSIGNMENT_TARGET.matchAt(raw, from)?.value.orEmpty()
+        reader.cursor += name.length
+        if (suggesting && !reader.canRead()) {
+            offer(from, choices.filter { it.startsWith(name, ignoreCase = true) })
+            if (name.isNotEmpty()) recordArgument(from, Kind.VARIABLE, argument)
+            pendingArgument(argument, from)
+        }
+        tokenStart = from
+        if (name.isEmpty()) invalid(argument.key)
+        recordArgument(from, Kind.VARIABLE, argument)
+        return name
+    }
+
+    private fun assignmentFormula(label: String): String {
+        val from = start()
+        var depth = 0
+        // Strings and comments are consumed whole. Braces inside expressions include template parameters and lambdas.
+        val boundary = ASSIGNMENT_DELIMITERS.findAll(raw, from).firstOrNull {
+            when (it.value) {
+                "{" -> { depth++; false }
+                "}" -> depth-- == 0
+                ";" -> depth == 0
+                else -> false
+            }
+        }
+        val end = boundary?.range?.first ?: raw.length
+        reader.cursor = end
+        tokenStart = from
+        val code = substituteTemplateValue(raw.substring(from, end).trimEnd())
+        if (suggesting && boundary == null) {
+            completeFormula(CommandFormulaEditing.Text(raw.substring(from, end), from, false))
+            if (code.isBlank()) pendingArgument(Argument.EXPRESSION, from)
+        }
+        if (code.isBlank() || code.length > 2048) invalid("$label (1..2048)", code)
+        if (suggesting) inspectFormula(from, end, code, label, quoted = false)
+        return code
+    }
+
+    private fun assignmentTrivia() {
+        while (true) {
+            val from = start()
+            reader.cursor = ASSIGNMENT_COMMENT.matchAt(raw, from)?.range?.last?.plus(1) ?: return
+            record(from, Kind.STRING)
+        }
+    }
+
+    private fun assignmentSymbol(symbol: Char): Boolean {
+        if (reader.peekOrNull() != symbol) return false
+        val from = reader.cursor
+        reader.skip()
+        record(from, Kind.OPERATOR)
+        return true
+    }
+
     fun formulaName(name: String) {
         if (suggesting) formulaNames += name
     }
@@ -467,8 +547,11 @@ internal class CommandInput(
         if (choices.isNotEmpty()) offer(from, choices.keys) { CommandTooltips.formula(it, choices.getValue(it)) }
     }
 
-    private fun inspectFormula(from: Int, end: Int, code: String, label: String, assignmentBlock: Boolean = false) {
-        val text = CommandFormulaEditing.Text(raw.substring(from, end), from, raw[from] == '"')
+    private fun inspectFormula(
+        from: Int, end: Int, code: String, label: String,
+        assignmentBlock: Boolean = false, quoted: Boolean = raw[from] == '"',
+    ) {
+        val text = CommandFormulaEditing.Text(raw.substring(from, end), from, quoted)
         spans.removeAll { it.start >= from && it.end <= end }
         spans += Span(from, end, Kind.STRING)
         spans += text.spans()
@@ -555,6 +638,12 @@ internal class CommandInput(
         private val BOOLEANS = listOf("true", "false")
         private val RESERVED = setOf("list", "clear_all")
         private val TEMPLATE_PARAMETER = Regex("\\{[A-Za-z0-9_.:-]+}")
+        // A compact block must start with an assignment so bare {parameter} keeps its original meaning.
+        private val ASSIGNMENT_START = Regex("""\{(?=\s|$|[A-Za-z_][A-Za-z0-9_.]*\s*=(?!=))""")
+        private val PARTIAL_ASSIGNMENT_START = Regex("""\{[A-Za-z_][A-Za-z0-9_.]*""")
+        private val ASSIGNMENT_TARGET = Regex("[A-Za-z_][A-Za-z0-9_.]*")
+        private val ASSIGNMENT_COMMENT = Regex("""/\*[\s\S]*?\*/|//[^\n]*""")
+        private val ASSIGNMENT_DELIMITERS = Regex("""/\*[\s\S]*?(?:\*/|$)|//[^\n]*|"(?:\\[\s\S]|[^"\\])*+(?:"|$)|[{};]""")
 
         fun quote(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
             .replace("\n", "\\n").replace("\t", "\\t") + "\""

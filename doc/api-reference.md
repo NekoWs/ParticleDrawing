@@ -126,6 +126,8 @@
 
 完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 
+数据包的 `let`、`spawn`、`move` 和 `both` 赋值块使用同一套配方字段与公式规则。 [发射器赋值块](command-v2-design.md#43-公式与求值阶段)
+
 ## 点源与点集
 
 | 类型 | 用途 |

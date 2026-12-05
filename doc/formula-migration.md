@@ -6,6 +6,7 @@
 | 旧写法 | 新写法 |
 | --- | --- |
 | `x`、`y`、`z` | `pos.x`、`pos.y`、`pos.z` |
+| `sx`、`sy`、`sz` | `seed.pos.x`、`seed.pos.y`、`seed.pos.z` |
 | `[x,y,z] = [1,2,3]` | `pos = vec3(1,2,3)` |
 | `r/g/b/a`、`sc` | `color.r/g/b/a`、`scale` |
 | `vx/vy/vz`、`ax/ay/az` | `velocity.x/y/z`、`acceleration.x/y/z` |

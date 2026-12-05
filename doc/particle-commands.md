@@ -191,6 +191,22 @@ pdraw particle emitter twist at ~ ~1 ~ sample count 1 move vec3(0,0.4,0) life 24
 pdraw particle emitter drifting_line sample count 24 both "vec3(4*u,age*0.03,0)" set color.a "1-age/life" look color cyan life 40 rate all max all burst
 ```
 
+### 用赋值块组织公式
+
+在 `.mcfunction` 中用 `\` 续行，把长公式分组。下面用 `let` 声明相位，`both` 设置环上的位置和随寿命变化的透明度。
+
+```mcfunction
+pdraw particle emitter fading_ring sample count 32 \
+  let { angle = TAU * u; } \
+  both { \
+    pos = vec3(2 * cos(angle), 0, 2 * sin(angle)); \
+    color.a = 1 - age / life; \
+  } \
+  look color cyan life 40 rate all max all burst
+```
+
+每个块可写多项 `目标 = 公式`，用分号分隔。只在出生写入的属性放进 `spawn { … }`，只在后续每刻写入的属性和粒子状态放进 `move { … }`。发射器变量的逐刻更新使用 `update { … }`。 [求值阶段与完整语法](command-v2-design.md#43-公式与求值阶段)
+
 ### 带参数的模板
 
 定义时用 `param <名字> <缺省值>`，在公式等参数值里引用 `{名字}`。`use … as …` 后用 `arg <名字> <值>` 覆盖缺省值。下面实例沿用模板的采样数和位置公式，并把高度改为随年龄上升。

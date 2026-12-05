@@ -65,6 +65,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         private val namedSections = setOf("let", "variable", "state", "change", "update")
         private val scalarSections = setOf("at", "sample", "filter", "kill", "orbit", "window", "collide", "subemit",
             "sim_range", "strand", "life", "rate", "interval", "max", "spacing", "follow", "select", "probe", "on")
+        private val advancedFields = listOf("variable", "state", "select", "change", "group", "environment", "probe", "on")
         private val environmentFields = setOf("entity_radius", "entity_type", "neighbor_radius")
         private val boundedFields = mapOf(
             "life" to -1..ParticleRecipe.MAX_LIFETIME,
@@ -84,13 +85,13 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
 
         fun parse(input: CommandInput, names: List<String>, inheritedVariables: Set<String> = emptySet()): EmitterDeclaration {
             input.contextualHints()
-            val changes = mutableListOf<Change>()
+            val declarationChanges = mutableListOf<Change>()
             val seen = hashSetOf<String>()
             val variables = inheritedVariables.toMutableSet()
             inheritedVariables.forEach(input::formulaName)
             fun add(field: String, repeat: Boolean = false, change: Draft.(Binding) -> Unit) {
                 if (!repeat && !seen.add(field)) input.invalid("distinct field", field)
-                changes += Change(field, change)
+                declarationChanges += Change(field, change)
             }
             while (true) {
                 val field = input.takeChoice(declarationFields) ?: break
@@ -98,30 +99,34 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     "at" -> add(field, change = anchor(input, names))
                     "sample" -> add(field, change = sampling(input))
                     "let" -> {
-                        val name = input.identifier()
-                        val formula = input.formula(field)
-                        input.formulaName(name)
-                        add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
+                        fun let(name: String, formula: String) {
+                            input.formulaName(name)
+                            add("let.$name") { recipe = recipe.copy(lets = recipe.lets + (name to formula)) }
+                        }
+                        if (!input.takeAssignmentBlock(CommandInput.Argument.VARIABLE) { name, formula ->
+                                let(input.checkIdentifier(name), formula)
+                            }) let(input.identifier(), input.formula(field))
                     }
                     "spawn", "move", "both" -> {
-                        var output = if (input.take("set")) input.output() else if (field == "move") "velocity" else "pos"
                         val targets = if (field == "both") phases else listOf(field)
-                        do {
-                            val key = output
-                            val formula = input.formula(key)
+                        input.outputAssignments(default = if (field == "move") "velocity" else "pos") { key, formula ->
                             for (phase in targets) add("$phase.$key") {
                                 if (phase == "spawn") rawBirth = birth() + (key to formula)
                                 else recipe = recipe.copy(motion = recipe.motion + (key to formula))
                             }
-                            if (!input.take("set")) break
-                            output = input.output()
-                        } while (true)
+                        }
                     }
                     "update" -> {
-                        input.expect("set")
-                        val name = input.identifier(variables)
-                        val formula = input.formula("update $name")
-                        add("update.$name") { recipe = recipe.copy(emitterUpdate = recipe.emitterUpdate + (name to formula)) }
+                        fun update(name: String, formula: String) {
+                            add("update.$name") { recipe = recipe.copy(emitterUpdate = recipe.emitterUpdate + (name to formula)) }
+                        }
+                        if (!input.takeAssignmentBlock(CommandInput.Argument.VARIABLE, variables) { name, formula ->
+                                update(input.checkIdentifier(name), formula)
+                            }) {
+                            input.expect("set")
+                            val name = input.identifier(variables)
+                            update(name, input.formula("update $name"))
+                        }
                     }
                     "filter", "kill", "orbit" -> {
                         val formula = input.formula(field)
@@ -211,35 +216,63 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                         add(field) { recipe = recipe.copy(subEmit = value) }
                     }
                     "with" -> {
-                        val change = advanced(input, names, variables)
-                        add(change.field, change.field == "probe" || change.field == "on", change.apply)
+                        val kind = input.choice(advancedFields)
+                        if (kind == "change") {
+                            fun change(key: String, formula: String) {
+                                add("change.$key") { changes[key] = formula }
+                            }
+                            if (!input.outputBlock(::change)) {
+                                val key = input.output()
+                                change(key, input.formula(key))
+                            }
+                        } else {
+                            val change = advanced(kind, input, names, variables)
+                            add(change.field, change.field == "probe" || change.field == "on", change.apply)
+                        }
                     }
                 }
             }
-            return EmitterDeclaration(changes)
+            return EmitterDeclaration(declarationChanges)
         }
 
         private fun CommandInput.identifier(choices: Collection<String> = emptyList()): String =
-            value("identifier", choices, CommandInput.Argument.VARIABLE).also {
-                if (!identifier.matches(it)) {
-                    invalid("identifier", it, translation("command.preview.invalid_variable"))
-                }
-            }
+            checkIdentifier(value("identifier", choices, CommandInput.Argument.VARIABLE))
 
-        private fun CommandInput.output(): String = value("output", outputFields, CommandInput.Argument.OUTPUT).also {
+        private fun CommandInput.checkIdentifier(name: String): String = name.also {
+            if (!identifier.matches(it)) {
+                invalid("identifier", it, translation("command.preview.invalid_variable"))
+            }
+        }
+
+        private fun CommandInput.output(): String = checkOutput(value("output", outputFields, CommandInput.Argument.OUTPUT))
+
+        private fun CommandInput.checkOutput(name: String): String = name.also {
             if (it !in outputFields && !identifier.matches(it)) invalid("output", it)
+        }
+
+        private fun CommandInput.outputBlock(read: (String, String) -> Unit): Boolean =
+            takeAssignmentBlock(CommandInput.Argument.OUTPUT, outputFields) { key, formula -> read(checkOutput(key), formula) }
+
+        private fun CommandInput.outputAssignments(default: String? = null, read: (String, String) -> Unit) {
+            if (outputBlock(read)) return
+            val first = if (default != null && !take("set")) default else {
+                if (default == null) expect("set")
+                output()
+            }
+            read(first, formula(first))
+            while (take("set")) {
+                val key = output()
+                read(key, formula(key))
+            }
         }
 
         fun selectedMotion(input: CommandInput): Map<String, String>? {
             if (input.take("reset")) return null
             if (input.take("none")) return emptyMap()
             val outputs = linkedMapOf<String, String>()
-            input.expect("set")
-            do {
-                val name = input.output()
-                if (name in outputs) input.invalid("distinct output", name)
-                outputs[name] = input.formula(name)
-            } while (input.take("set"))
+            input.outputAssignments { name, formula ->
+                if (outputs.putIfAbsent(name, formula) != null) input.invalid("distinct output", name)
+            }
             return outputs
         }
 
@@ -349,8 +382,8 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
         private fun asset(input: CommandInput, directory: String, suffix: String): SampleAsset =
             PointTargets.asset(input, directory, suffix)
 
-        private fun advanced(input: CommandInput, names: List<String>, variables: MutableSet<String>): Change =
-            when (val kind = input.choice(listOf("variable", "state", "select", "change", "group", "environment", "probe", "on"))) {
+        private fun advanced(kind: String, input: CommandInput, names: List<String>, variables: MutableSet<String>): Change =
+            when (kind) {
                 "group" -> {
                     val dimension = input.suggestionSource?.let { ParticleUtils.dimensionUUID(it.level) }
                     val name = input.name(dimension?.let(CommandParticleRecipes::groups).orEmpty())
@@ -369,11 +402,6 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 "select" -> {
                     val formula = input.formula("select")
                     Change("select") { selector = formula }
-                }
-                "change" -> {
-                    val field = input.output()
-                    val formula = input.formula(field)
-                    Change("change.$field") { changes[field] = formula }
                 }
                 "environment" -> environment(input)
                 "probe" -> probe(input)
