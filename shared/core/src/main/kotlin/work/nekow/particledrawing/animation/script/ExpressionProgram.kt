@@ -112,12 +112,12 @@ private class InterpretedExpression private constructor(
                 }
                 if (names.isEmpty()) return null
                 val value = assign.value
-                val runner = ScriptRuntime.ExpressionRunner(value)
+                val runner = ScriptRuntime.ExpressionRunner(value, groupFormula = true)
                 steps += when {
                     value is ArrayNode -> {
                         if (value.items.size != names.size || assign.target is VarTarget && names.size == 1) return null
                         if (assign.target is VarTarget) VectorStep(names, runner)
-                        else ListStep(names, value.items.map { ScriptRuntime.ExpressionRunner(it) })
+                        else ListStep(names, value.items.map { ScriptRuntime.ExpressionRunner(it, groupFormula = true) })
                     }
                     names.size == 1 -> ScalarStep(names.single(), runner)
                     else -> VectorStep(names, runner)

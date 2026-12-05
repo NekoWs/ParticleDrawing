@@ -333,6 +333,7 @@ Java 可调用 `Draw.textPoints("变换形状", center, 602, 2.4)`，也可传�
 同一个组可链式调用 `group.morph(first, options).delay(20).morph(second, options)`。第二段从切换时的实际位置开始，`delay` 决定切换时刻。
 需要每刻更新目标时，可同时启用 `dynamicSlots`。
 组表达式会接管位置，使用形变的成员应放在专用粒子组里。
+组表达式可以用 `mix(a, b, t)` 混合两个颜色，粒子寿命曲线再对输出颜色和尺寸应用乘数。
 
 ### 脚本层形变
 

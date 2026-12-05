@@ -43,6 +43,18 @@ class FormulaInputsTest {
     }
 
     @Test
+    fun mixesNumbersVectorsAndRgbaInAGroupExpression() {
+        val program = assertNotNull(GroupFormulaInputs(emptyMap()).compile(
+            "q = mix(0, 1, t / 200); pos = lerp(vec3(2, 4, 6), vec3(6, 8, 10), q); " +
+                "color = mix(color(1, 0, 0.5, 0), color(0, 1, 0, 1), q); color.a = color.a * 0.5",
+        ))
+        val regs = program.allocRegs()
+        program.eval(0.0, 1.0, 50.0, regs, program.allocStack())
+        assertEquals(listOf(3.0, 5.0, 7.0), listOf(regs[Reg.X], regs[Reg.Y], regs[Reg.Z]))
+        assertEquals(listOf(0.75, 0.25, 0.375, 0.125), listOf(regs[Reg.R], regs[Reg.G], regs[Reg.B], regs[Reg.A]))
+    }
+
+    @Test
     fun rejectsOldGettersAndInvalidBindingsAndWrites() {
         val inputs = GroupFormulaInputs(mapOf("target" to 0))
         for (source in listOf(

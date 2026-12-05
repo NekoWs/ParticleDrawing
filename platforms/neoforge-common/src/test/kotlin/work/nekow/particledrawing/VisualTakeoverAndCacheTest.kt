@@ -29,12 +29,24 @@ class VisualTakeoverAndCacheTest {
     }
 
     @Test
-    fun `动画与程序的完整直写同时接管位置与外观`() {
+    fun `动画直写同时接管位置与最终外观`() {
         val takeover = ParticleTakeover()
         val direct = UUID.randomUUID()
         takeover.markAppearance(direct)
         assertTrue(takeover.hasPosition(direct))
         assertTrue(takeover.hasAppearance(direct))
+    }
+
+    @Test
+    fun `组程序写入基础外观后寿命曲线恢复采样`() {
+        val takeover = ParticleTakeover()
+        val id = UUID.randomUUID()
+        takeover.markAppearance(id)
+
+        takeover.markProgram(id)
+
+        assertTrue(takeover.hasPosition(id))
+        assertFalse(takeover.hasAppearance(id))
     }
 
     @Test

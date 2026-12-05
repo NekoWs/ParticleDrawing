@@ -684,8 +684,8 @@ class ClientParticleEngine {
         }
     }
 
-    /** 曲线乘数复用缓冲（客户端渲染单线程，无需每个粒子分配数组）。 */
-    private val curveMulBuf = FloatArray(6)
+    /** 曲线外观复用缓冲。 */
+    private val curveColorBuf = FloatArray(4)
     private val curveScaleBuf = FloatArray(3)
 
     /**
@@ -708,22 +708,19 @@ class ClientParticleEngine {
         bp: BridgeParticle,
         partialTick: Float = 0f,
         snap: Boolean = false,
+        snapColor: Boolean = snap,
     ) {
-        if (rp.curveMultipliers(curveMulBuf, partialTick)) {
-            // 只对曲线真正驱动的颜色通道做逐帧直写；没被驱动的通道仍走 tick 端点插值，
-            // 不然一条尺寸曲线会把同时在跑的变色缓动也按帧拍平。
-            val colorCurve = rp.hasColorCurve()
+        if (rp.curvedColorInto(curveColorBuf, partialTick)) {
             bp.syncColor(
-                rp.r() * curveMulBuf[0], rp.g() * curveMulBuf[1],
-                rp.b() * curveMulBuf[2], rp.a() * curveMulBuf[3],
-                snap && colorCurve,
+                curveColorBuf[0], curveColorBuf[1], curveColorBuf[2], curveColorBuf[3],
+                snapColor,
             )
             // 尺寸 = 当前缓动基准（按分数刻） × SCALE 曲线；不能直接读 setTarget 时写下的目标值
             rp.visualScaleAt(partialTick, curveScaleBuf, applyCurve = true)
             bp.syncScaleArray(curveScaleBuf, snap)
             return
         }
-        bp.syncColor(rp.r(), rp.g(), rp.b(), rp.a(), snap)
+        bp.syncColor(rp.r(), rp.g(), rp.b(), rp.a(), snapColor)
         rp.visualScaleAt(partialTick, curveScaleBuf, applyCurve = false)
         if (curveScaleBuf[0] != curveScaleBuf[1]) {
             bp.syncScaleArray(curveScaleBuf, snap)
@@ -744,10 +741,10 @@ class ClientParticleEngine {
             val rp = particles[id] ?: continue
             if (rp.recipeSuspended) continue
             if (!rp.hasAppearanceCurve()) continue // 只有光强曲线：外观仍由原 tick 路径管
-            if (takeover.hasAppearance(id)) continue // 动画/程序直写路径自己管外观
+            if (takeover.hasAppearance(id)) continue // 动画直写路径提供最终外观
             val bp = bridges[id] ?: continue
-            // 曲线粒子按本帧的分数年龄直写外观，短寿命粒子才能在两个 tick 之间走完整条曲线
-            syncAppearanceToBridge(rp, bp, partialTick, snap = true)
+            // 曲线用分数年龄采样。只有尺寸曲线的粒子继续插值颜色。
+            syncAppearanceToBridge(rp, bp, partialTick, snap = true, snapColor = rp.hasColorCurve())
         }
     }
 
@@ -969,25 +966,30 @@ class ClientParticleEngine {
                           snap: Boolean = false, height: Float = scale, yaw: Double? = null, pitch: Double? = null) {
         val rp = particles[id] ?: return
         val firstTakeover = !takeover.hasPosition(id)
-        takeover.markAppearance(id)
+        takeover.markProgram(id)
         scaleEaseIds.remove(id) // 程序直写尺寸接管缓动
         trackBuffers.remove(id) // 程序接管位置，丢开 track 缓冲
+        val color = Color.of(r, g, b, a)
         rp.setPositionDirect(pos)
-        rp.setColorDirect(Color.of(r, g, b, a))
+        rp.setColorDirect(color)
         rp.setScaleDirect(scale, height)
         val atomic = firstTakeover || snap
         bridges[id]?.let {
             // 首次接管与显式瞬移必须原子：位置、宽高、颜色/透明度一起落地
             it.syncPosition(pos.x, pos.y, pos.z, atomic)
-            it.syncColor(r, g, b, a, atomic)
-            it.syncScale(scale, height, atomic)
+            if (rp.hasAppearanceCurve()) {
+                syncAppearanceToBridge(rp, it, snap = atomic)
+            } else {
+                it.syncColor(color.r, color.g, color.b, color.a, atomic)
+                it.syncScale(scale, height, atomic)
+            }
             it.syncMorphOrientation(yaw, pitch, atomic)
         }
     }
 
     /** 让到期程序的渲染端点停在当前值，保留尾迹和粒子年龄。 */
     internal fun holdProgramFrame(id: UUID) {
-        if (!takeover.hasAppearance(id)) return
+        if (!takeover.hasPosition(id)) return
         val rp = particles[id] ?: return
         rp.setPositionDirect(rp.currentPosition(), snap = true)
         bridges[id]?.holdFrame()

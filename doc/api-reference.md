@@ -144,6 +144,8 @@
 
 组表达式通过 `ParticleGroup.defineEntity(handle, uuid)` 绑定实体，脚本读取 `entity.<handle>.pos` 或 `world.rain`。组与配方用 `pos.x`、`color.r` 和 `scale` 表示属性。 [旧名称迁移](formula-migration.md)
 
+组程序写入基础外观后，粒子的寿命曲线仍会调制颜色、透明度和尺寸。
+
 | 类型 | 用途 |
 | --- | --- |
 | `Time`、`Length`、`Angle`、`AngularSpeed`、`Velocity`、`Acceleration`、`Lifetime`、`Ease` | 带单位的参数、时间与缓动 |

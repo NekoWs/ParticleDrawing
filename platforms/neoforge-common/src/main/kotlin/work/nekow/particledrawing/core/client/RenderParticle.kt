@@ -342,11 +342,23 @@ class RenderParticle(
         return true
     }
 
+    /** 写入曲线调制后的 RGBA。顶点颜色打包前将每个通道限制在 0..1。 */
+    internal fun curvedColorInto(out: FloatArray, partialTick: Float): Boolean {
+        if (lifeCurve == null) return false
+        refreshCurve(partialTick)
+        val base = col.cur
+        out[0] = (base.r * mulR).coerceIn(0f, 1f)
+        out[1] = (base.g * mulG).coerceIn(0f, 1f)
+        out[2] = (base.b * mulB).coerceIn(0f, 1f)
+        out[3] = (base.a * mulA).coerceIn(0f, 1f)
+        return true
+    }
+
     /** 寿命曲线调制后的透明度（发光粒子的可见性判断用；无曲线时就是自身 alpha）。 */
     fun effectiveAlpha(partialTick: Float = 0f): Float {
         if (lifeCurve == null) return col.cur.a
         refreshCurve(partialTick)
-        return col.cur.a * mulA
+        return (col.cur.a * mulA).coerceIn(0f, 1f)
     }
 
     /**
@@ -389,7 +401,7 @@ class RenderParticle(
     /**
      * 本帧实际视觉尺寸（编辑器单位，已乘寿命曲线）。
      *
-     * [applyCurve] = false 时只给基态尺寸（动画/程序直写接管外观时，曲线不再叠乘）。
+     * [applyCurve] = false 时只给基态尺寸。
      * 数组顺序 `[长轴, 短轴, Z]`；Z 只存储，不参与广告牌渲染。
      */
     fun visualScaleAt(partialTick: Float, out: FloatArray, applyCurve: Boolean = true) {

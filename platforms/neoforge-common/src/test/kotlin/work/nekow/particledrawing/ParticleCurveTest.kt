@@ -229,6 +229,30 @@ class ParticleCurveTest {
     }
 
     @Test
+    fun `颜色曲线可以放大通道而顶点颜色保持在零到一`() {
+        val life = ParticleLifeCurve.of(
+            ParticleCurve.alpha(CurveKey.at(0, 1.5f)),
+            ParticleCurve.red(CurveKey.at(0, 2f)),
+            ParticleCurve.scale(CurveKey.at(0, 0.5f)),
+        )
+        val rp = RenderParticle(UUID.randomUUID(), Vec3.ZERO, Color.WHITE, 1f, false, 0, 20, null, life)
+        val rgba = FloatArray(4)
+        rp.setColorDirect(Color.of(0.75f, 0.25f, 0.5f, 0.875f))
+        rp.setScaleDirect(4f)
+
+        assertTrue(rp.curvedColorInto(rgba, 0f))
+        assertEquals(listOf(1f, 0.25f, 0.5f, 1f), rgba.toList())
+        assertEquals(1f, rp.effectiveAlpha())
+        val size = FloatArray(3)
+        rp.visualScaleAt(0f, size)
+        assertEquals(2f, size[0])
+
+        rp.setColorDirect(Color.of(0.25f, 0.25f, 0.5f, 0.5f))
+        rp.curvedColorInto(rgba, 0f)
+        assertEquals(listOf(0.5f, 0.25f, 0.5f, 0.75f), rgba.toList())
+    }
+
+    @Test
     fun `首帧插值端点：给了 prev 就从它扫到当前位置，不给则原地出生`() {
         val moving = RenderParticle(
             UUID.randomUUID(), Vec3(2.0, 0.0, 0.0), Color.WHITE, 1f, false, 15, 0, null, null,

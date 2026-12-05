@@ -186,12 +186,13 @@ object ScriptRuntime {
     }
 
     /** 可复用的裸表达式执行器：同一表达式跨粒子复用 Runtime 与作用域，结果必须是标量。 */
-    class ExpressionRunner(val node: Node) {
+    class ExpressionRunner internal constructor(val node: Node, groupFormula: Boolean) {
+        constructor(node: Node) : this(node, false)
         constructor(expr: String) : this(parseExpression(expr))
 
         private val program = ScriptProgram(emptyList(), emptyList(), emptyList(), emptyMap())
         private val obj = createObjectState(0)
-        private val rt = Runtime("expr", program, obj, null, null)
+        private val rt = Runtime("expr", program, obj, null, null, groupFormula)
         private val topScope = HashMap<String, Any?>()
 
         /** 求值为任意脚本值；公式里的向量/矩阵中间量走这里。 */
@@ -223,6 +224,7 @@ object ScriptRuntime {
         val objState: ObjectState,
         private var ctx: ScriptCtx?,
         private var pctx: ProcessCtx?,
+        private val groupFormula: Boolean = false,
     ) {
         private val scopes = ArrayList<MutableMap<String, Any?>>()
         private val constSets = ArrayList<MutableSet<String>?>()
@@ -971,6 +973,10 @@ object ScriptRuntime {
             val callee = n.callee
             if (callee is VarNode) {
                 if (callee.name in BUILTINS) return callBuiltin(callee.name, args, n)
+                if (groupFormula && (callee.name == "mix" || callee.name == "lerp")) {
+                    if (args.size != 3) err("${callee.name} expects 3 arguments", n)
+                    return lerp(args[0], args[1], num(args[2], "${callee.name} t", n), n)
+                }
                 if (program.functions.containsKey(callee.name)) return callUserFunc(program.functions[callee.name]!!, args, n)
             }
             val fn = evalExpr(callee)
@@ -1878,7 +1884,11 @@ object ScriptRuntime {
             is Vec2 if b is Vec2 -> Vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
             is Vec3 if b is Vec3 -> Vec3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
             is Vec4 if b is Vec4 -> Vec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t)
-            else -> err("lerp requires two nums or two vectors", n)
+            is ColorVal if b is ColorVal -> ColorVal(
+                a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+                a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t,
+            )
+            else -> err("lerp requires two numbers, two matching vectors, or two colors", n)
         }
 
         private fun clamp(v: Any?, lo: Any?, hi: Any?, n: Node): Any {
