@@ -54,6 +54,10 @@
 | `handle.setVelocity(velocity: Vec3)` / `handle.applyForce(acceleration: Vec3, ticks: Int)` | 设置格/刻速度，或施加格/刻²的加速度。力的 `ticks = -1` 表示持续施力 |
 | `manager.createGroup(pivot: Vec3): ParticleGroup` | 创建空组。用 `Draw` 的 `group` 参数加入图元。首个程序下发前确定成员 |
 | `Draw.circle(manager, center, radius, count, axis, colorFn, scale, stagger, group, visual, lifeCurve, lifetime)` | Kotlin 的 `radius: Double`、`count: Int` 必填。`axis` 默认为 XZ，`stagger` 默认为 0，`lifetime` 默认为 `-1`。Java 可调用四参数静态重载，或传入全部参数 |
+| `Draw.helix(manager, center, radius, height, turns, count)` | 绕世界 Y 轴绘制，`turns` 支持负数。均匀采样包含起点，最后一颗位于终点之前。返回粒子组，支持 `taper` 和通用绘制参数 |
+| `Draw.sineWave(manager, center, width, amplitude, cycles, count, axis = Draw.Axis.XY)` | `width` 沿平面的第一坐标轴，`amplitude` 沿第二坐标轴。`count > 1` 时包含两端，单点取起点。返回粒子组，支持通用绘制参数 |
+| `Draw.cuboidEdgePoints(center, width, height, depth, particlesPerEdge)` | 按底面、竖棱、顶面的顺序返回各棱上新增的世界坐标。三轴尺寸须为正，`particlesPerEdge` 至少为 2。角点只出现一次，跳过已经没有新点的棱 |
+| `Draw.textPoints(text, center, right, count, height)` | 生成可传给 `Draw.points` 或 `group.morph` 的世界坐标。`right` 是读者右方的非零水平向量，按单位长度使用。省略方向的重载默认 `+X`，两个重载都支持指定 `Font` |
 | `group.move(delta: Vec3, durationTicks: Int, easing: Ease)` | 按相对偏移移动整组。整刻时长的 `move`、`moveAlongOffset`、`movePath`、`rotate`、`recolor`、`scale`、`scaleBy`、`scaleTo` 都可直接传 `Ease` |
 | `group.fadeIn(durationTicks: Int, easing: Ease)` / `group.fadeOut(durationTicks: Int, easing: Ease)` | 淡入或淡出。淡出后默认移除成员，可用 `group.fadeOut(ticks, false, Ease.IN)` 保留成员。`group.delay(ticks)` 推进组编排游标 |
 | `group.setVariableInterpolated(name: String, value: String, ticks: Int, easing: Ease)` | 在指定刻数内将组变量缓动到目标公式的值 |
@@ -89,6 +93,7 @@
 | --- | --- |
 | `ParticleEmitter`、`EmitterHandle` | 按距离或间隔沿锚点生成粒子，更新参数或停止生成 |
 | `ParticleSampling`、`ParticleImageSampler`、`ParticleSeed` | 计数、范围、网格和图片样本 |
+| `ParticleSampling.points(points: List<math.Vec3>, repeatEach: Int = 1)` | 按原序为每个坐标连续生成 `repeatEach` 个 `ParticleSeed`。展开后共 1 至 8192 个样本。Java 可用一参或二参静态重载 |
 | `ParticleTextSampler` | 从字符串的字形笔画生成指定数量的坐标；用 `Draw.textPoints` 直接取得世界坐标 |
 | `ParticleRecipe`、`RecipeAnchor` | 用样本、公式、筛选、发射窗口（`emitFromTick` / `emitUntilTick`）和锚点声明出生与运动，配置方块或液体碰撞 |
 | `SubEmit` | 在配方粒子自然到期或满足 `kill` 时沿球面方向发射一层子粒子 |

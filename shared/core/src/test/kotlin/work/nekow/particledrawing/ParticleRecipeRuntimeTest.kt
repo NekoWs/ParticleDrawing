@@ -15,6 +15,19 @@ import kotlin.test.*
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
 
+    @Test fun `点采样按输入顺序重复并校验展开数量`() {
+        val first = Vec3.ZERO
+        val second = Vec3(1.0, 2.0, 3.0)
+        assertEquals(
+            listOf(ParticleSeed(first), ParticleSeed(first), ParticleSeed(second), ParticleSeed(second)),
+            ParticleSampling.points(listOf(first, second), repeatEach = 2),
+        )
+        assertEquals(listOf(ParticleSeed(first)), ParticleSampling.points(listOf(first)))
+        assertFailsWith<IllegalArgumentException> {
+            ParticleSampling.points(listOf(first, second, first), repeatEach = 1_431_655_766)
+        }
+    }
+
     @Test fun `发射器变量在出生运动与锚点前每刻统一更新一次`() {
         val spec = recipe(count = 3, rate = 3).copy(
             emitFromTick = 1,

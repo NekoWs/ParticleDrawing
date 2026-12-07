@@ -4,6 +4,7 @@ import net.minecraft.world.phys.Vec3
 import java.awt.Font
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 import work.nekow.particledrawing.core.server.AnimationScheduler
@@ -124,6 +125,22 @@ object Draw {
         return g
     }
 
+    /** 绕世界 Y 轴采样螺旋，[turns] 可为负。第 i 个点的曲线参数为 `i / count`。 */
+    @JvmStatic
+    @JvmOverloads
+    fun helix(
+        manager: ParticleManager, center: Vec3, radius: Double, height: Double, turns: Double, count: Int,
+        colorFn: ColorSource = ColorSource.of(Color.WHITE), scale: Float = DEFAULT_SCALE,
+        stagger: Int = 0, group: ParticleGroup? = null, visual: ParticleVisual = ParticleVisual(),
+        taper: Boolean = false, lifeCurve: ParticleLifeCurve? = null, lifetime: Int = -1,
+    ): ParticleGroup {
+        val g = group ?: manager.createGroup(center)
+        return curve(manager, { t ->
+            val angle = t * turns * PI * 2.0
+            center.add(cos(angle) * radius, (t - 0.5) * height, sin(angle) * radius)
+        }, count, colorFn, scale, stagger, g, visual, taper, lifeCurve, lifetime)
+    }
+
     /**
      * 折线 / 光束：每段一颗沿线段躺好的贴图四边形，一条调用画完一条丝。
      * 丝的观感来自贴图，默认用内置 [ParticleStyle.LINE]（两端渐隐、上下柔边）。
@@ -193,11 +210,23 @@ object Draw {
     fun textPoints(
         text: String, center: Vec3, count: Int, height: Double,
         font: Font = Font(Font.SANS_SERIF, Font.BOLD, 1),
+    ): List<Vec3> = textPoints(text, center, Vec3(1.0, 0.0, 0.0), count, height, font)
+
+    /** [right] 给出读者右方的水平向量，字形的上方始终沿世界 +Y。 */
+    @JvmStatic
+    @JvmOverloads
+    fun textPoints(
+        text: String, center: Vec3, right: Vec3, count: Int, height: Double,
+        font: Font = Font(Font.SANS_SERIF, Font.BOLD, 1),
     ): List<Vec3> {
         requireLocalized(center.x.isFinite() && center.y.isFinite() && center.z.isFinite()) { translation("error.text.center") }
+        val length = hypot(right.x, right.z)
+        require(right.y == 0.0 && length.isFinite() && length > 0.0) { "Text right vector must be horizontal, finite and nonzero" }
+        val rightX = right.x / length
+        val rightZ = right.z / length
         return ParticleTextSampler.sample(text, count, height, font).map {
-            val point = center.add(it.x, it.y, it.z)
-            requireLocalized(point.x.isFinite() && point.y.isFinite()) { translation("error.text.coordinates") }
+            val point = center.add(rightX * it.x, it.y, rightZ * it.x)
+            requireLocalized(point.x.isFinite() && point.y.isFinite() && point.z.isFinite()) { translation("error.text.coordinates") }
             point
         }
     }
@@ -215,16 +244,27 @@ object Draw {
         lifeCurve: ParticleLifeCurve? = null, lifetime: Int = -1,
     ): ParticleGroup {
         requireLocalized(points.isNotEmpty()) { translation("error.text.points") }
-        val g = group ?: manager.createGroup(center)
-        val total = points.size
-        for (i in 0 until total) {
-            val t = if (total > 1) i.toDouble() / (total - 1) else 0.0
-            place(manager, g, points[i], colorFn.colorAt(t), scale, t, visual, false, i, stagger, lifeCurve, lifetime)
-        }
-        return g
+        return plotPoints(manager, group ?: manager.createGroup(center), points.size, colorFn, scale, stagger,
+            visual, lifeCurve, lifetime) { index, _ -> points[index] }
     }
 
     // 2D 图形（axis 选择所在平面）
+
+    /** 沿 [axis] 绘制正弦波。[width] 是跨度，[amplitude] 是振幅。[count] 大于 1 时包含两端。 */
+    @JvmStatic
+    @JvmOverloads
+    fun sineWave(
+        manager: ParticleManager, center: Vec3, width: Double, amplitude: Double, cycles: Double, count: Int,
+        axis: Axis = Axis.XY, colorFn: ColorSource = ColorSource.of(Color.WHITE), scale: Float = DEFAULT_SCALE,
+        stagger: Int = 0, group: ParticleGroup? = null, visual: ParticleVisual = ParticleVisual(),
+        lifeCurve: ParticleLifeCurve? = null, lifetime: Int = -1,
+    ): ParticleGroup {
+        require(count > 0) { "Sine wave point count must be positive" }
+        return plotPoints(manager, group ?: manager.createGroup(center), count, colorFn, scale, stagger,
+            visual, lifeCurve, lifetime) { _, t ->
+            axisPoint(center, axis, (t - 0.5) * width, sin(t * 2 * PI * cycles) * amplitude)
+        }
+    }
 
     /**
      * 绘制一个由粒子组成的圆周。
@@ -446,6 +486,42 @@ object Draw {
         return g
     }
 
+    /** 依次采样底面、竖棱和顶面的棱线。共享角点只放入首条经过它的棱，跳过无新点的棱。 */
+    @JvmStatic
+    fun cuboidEdgePoints(
+        center: Vec3, width: Double, height: Double, depth: Double, particlesPerEdge: Int,
+    ): List<List<Vec3>> {
+        require(width.isFinite() && width > 0.0 && height.isFinite() && height > 0.0 && depth.isFinite() && depth > 0.0) {
+            "Cuboid edge dimensions must be finite and positive"
+        }
+        require(particlesPerEdge >= 2) { "Cuboid edges require at least two points per edge" }
+        val x = width / 2.0
+        val y = height / 2.0
+        val z = depth / 2.0
+        val corners = listOf(
+            center.add(-x, -y, -z), center.add(x, -y, -z), center.add(x, -y, z), center.add(-x, -y, z),
+            center.add(-x, y, -z), center.add(x, y, -z), center.add(x, y, z), center.add(-x, y, z),
+        )
+        val seen = BooleanArray(corners.size)
+        return buildList(12) {
+            fun addEdge(from: Int, to: Int) {
+                val points = buildList {
+                    if (!seen[from]) add(corners[from])
+                    for (i in 1 until particlesPerEdge - 1) {
+                        add(corners[from].lerp(corners[to], i.toDouble() / (particlesPerEdge - 1)))
+                    }
+                    if (!seen[to]) add(corners[to])
+                }
+                seen[from] = true
+                seen[to] = true
+                if (points.isNotEmpty()) add(points)
+            }
+            for (i in 0..3) addEdge(i, (i + 1) % 4)
+            for (i in 0..3) addEdge(i, i + 4)
+            for (i in 0..3) addEdge(i + 4, (i + 1) % 4 + 4)
+        }
+    }
+
     internal data class Placement(
         val position: Vec3, val color: Color, val scale: Float, val visual: ParticleVisual,
         val lifeCurve: ParticleLifeCurve?, val lifetime: Int, val delay: Int,
@@ -456,6 +532,18 @@ object Draw {
     /** 端部收细系数：taper 时取 `[TAPER_MIN], 1`。 */
     private fun taperFactor(taper: Boolean, shape: Double): Double =
         if (taper) TAPER_MIN + (1.0 - TAPER_MIN) * shape.coerceIn(0.0, 1.0) else 1.0
+
+    private inline fun plotPoints(
+        manager: ParticleManager, group: ParticleGroup, count: Int, colorFn: ColorSource, scale: Float,
+        stagger: Int, visual: ParticleVisual, lifeCurve: ParticleLifeCurve?, lifetime: Int,
+        positionAt: (Int, Double) -> Vec3,
+    ): ParticleGroup {
+        for (i in 0 until count) {
+            val t = if (count > 1) i.toDouble() / (count - 1) else 0.0
+            place(manager, group, positionAt(i, t), colorFn.colorAt(t), scale, t, visual, false, i, stagger, lifeCurve, lifetime)
+        }
+        return group
+    }
 
     /**
      * 放置一个粒子；[index] × [stagger] 大于 0 时调度延迟出现。
@@ -486,20 +574,17 @@ object Draw {
 
     private fun placePrepared(manager: ParticleManager, group: ParticleGroup, placement: Placement) {
         group.drawCollector?.let { it(placement); return }
-        val (position, color, scale, visual, curve, lifetime, delay) = placement
-        if (delay <= 0) {
-            spawnInto(manager, group, position, color, scale, visual, curve, lifetime)
+        if (placement.delay <= 0) {
+            spawnPlacement(manager, group, placement)
         } else {
-            AnimationScheduler.schedule(manager.dimensionId, delay) {
-                spawnInto(manager, group, position, color, scale, visual, curve, lifetime)
+            AnimationScheduler.schedule(manager.dimensionId, placement.delay) {
+                spawnPlacement(manager, group, placement)
             }
         }
     }
 
-    private fun spawnInto(
-        manager: ParticleManager, group: ParticleGroup, pos: Vec3,
-        color: Color, scale: Float, visual: ParticleVisual, lifeCurve: ParticleLifeCurve?, lifetime: Int
-    ) {
+    internal fun spawnPlacement(manager: ParticleManager, group: ParticleGroup, placement: Placement): ParticleHandle? {
+        val (pos, color, scale, visual, lifeCurve, lifetime) = placement
         val builder = manager.create()
             .position(pos)
             .color(color)
@@ -513,7 +598,7 @@ object Draw {
         }
         // 入场淡入淡出走逐粒子寿命曲线，避免为了入场去缩整个组（那会把形状间距一起缩）
         if (lifeCurve != null) builder.lifeCurve(lifeCurve)
-        builder.spawn()
+        return builder.spawn()
     }
 
     /** 平面坐标 → 世界坐标：把平面内 (u, v) 放到以 [c] 为中心的对应平面。 */

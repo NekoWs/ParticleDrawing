@@ -21,6 +21,8 @@ import work.nekow.particledrawing.animation.morph.MorphRuntime
 import work.nekow.particledrawing.animation.morph.MorphSlot
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.api.CurveChannel
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.ParticleGroup
 import work.nekow.particledrawing.api.ParticleManager
 import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.api.PointSets
@@ -427,6 +429,36 @@ object RuntimeSelfTest {
                 run("pdraw draw circle count 8193 dryrun") == 1 &&
                     run("pdraw draw circle count 8193 then delay 1 dryrun") == 0 &&
                     run("pdraw particle emitter wide at 0 60 0 sample count 100000 rate all max 2000000 burst dryrun") == 1
+            }
+            check("曲线绘图 API 与命令的采样坐标一致") {
+                val center = Vec3(10.0, 70.0, 20.0)
+                val engine = manager.getEngine()
+                fun matches(group: ParticleGroup, offsets: List<Vec3>): Boolean {
+                    val members = engine.getGroup(group.id)?.memberIds() ?: return false
+                    return group.pivot == center && members.size == offsets.size &&
+                        members.zip(offsets).all { (id, offset) ->
+                            engine.getParticle(id)?.position()?.distanceTo(center.add(offset))?.let { it < 1e-6 } == true
+                        }
+                }
+                val helix = Draw.helix(manager, center, radius = 2.0, height = 4.0, turns = -1.0, count = 4)
+                val wave = Draw.sineWave(manager, center, width = 4.0, amplitude = 1.0, cycles = 1.0, count = 5,
+                    axis = Draw.Axis.YZ)
+                val helixOffsets = listOf(Vec3(2.0, -2.0, 0.0), Vec3(0.0, -1.0, -2.0),
+                    Vec3(-2.0, 0.0, 0.0), Vec3(0.0, 1.0, 2.0))
+                val waveOffsets = listOf(Vec3(0.0, -2.0, 0.0), Vec3(0.0, -1.0, 1.0), Vec3.ZERO,
+                    Vec3(0.0, 1.0, -1.0), Vec3(0.0, 2.0, 0.0))
+                try {
+                    matches(helix, helixOffsets) && matches(wave, waveOffsets) &&
+                        run("pdraw particle draw helix as api_helix at 10.0 70.0 20.0 radius 2 height 4 turns -1 count 4") == 4 &&
+                        run("pdraw particle draw sin as api_wave at 10.0 70.0 20.0 width 4 height 1 cycles 1 count 5 axis yz") == 5 &&
+                        matches(requireNotNull(CommandParticleGroups.get(dimension, "api_helix")).group, helixOffsets) &&
+                        matches(requireNotNull(CommandParticleGroups.get(dimension, "api_wave")).group, waveOffsets)
+                } finally {
+                    helix.remove()
+                    wave.remove()
+                    CommandParticleGroups.delete(dimension, "api_helix")
+                    CommandParticleGroups.delete(dimension, "api_wave")
+                }
             }
             check("立方体按棱逐颗入场、角点去重") {
                 val draw = "pdraw particle draw cuboid as cube at 0 60 0 size 2 density 7 edges"

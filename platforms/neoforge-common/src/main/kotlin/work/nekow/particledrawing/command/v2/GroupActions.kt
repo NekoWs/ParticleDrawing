@@ -11,7 +11,6 @@ import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.animation.morph.MorphWobble
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleGroup
-import work.nekow.particledrawing.api.PointSourceContext
 import work.nekow.particledrawing.api.PreparedPointSource
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -140,12 +139,7 @@ internal object GroupActions {
                 val morph = checkNotNull(config)
                 val prepared = morph.preparedTarget
                 if (prepared != null) {
-                    val options = morph.options()
-                    val points = prepared.morphPoints(
-                        PointSourceContext(group.manager.level), group.pivot,
-                        options.space == MorphSpace.LOCAL,
-                    )
-                    group.morph(points, options)
+                    group.morphPrepared(prepared, morph.options())
                     return
                 }
                 // 槽位数跟随成员数时以真正开始的这一刻为准，之后加成员也不影响本次指令。

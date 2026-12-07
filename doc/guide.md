@@ -23,7 +23,7 @@
 
 ## 绘制形状
 
-`Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 只返回采样点。
+`Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 和 `Draw.cuboidEdgePoints` 返回采样坐标。
 
 通用可选参数：
 
@@ -34,7 +34,7 @@
 | `stagger` | `Int` | 逐粒子入场间隔（tick），第 i 个粒子延迟 i×N 出现，默认 0 |
 | `group` | `ParticleGroup?` | 复用已有组而不是新建，默认 null |
 | `visual` | `ParticleVisual` | 外观规格：贴图、柔边形状、各向异性、朝向、加色、免光照、光强乘数 |
-| `taper` | `Boolean` | 仅 `line` / `curve`：沿线从细到粗、两端渐隐，默认 false |
+| `taper` | `Boolean` | `line`、`curve` 和 `helix` 沿线从细到粗，默认 false。`polyline` 默认收细两端 |
 | `lifeCurve` | `ParticleLifeCurve?` | 逐粒子寿命曲线，控制淡入和收放 |
 | `lifetime` | `Int` | 逐粒子寿命，从各自出生开始计算，默认 `-1` 表示无限 |
 
@@ -50,6 +50,12 @@ Draw.line(m, start, end, count = 40,
 
 // 自由曲线：任意参数函数
 Draw.curve(m, { t -> center.add(t * 10.0, kotlin.math.sin(t * Math.PI) * 3.0, 0.0) }, steps = 60)
+
+// 绕 Y 轴转两圈
+Draw.helix(m, center, radius = 1.5, height = 4.0, turns = 2.0, count = 64)
+
+// 在 XY 平面画一周期正弦波
+Draw.sineWave(m, center, width = 6.0, amplitude = 1.0, cycles = 1.0, count = 32)
 
 // 圆周与圆盘（axis 选择所在平面）
 Draw.circle(m, center, radius = 4.0, count = 80, axis = Draw.Axis.XZ)
@@ -70,6 +76,16 @@ Draw.sphere(m, center, radius = 3.0, count = 400)
 
 // 折线：每段一颗沿线段躺好的贴图，一条调用画完一条丝
 Draw.polyline(m, listOf(a, b, c, d), thickness = 0.12f, additive = true, glowing = true)
+```
+
+只绘制立方体棱线时，可将各棱的采样点拼成一组。文字也可以先按阅读方向采样，再用 `Draw.points` 绘制。
+
+```kotlin
+val edges = Draw.cuboidEdgePoints(center, 2.0, 2.0, 2.0, particlesPerEdge = 5)
+Draw.points(m, center, edges.flatten(), stagger = 1)
+
+val letters = Draw.textPoints("HI", center, Vec3(0.0, 0.0, -1.0), count = 128, height = 2.0)
+Draw.points(m, center, letters)
 ```
 
 ### 贴图与柔边形状
@@ -813,7 +829,7 @@ trail.isActive()
 
 在 `.mcfunction` 中，可用 `let { … }` 声明中间量，用 `both { … }` 为出生和逐刻阶段共用公式。 [用赋值块组织公式](particle-commands.md#用赋值块组织公式)
 
-多股光带可用公式生成方向点集，再在 `sample pointset` 后用 `repeat_each` 设置每个方向的节点数。 [采样与发射窗口](particle-commands.md#采样与发射窗口)
+多股光带可用公式生成方向点集，再在 `sample pointset` 后用 `repeat_each` 设置每个方向的节点数。模组代码可用 `ParticleRecipe(seeds = ParticleSampling.points(points, repeatEach = 8))`，其中 `points` 是核心 `math.Vec3` 坐标列表。 [采样与发射窗口](particle-commands.md#采样与发射窗口)
 
 用 `source.motionWhere("age > 10", mapOf("vy" to "0.2"))` 替换当前选中粒子的后续运动公式，后续出生仍使用配方的 `motion`。传 `null` 恢复当前配方的运动公式。
 

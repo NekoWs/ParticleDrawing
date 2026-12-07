@@ -29,6 +29,21 @@ object ParticleSampling {
         return samples.toList()
     }
 
+    /** 按输入顺序生成显式出生样本，每个点连续重复 [repeatEach] 次。 */
+    @JvmStatic
+    @JvmOverloads
+    fun points(points: List<Vec3>, repeatEach: Int = 1): List<ParticleSeed> {
+        val sampleCount = points.size.toLong() * repeatEach
+        requireLocalized(sampleCount in 1L..ParticleRecipe.MAX_SEEDS.toLong()) {
+            translation("error.recipe.seed_count", ParticleRecipe.MAX_SEEDS)
+        }
+        return buildList(sampleCount.toInt()) {
+            for (point in points) {
+                repeat(repeatEach) { add(ParticleSeed(point)) }
+            }
+        }
+    }
+
     /** 由配方按需取样，联机只传采样参数。适合超过显式样本表上限的来源。 */
     @JvmStatic
     fun countSequence(count: Int): List<ParticleSeed> = ProceduralSamples.Count(count)

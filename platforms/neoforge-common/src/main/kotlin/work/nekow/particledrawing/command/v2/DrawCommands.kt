@@ -33,8 +33,6 @@ import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
-import kotlin.math.PI
-import kotlin.math.sin
 
 internal object DrawCommands {
     private data class Figure(
@@ -207,6 +205,7 @@ internal object DrawCommands {
         }
         val options = linkedMapOf<String, String>()
         if (shape in planeFigures && input.take("axis")) options["axis"] = input.choice(planes)
+        else if (shape == "sin") options["axis"] = "xy"
         if (shape == "beam" && input.take("thickness")) options["thickness"] = input.number("thickness").toString()
         if (shape in setOf("line", "beam", "helix")) {
             val taper = if (input.take("taper")) input.flag() else shape == "beam"
@@ -235,7 +234,6 @@ internal object DrawCommands {
             hasStart -> start
             segment -> lineStart
             options["axis"] in setOf("xy", "yz") -> raisedCenter
-            shape == "sin" && options["axis"] != "xz" -> raisedCenter
             shape in setOf("sphere", "cuboid", "helix", "text") -> raisedCenter
             else -> lowCenter
         }
@@ -268,11 +266,6 @@ internal object DrawCommands {
             val parsed = CommandLook.options(figure.look, figure.options)
             val options = figure.entrance?.let { parsed.copy(lifeCurve = (parsed.lifeCurve ?: ParticleLifeCurve.EMPTY).plus(it)) }
                 ?: parsed
-            val positions = when (figure.shape) {
-                "dot", "field" -> mapOf("pos" to start)
-                "line", "beam" -> mapOf("start" to start, "end" to checkNotNull(end))
-                else -> mapOf("center" to start)
-            }
             val remaining = memberLimit - result.size
             requireLocalized((figure.numbers["count"] ?: 0.0) <= remaining) {
                 translation("error.group.capacity_unnamed", memberLimit)
@@ -284,26 +277,37 @@ internal object DrawCommands {
                 }
                 raw.add(it)
             }
-            val edges = figure.edgeGap?.let { FigureDrawing.cuboidEdges(start, figure.numbers) }
+            val edges = figure.edgeGap?.let {
+                val n = figure.numbers
+                Draw.cuboidEdgePoints(start, n.getValue("width"), n.getValue("height"), n.getValue("depth"),
+                    n.getValue("density").toInt())
+            }
             val custom = when (figure.shape) {
-                "sin", "expr" -> customPoints(figure, start)
-                "text" -> FigureDrawing.textPoints(figure.text.orEmpty(), start, figure.numbers["count"]?.toInt() ?: 1024,
-                    figure.numbers["height"] ?: 2.0, figure.textFacing, source.position, source.rotation.y)
+                "expr" -> expressionPoints(figure, start)
+                "text" -> Draw.textPoints(figure.text.orEmpty(), start,
+                    FigureDrawing.textRight(figure.textFacing, start, source.position, source.rotation.y),
+                    figure.numbers["count"]?.toInt() ?: 1024, figure.numbers["height"] ?: 2.0)
                 "field" -> List(figure.numbers.getValue("count").toInt()) { start }
                 "pointset" -> pointSetPoints(figure, start, source.level)
-                else -> edges?.map { it.position }
+                else -> edges?.flatten()
             }
             if (custom != null) {
                 Draw.points(manager, start, custom, options.color, options.scale, group = scratch,
                     visual = options.visual, lifeCurve = options.lifeCurve, lifetime = figure.life)
             } else {
                 FigureDrawing.render(FigureDrawing.Plan(figure.shape, options, figure.life,
-                    positions, figure.numbers), manager, scratch)
+                    start, end, figure.numbers), manager, scratch)
             }
             requireLocalized(raw.isNotEmpty()) { translation("error.text.points") }
             val color = figure.look[CommandLook.COLOR_EXPRESSION]?.let { vectorExpression(it) }
+            var edgeIndex = 0
+            var edgeEnd = edges?.firstOrNull()?.size ?: 0
             for ((i, point) in raw.withIndex()) {
-                val edgeDelay = (figure.edgeGap ?: 0).toLong() * (edges?.get(i)?.edge ?: 0)
+                if (edges != null && i == edgeEnd) {
+                    edgeIndex++
+                    edgeEnd += edges[edgeIndex].size
+                }
+                val edgeDelay = (figure.edgeGap ?: 0).toLong() * edgeIndex
                 val delay = i.toLong() * figure.stagger + edgeDelay
                 requireLocalized(delay < Int.MAX_VALUE && point.position.hasFiniteCoordinates() && point.scale.isFinite()) {
                     translation("error.command.v2.draw_range")
@@ -327,22 +331,12 @@ internal object DrawCommands {
         return entry.points.points.map { origin.add(it.x, it.y, it.z) }
     }
 
-    private fun customPoints(figure: Figure, origin: Vec3): List<Vec3> {        val count = figure.numbers.getValue("count").toInt()
-        val vector = figure.expression?.let(::vectorExpression)
+    private fun expressionPoints(figure: Figure, origin: Vec3): List<Vec3> {
+        val count = figure.numbers.getValue("count").toInt()
+        val vector = vectorExpression(checkNotNull(figure.expression))
         return List(count) { index ->
-            val u = progress(index, count)
-            if (vector != null) {
-                val point = vector(index, count, u)
-                origin.add(point.x, point.y, point.z)
-            } else {
-                val x = (u - 0.5) * figure.numbers.getValue("width")
-                val y = sin(u * 2 * PI * figure.numbers.getValue("cycles")) * figure.numbers.getValue("height")
-                when (figure.options["axis"]) {
-                    "xz" -> origin.add(x, 0.0, y)
-                    "yz" -> origin.add(0.0, x, y)
-                    else -> origin.add(x, y, 0.0)
-                }
-            }
+            val point = vector(index, count, progress(index, count))
+            origin.add(point.x, point.y, point.z)
         }
     }
 
@@ -370,12 +364,7 @@ internal object DrawCommands {
                 work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "draw_claims_missing")
                 return
             }
-            val p = particle.placement
-            val builder = manager.create().position(p.position).color(p.color).scale(p.scale).lifetime(p.lifetime)
-                .group(group.id).offsetFromPivot(p.position.subtract(group.pivot))
-            if (!p.visual.isPristine()) builder.visual(p.visual).glowing(p.visual.glowing).lightLevel(p.visual.lightLevel)
-            p.lifeCurve?.let(builder::lifeCurve)
-            val handle = work.nekow.particledrawing.i18n.requireNotNullLocalized(builder.spawn()) {
+            val handle = requireNotNullLocalized(Draw.spawnPlacement(manager, group, particle.placement)) {
                 translation("error.command.v2.spawn_capacity")
             }
             particle.velocity?.let(handle::setVelocity)

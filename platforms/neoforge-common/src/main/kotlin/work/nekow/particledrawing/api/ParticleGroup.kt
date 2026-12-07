@@ -696,16 +696,21 @@ class ParticleGroup(
      * 把成员过渡到一处点源（公式、文字、图片、模型、已有组或命名点集）。
      *
      * 点在此刻求值；采样源直接采样，组与点集取当前快照。需要“形变开始时再取目标”的命令写法
-     * 由程序草稿在开始时调用同一套 [PointSource.prepare] / [PreparedPointSource.morphPoints]。
+     * 由程序草稿提前准备点源，在开始时通过同一入口应用。
      */
     @JvmOverloads
     fun morph(source: PointSource, options: MorphOptions = MorphOptions()): ParticleGroup {
         requireLocalized(!expressionMode) { translation("error.group.morph_position") }
         requireLocalized(!options.writeAttributes) { translation("error.morph.position_only") }
         val context = PointSourceContext(manager.level)
-        val prepared = source.prepare(context, size())
-        return morph(prepared.morphPoints(context, pivot, options.space == MorphSpace.LOCAL), options)
+        return morphPrepared(source.prepare(context, size()), options, context)
     }
+
+    internal fun morphPrepared(
+        prepared: PreparedPointSource,
+        options: MorphOptions,
+        context: PointSourceContext = PointSourceContext(manager.level),
+    ): ParticleGroup = morph(prepared.morphPoints(context, pivot, options.space == MorphSpace.LOCAL), options)
 
     /** [morph] 的点集重载：核心点集直接当目标。 */
     @JvmOverloads

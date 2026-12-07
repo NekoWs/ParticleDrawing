@@ -65,12 +65,7 @@ internal object CommandParticleRecipes {
             }
             Sampling.POINTSET -> {
                 val name = requireNotNullLocalized(pointSet) { translation("error.recipe.pointset_source") }
-                val points = PointSets.get(level, name).points.points
-                val expandedCount = points.size * pointSetRepeat
-                requireLocalized(expandedCount in 1..ParticleRecipe.MAX_SEEDS) {
-                    translation("error.recipe.seed_count", ParticleRecipe.MAX_SEEDS)
-                }
-                List(expandedCount) { ParticleSeed(points[it / pointSetRepeat]) }
+                ParticleSampling.points(PointSets.get(level, name).points.points, pointSetRepeat)
             }
         }
 
