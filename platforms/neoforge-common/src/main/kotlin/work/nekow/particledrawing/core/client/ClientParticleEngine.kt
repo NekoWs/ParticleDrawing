@@ -871,7 +871,9 @@ class ClientParticleEngine {
         }
     }
 
-    internal fun applyRecipeFrame(binding: RecipeBinding, pos: Vec3, color: Color, scale: Float, glow: Boolean, light: Int) {
+    internal fun applyRecipeFrame(
+        binding: RecipeBinding, pos: Vec3, color: Color, scale: Float, glow: Boolean, light: Int, direct: Boolean = false,
+    ) {
         val bridge = binding.bridge
         // 已注销的桥接粒子不会再更新位置、外观或光照索引。
         if (bridge != null && !bridge.isAlive) return
@@ -884,8 +886,9 @@ class ClientParticleEngine {
             sizes[0] = base[0] * scale; sizes[1] = base[1] * scale
         }
         sizes[2] = 1f
-        writeDirectState(rp, bridge, pos, color, glow, light, snap = false, scale = 0f, scaleArray = sizes, resetEffects = false)
+        writeDirectState(rp, bridge, pos, color, glow, light, snap = direct, scale = 0f, scaleArray = sizes, resetEffects = false)
         if (bridge != null && rp.hasAppearanceCurve()) syncAppearanceToBridge(rp, bridge)
+        if (direct) bridge?.holdRecipeFrame()
     }
 
     /** 逐粒子同步复用的尺寸缓冲：setScaleArrayDirect / syncScaleArray 都只读不存。 */

@@ -2,6 +2,7 @@ package work.nekow.particledrawing.command.v2
 
 import net.minecraft.commands.CommandSourceStack
 import work.nekow.particledrawing.animation.recipe.ParticleComposition
+import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
@@ -54,6 +55,7 @@ internal object EmitterCommands {
                 val op = input.takeChoice(operations)
                 if (op != null) return operate(input, source, dimension, names, op)
                 val name = input.name(names, reserved = operations, argument = CommandInput.Argument.NAME)
+                if (startsBlock(input)) return block(input, source, dimension, name)
                 val declaration = EmitterDeclaration.parse(input, names)
                 val launch = input.launch()
                 val dryrun = input.end()
@@ -144,6 +146,52 @@ internal object EmitterCommands {
     }
 
 
+    private fun startsBlock(input: CommandInput): Boolean {
+        val probe = CommandInput(input.remainingRaw())
+        if (!probe.take("at")) return false
+        return try {
+            probe.coordinates()
+            probe.remainingRaw().startsWith('{')
+        } catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) {
+            false
+        }
+    }
+
+    private fun block(input: CommandInput, source: CommandSourceStack, dimension: UUID, name: String): () -> Int {
+        input.expect("at")
+        val location = input.coordinates(CommandInput.Argument.POSITION)
+        val plan = try {
+            ParticleEmitterBlock.parse(input.consumeRemaining())
+        } catch (error: IllegalArgumentException) {
+            throw LocalizedArgumentException(translation("error.emitter.block", error.message.orEmpty()), error)
+        }
+        return command {
+            val draft = Draft(
+                anchor = RecipeAnchor(location.getPosition(source)), count = plan.seedCount, rawBirth = plan.birth,
+                appearance = LinkedHashMap(blockAppearance(plan.appearance)),
+                recipe = ParticleRecipe(
+                    seeds = ParticleSampling.countSequence(plan.seedCount), lifetime = plan.life, rate = plan.rate,
+                    maxAlive = plan.maxAlive, state = plan.state, motion = plan.motion, phases = plan.phases,
+                ),
+            )
+            install(source, dimension, name, draft, Launch(plan.burst, "instanced"), plan.dryRun)
+        }
+    }
+
+    private fun blockAppearance(look: Map<String, String>): Map<String, String> {
+        if (look.isEmpty()) return emptyMap()
+        val arguments = look.entries.joinToString(" ") { (field, value) ->
+            if (field != "glow") "$field " + CommandInput.quote(value) else when (value) {
+                "additive" -> "glow additive"
+                "normal" -> "glow"
+                "none" -> "glow false"
+                else -> throw LocalizedArgumentException(translation("error.compose.glow", value))
+            }
+        }
+        val input = CommandInput(arguments)
+        return CommandLook.parse(input, setOf("texture", "style", "size", "glow", "additive")).also { input.finish() }
+    }
+
     fun compose(input: CommandInput, source: CommandSourceStack): () -> Int {
         input.contextualHints()
         val dimension = ParticleUtils.dimensionUUID(source.level)
@@ -171,18 +219,7 @@ internal object EmitterCommands {
                 val look = if (batch.strand != 0 && "glow" !in batch.look) {
                     batch.look + ("glow" to "additive")
                 } else batch.look
-                val appearance = if (look.isEmpty()) emptyMap() else {
-                    val arguments = look.entries.joinToString(" ") { (field, value) ->
-                        if (field != "glow") "$field " + CommandInput.quote(value) else when (value) {
-                            "additive" -> "glow additive"
-                            "normal" -> "glow"
-                            "none" -> "glow false"
-                            else -> throw LocalizedArgumentException(translation("error.compose.glow", value))
-                        }
-                    }
-                    val options = CommandInput(arguments)
-                    CommandLook.parse(options, setOf("texture", "style", "size", "glow", "additive")).also { options.finish() }
-                }
+                val appearance = blockAppearance(look)
                 val draft = Draft(
                     anchor = anchor, count = batch.count, composition = name, rawBirth = batch.outputs,
                     appearance = LinkedHashMap(appearance),

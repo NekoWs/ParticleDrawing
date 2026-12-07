@@ -1,0 +1,31 @@
+# 区块发射器
+
+`/pdraw particle emitter <名字> at <坐标> { ... } [dryrun]` 是原发射器的另一种写法。用 `init` 一次生成随机参数，用 `frame` 连续算画面，不需要把相同公式同时写在 `spawn` 和 `move`。已有命令不必改写。
+
+```mcfunction
+pdraw particle emitter orbit_core at ~ ~7 ~ { \
+  emit burst count 320; \
+  life 128 ticks; \
+  init { \
+    let height = 2*rand01(1)-1; \
+    let start_angle = 2*PI*rand01(2); \
+    let radius = mix(0.65,1.55,rand01(3)); \
+    let planar = radius*sqrt(1-height*height); \
+    let brightness = mix(0.15,0.78,rand01(4)); \
+    color = rgb(1,0.64,0.78); \
+  }; \
+  frame { \
+    let angle = start_angle + 1.03*time.s; \
+    pos = vec3(planar*cos(angle), radius*height, planar*sin(angle)); \
+    color.a = brightness * smoothstep(0,0.6,time.s) * (1-smoothstep(5.6,6.35,time.s)); \
+  }; \
+  look { texture particledrawing:builtin/keyframe_glow; size 0.784; glow additive; }; \
+}
+```
+
+- `emit burst count N` 一次发射 N 个；`emit stream rate N max M` 持续发射，每刻最多 N 个，同时存活最多 M 个。区块发射器自动以实例化模式启动。默认存活 80 刻。`.mcfunction` 可用行尾反斜杠续行；同一行的赋值用分号分隔。
+- `init { let name = ...; }` 的局部值只在每颗粒子诞生时求值一次，后续的 `state`、`tick`、`frame` 和动态 `look` 都能读取。也能用 `init` 设置初始位置、颜色和大小。局部值支持数字、向量等 PD 数学表达式结果。
+- 想累积状态时，用 `state { energy = 0; }` 声明每颗粒子的可写数值，再用 `tick { energy = energy + 0.05; }` 每刻更新。多个写入一起提交，右侧都读更新前的值；`state` 中的初始表达式读到的是其他状态的默认值 0。每个区块内部的 `let` 按出现顺序可见。
+- `frame { ... }` 从出生起按实际渲染时刻计算位置、颜色和缩放，读取最近一次 tick 完成后的状态，但不会写状态或推进模拟。它的 `let` 只在本块可见。可写字段是 `pos` / `pos.x/y/z`、`color` / `color.r/g/b/a`、`scale`。动态 `look` 可用 `color = rgb(...)`、`alpha = ...`、`scale = ...`。
+- `time.ms` 和 `time.s` 是自发射器启动后的毫秒和秒，流式发射的粒子共享这个时钟；`age` 是每颗粒子已活的整刻数。`sample.index` 是从零递增的出生序号，`sample.u` 是种子上的归一化位置。`rand01(channel)` 为每颗粒子和每个通道返回稳定的 [0,1) 数，通道须是非负整数常量。
+- `dryrun` 校验语法和配方而不真正发射。逐帧阶段在客户端求值，不能切换为 GPU 或 synced 模式；服务器和客户端都要使用支持新配方协议的版本。

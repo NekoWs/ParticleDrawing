@@ -14,6 +14,28 @@ import java.util.UUID
 import kotlin.test.*
 
 class ParticleRecipeCodecTest {
+    @Test fun phasedEmitterRecipeRoundTrips() {
+        val recipe = ParticleRecipe(
+            ParticleSampling.countSequence(3),
+            state = linkedMapOf("counter" to 0.0, "second" to 0.0),
+            birth = mapOf("counter" to "__pd_init_0.x"),
+            motion = mapOf("counter" to "__pd_tick_0", "second" to "counter"),
+            phases = ParticleEmitterPhases(
+                initLets = mapOf("__pd_init_0" to "vec3(0.25,0.5,0.75)"),
+                tickLets = mapOf("__pd_tick_0" to "counter+1"),
+                frameLets = mapOf("__pd_frame_0" to "t/1000"),
+                frame = mapOf("pos" to "vec3(__pd_frame_0,counter,__pd_init_0.z)"),
+            ),
+        )
+        val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe, RecipeAnchor(Vec3.ZERO))
+        val decoded = assertNotNull(roundTrip(payload).recipe)
+        assertEquals(recipe.phases, decoded.phases)
+        assertEquals(recipe.state.keys.toList(), decoded.state.keys.toList())
+        assertEquals(recipe.birth, decoded.birth)
+        assertEquals(recipe.motion, decoded.motion)
+        decoded.validate()
+    }
+
     @Test fun `大采样序列的三种描述保持常量大小并可索引取样`() {
         val sequences = listOf(
             ParticleSampling.countSequence(Int.MAX_VALUE),

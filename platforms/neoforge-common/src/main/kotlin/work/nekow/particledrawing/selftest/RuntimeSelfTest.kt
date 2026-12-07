@@ -179,6 +179,48 @@ object RuntimeSelfTest {
                 }
             }
 
+            check("Guide-relative star, directed tail, and read-only phased emitter commands") {
+                val name = "phase_checker"
+                val extra = "$name.2"
+                val spawner = "pdraw particle emitter $name at ~ ~7 ~ { emit burst count 3; life 50 ticks; " +
+                    "init { let birthY=vec3(0, sample.index, rand01(0)); } state { elapsed=0; } " +
+                    "tick { elapsed=elapsed+1; } frame { pos=vec3(time.ms, birthY.y, elapsed); color.a=0.5; } }"
+                val draws = "pdraw particle compose $name at ~ ~7 ~ { path circle radius 2; " +
+                    "draw path at (.25) render points samples 1 { look { alpha=0.5; } }; " +
+                    "draw path from (1.25) to (-.25) render ribbon samples 5 { look { size 0.4; } }; }"
+                try {
+                    if (run("$spawner dryrun") != 1 || CommandParticleRecipes.find(dimension, name) != null ||
+                        run(spawner) != 1
+                    ) return@check false
+                    val draft = CommandParticleRecipes.get(dimension, name)
+                    if (run("pdraw particle emitter block_legacy at emitter $name let { slope=0; } dryrun") != 1 ||
+                        CommandParticleRecipes.find(dimension, "block_legacy") != null
+                    ) return@check false
+                    val engine = work.nekow.particledrawing.animation.recipe.RecipeRuntime(draft.recipe, burst = true)
+                    engine.tick()
+                    val p = engine.particles[2]
+                    val halfTick = engine.frameValues(p, 0.5f)
+                    if (halfTick["pos.x"] != 25.0 || halfTick["pos.y"] != 2.0 ||
+                        halfTick["pos.z"] != 0.0 || p.x != 0.0 || p.value("elapsed") != 0.0
+                    ) return@check false
+                    engine.tick()
+                    if (engine.frameValues(p, 0.5f)["pos.z"] != 1.0 || p.value("elapsed") != 1.0 ||
+                        run("$draws dryrun") != 2 || CommandParticleRecipes.get(dimension, name) !== draft ||
+                        run(draws) != 2
+                    ) return@check false
+                    val trail = CommandParticleRecipes.get(dimension, extra)
+                    val tail = work.nekow.particledrawing.animation.recipe.RecipeRuntime(trail.recipe, burst = true)
+                    tail.tick()
+                    trail.recipe.strandSamples == 5 && tail.particles.size == 5 &&
+                        kotlin.math.abs(tail.particles.first().z - 2.0) < 1e-9 &&
+                        kotlin.math.abs(tail.particles.last().z + 2.0) < 1e-9
+                } finally {
+                    CommandParticleRecipes.remove(dimension, listOf(name, extra).filter {
+                        CommandParticleRecipes.find(dimension, it) != null
+                    })
+                }
+            }
+
             check("Live curve command and completions") {
                 val prefix = "pdraw particle emitter"
                 val formula = """sample curve "vec3(u,t,0)""""

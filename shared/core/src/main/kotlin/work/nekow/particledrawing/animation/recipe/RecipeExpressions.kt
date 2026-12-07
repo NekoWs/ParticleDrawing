@@ -14,6 +14,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private val values = HashMap<String, Any?>(64)
     private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values)
     private val lets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    private val initLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    private val tickLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    private val frameLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    val frame: List<OutputGroup>
     val birth: List<OutputGroup>
     val motion: List<OutputGroup>
     private val where: ScriptRuntime.ExpressionRunner
@@ -71,8 +75,30 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 true
             }
         }.asReversed()
-        birth = compileOutputs(recipe.birth, "spawn", ::validateFormula)
-        motion = compileOutputs(recipe.motion, "move", ::validateFormula)
+        val phases = recipe.phases
+        fun phaseLets(stage: String, fields: Map<String, String>, scope: MutableSet<String>) = fields.map { (name, value) ->
+            requireLocalized(NAME.matches(name) && name !in RESERVED_ROOTS && name !in FUNCTIONS &&
+                name !in CONSTANTS && name !in scope) { translation("error.expression.reserved_name", stage, name) }
+            val runner = formulaAt("$stage let $name") {
+                compile(value, false).also { validate(it.node, scope, used) }
+            }
+            scope += name
+            name to runner
+        }
+        val baseScope = known.toMutableSet()
+        initLets = phaseLets("init", phases?.initLets.orEmpty(), baseScope)
+        val tickScope = baseScope.toMutableSet()
+        val frameScope = baseScope.toMutableSet()
+        tickLets = phaseLets("tick", phases?.tickLets.orEmpty(), tickScope)
+        frameLets = phaseLets("frame", phases?.frameLets.orEmpty(), frameScope)
+        if (phases != null) {
+            requireLocalized(phases.frame.keys.all { it in ParticleEmitterBlock.visualOutputs }) {
+                translation("error.recipe.frame_outputs")
+            }
+        }
+        birth = compileOutputs(recipe.birth, if (phases == null) "spawn" else "init") { validate(it, baseScope, used) }
+        motion = compileOutputs(recipe.motion, if (phases == null) "move" else "tick") { validate(it, tickScope, used) }
+        frame = compileOutputs(phases?.frame.orEmpty(), "frame") { validate(it, frameScope, used) }
         where = formulaAt("filter") { compile(recipe.where, true).also { validateFormula(it.node) } }
         kill = formulaAt("kill") { compile(recipe.kill, true).also { validateFormula(it.node) } }
         externalInputs = used
@@ -122,7 +148,28 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         values["seed.pos.x"] = sx; values["seed.pos.y"] = sy; values["seed.pos.z"] = sz
         for ((k, v) in variables) values[k] = v
         values.putAll(external)
-        for ((name, runner) in lets) values[name] = finiteLet(name, runner.evalAny(ctx))
+        runLets(lets)
+    }
+
+    private fun runLets(program: List<Pair<String, ScriptRuntime.ExpressionRunner>>) {
+        for ((name, runner) in program) values[name] = finiteLet(name, runner.evalAny(ctx))
+    }
+
+    /** Captures numbers, vectors and other supported immutable math values exactly once at birth. */
+    internal fun captureInit(): Map<String, Any?> {
+        if (initLets.isEmpty()) return emptyMap()
+        runLets(initLets)
+        return initLets.associate { (name, _) -> name to values.getValue(name) }
+    }
+
+    internal fun prepareTick(captured: Map<String, Any?>) {
+        values.putAll(captured)
+        runLets(tickLets)
+    }
+
+    internal fun prepareFrame(captured: Map<String, Any?>) {
+        values.putAll(captured)
+        runLets(frameLets)
     }
 
     /**
@@ -224,7 +271,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private val base = Reg.VAR_START + BUILTIN_INPUT_SLOTS.size + recipe.state.size + externalInputs.size + probeKeys.size + recipe.emitterUpdate.size
 
     /** 编译成功的热路径；null 表示该配方只能走解释器。 */
-    val fast: RecipeFast? = if (preferFast) buildFast(recipe) else null
+    val fast: RecipeFast? = if (preferFast && recipe.phases == null) buildFast(recipe) else null
 
     /** 每组的输入名；第 0 组保留 `probe.hit` 这类旧名，后续组带序号。 */
     private fun buildProbeKeys(count: Int): List<String> {

@@ -26,21 +26,19 @@ object ParticleComposition {
     private data class Look(val lets: List<Let>, val values: Map<String, String>) : Statement
     private data class Draw(
         val kind: String, val plane: String, val arguments: List<String>,
-        val offsets: List<Pair<String, String>>, val samples: Int, val ribbon: Boolean,
+        val offsets: List<Pair<String, String>>, val samples: Int, val ribbon: Boolean, val body: List<Statement>,
     ) : Statement
     private data class Life(val ticks: Int) : Statement
     private data object Burst : Statement
 
-    private class Parser(private val input: String) {
-        private var cursor = 0
+    private class Parser(private val input: String) : ParticleBlockReader(input, "compose") {
         private var statements = 0
 
         fun parse(): Plan {
             if (input.length > 32_000) fail("body is too long")
             val body = block(0)
             val dryRun = take("dryrun")
-            spaces()
-            if (cursor != input.length) fail("expected end of command")
+            if (!endOfInput()) fail("expected end of command")
             val lifetime = body.filterIsInstance<Life>().singleOrNull()?.ticks ?: 80
             return Plan(lifetime, dryRun, Compiler().compile(body))
         }
@@ -76,7 +74,7 @@ object ParticleComposition {
                         expect("radius")
                         Path(plane, scalar())
                     }
-                    "draw" -> draw()
+                    "draw" -> draw(depth)
                     "transform" -> transform()
                     "look" -> look()
                     "life" -> {
@@ -100,7 +98,7 @@ object ParticleComposition {
             return Let(name, expression())
         }
 
-        private fun draw(): Draw {
+        private fun draw(depth: Int): Draw {
             val kind = word()
             var plane = "xz"
             val arguments = when (kind) {
@@ -110,6 +108,15 @@ object ParticleComposition {
                     listOf(scalar())
                 }
                 "curve" -> listOf(parenthesized())
+                "path" -> when {
+                    take("at") -> listOf(parenthesized())
+                    take("from") -> {
+                        val start = parenthesized()
+                        expect("to")
+                        listOf(start, parenthesized())
+                    }
+                    else -> fail("expected 'at' or 'from' after 'draw path'")
+                }
                 "line" -> {
                     expect("radial")
                     expect("from")
@@ -139,7 +146,14 @@ object ParticleComposition {
                 if (kind != "circle") fail("'seam' is only available for circles")
                 expect("duplicate")
             }
-            return Draw(kind, plane, arguments, offsets, samples, ribbon)
+            val body = if (peek() == "{") block(depth + 1) else emptyList()
+            if (body.any { it !is Let && it !is Look && it !is Transform }) {
+                fail("draw body accepts only 'let', 'look' and 'transform'")
+            }
+            if (kind == "path" && arguments.size == 1 && (ribbon || samples != 1)) {
+                fail("'draw path at' requires 'render points samples 1'")
+            }
+            return Draw(kind, plane, arguments, offsets, samples, ribbon, body)
         }
 
         private fun plane(): String {
@@ -196,82 +210,12 @@ object ParticleComposition {
             word().toIntOrNull()?.takeIf { it in min..max } ?: fail("expected integer in $min..$max")
 
         private fun identifier(): String = word().also {
-            if (!identifierPattern.matches(it) || it in setOf("sample", "time") || it.startsWith("__pd")) {
+            if (!identifierPattern.matches(it) || it in setOf("sample", "time", "path") || it.startsWith("__pd")) {
                 fail("invalid composition identifier '$it'")
             }
         }
 
-        private fun expression(): String {
-            horizontal()
-            val start = cursor
-            var depth = 0
-            while (cursor < input.length) {
-                val ch = input[cursor]
-                if (depth == 0 && ch in ";\n\r}") break
-                when (ch) {
-                    '(', '[' -> depth++
-                    ')', ']' -> depth--
-                    '{', '}' -> fail("unexpected '$ch' in expression")
-                }
-                if (depth < 0) fail("unexpected '$ch' in expression")
-                cursor++
-            }
-            if (depth != 0) fail("unclosed expression")
-            return formulaSlice(start, cursor)
-        }
 
-        private fun parenthesized(): String {
-            expect("(")
-            val start = cursor
-            var depth = 1
-            while (cursor < input.length) {
-                when (input[cursor++]) {
-                    '(' -> depth++
-                    ')' -> if (--depth == 0) return formulaSlice(start, cursor - 1)
-                    '{', '}', ';' -> fail("unclosed parenthesized expression")
-                }
-            }
-            fail("unclosed parenthesized expression")
-        }
-
-        private fun formulaSlice(from: Int, to: Int): String = input.substring(from, to).trim().also {
-            if (it.isEmpty() || it.length > 4096) fail("invalid expression length")
-        }.replace(Regex("[\r\n]+"), " ")
-
-        private fun horizontal() {
-            while (cursor < input.length && input[cursor] in " \t") cursor++
-        }
-
-        private fun spaces() {
-            while (cursor < input.length && (input[cursor].isWhitespace() || input[cursor] == ';')) cursor++
-        }
-
-        private fun peek(): String {
-            val here = cursor
-            return word().also { cursor = here }
-        }
-
-        private fun word(): String {
-            spaces()
-            if (cursor >= input.length) return ""
-            val start = cursor
-            if (input[cursor] in "{}()=,") return input[cursor++].toString()
-            while (cursor < input.length && !input[cursor].isWhitespace() && input[cursor] !in ";{}()=,") cursor++
-            return input.substring(start, cursor)
-        }
-
-        private fun take(token: String): Boolean {
-            val here = cursor
-            if (word() == token) return true
-            cursor = here
-            return false
-        }
-
-        private fun expect(token: String) {
-            if (!take(token)) fail("expected '$token', found '" + peek() + "'")
-        }
-
-        private fun fail(message: String): Nothing = bad("$message (character " + (cursor + 1) + ")")
     }
 
 
@@ -328,6 +272,7 @@ object ParticleComposition {
             symbols["sample.count"] = draw.samples.toString()
             var stride = count
             var guide: Guide? = null
+            val looks = mutableListOf<Pair<Look, Map<String, String>>>()
             for (scope in path) {
                 val copy = scope.repeat
                 val frame = if (copy != null) {
@@ -350,17 +295,33 @@ object ParticleComposition {
                 val rotations = scope.statements.filterIsInstance<Transform>().singleOrNull()?.rotations.orEmpty()
                     .map { (axis, radians) -> axis to expr(radians, symbols) }
                 scopes += ScopeOperations(rotations, frame)
-                scope.statements.filterIsInstance<Look>().singleOrNull()?.let(::look)
+                scope.statements.filterIsInstance<Look>().singleOrNull()?.let { looks += it to symbols.toMap() }
             }
+            val pathFrame = if (draw.kind == "path") {
+                val nearest = guide ?: bad("'draw path' requires an ancestor path declaration")
+                val start = temp(expr(draw.arguments[0], symbols))
+                val turns = if (draw.arguments.size == 1) start else {
+                    val end = expr(draw.arguments[1], symbols)
+                    temp("$start+(($end)-$start)*$u")
+                }
+                symbols["path.u"] = turns
+                Frame(nearest, turns)
+            } else null
+            for ((look, original) in looks) {
+                val visible = if (pathFrame == null) original else original + ("path.u" to pathFrame.u)
+                look(look, visible)
+            }
+            localLets(draw.body.filterIsInstance<Let>(), symbols)
+            draw.body.filterIsInstance<Look>().singleOrNull()?.let { look(it, symbols) }
             var position = basePosition()
-            val hasFrame = scopes.any { it.frame != null }
+            val hasFrame = pathFrame != null || scopes.any { it.frame != null }
             for ((axis, source) in draw.offsets) {
                 val component = when (axis) {
                     "x" -> 0
                     "y" -> 1
                     "z" -> 2
                     else -> {
-                        if (!hasFrame) bad("'local.$axis' requires 'along path'")
+                        if (!hasFrame) bad("'local.$axis' requires 'along path' or 'draw path'")
                         listOf("radial", "normal", "tangent").indexOf(axis)
                     }
                 }
@@ -368,6 +329,10 @@ object ParticleComposition {
                 val vector = List(3) { if (it == component) "($delta)" else "0" }
                 position = "($position)+vec3(" + vector.joinToString(",") + ")"
             }
+            for ((axis, radians) in draw.body.filterIsInstance<Transform>().singleOrNull()?.rotations.orEmpty()) {
+                position = "($position).rotate$axis(${expr(radians, symbols)})"
+            }
+            if (pathFrame != null) position = place(position, pathFrame)
             for ((rotations, frame) in scopes.asReversed()) {
                 for ((axis, radians) in rotations) position = "($position).rotate$axis($radians)"
                 if (frame != null) position = place(position, frame)
@@ -383,6 +348,7 @@ object ParticleComposition {
                 planeVector(draw.plane, "($r)*cos($theta)", "($r)*sin($theta)", "0")
             }
             "curve" -> expr(draw.arguments.single(), symbols)
+            "path" -> "vec3(0,0,0)"
             else -> {
                 if (scopes.none { it.frame != null }) bad("'draw line radial' requires 'along path'")
                 val start = temp(expr(draw.arguments[0], symbols))
@@ -417,8 +383,8 @@ object ParticleComposition {
             }
         }
 
-        private fun look(look: Look) {
-            val lookSymbols = symbols.toMutableMap()
+        private fun look(look: Look, visible: Map<String, String>) {
+            val lookSymbols = visible.toMutableMap()
             localLets(look.lets, lookSymbols)
             for ((field, value) in look.values) {
                 when (field) {
@@ -442,7 +408,7 @@ object ParticleComposition {
 
     // Skip member names and exponent suffixes, but resolve the longest visible qualified alias.
     private val reference = Regex("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
-    private fun expr(source: String, symbols: Map<String, String>): String =
+    internal fun expressionAliases(source: String, symbols: Map<String, String>): String =
         mixCalls(reference.replace(source) { match ->
             val token = match.value
             if (token.startsWith("__pd")) bad("reserved formula identifier '$token'")
@@ -461,6 +427,8 @@ object ParticleComposition {
         })
 
     // Recipe formulas use the vector lerp method. The authoring form names its two endpoints.
+    private fun expr(source: String, symbols: Map<String, String>): String = expressionAliases(source, symbols)
+
     private val mixStart = Regex("(?<![A-Za-z0-9_.])mix\\s*\\(")
     private fun mixCalls(expression: String, depth: Int = 0): String {
         if (depth > 24) bad("mix expression is too deeply nested")

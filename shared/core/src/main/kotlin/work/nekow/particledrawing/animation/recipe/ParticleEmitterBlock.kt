@@ -1,0 +1,173 @@
+package work.nekow.particledrawing.animation.recipe
+
+import work.nekow.particledrawing.api.ParticleEmitterPhases
+import work.nekow.particledrawing.api.ParticleRecipe
+
+/** Authoring grammar for birth, fixed-tick simulation, and read-only frame presentation. */
+object ParticleEmitterBlock {
+    data class Plan(
+        val burst: Boolean,
+        val seedCount: Int,
+        val rate: Int,
+        val maxAlive: Int,
+        val life: Int,
+        val state: Map<String, Double>,
+        val birth: Map<String, String>,
+        val motion: Map<String, String>,
+        val phases: ParticleEmitterPhases,
+        val appearance: Map<String, String>,
+        val dryRun: Boolean,
+    )
+
+    fun parse(body: String): Plan {
+        require(body.length <= 32_000) { "emitter block: body is too long" }
+        return Parser(body).parse()
+    }
+
+    internal val visualOutputs = setOf(
+        "pos", "pos.x", "pos.y", "pos.z", "color", "color.r", "color.g", "color.b", "color.a", "scale",
+    )
+    private val staticLook = setOf("texture", "style", "size", "glow")
+    private val dynamicLook = setOf("color", "alpha", "scale")
+    private val fixed = mapOf("time.ms" to "t", "time.s" to "(t/1000)",
+        "sample.index" to "i", "sample.u" to "u", "sample.count" to "n")
+    private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
+    private val randomCall = Regex("(?<![A-Za-z0-9_.])rand01\\s*\\(\\s*([0-9]+)\\s*\\)")
+
+    private data class Assignment(val name: String, val source: String, val local: Boolean = false)
+    private data class Emit(val burst: Boolean, val count: Int, val rate: Int, val max: Int)
+
+    private class Parser(body: String) : ParticleBlockReader(body, "emitter block") {
+        private var entries = 0
+        private val appearance = linkedMapOf<String, String>()
+
+        fun parse(): Plan {
+            var emit: Emit? = null
+            var life = 80
+            val blocks = linkedMapOf<String, List<Assignment>>()
+            val seen = hashSetOf<String>()
+            expect("{")
+            while (!take("}")) {
+                val section = word()
+                if (!seen.add(section)) fail("duplicate section '$section'")
+                when (section) {
+                    "emit" -> emit = when (val mode = word()) {
+                        "burst" -> {
+                            expect("count")
+                            val count = number(ParticleRecipe.MAX_SEEDS)
+                            Emit(true, count, count, count)
+                        }
+                        "stream" -> {
+                            expect("rate")
+                            val rate = number(ParticleRecipe.MAX_RATE)
+                            expect("max")
+                            Emit(false, 1, rate, number(ParticleRecipe.MAX_ALIVE))
+                        }
+                        else -> fail("expected 'burst' or 'stream', found '$mode'")
+                    }
+                    "life" -> {
+                        life = number(ParticleRecipe.MAX_LIFETIME)
+                        expect("ticks")
+                    }
+                    "init", "state", "tick", "frame", "look" -> blocks[section] = section(section)
+                    else -> fail("unknown section '$section'")
+                }
+            }
+            val dryRun = take("dryrun")
+            if (!endOfInput()) fail("expected end of command")
+            val launch = emit ?: fail("missing 'emit' section")
+            val init = lower("init", blocks["init"].orEmpty(), fixed, visualOutputs)
+            val stateNames = blocks["state"].orEmpty().mapTo(linkedSetOf()) { it.name }
+            for (name in stateNames) if (name in init.userNames) fail("'$name' is already an init let")
+            val state = lower("state", blocks["state"].orEmpty(), init.symbols, stateNames)
+            val tick = lower("tick", blocks["tick"].orEmpty(), init.symbols, stateNames)
+            val display = lower("look", blocks["look"].orEmpty(), init.symbols, dynamicLook)
+            val frame = lower("frame", blocks["frame"].orEmpty(), init.symbols, visualOutputs)
+            val fallback = linkedMapOf<String, String>()
+            val frameLets = LinkedHashMap(display.lets)
+            display.outputs["color"]?.let { formula ->
+                if ("color" !in frame.outputs) {
+                    val name = "__pd_look_rgb"
+                    frameLets[name] = formula
+                    for ((key, part) in listOf("color.r" to "x", "color.g" to "y", "color.b" to "z")) {
+                        if (key !in frame.outputs) fallback[key] = "$name.$part"
+                    }
+                }
+            }
+            for ((key, target) in listOf("alpha" to "color.a", "scale" to "scale")) {
+                display.outputs[key]?.let { if (target !in frame.outputs) fallback[target] = it }
+            }
+            val outputs = fallback + frame.outputs
+            return Plan(launch.burst, launch.count, launch.rate, launch.max, life,
+                stateNames.associateWith { 0.0 }, init.outputs + state.outputs, tick.outputs,
+                ParticleEmitterPhases(init.lets, tick.lets, frameLets + frame.lets, outputs),
+                appearance, dryRun)
+        }
+
+        private fun section(section: String): List<Assignment> {
+            expect("{")
+            val list = mutableListOf<Assignment>()
+            val keys = hashSetOf<String>()
+            val locals = hashSetOf<String>()
+            while (!take("}")) {
+                if (++entries > 256) fail("too many block statements")
+                val local = section != "state" && take("let")
+                val key = word()
+                if (!(if (local) locals else keys).add(key)) fail("duplicate '$key' in $section")
+                if (local || section == "state") {
+                    if (!identifier.matches(key) || key.startsWith("__pd") ||
+                        key in setOf("let", "sample", "time", "rand01", "rgb", "mix")) fail("invalid identifier '$key'")
+                }
+                if (!local && section == "look" && key in staticLook) {
+                    val value = word()
+                    if (key == "size" && value.toDoubleOrNull()?.isFinite() != true) fail("expected numeric size")
+                    if (value.isEmpty() || value in setOf("}", "{", "=")) fail("expected value for '$key'")
+                    appearance[key] = value
+                } else {
+                    expect("=")
+                    list += Assignment(key, expression(), local)
+                }
+            }
+            if ("texture" in appearance && "style" in appearance) fail("'texture' and 'style' cannot both appear in one look")
+            return list
+        }
+
+        private data class Lowered(
+            val lets: Map<String, String>, val outputs: Map<String, String>, val symbols: Map<String, String>,
+            val userNames: Set<String>,
+        )
+
+        private fun lower(phase: String, items: List<Assignment>, scope: Map<String, String>, allowed: Set<String>): Lowered {
+            val symbols = scope.toMutableMap()
+            val lets = linkedMapOf<String, String>()
+            val outputs = linkedMapOf<String, String>()
+            val names = hashSetOf<String>()
+            for ((key, source, local) in items) {
+                val formula = randomCall.replace(ParticleComposition.expressionAliases(source, symbols)) { call ->
+                    val channel = call.groupValues[1].toIntOrNull() ?: fail("rand01 channel must be in 0..2147483647")
+                    "fract(sin((i+1)*12.9898+($channel+1)*78.233)*43758.5453)"
+                }
+                if (local) {
+                    val id = "__pd_" + phase + "_" + lets.size
+                    lets[id] = formula
+                    symbols[key] = id
+                    names += key
+                } else {
+                    if (key !in allowed) fail("'$key' is not writable in $phase")
+                    outputs[key] = formula
+                }
+            }
+            if (phase == "init" || phase == "frame") {
+                for ((root, fields) in listOf("pos" to "xyz", "color" to "rgb")) {
+                    if (root in outputs && fields.any { "$root.$it" in outputs }) {
+                        fail("cannot mix '$root' with its component assignments in $phase")
+                    }
+                }
+            }
+            return Lowered(lets, outputs, symbols, names)
+        }
+
+        private fun number(max: Int): Int =
+            word().toIntOrNull()?.takeIf { it in 1..max } ?: fail("expected integer in 1..$max")
+    }
+}

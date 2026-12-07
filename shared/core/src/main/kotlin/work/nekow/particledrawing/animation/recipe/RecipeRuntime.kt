@@ -41,6 +41,7 @@ class RecipeRuntime(
         var initialPosition: Vec3 = seed.position
         internal var birthFrame = RecipeFrame.IDENTITY
         internal var event: EventInput? = null
+        internal var initBindings: Map<String, Any?> = emptyMap()
         internal var triggered = 0
         internal var previousWorldPosition: Vec3? = null
         internal var motionOverride: MotionOverride? = null
@@ -99,6 +100,7 @@ class RecipeRuntime(
     private val attrMap = HashMap<String, Double>(32)
     private val motionOut = LinkedHashMap<String, Double>()
     private val birthOut = LinkedHashMap<String, Double>()
+    private val renderOut = LinkedHashMap<String, Double>()
     internal var frame: RecipeFrame? = RecipeFrame.IDENTITY
         private set
     private var persistent: Map<String, Int> = emptyMap()
@@ -484,7 +486,10 @@ class RecipeRuntime(
             else {
                 prepare(p)
                 if (expressions.kills()) p.alive = false
-                else applyMotion(p, expressions.evaluateInto(expressions.motion, motionOut))
+                else {
+                    if (recipe.phases != null) expressions.prepareTick(p.initBindings)
+                    applyMotion(p, expressions.evaluateInto(expressions.motion, motionOut))
+                }
             }
         }
 
@@ -500,6 +505,7 @@ class RecipeRuntime(
     private fun spawnSlow(p: Particle): Boolean {
         val regs = p.regs
         prepare(p, p.birthFrame)
+        if (recipe.phases != null) p.initBindings = expressions.captureInit()
         storeOutputs(p, expressions.evaluateInto(expressions.birth, birthOut))
         validateParticle(p)
         p.initialPosition = p.position
@@ -508,6 +514,23 @@ class RecipeRuntime(
         regs[RecipeExpressions.DZ] = p.initialPosition.z
         prepare(p, p.birthFrame)
         return expressions.accepts() && !expressions.kills()
+    }
+
+    /** Evaluates presentation at the current partial tick without writing any particle registers. */
+    internal fun frameValues(p: Particle, partialTick: Float): Map<String, Double> {
+        if (expressions.frame.isEmpty()) return emptyMap()
+        val timeMs = (maxOf(0, ticks - 1) + partialTick.coerceIn(0f, 1f).toDouble()) * 50.0
+        prepare(p, timeMs = timeMs)
+        expressions.prepareFrame(p.initBindings)
+        val result = expressions.evaluateInto(expressions.frame, renderOut)
+        for ((name, value) in result) when (name) {
+            "pos.x", "pos.y", "pos.z" -> requireLocalized(value.toFloat().isFinite()) { translation("error.render.position_range") }
+            "scale" -> requireLocalized(value >= 0.0 && value.toFloat().isFinite()) { translation("error.expression.scale") }
+            "color.r", "color.g", "color.b", "color.a" -> requireLocalized(value in 0.0..1.0) {
+                translation("error.command.v2.color_range")
+            }
+        }
+        return result
     }
 
     internal fun frameOf(p: Particle): RecipeFrame = if (recipe.follow) frame ?: p.birthFrame else p.birthFrame
@@ -596,6 +619,7 @@ class RecipeRuntime(
         expressions: RecipeExpressions = this.expressions, inputs: RecipeInputReader = this.inputs,
         neighbors: ParticleNeighbors? = this.neighbors,
         variables: Map<String, Double> = this.variables,
+        timeMs: Double = ticks * 50.0,
     ) {
         attrMap.clear()
         for ((name, slot) in persistent) attrMap[name] = p.regs[slot]
@@ -603,7 +627,7 @@ class RecipeRuntime(
         inputs.readInto(p, space, neighbors, attrMap)
         expressions.prepare(
             attrMap,
-            p.index.toDouble(), sampleCount.toDouble(), p.seed.u, ticks * 50.0, 1.0,
+            p.index.toDouble(), sampleCount.toDouble(), p.seed.u, timeMs, 1.0,
             p.age.toDouble(), p.lifetime.toDouble(),
             if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0,
             p.initialPosition.x, p.initialPosition.y, p.initialPosition.z,

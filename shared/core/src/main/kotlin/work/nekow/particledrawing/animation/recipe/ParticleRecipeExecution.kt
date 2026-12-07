@@ -44,7 +44,7 @@ internal object ParticleRecipeExecution {
         val unsupportedInput = RecipeExpressions(recipe).externalInputs.any {
             it.needsWorld || it.readsNeighbors || it.ordinal >= RecipeInput.EVENT_X.ordinal
         }
-        requireLocalized(burst && recipe.seeds !is ProceduralSamples.Curve &&
+        requireLocalized(burst && recipe.phases == null && recipe.seeds !is ProceduralSamples.Curve &&
             anchor.entity == null && anchor.position.add(anchor.offset).lengthSqr().isFinite() &&
             !recipe.follow && recipe.orbit.isBlank() && recipe.emitterUpdate.isEmpty() &&
             recipe.emitFromTick == 0 && recipe.emitUntilTick < 0 &&

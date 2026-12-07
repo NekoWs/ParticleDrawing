@@ -95,6 +95,13 @@ data class RecipeAnchor(
     val local: Boolean = false,
 )
 
+data class ParticleEmitterPhases(
+    val initLets: Map<String, String> = emptyMap(),
+    val tickLets: Map<String, String> = emptyMap(),
+    val frameLets: Map<String, String> = emptyMap(),
+    val frame: Map<String, String> = emptyMap(),
+)
+
 /**
  * 可组合的粒子生成声明。出生样本、出生公式和逐刻行为分开配置；运行期只同步声明的改动。
  * 时间单位：t 为发射器运行毫秒，age/life 与发射窗口为刻数，dt 固定为 1 刻，速度单位为格/刻。
@@ -157,6 +164,8 @@ data class ParticleRecipe(
     val emitterUpdate: Map<String, String> = emptyMap(),
     /** 按左、右边界成对提供样本。每条带至少要有两对。 */
     val strandEdgePairs: Boolean = false,
+    /** Optional block-emitter bindings and purely presentational per-frame outputs. */
+    val phases: ParticleEmitterPhases? = null,
 ) {
     fun validate() {
         requireLocalized(seeds is ProceduralSamples || seeds.size in 1..MAX_SEEDS) { translation("error.recipe.seed_count", MAX_SEEDS) }
@@ -187,6 +196,9 @@ data class ParticleRecipe(
         }
         requireLocalized(visual.lightLevel in 0..15) { translation("error.expression.light") }
         requireLocalized(listOf(variables, state, lets, birth, motion, emitterUpdate).all { it.size <= MAX_FIELDS }) { translation("error.recipe.fields_limit", MAX_FIELDS) }
+        requireLocalized(phases == null || listOf(phases.initLets, phases.tickLets, phases.frameLets, phases.frame).all { it.size <= MAX_FIELDS }) {
+            translation("error.recipe.fields_limit", MAX_FIELDS)
+        }
         requireLocalized(orbit.length <= MAX_EXPRESSION) { translation("error.recipe.anchor_length", MAX_EXPRESSION) }
         requireLocalized(collisionHalfSize in 0.0..MAX_COLLISION_HALF_SIZE) {
             translation("error.recipe.sweep_size", MAX_COLLISION_HALF_SIZE)

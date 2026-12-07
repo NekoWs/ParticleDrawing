@@ -397,4 +397,5 @@ execute as @p run pdraw camera stop
 
 ## 组合绘制
 
-用 [组合绘制](composed-drawing.md) 的局部坐标、重复组和路径附着来组织多条光带或刻度。
+用 [组合绘制](composed-drawing.md)
+需要把生成时参数、每刻状态和每帧画面分开时，参见[区块发射器](emitter-block.md)；原来的平铺发射器语法仍然可用。 的局部坐标、重复组和路径附着来组织多条光带或刻度。

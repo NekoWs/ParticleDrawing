@@ -20,9 +20,12 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
         render ribbon samples 5; \
       look { color = rgb(0.26, 0.88, 1); size 0.20 } \
     } \
-    along path count 1 as star phase (0.2 * time.s) { \
-      draw curve (vec3(0,0,0)) render points samples 1; \
-      look { color = rgb(1, 0.82, 0.43); size 0.32 glow additive } \
+    let head = 0.2 * time.s; \
+    draw path at (head) render points samples 1 { \
+      look { color = rgb(1, 0.82, 0.43); size 0.32; glow additive } \
+    } \
+    draw path from (head) to (head - 0.18) render ribbon samples 19 { \
+      look { color = rgb(1, 0.82, 0.43); alpha = 1 - sample.u; size 0.20 } \
     } \
   } \
   life 128 \
@@ -33,6 +36,7 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
 
 - `repeat <数量> as <名> { ... }` 提供零起点的 `.index`、`.count` 和 `.u = index / max(1, count - 1)`。`along path count <数量> as <名> [phase (<表达式>)] { ... }` 在圆周均匀放置子形状，`.u = index / count`，不重复第一个位置。`phase` 给所有附着位置增加圈数，可用当前 `.u`、父层变量和时间，不改变 `.u` 本身。
 - `path circle [plane xy|xz|yz] radius <半径>` 声明导轨，默认平面是 `xz`。第一版导轨只支持圆；任意曲线可用作 `draw curve` 的形状，暂不能用作导轨。
+- `draw path at (<圈数>) render points samples 1` 在最近的 `path` 上放一个点。用 `draw path from (<起点>) to (<终点>) render ribbon samples <数量>` 画有方向的一段；不会自动取短弧，`from (0.98) to (1.02)` 穿过接缝，`to (0.80)` 则反向。该批的 `sample.u` 从起点的 0 到终点的 1，`path.u` 保留没折回 0～1 的圈数。可加 `offset local.radial/normal/tangent`，也可以在末尾的 `{ look { ... } }` 单独调整这个点或这条带的外观；未指定的字段保持继承。
 - `sample.index`、`sample.u` 和 `sample.count` 每条形状单独计算。`render points samples <数量>` 不连线；`render ribbon samples <数量>` 需要至少 2 点，只连接本形状相邻点。圆默认保留首尾重合的采样点，可写 `seam duplicate` 明示。
 - `offset local.x/y/z (...)` 在形状处叠加位移。沿路径时，这三个轴分别是径向、法向、前进切向，也可写 `local.radial/normal/tangent`。先生成并偏移形状，再做当前块的旋转和路径放置，最后做外层旋转；同一 `transform` 内按书写顺序转动，角度用弧度。
 - 一块内的 `let` 按声明次序求值；下层可读取上层值。`look` 的 `let` 只在该外观块内使用。外观按字段继承，子层可只改 `alpha`、`color` 或 `scale`；`style` 与 `texture` 二选一。`color = rgb(...)` 可用 `mix(起色, 终色, 进度)` 混色。`time.ms` 和 `time.s` 是发射器时钟的毫秒和秒。

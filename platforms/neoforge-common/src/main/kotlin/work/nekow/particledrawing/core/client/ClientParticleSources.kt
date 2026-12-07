@@ -135,6 +135,45 @@ internal object ClientParticleSources {
         }
     }
 
+    /** Only block-authored frame outputs run here; simulation and birth state are never advanced by rendering. */
+    fun frameTick(engine: ClientParticleEngine, partialTick: Float) {
+        var failed: MutableList<UUID>? = null
+        for ((id, entry) in sources) {
+            try {
+                present(engine, entry, partialTick)
+                for (child in entry.childViews.values) present(engine, child, partialTick)
+            } catch (failure: RuntimeException) {
+                (failed ?: arrayListOf<UUID>().also { failed = it }).add(id)
+                error(id, failure)
+            }
+        }
+        failed?.forEach(::remove)
+    }
+
+    private fun present(engine: ClientParticleEngine, entry: Entry, partialTick: Float) {
+        val runtime = entry.runtime
+        if (runtime.recipe.phases?.frame.isNullOrEmpty() || entry.suspension != Suspension.ACTIVE ||
+            (runtime.recipe.follow && runtime.frame == null)) return
+        for ((particle, member) in entry.members) {
+            if (!particle.alive) continue
+            val output = runtime.frameValues(particle, partialTick)
+            val x = output["pos.x"] ?: particle.x
+            val y = output["pos.y"] ?: particle.y
+            val z = output["pos.z"] ?: particle.z
+            runtime.frameOf(particle).positionInto(x, y, z, posOut)
+            val regs = particle.regs
+            val color = Color.of(
+                (output["color.r"] ?: regs[Reg.R]).toFloat(),
+                (output["color.g"] ?: regs[Reg.G]).toFloat(),
+                (output["color.b"] ?: regs[Reg.B]).toFloat(),
+                (output["color.a"] ?: regs[Reg.A]).toFloat(),
+            )
+            val scale = (output["scale"] ?: regs[Reg.SC]).toFloat()
+            engine.applyRecipeFrame(member.binding, Vec3(posOut[0], posOut[1], posOut[2]), color, scale,
+                member.glow, member.light, direct = true)
+        }
+    }
+
     private val posOut = DoubleArray(3)
 
     private fun sync(e: Entry, emitChildren: Boolean = true, allowCapacityDrop: Boolean = false) {

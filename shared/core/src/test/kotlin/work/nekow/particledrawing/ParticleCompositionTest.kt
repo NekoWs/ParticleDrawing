@@ -99,11 +99,55 @@ class ParticleCompositionTest {
     }
 
     @Test
+    fun directPathDrawsUseNearestGuideUnwrappedTurnsAndScopedLooks() {
+        val plan = ParticleComposition.parse("""
+            {
+              path circle radius 100;
+              look { color = rgb(0.2,0.4,0.6); alpha = 0.8; texture example:beam; }
+              repeat 2 as ring {
+                path circle plane xy radius (ring.index + 2);
+                transform rotate_y(PI/2);
+                draw path at (time.s + 1) offset local.normal 1 render points samples 1 {
+                  look { alpha = 0.2; }
+                }
+                draw path from (1.25) to (-0.25) render ribbon samples 5 {
+                  look { color = rgb(sample.u, (path.u + 0.25)/1.5, 0.9); size 0.4; }
+                }
+              }
+            }
+        """.trimIndent())
+        val (star, tail) = plan.batches
+        assertEquals(listOf(2, 10), plan.batches.map { it.count })
+        assertEquals(listOf(0, 5), plan.batches.map { it.strand })
+        val point = evaluate(expressions(star), 1, 2, 250.0)
+        assertEquals(1.0, point.getValue("pos.x"), 1e-10)
+        assertEquals(3.0, point.getValue("pos.y"), 1e-10)
+        assertEquals(0.2, point.getValue("color.r"))
+        assertEquals(0.2, point.getValue("color.a"))
+        val batch = expressions(tail)
+        val angles = listOf(1.25, 0.875, 0.5, 0.125, -0.25)
+        for (i in 0 until 10) {
+            val pointOnTail = evaluate(batch, i, 10, 0.0)
+            val turn = angles[i % 5]
+            val radius = (2 + i / 5).toDouble()
+            assertEquals(radius * sin(2 * PI * turn), pointOnTail.getValue("pos.y"), 1e-10)
+            assertEquals(-radius * cos(2 * PI * turn), pointOnTail.getValue("pos.z"), 1e-10)
+            assertEquals(i % 5 / 4.0, pointOnTail.getValue("color.r"))
+            assertEquals((turn + 0.25) / 1.5, pointOnTail.getValue("color.g"), 1e-10)
+            assertEquals(0.8, pointOnTail.getValue("color.a"))
+        }
+        assertEquals("example:beam", tail.look["texture"])
+        assertEquals("0.4", tail.look["size"])
+    }
+
+    @Test
     fun invalidQuantitiesAndUnavailableGuideAreRejected() {
         for (source in listOf(
             "{ repeat 33 as a { draw circle radius 3 render ribbon samples 256 } }",
             "{ along path count 3 as a { draw circle radius 3 render points samples 4 } }",
             "{ draw line radial from 0 to 1 render points samples 4 }",
+            "{ draw path at (0) render points samples 1 }",
+            "{ path circle radius 2 draw path at (0) render ribbon samples 2 }",
             "{ draw curve (vec3(1,2,3)) render points samples 1 seam duplicate }",
             "{ draw circle radius 3 render ribbon samples 1 }",
             "{ draw circle radius 3 render points samples 4 look { style line texture pd:test } }",

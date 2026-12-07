@@ -130,6 +130,9 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
             requireLocalized(recipe.maxAlive <= MAX_PARENT && recipe.rate <= MAX_PARENT) {
                 translation("error.recipe.synced_limit", MAX_PARENT)
             }
+            requireLocalized(recipe.phases?.frame.isNullOrEmpty() && recipe.emissions.all { it.child.phases?.frame.isNullOrEmpty() }) {
+                translation("error.recipe.synced_frame")
+            }
             requireLocalized(recipe.subEmit == null) { translation("error.recipe.synced_subemit") }
             requireLocalized(recipe.simulationRange == 0.0) { translation("error.recipe.synced_range") }
         }

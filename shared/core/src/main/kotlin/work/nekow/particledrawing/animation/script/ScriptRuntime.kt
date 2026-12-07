@@ -1022,6 +1022,10 @@ object ScriptRuntime {
                 if (method == "size") return obj.size.toDouble()
                 err("particle list has no method '.$method()'", n)
             }
+            if (obj is Double && method == "lerp") {
+                if (args.size != 2) err("lerp expects 2 arguments", n)
+                return lerp(obj, args[0], num(args[1], "lerp t", n), n)
+            }
             if (isVec(obj)) return vecMethod(obj, method, args, n)
             if (obj is ColorVal) return colorMethod(obj, method, args, n)
             if (obj is AudioValue) {
