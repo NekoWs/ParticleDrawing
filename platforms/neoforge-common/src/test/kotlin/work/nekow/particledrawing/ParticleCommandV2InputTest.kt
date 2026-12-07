@@ -7,12 +7,16 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import com.mojang.brigadier.suggestion.Suggestions
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import work.nekow.particledrawing.animation.morph.MorphSpace
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
+import work.nekow.particledrawing.animation.recipe.ParticleComposition
+import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
 import work.nekow.particledrawing.command.CommandPreview
+import work.nekow.particledrawing.command.CommandPreview.Kind
 import work.nekow.particledrawing.command.CommandSuggestionCatalog
 import work.nekow.particledrawing.command.CommandSuggestionRange
 import work.nekow.particledrawing.command.v2.CommandInput
@@ -280,6 +284,94 @@ class ParticleCommandV2InputTest {
         assertEquals(builder.start, suggestions.range.start)
         assertEquals(head + "radius 1", suggestions.list.single { !CommandPreview.isMarker(it) }.apply(builder.input))
         assertEquals(preview, CommandPreview.decode(suggestions.list.single(CommandPreview::isMarker), builder.input.length))
+    }
+
+    @Test fun composePreviewColorsDrawsAndNestedFormulas() {
+        val body = "{ path circle plane xz radius 2; " +
+            "draw curve (vec3(12*sample.u,sin(2*PI*sample.u),0)) render ribbon samples 8; " +
+            "draw path from (time.s) to (time.s-0.2) render ribbon samples 4 " +
+            "{ look { color = rgb(1,0,0); glow additive } } } dryrun"
+        val (text, preview) = particleBlockPreview("compose", body, ParticleComposition::parse)
+
+        assertNull(preview.errorStart, preview.message?.string)
+        assertPreviewColors(text, preview,
+            "at" to Kind.KEYWORD, "~ ~2 ~" to Kind.NUMBER, "{" to Kind.OPERATOR, ";" to Kind.OPERATOR,
+            "draw" to Kind.KEYWORD, "curve" to Kind.KEYWORD, "path" to Kind.KEYWORD, "xz" to Kind.VALUE,
+            "from" to Kind.KEYWORD, "to" to Kind.KEYWORD, "ribbon" to Kind.VALUE, "8" to Kind.NUMBER,
+            "vec3" to Kind.FUNCTION, "sin" to Kind.FUNCTION, "12" to Kind.NUMBER, "PI" to Kind.NUMBER,
+            "sample" to Kind.VARIABLE, "." to Kind.OPERATOR, "u" to Kind.VARIABLE,
+            "look" to Kind.KEYWORD, "rgb" to Kind.FUNCTION, "additive" to Kind.VALUE, "dryrun" to Kind.KEYWORD,
+        )
+    }
+
+    @Test fun emitterBlockPreviewColorsPhasesAndState() {
+        val body = "{ emit stream rate 2 max 16; life 60 ticks; init { let phase = rand01(2); }; " +
+            "state { energy = 0; }; tick { energy = energy+0.05; }; " +
+            "frame { pos = vec3(phase,energy,time.s); }; look { texture minecraft:flame; size 0.2; } }"
+        val (text, preview) = particleBlockPreview("emitter", body, ParticleEmitterBlock::parse)
+
+        assertNull(preview.errorStart, preview.message?.string)
+        assertPreviewColors(text, preview,
+            "stream" to Kind.KEYWORD, "rate" to Kind.KEYWORD, "16" to Kind.NUMBER,
+            "init" to Kind.KEYWORD, "state" to Kind.KEYWORD, "tick" to Kind.KEYWORD, "frame" to Kind.KEYWORD,
+            "let" to Kind.KEYWORD, "phase" to Kind.VARIABLE, "rand01" to Kind.FUNCTION,
+            "energy" to Kind.VARIABLE, "=" to Kind.OPERATOR, "0.05" to Kind.NUMBER,
+            "pos" to Kind.VARIABLE, "vec3" to Kind.FUNCTION, "minecraft:flame" to Kind.VALUE, "0.2" to Kind.NUMBER,
+        )
+    }
+
+    @Test fun unfinishedParticleBlocksKeepTheColorsThroughTheCaret() {
+        val (compose, composePreview) = particleBlockPreview(
+            "compose", "{ draw curve (vec3(12*sample.u,sin(2*PI*sample.u", ParticleComposition::parse,
+        )
+        assertEquals(compose.length, composePreview.errorStart)
+        assertPreviewColors(compose, composePreview, "draw" to Kind.KEYWORD, "sin" to Kind.FUNCTION, "u" to Kind.VARIABLE)
+
+        val (emitter, emitterPreview) = particleBlockPreview(
+            "emitter", "{ emit burst count 8; frame { pos = vec3(time.s, 0", ParticleEmitterBlock::parse,
+        )
+        assertEquals(emitter.length, emitterPreview.errorStart)
+        assertPreviewColors(emitter, emitterPreview, "frame" to Kind.KEYWORD, "vec3" to Kind.FUNCTION, "0" to Kind.NUMBER)
+    }
+
+    @Test fun longComposePreviewKeepsAllSpansInTheSuggestion() {
+        val formula = "1+".repeat(1500) + "1"
+        val body = "{ let a = $formula; let b = $formula; let c = $formula; " +
+            "draw curve (vec3(a,b,c)) render points samples 8 } dryrun"
+        val (text, preview) = particleBlockPreview("compose", body, ParticleComposition::parse)
+
+        assertNull(preview.errorStart, preview.message?.string)
+        assertTrue(preview.spans.size > 9000)
+        assertEquals(CommandPreview.Span(text.length - 6, text.length, Kind.KEYWORD), preview.spans.last())
+        assertEquals(text.length, preview.usageStart)
+
+        val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(Suggestions.empty().join(), text.length))
+        val marker = packet.toSuggestions().list.single(CommandPreview::isMarker)
+        assertEquals(preview, CommandPreview.decode(marker, text.length))
+    }
+
+    private fun particleBlockPreview(
+        verb: String, body: String, parse: (String, TokenSink?) -> Any,
+    ): Pair<String, CommandPreview> {
+        val head = "/pdraw particle $verb "
+        val raw = "demo at ~ ~2 ~ $body"
+        val text = head + raw
+        val input = CommandInput(raw, suggesting = true)
+        val preview = input.parsePreview(head.length) {
+            input.contextualHints()
+            input.name()
+            input.expect("at")
+            input.coordinates(CommandInput.Argument.POSITION)
+            input.readParticleBlock(parse)
+        }
+        return text to preview
+    }
+
+    private fun assertPreviewColors(text: String, preview: CommandPreview, vararg expected: Pair<String, Kind>) {
+        val tokens = preview.spans.map { text.substring(it.start, it.end) to it.kind }
+        assertTrue(preview.spans.zipWithNext().all { (left, right) -> left.end <= right.start })
+        assertTrue(tokens.none { it.second == Kind.STRING }, tokens.toString())
+        for (token in expected) assertTrue(token in tokens, "Missing $token in $tokens")
     }
 
     @Test fun variableValueHintWaitsForWhitespaceAfterTheName() {

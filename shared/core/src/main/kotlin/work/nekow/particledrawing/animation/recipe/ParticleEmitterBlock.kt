@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation.recipe
 
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
 import work.nekow.particledrawing.api.ParticleEmitterPhases
 import work.nekow.particledrawing.api.ParticleRecipe
 
@@ -19,9 +21,11 @@ object ParticleEmitterBlock {
         val dryRun: Boolean,
     )
 
-    fun parse(body: String): Plan {
+    fun parse(body: String): Plan = parse(body, null)
+
+    internal fun parse(body: String, tokens: TokenSink?): Plan {
         require(body.length <= 32_000) { "emitter block: body is too long" }
-        return Parser(body).parse()
+        return Parser(body, tokens).parse()
     }
 
     internal val visualOutputs = setOf(
@@ -37,7 +41,7 @@ object ParticleEmitterBlock {
     private data class Assignment(val name: String, val source: String, val local: Boolean = false)
     private data class Emit(val burst: Boolean, val count: Int, val rate: Int, val max: Int)
 
-    private class Parser(body: String) : ParticleBlockReader(body, "emitter block") {
+    private class Parser(body: String, tokens: TokenSink?) : ParticleBlockReader(body, "emitter block", tokens) {
         private var entries = 0
         private val appearance = linkedMapOf<String, String>()
 
@@ -112,14 +116,15 @@ object ParticleEmitterBlock {
             while (!take("}")) {
                 if (++entries > 256) fail("too many block statements")
                 val local = section != "state" && take("let")
-                val key = word()
+                val static = !local && section == "look" && peek() in staticLook
+                val key = word(if (static) Token.KEYWORD else Token.VARIABLE)
                 if (!(if (local) locals else keys).add(key)) fail("duplicate '$key' in $section")
                 if (local || section == "state") {
                     if (!identifier.matches(key) || key.startsWith("__pd") ||
                         key in setOf("let", "sample", "time", "rand01", "rgb", "mix")) fail("invalid identifier '$key'")
                 }
-                if (!local && section == "look" && key in staticLook) {
-                    val value = word()
+                if (static) {
+                    val value = word(if (key == "size") Token.NUMBER else Token.VALUE)
                     if (key == "size" && value.toDoubleOrNull()?.isFinite() != true) fail("expected numeric size")
                     if (value.isEmpty() || value in setOf("}", "{", "=")) fail("expected value for '$key'")
                     appearance[key] = value
@@ -168,6 +173,6 @@ object ParticleEmitterBlock {
         }
 
         private fun number(max: Int): Int =
-            word().toIntOrNull()?.takeIf { it in 1..max } ?: fail("expected integer in 1..$max")
+            word(Token.NUMBER).toIntOrNull()?.takeIf { it in 1..max } ?: fail("expected integer in 1..$max")
     }
 }

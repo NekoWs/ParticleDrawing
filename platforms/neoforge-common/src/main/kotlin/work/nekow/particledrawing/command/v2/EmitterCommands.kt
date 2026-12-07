@@ -161,7 +161,7 @@ internal object EmitterCommands {
         input.expect("at")
         val location = input.coordinates(CommandInput.Argument.POSITION)
         val plan = try {
-            ParticleEmitterBlock.parse(input.consumeRemaining())
+            input.readParticleBlock(ParticleEmitterBlock::parse)
         } catch (error: IllegalArgumentException) {
             throw LocalizedArgumentException(translation("error.emitter.block", error.message.orEmpty()), error)
         }
@@ -199,9 +199,8 @@ internal object EmitterCommands {
         input.expect("at")
         val location = input.coordinates(CommandInput.Argument.POSITION)
         input.suggest(listOf("{"), keyword = true)
-        val body = input.consumeRemaining()
         val plan = try {
-            ParticleComposition.parse(body)
+            input.readParticleBlock(ParticleComposition::parse)
         } catch (error: IllegalArgumentException) {
             throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
         }

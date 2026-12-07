@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation.recipe
 
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
 import work.nekow.particledrawing.api.ParticleRecipe
 
 /** Authoring layer for grouped draws. The runtime receives ordinary sampled particle recipes. */
@@ -14,7 +16,9 @@ object ParticleComposition {
 
     data class Plan(val lifetime: Int, val dryRun: Boolean, val batches: List<Batch>)
 
-    fun parse(text: String): Plan = Parser(text).parse()
+    fun parse(text: String): Plan = parse(text, null)
+
+    internal fun parse(text: String, tokens: TokenSink?): Plan = Parser(text, tokens).parse()
 
     private sealed interface Statement
     private data class Let(val name: String, val expr: String) : Statement
@@ -31,7 +35,7 @@ object ParticleComposition {
     private data class Life(val ticks: Int) : Statement
     private data object Burst : Statement
 
-    private class Parser(private val input: String) : ParticleBlockReader(input, "compose") {
+    private class Parser(private val input: String, tokens: TokenSink?) : ParticleBlockReader(input, "compose", tokens) {
         private var statements = 0
 
         fun parse(): Plan {
@@ -128,14 +132,14 @@ object ParticleComposition {
             }
             val offsets = buildList {
                 while (take("offset")) {
-                    val axis = word().removePrefix("local.")
+                    val axis = word(Token.VALUE).removePrefix("local.")
                     if (axis !in setOf("x", "y", "z", "radial", "normal", "tangent")) fail("unknown local axis '$axis'")
                     add(axis to scalar())
                     if (size > 16) fail("too many offsets")
                 }
             }
             expect("render")
-            val ribbon = when (val mode = word()) {
+            val ribbon = when (val mode = word(Token.VALUE)) {
                 "ribbon" -> true
                 "points" -> false
                 else -> fail("unknown render mode '$mode'")
@@ -158,7 +162,7 @@ object ParticleComposition {
 
         private fun plane(): String {
             if (!take("plane")) return "xz"
-            val plane = word()
+            val plane = word(Token.VALUE)
             if (plane !in setOf("xy", "xz", "yz")) fail("unknown plane '$plane'")
             return plane
         }
@@ -167,7 +171,7 @@ object ParticleComposition {
             val rotations = mutableListOf<Pair<Char, String>>()
             do {
                 if (rotations.size == 16) fail("too many rotations")
-                val name = word()
+                val name = word(Token.FUNCTION)
                 if (name !in setOf("rotate_x", "rotate_y", "rotate_z")) fail("unknown transform '$name'")
                 rotations += name.last().uppercaseChar() to parenthesized()
             } while (take(",").also { if (it) expect("then") })
@@ -191,7 +195,7 @@ object ParticleComposition {
                         expect("=")
                         expression()
                     }
-                    "texture", "style", "glow" -> word()
+                    "texture", "style", "glow" -> word(Token.VALUE)
                     "size" -> number()
                     else -> fail("unknown look field '$key'")
                 }
@@ -202,14 +206,14 @@ object ParticleComposition {
 
         private fun scalar(): String = if (peek() == "(") parenthesized() else number()
 
-        private fun number(): String = word().also {
+        private fun number(): String = word(Token.NUMBER).also {
             if (it.toDoubleOrNull()?.isFinite() != true) fail("expected number or parenthesized expression")
         }
 
         private fun integer(min: Int, max: Int): Int =
-            word().toIntOrNull()?.takeIf { it in min..max } ?: fail("expected integer in $min..$max")
+            word(Token.NUMBER).toIntOrNull()?.takeIf { it in min..max } ?: fail("expected integer in $min..$max")
 
-        private fun identifier(): String = word().also {
+        private fun identifier(): String = word(Token.VARIABLE).also {
             if (!identifierPattern.matches(it) || it in setOf("sample", "time", "path") || it.startsWith("__pd")) {
                 fail("invalid composition identifier '$it'")
             }

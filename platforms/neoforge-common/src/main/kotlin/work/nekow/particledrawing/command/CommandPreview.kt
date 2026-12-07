@@ -44,13 +44,18 @@ internal data class CommandPreview(
         val header = spans.joinToString(";", prefix = "$MARKER${errorStart ?: -1};") {
             "${it.start},${it.end},${it.kind.ordinal}"
         }
-        val tooltip = Component.literal(if (usageStart == null) header else "$header;@$usageStart")
+        val parts = (if (usageStart == null) header else "$header;@$usageStart").chunked(MAX_HEADER_PART)
+        val tooltip = Component.literal(parts.first())
         message?.let(tooltip::append)
+        // The suggestion tooltip is encoded as NBT, whose individual strings have a byte limit.
+        for (i in 1 until parts.size) tooltip.append(Component.literal(CONTINUATION + parts[i]))
         return Suggestions(range, listOf(Suggestion(range, "", tooltip)) + suggestions.list)
     }
 
     companion object {
         private const val MARKER = "particledrawing:command_preview/"
+        private const val CONTINUATION = "particledrawing:command_preview_part/"
+        private const val MAX_HEADER_PART = 32_000
 
         fun isMarker(suggestion: Suggestion): Boolean =
             (suggestion.tooltip as? Component)?.plainCopy()?.string?.startsWith(MARKER) == true
@@ -59,7 +64,13 @@ internal data class CommandPreview(
             val tooltip = suggestion.tooltip as? Component ?: return null
             val header = tooltip.plainCopy().string
             if (!header.startsWith(MARKER)) return null
-            val fields = header.removePrefix(MARKER).split(';')
+            val fields = buildString {
+                append(header.removePrefix(MARKER))
+                for (part in tooltip.siblings) {
+                    val text = part.plainCopy().string
+                    if (text.startsWith(CONTINUATION)) append(text.removePrefix(CONTINUATION))
+                }
+            }.split(';')
             val errorStart = fields.first().toIntOrNull()?.takeIf { it in 0..length }
             val usageStart = fields.last().takeIf { it.startsWith('@') }?.substring(1)
                 ?.toIntOrNull()?.takeIf { it in 0..length }
@@ -71,7 +82,8 @@ internal data class CommandPreview(
                 val kind = parts[2].toIntOrNull()?.let(Kind.entries::getOrNull) ?: return@mapNotNull null
                 Span(start, end, kind).takeIf { start in 0 until end && end <= length }
             }
-            return CommandPreview(spans, errorStart, tooltip.siblings.firstOrNull(), usageStart)
+            val message = tooltip.siblings.firstOrNull()?.takeUnless { it.plainCopy().string.startsWith(CONTINUATION) }
+            return CommandPreview(spans, errorStart, message, usageStart)
         }
     }
 }

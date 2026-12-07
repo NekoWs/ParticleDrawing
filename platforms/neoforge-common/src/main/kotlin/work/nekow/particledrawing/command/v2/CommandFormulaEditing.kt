@@ -51,12 +51,13 @@ internal object CommandFormulaEditing {
             return offset(index + (column ?: 1) - 1)
         }
 
-        fun spans(): List<Span> = tokens.findAll(value).map { match ->
+        fun spans(extraFunctions: Set<String> = emptySet()): List<Span> = tokens.findAll(value).map { match ->
             val word = match.value
             val kind = when {
                 word.startsWith('"') -> Kind.STRING
                 word in constants || word.first().isDigit() || word.startsWith('.') && word.length > 1 -> Kind.NUMBER
-                word in BuiltinRegistry.names && value.substring(match.range.last + 1).trimStart().startsWith('(') -> Kind.FUNCTION
+                (word in BuiltinRegistry.names || word in extraFunctions) &&
+                    value.substring(match.range.last + 1).trimStart().startsWith('(') -> Kind.FUNCTION
                 identifier.matches(word) || word.startsWith('{') -> Kind.VARIABLE
                 else -> Kind.OPERATOR
             }

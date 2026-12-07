@@ -14,6 +14,8 @@ import net.minecraft.commands.arguments.selector.EntitySelector
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentUtils
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.animation.script.parseStatements
@@ -589,6 +591,33 @@ internal class CommandInput(
     /** 当前位置之后的原始文本。 */
     fun remainingRaw(): String = reader.string.substring(start())
 
+    fun <T> readParticleBlock(parse: (String, ParticleBlockReader.TokenSink?) -> T): T {
+        val body = remainingRaw().trimEnd()
+        val from = reader.cursor
+        reader.cursor = reader.totalLength
+        val tokens = if (suggesting) ParticleBlockReader.TokenSink { start, end, token ->
+            when (token) {
+                Token.EXPRESSION -> {
+                    val formula = CommandFormulaEditing.Text(body.substring(start, end), from + start, quoted = false)
+                    spans += formula.spans(PARTICLE_BLOCK_FUNCTIONS)
+                }
+                Token.KEYWORD -> spans += Span(from + start, from + end, Kind.KEYWORD)
+                Token.VALUE -> spans += Span(from + start, from + end, Kind.VALUE)
+                Token.NUMBER -> spans += Span(from + start, from + end, Kind.NUMBER)
+                Token.FUNCTION -> spans += Span(from + start, from + end, Kind.FUNCTION)
+                Token.VARIABLE -> spans += Span(from + start, from + end, Kind.VARIABLE)
+                Token.OPERATOR -> spans += Span(from + start, from + end, Kind.OPERATOR)
+            }
+        } else null
+        argumentHint = null
+        return try {
+            parse(body, tokens)
+        } catch (failure: IllegalArgumentException) {
+            tokenStart = (failure as? ParticleBlockReader.ParseFailure)?.let { from + it.offset } ?: raw.length
+            throw failure
+        }
+    }
+
     /** 取走剩余原文并走到命令末尾，供程序模板保存动作段。 */
     fun consumeRemaining(): String {
         val text = remainingRaw().trim()
@@ -630,6 +659,7 @@ internal class CommandInput(
     private class PendingArgument : RuntimeException(null, null, false, false)
 
     companion object {
+        private val PARTICLE_BLOCK_FUNCTIONS = setOf("rgb", "mix", "rand01")
         private val NAME = Regex("[A-Za-z0-9_.:-]{1,64}")
         private val DECIMAL = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
         private val NUMBER_PREFIXES = setOf("-", "+", ".", "-.", "+.")

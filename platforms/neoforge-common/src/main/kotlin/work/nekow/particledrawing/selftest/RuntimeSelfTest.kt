@@ -1,8 +1,12 @@
 package work.nekow.particledrawing.selftest
 
 import com.mojang.brigadier.StringReader
+import com.mojang.brigadier.suggestion.Suggestions
+import io.netty.buffer.Unpooled
 import net.minecraft.commands.CommandSource
+import net.minecraft.network.RegistryFriendlyByteBuf
 import net.minecraft.network.chat.Component
+import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import net.minecraft.commands.arguments.EntityArgument
 import net.minecraft.commands.arguments.coordinates.LocalCoordinates
 import net.minecraft.core.BlockPos
@@ -22,6 +26,7 @@ import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.command.v2.ProgramTemplates
 import work.nekow.particledrawing.command.CommandParticleRecipes
+import work.nekow.particledrawing.command.CommandPreview
 import work.nekow.particledrawing.command.help.HelpCommands
 import work.nekow.particledrawing.core.runtime.RuntimeDefinitions
 import work.nekow.particledrawing.core.easing.EasingType
@@ -142,6 +147,23 @@ object RuntimeSelfTest {
                 server.commands.dispatcher.parse(command, source),
             ).join().list.map { it.text }
 
+            check("Long command preview survives the Minecraft suggestion packet codec") {
+                val length = 9_000
+                val preview = CommandPreview(
+                    List(length) { CommandPreview.Span(it, it + 1, CommandPreview.Kind.NUMBER) },
+                    message = Component.literal("preview"), usageStart = length,
+                )
+                val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(Suggestions.empty().join(), length))
+                val buffer = RegistryFriendlyByteBuf(Unpooled.buffer(), server.registryAccess())
+                try {
+                    ClientboundCommandSuggestionsPacket.STREAM_CODEC.encode(buffer, packet)
+                    val marker = ClientboundCommandSuggestionsPacket.STREAM_CODEC.decode(buffer)
+                        .toSuggestions().list.single(CommandPreview::isMarker)
+                    CommandPreview.decode(marker, length) == preview
+                } finally {
+                    buffer.release()
+                }
+            }
 
             check("Composed draw command with ribbon batches and path attachments") {
                 val root = "pdraw particle compose compose_check at ~ ~7 ~"
