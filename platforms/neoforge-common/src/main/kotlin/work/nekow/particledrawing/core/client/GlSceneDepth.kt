@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.client
 
 import org.apache.logging.log4j.LogManager
 import org.joml.Matrix4f
+import org.joml.Vector4f
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryStack
 import kotlin.math.roundToInt
@@ -17,6 +18,7 @@ internal class GlSceneDepth : AutoCloseable {
     private var depthWidth = 0
     private var depthHeight = 0
     private var program: GlParticleProgram? = null
+    private var viewportProgram: GlParticleProgram? = null
     private var uniforms = 0
     private var vao = 0
     private var failed = false
@@ -27,22 +29,24 @@ internal class GlSceneDepth : AutoCloseable {
         distantTexture: Int = distant?.textureId ?: 0,
     ): Attachment? {
         if (failed || depthTexture <= 0 || width <= 0 || height <= 0) return null
-        val scaleX = if (ShaderCompat.postShaderParticles()) ShaderDepthViewport.scaleX() else 1f
-        val scaleY = if (ShaderCompat.postShaderParticles()) ShaderDepthViewport.scaleY() else 1f
+        val mapping = ShaderDepthViewport.current()
         val distantDepth = distant?.takeIf { distantTexture > 0 && depthTexture != distantTexture }
-        if (distantDepth == null && scaleX == 1f && scaleY == 1f) return null
+        if (distantDepth == null && mapping == ShaderDepthViewport.identity) return null
         return try {
             GlParticleState().use {
                 val merged = resolveDepth(depthTexture, width, height)
-                val read = source ?: GlParticleFramebuffer().also { source = it }
                 val draw = target ?: GlParticleFramebuffer().also { target = it }
-                read.bind(GL_READ_FRAMEBUFFER, colorTexture, depthTexture)
                 draw.bind(GL_DRAW_FRAMEBUFFER, colorTexture, merged.id)
                 glDisable(GL_SCISSOR_TEST)
-                // Iris may enlarge the final color while retaining depth in the lower-left viewport.
-                val sourceWidth = (width * scaleX).roundToInt().coerceIn(1, width)
-                val sourceHeight = (height * scaleY).roundToInt().coerceIn(1, height)
-                glBlitFramebuffer(0, 0, sourceWidth, sourceHeight, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST)
+                if (mapping.offsetX == 0f && mapping.offsetY == 0f) {
+                    val read = source ?: GlParticleFramebuffer().also { source = it }
+                    read.bind(GL_READ_FRAMEBUFFER, colorTexture, depthTexture)
+                    val sourceWidth = (width * mapping.scale.x).roundToInt().coerceIn(1, width)
+                    val sourceHeight = (height * mapping.scale.y).roundToInt().coerceIn(1, height)
+                    glBlitFramebuffer(0, 0, sourceWidth, sourceHeight, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST)
+                } else {
+                    remapDepth(depthTexture, width, height, mapping)
+                }
 
                 if (distantDepth != null) {
                     drawDistantDepth(width, height, projection, reversedDepth, distantDepth, distantTexture)
@@ -56,18 +60,22 @@ internal class GlSceneDepth : AutoCloseable {
         }
     }
 
+    private fun remapDepth(texture: Int, width: Int, height: Int, mapping: ShaderDepthViewport.Mapping) {
+        val shader = viewportProgram ?: createViewportProgram().also { viewportProgram = it }
+        beginDepthDraw(width, height, GL_ALWAYS)
+        shader.use()
+        shader.int("InSampler", 0)
+        shader.vector("DepthTransform", Vector4f(mapping.scale.x, mapping.scale.y, mapping.offsetX, mapping.offsetY))
+        bindGlParticleTexture(0, texture)
+        glDrawArrays(GL_TRIANGLES, 0, 3)
+    }
+
     private fun drawDistantDepth(
         width: Int, height: Int, projection: Matrix4f, reversedDepth: Boolean,
         distant: DistantTerrainDepth.Frame, distantTexture: Int,
     ) {
         val shader = program ?: createProgram().also { program = it }
-        glViewport(0, 0, width, height)
-        glColorMask(false, false, false, false)
-        glDisable(GL_CULL_FACE)
-        glDisable(GL_STENCIL_TEST)
-        glEnable(GL_DEPTH_TEST)
-        glDepthFunc(if (reversedDepth) GL_GEQUAL else GL_LEQUAL)
-        glDepthMask(true)
+        beginDepthDraw(width, height, if (reversedDepth) GL_GEQUAL else GL_LEQUAL)
         shader.use()
         shader.matrix("ProjMat", projection)
         shader.int("InSampler", 0)
@@ -79,8 +87,19 @@ internal class GlSceneDepth : AutoCloseable {
                 distant.projection.m22(), distant.projection.m32(), encoding, 0f,
             ), GL_STREAM_DRAW)
         }
-        glBindVertexArray(vao)
         glDrawArrays(GL_TRIANGLES, 0, 3)
+    }
+
+    private fun beginDepthDraw(width: Int, height: Int, comparison: Int) {
+        if (vao == 0) vao = glGenVertexArrays()
+        glBindVertexArray(vao)
+        glViewport(0, 0, width, height)
+        glColorMask(false, false, false, false)
+        glDisable(GL_CULL_FACE)
+        glDisable(GL_STENCIL_TEST)
+        glEnable(GL_DEPTH_TEST)
+        glDepthFunc(comparison)
+        glDepthMask(true)
     }
 
     private fun resolveDepth(texture: Int, width: Int, height: Int): GlParticleTexture {
@@ -105,8 +124,18 @@ internal class GlSceneDepth : AutoCloseable {
         """.trimIndent(), emptyList()).also {
             it.bindBlock("PDDistantProjection", 0)
             uniforms = glGenBuffers()
-            vao = glGenVertexArrays()
         }
+    }
+
+    private fun createViewportProgram(): GlParticleProgram {
+        val include = checkNotNull(javaClass.getResource("/assets/particledrawing/shaders/include/viewport_depth.glsl")).readText()
+        return GlParticleProgram("viewport_depth", VERTEX, """
+            #version 150
+            uniform sampler2D InSampler;
+            uniform vec4 DepthTransform;
+            $include
+            void main() { gl_FragDepth = sampleViewportDepth(InSampler, DepthTransform); }
+        """.trimIndent(), emptyList())
     }
 
     override fun close() {
@@ -118,6 +147,8 @@ internal class GlSceneDepth : AutoCloseable {
         depth = null
         program?.close()
         program = null
+        viewportProgram?.close()
+        viewportProgram = null
         if (uniforms != 0) glDeleteBuffers(uniforms)
         uniforms = 0
         if (vao != 0) glDeleteVertexArrays(vao)

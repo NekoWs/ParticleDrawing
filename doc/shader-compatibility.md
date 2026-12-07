@@ -20,6 +20,10 @@
 
 ## 客户端实测
 
+iterationRP Alpha 0.8.31 的内置 FSR2 将手持物和场景深度写入纹理左下角的低分辨率区域，并在投影上加逐帧抖动。ParticleDrawing 从 Iris 读取当前帧的缩放和抖动，将深度映射到最终画面的坐标后绘制粒子。NeoForge 26.3 搭配 Iris 1.11.7，在 50% 渲染比例下验证了钻石剑与半透明、加色粒子交叠的边缘。带独立投影或输出裁切的自定义分辨率另有坐标变换。
+
+光影包采用同样的左下角映射时，也可以从超分模组取得缩放和抖动。在同一测试实例中关闭包内 FSR2，改用 Super Resolution 0.9.3-alpha.1 的 FSR3，验证了剑的遮挡轮廓。这个版本组合在 ParticleDrawing 修复前后的两次测试中都把世界颜色渲染为黑色。[Super Resolution 0.9.3-alpha.1](https://modrinth.com/mod/superresolution/version/85N3oV5y)
+
 NeoForge 26.2 的正式客户端使用固定相机，比较同一房间产生粒子前后的帧缓冲。房间内有遮挡墙、半透明重叠区、贴图、实例、两种光源和场景材质。光影包按 Modrinth 的 Iris 下载榜选择，版本记录对应实际加载的文件。[Modrinth 光影包下载榜](https://modrinth.com/shaders?g=categories%3Airis&s=downloads)
 
 | 光影包 | 通过近场遮挡、穿墙、透明叠色、加色、贴图和实例测试的版本 |

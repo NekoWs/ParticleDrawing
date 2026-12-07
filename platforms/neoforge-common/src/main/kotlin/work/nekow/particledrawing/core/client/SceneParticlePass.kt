@@ -98,7 +98,9 @@ object SceneParticlePass {
         worldDepthPreserved = true
     }
 
-    private fun copyWorldDepth(target: RenderTarget): SceneTextureView {
+    private fun copyWorldDepth(
+        target: RenderTarget, mapping: ShaderDepthViewport.Mapping = ShaderDepthViewport.current(),
+    ): SceneTextureView {
         val depth = requireNotNull(target.depthTexture)
         val device = RenderSystem.getDevice()
         val saved = savedWorldDepth?.takeIf {
@@ -111,7 +113,7 @@ object SceneParticlePass {
             device.createTextureView(copy).also { savedWorldDepth = it }
         }
         val encoder = device.createCommandEncoder()
-        if (!ShaderDepthViewport.scaled()) {
+        if (mapping == ShaderDepthViewport.identity) {
             encoder.copyTextureToTexture(depth, saved.texture(), 0, 0, 0, 0, 0, target.width, target.height)
         } else {
             val color = requireNotNull(target.colorTextureView)
@@ -128,15 +130,16 @@ object SceneParticlePass {
                     .withCull(false)
                     .build()
             }
-            val scale = MemoryStack.stackPush().use { stack ->
+            val transform = MemoryStack.stackPush().use { stack ->
                 val data = stack.calloc(16)
-                data.putFloat(0, ShaderDepthViewport.scaleX()).putFloat(4, ShaderDepthViewport.scaleY())
+                data.putFloat(0, mapping.scale.x).putFloat(4, mapping.scale.y)
+                    .putFloat(8, mapping.offsetX).putFloat(12, mapping.offsetY)
                 encoder.transientMemory().uploadGpu(data, device.deviceInfo.limits().minUniformOffsetAlignment().toLong(),
                     SceneGpuBuffer.USAGE_UNIFORM)
             }
             encoder.particleDepthPass(color, saved).use { pass ->
                 pass.useScenePipeline(pipeline)
-                pass.setUniform("PDDepthViewport", scale)
+                pass.setUniform("PDDepthViewport", transform)
                 pass.bindSceneTexture("InSampler", requireNotNull(target.depthTextureView),
                     RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.NEAREST))
                 pass.draw(3, 1, 0, 0)
@@ -170,10 +173,11 @@ object SceneParticlePass {
         val distantView = distant?.let {
             it.textureView as? SceneTextureView ?: ParticleDistantDepthPass.view(it.textureId, worldDepth)
         }?.takeUnless { it.isClosed || it.texture() === worldDepth.texture() }
+        val mapping = if (worldDepthPreserved) ShaderDepthViewport.identity else ShaderDepthViewport.current()
         val depth = when {
             worldDepthPreserved -> requireNotNull(savedWorldDepth)
             irisColor != null || distantView != null || !SceneParticleQuads.opaqueWorld.isEmpty ||
-                ShaderDepthViewport.scaled() -> copyWorldDepth(target)
+                mapping != ShaderDepthViewport.identity -> copyWorldDepth(target, mapping)
             else -> worldDepth
         }
         worldDepthPreserved = false

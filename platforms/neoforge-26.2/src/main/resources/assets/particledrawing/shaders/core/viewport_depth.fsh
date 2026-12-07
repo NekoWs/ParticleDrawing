@@ -1,8 +1,10 @@
 #version 330
 
+#moj_import <particledrawing:viewport_depth.glsl>
+
 uniform sampler2D InSampler;
-layout(std140) uniform PDDepthViewport { vec2 DepthScale; };
+layout(std140) uniform PDDepthViewport { vec4 DepthTransform; };
 
 void main() {
-    gl_FragDepth = texelFetch(InSampler, ivec2(gl_FragCoord.xy * DepthScale), 0).r;
+    gl_FragDepth = sampleViewportDepth(InSampler, DepthTransform);
 }
