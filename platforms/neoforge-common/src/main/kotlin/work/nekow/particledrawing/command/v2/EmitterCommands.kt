@@ -37,10 +37,12 @@ internal object EmitterCommands {
     private val startModes = setOf("standard", "instanced", "synced")
     private val burstModes = startModes + "gpu"
 
-    private data class Launch(val burst: Boolean, val mode: String) {
+    private data class Launch(val burst: Boolean, val mode: String? = null) {
         fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> UUID =
             ServerParticleSources.prepareStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
                 when (mode) {
+                    null -> if (draft.recipe.visual.sceneMaterial.active) ParticleRecipeMode.STANDARD
+                        else ParticleRecipeMode.INSTANCED
                     "instanced" -> ParticleRecipeMode.INSTANCED
                     "gpu" -> ParticleRecipeMode.GPU
                     else -> ParticleRecipeMode.STANDARD
@@ -175,22 +177,21 @@ internal object EmitterCommands {
                     maxAlive = plan.maxAlive, state = plan.state, motion = plan.motion, phases = plan.phases,
                 ),
             )
-            install(source, dimension, name, draft, Launch(plan.burst, "instanced"), plan.dryRun)
+            install(source, dimension, name, draft, Launch(plan.burst), plan.dryRun)
         }
     }
 
-    private fun blockAppearance(look: Map<String, String>): Map<String, String> {
-        if (look.isEmpty()) return emptyMap()
-        val arguments = look.entries.joinToString(" ") { (field, value) ->
-            if (field != "glow") "$field " + CommandInput.quote(value) else when (value) {
-                "additive" -> "glow additive"
-                "normal" -> "glow"
-                "none" -> "glow false"
-                else -> throw LocalizedArgumentException(translation("error.compose.glow", value))
+    private fun blockAppearance(look: Map<String, String>): Map<String, String> = buildMap {
+        for ((field, value) in look) {
+            when (field) {
+                "glow" -> {
+                    put("glow", (value != "none").toString())
+                    if (value == "additive") put("additive", "true")
+                }
+                "size" -> put("size_world", "$value,$value")
+                else -> put(field, value)
             }
         }
-        val input = CommandInput(arguments)
-        return CommandLook.parse(input, setOf("texture", "style", "size", "glow", "additive")).also { input.finish() }
     }
 
     fun compose(input: CommandInput, source: CommandSourceStack): () -> Int {
@@ -207,7 +208,7 @@ internal object EmitterCommands {
         }
         return command {
             val anchor = RecipeAnchor(location.getPosition(source))
-            val launch = Launch(burst = true, mode = "instanced")
+            val launch = Launch(burst = true)
             val previous = CommandParticleRecipes.snapshot(dimension).filterValues { it.composition == name }
             val intended = plan.batches.mapIndexed { index, batch ->
                 val key = if (index == 0) name else "$name." + (index + 1)

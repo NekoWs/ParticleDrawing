@@ -24,6 +24,8 @@ import work.nekow.particledrawing.api.CurveChannel
 import work.nekow.particledrawing.api.Draw
 import work.nekow.particledrawing.api.ParticleGroup
 import work.nekow.particledrawing.api.ParticleManager
+import work.nekow.particledrawing.api.ParticleSceneMaterial
+import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.command.v2.ProgramTemplates
@@ -234,6 +236,82 @@ object RuntimeSelfTest {
                         candidates("$root { draw ") == candidates("pdraw particle draw ")
                 } finally {
                     CommandParticleRecipes.remove(dimension, listOf(name, curveName, textName).filter {
+                        CommandParticleRecipes.find(dimension, it) != null
+                    })
+                }
+            }
+
+            check("组合绘制与区块发射器使用同一套场景材质") {
+                val name = "material_check"
+                val emitter = "material_block"
+                val point = "$name.2"
+                val root = "pdraw particle compose $name at 0 0 0"
+                val paint = "look { emission 2; depth_fade 0.5; distortion 4; dispersion 0.5; refraction_tint 0.25; }"
+                val draws = "draw line from 0 0 0 to 1 0 0 render ribbon samples 3; " +
+                    "draw dot render points samples 1 { look { emission 0; depth_fade 0; distortion 0; } }"
+                val compose = "$root { $paint $draws }"
+                val emitterRoot = "pdraw particle emitter $emitter at 0 0 0 { emit burst count 1;"
+                val spawner = "$emitterRoot look { emission 2; } }"
+                val expected = ParticleSceneMaterial(0.5f, 4f, 0.5f, 0.25f, 2f)
+                try {
+                    if (run("$compose dryrun") != 2 || CommandParticleRecipes.find(dimension, name) != null ||
+                        run(compose) != 2 || run(spawner) != 1) return@check false
+                    val ribbon = CommandParticleRecipes.get(dimension, name)
+                    val dot = CommandParticleRecipes.get(dimension, point)
+                    val block = CommandParticleRecipes.get(dimension, emitter)
+                    val lookInput = "$root { look { refraction_"
+                    val candidates = server.commands.dispatcher.getCompletionSuggestions(
+                        server.commands.dispatcher.parse(lookInput, source),
+                    ).join().list.map { it.text }
+                    ribbon.recipe.visual.sceneMaterial == expected && ribbon.recipe.strandSamples == 3 &&
+                        ribbon.recipe.visual.glowing && ribbon.recipe.visual.additive && ribbon.activeHandles().size == 1 &&
+                        dot.recipe.visual.sceneMaterial == ParticleSceneMaterial(dispersion = 0.5f, refractionTint = 0.25f) &&
+                        !dot.recipe.visual.sceneMaterial.active && dot.activeHandles().size == 1 &&
+                        block.recipe.visual.sceneMaterial == ParticleSceneMaterial(emission = 2f) &&
+                        !block.recipe.visual.glowing && !block.recipe.visual.emitsLight && block.activeHandles().size == 1 &&
+                        run("$root { look { emission 9; } $draws }") == 0 &&
+                        run("$emitterRoot look { emission 9; } }") == 0 &&
+                        CommandParticleRecipes.get(dimension, name) === ribbon &&
+                        CommandParticleRecipes.get(dimension, emitter) === block &&
+                        "refraction_tint" in candidates
+                } finally {
+                    CommandParticleRecipes.remove(dimension, listOf(name, point, emitter).filter {
+                        CommandParticleRecipes.find(dimension, it) != null
+                    })
+                }
+            }
+
+            check("直束保留场景材质") {
+                val name = "beam_material"
+                val beam = "pdraw particle draw beam from -1 0 0 to 1 0 0 look emission 2"
+                val look = "emission 2 depth_fade 0.5 distortion 4 dispersion 0.5 refraction_tint 0.25"
+                try {
+                    if (run("$beam dryrun") != 1 ||
+                        run("pdraw draw beam as $name from -1 0 0 to 1 0 0 look $look") != 1) return@check false
+                    val group = CommandParticleGroups.get(dimension, name)?.group ?: return@check false
+                    val engine = group.manager.getEngine()
+                    val member = engine.getGroup(group.id)?.memberIds()?.singleOrNull() ?: return@check false
+                    engine.getParticle(member)?.visual()?.sceneMaterial == ParticleSceneMaterial(0.5f, 4f, 0.5f, 0.25f, 2f)
+                } finally {
+                    CommandParticleGroups.delete(dimension, name)
+                }
+            }
+
+            check("区块外观保留内置样式与带空格的贴图名") {
+                val name = "block_style"
+                val emitter = "block_texture"
+                val composed = "pdraw particle compose $name at 0 0 0 { draw dot render points samples 1; " +
+                    "look { style soft_dot; size 0.7; glow normal; emission 6; } }"
+                val spawner = """pdraw particle emitter $emitter at 0 0 0 { emit burst count 1; look { texture "spark atlas"; } }"""
+                try {
+                    run(composed) == 1 &&
+                        CommandParticleRecipes.get(dimension, name).recipe.visual.let {
+                            it.texture == ParticleStyle.SOFT_DOT.textureName && it.glowing && !it.additive
+                        } &&
+                        run(spawner) == 1 &&
+                        CommandParticleRecipes.get(dimension, emitter).recipe.visual.texture == "spark atlas"
+                } finally {
+                    CommandParticleRecipes.remove(dimension, listOf(name, emitter).filter {
                         CommandParticleRecipes.find(dimension, it) != null
                     })
                 }

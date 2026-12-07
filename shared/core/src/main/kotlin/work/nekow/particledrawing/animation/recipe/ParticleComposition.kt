@@ -27,13 +27,15 @@ object ParticleComposition {
         try {
             Parser(text, null) { from, candidates ->
                 val prefix = text.substring(from)
-                if (text.getOrNull(from - 1)?.isWhitespace() == true && prefix.all { it.isLetter() }) {
+                val previous = text.getOrNull(from - 1)
+                if (previous != null && (previous.isWhitespace() || previous in "{;") &&
+                    prefix.all { it.isLetterOrDigit() || it == '_' }) {
                     val options = candidates.filter { it.startsWith(prefix, ignoreCase = true) && it != prefix }
                     if (options.isNotEmpty()) result = from to options
                 }
             }.parse()
         } catch (_: IllegalArgumentException) {
-            // The cursor can be at a missing or partially typed shape.
+            // The cursor can be at a missing or partially typed keyword.
         }
         return result
     }
@@ -55,7 +57,7 @@ object ParticleComposition {
     private data object Burst : Statement
 
     private class Parser(
-        private val input: String, tokens: TokenSink?, private val suggestDraw: ((Int, Collection<String>) -> Unit)? = null,
+        private val input: String, tokens: TokenSink?, private val suggest: ((Int, Collection<String>) -> Unit)? = null,
     ) :
         ParticleBlockReader(input, "compose", tokens) {
         private var statements = 0
@@ -125,7 +127,7 @@ object ParticleComposition {
         }
 
         private fun draw(depth: Int): Draw {
-            suggestDraw?.invoke(nextOffset(), ComposeFigure.shapes)
+            suggest?.invoke(nextOffset(), ComposeFigure.shapes)
             val kind = word()
             if (kind !in ComposeFigure.shapes) fail("unknown shape '$kind'")
             var plane = "xz"
@@ -136,7 +138,7 @@ object ParticleComposition {
                     expect("radius")
                     listOf(scalar())
                 }
-                "curve", "expr" -> listOf(drawFormula(curveTerminators, suggestDraw != null))
+                "curve", "expr" -> listOf(drawFormula(curveTerminators, suggest != null))
                 "path" -> when {
                     take("at") -> listOf(parenthesized())
                     take("from") -> {
@@ -162,7 +164,7 @@ object ParticleComposition {
             }
             val offsets = buildList {
                 while (true) {
-                    suggestDraw?.invoke(nextOffset(), curveTerminators)
+                    suggest?.invoke(nextOffset(), curveTerminators)
                     if (!take("offset")) break
                     val axis = word(Token.VALUE).removePrefix("local.")
                     if (axis !in setOf("x", "y", "z", "radial", "normal", "tangent")) fail("unknown local axis '$axis'")
@@ -216,6 +218,7 @@ object ParticleComposition {
             val values = linkedMapOf<String, String>()
             while (!take("}")) {
                 if (++statements > 256) fail("too many composition statements")
+                suggest?.invoke(nextOffset(), (ParticleBlockLook.staticFields + ParticleBlockLook.dynamicFields + "let") - values.keys)
                 val key = word()
                 if (key == "let") {
                     lets += declaration()
@@ -223,15 +226,11 @@ object ParticleComposition {
                 }
                 if (key in values) fail("duplicate look field '$key'")
                 values[key] = when (key) {
-                    "color", "alpha", "scale" -> {
+                    in ParticleBlockLook.dynamicFields -> {
                         expect("=")
                         expression()
                     }
-                    "texture", "style" -> word(Token.VALUE)
-                    "glow" -> word(Token.VALUE).also {
-                        if (it !in setOf("additive", "normal", "none")) fail("unknown glow mode '$it'")
-                    }
-                    "size" -> number()
+                    in ParticleBlockLook.staticFields -> ParticleBlockLook.read(this, key)
                     else -> fail("unknown look field '$key'")
                 }
             }

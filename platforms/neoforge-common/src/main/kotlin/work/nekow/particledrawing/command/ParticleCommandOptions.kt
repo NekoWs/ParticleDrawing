@@ -8,6 +8,7 @@ import work.nekow.particledrawing.api.Draw
 import work.nekow.particledrawing.api.ParticleCurve
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleSceneMaterial
+import work.nekow.particledrawing.api.ParticleSceneMaterialField
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleTrailGeometry
 import work.nekow.particledrawing.api.ParticleTrailProfile
@@ -33,7 +34,7 @@ internal data class ParticleCommandOptions(
 )
 
 internal object ParticleCommandOptionParser {
-    private val sceneMaterialKeys = setOf("depth_fade", "distortion", "dispersion", "refraction_tint", "emission")
+    val sceneMaterialKeys = ParticleSceneMaterialField.entries.mapTo(linkedSetOf()) { it.key }
 
     val appearanceKeys = setOf(
         "color", "gradient", "scale", "style", "texture", "uv", "size", "size_world", "size_relative", "billboard", "spin",
@@ -41,8 +42,7 @@ internal object ParticleCommandOptionParser {
         "size_curve", "red_curve", "green_curve", "blue_curve", "light_curve", "spot",
         "light_dir", "light_range", "light_falloff", "align_velocity", "stretch", "soft", "trail", "trail_sides",
         "trail_linger", "trail_width", "trail_color", "trail_profile", "trail_twist", "trail_length", "trail_head", "model",
-        "depth_fade", "distortion", "dispersion", "refraction_tint", "emission",
-    )
+    ) + sceneMaterialKeys
     fun parse(values: Map<String, String>): ParticleCommandOptions {
         if (values.isEmpty()) return ParticleCommandOptions()
         requireLocalized("spin_space" !in values || "spin" in values) { translation("error.command.spin_space") }

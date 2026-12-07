@@ -1,0 +1,33 @@
+package work.nekow.particledrawing.animation.recipe
+
+import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
+import work.nekow.particledrawing.api.ParticleSceneMaterialField
+import work.nekow.particledrawing.api.ParticleStyle
+
+internal object ParticleBlockLook {
+    private val sceneMaterialFields = ParticleSceneMaterialField.entries.associateBy { it.key }
+    val staticFields = setOf("texture", "style", "glow", "size") + sceneMaterialFields.keys
+    val dynamicFields = setOf("color", "alpha", "scale")
+    private val styles = ParticleStyle.entries.mapTo(hashSetOf()) { it.name.lowercase() }
+    private val decimal = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+    fun read(input: ParticleBlockReader, field: String): String = with(input) {
+        val material = sceneMaterialFields[field]
+        val numeric = material != null || field == "size"
+        val start = nextOffset()
+        val value = if (field == "texture" && peek().startsWith('"')) value()
+            else word(if (numeric) Token.NUMBER else Token.VALUE)
+        if (value.isEmpty() || value in setOf("}", "{", "(", ")", "=", ",")) fail("expected value for '$field'", start)
+        if (material != null) {
+            val amount = value.takeIf(decimal::matches)?.toDoubleOrNull()
+            if (amount == null || amount !in 0.0..material.max.toDouble()) {
+                fail("'$field' must be in 0..${material.max}", start)
+            }
+        } else if (numeric && (!decimal.matches(value) || value.toFloatOrNull()?.isFinite() != true)) {
+            fail("expected numeric $field", start)
+        }
+        if (field == "glow" && value !in setOf("additive", "normal", "none")) fail("unknown glow mode '$value'", start)
+        if (field == "style" && value !in styles) fail("unknown particle style '$value'", start)
+        value
+    }
+}

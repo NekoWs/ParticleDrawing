@@ -62,7 +62,7 @@ internal object DrawCommands {
     private val curveVariables = setOf("i", "n", "u", "sample")
     private val curveTerminators = setOf("look", "life", "stagger", "enter", "also", "then", "dryrun")
     private val beamLook = setOf("color", "gradient", CommandLook.COLOR_EXPRESSION, "texture", "additive", "glow", "through_blocks",
-        "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve")
+        "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve") + ParticleCommandOptionParser.sceneMaterialKeys
     private const val MAX_DRAW_MEMBERS = 1_000_000
     private const val MAX_PROGRAM_MEMBERS = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
 

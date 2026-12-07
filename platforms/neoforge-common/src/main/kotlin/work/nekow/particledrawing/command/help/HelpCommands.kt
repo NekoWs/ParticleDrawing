@@ -43,6 +43,7 @@ internal object HelpCommands {
         "compose" to ("particle" to listOf(
             HelpParam("repeat / along path", "command.help.cmd.compose.p1"),
             HelpParam("draw / look", "command.help.cmd.compose.p2"),
+            HelpParam("look { emission 2 }", "command.help.cmd.compose.material"),
         )),
         "emitter" to ("emitter" to listOf(
             HelpParam("at", "command.help.cmd.emitter.p1"),

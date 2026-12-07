@@ -15,11 +15,11 @@ data class ParticleSceneMaterial @JvmOverloads constructor(
     val emission: Float = 0f,
 ) {
     init {
-        requireLocalized(depthFade in 0f..16f) { translation("error.visual.depth_fade") }
-        requireLocalized(distortion in 0f..32f) { translation("error.visual.distortion") }
-        requireLocalized(dispersion in 0f..1f) { translation("error.visual.dispersion") }
-        requireLocalized(refractionTint in 0f..1f) { translation("error.visual.refraction_tint") }
-        requireLocalized(emission in 0f..8f) { translation("error.visual.emission") }
+        ParticleSceneMaterialField.DEPTH_FADE.validate(depthFade)
+        ParticleSceneMaterialField.DISTORTION.validate(distortion)
+        ParticleSceneMaterialField.DISPERSION.validate(dispersion)
+        ParticleSceneMaterialField.REFRACTION_TINT.validate(refractionTint)
+        ParticleSceneMaterialField.EMISSION.validate(emission)
     }
 
     val active: Boolean get() = depthFade > 0f || distortion > 0f || emission > 0f
@@ -27,5 +27,17 @@ data class ParticleSceneMaterial @JvmOverloads constructor(
 
     companion object {
         @JvmField val NONE = ParticleSceneMaterial()
+    }
+}
+
+internal enum class ParticleSceneMaterialField(val key: String, val max: Int) {
+    DEPTH_FADE("depth_fade", 16),
+    DISTORTION("distortion", 32),
+    DISPERSION("dispersion", 1),
+    REFRACTION_TINT("refraction_tint", 1),
+    EMISSION("emission", 8);
+
+    fun validate(value: Float) {
+        requireLocalized(value in 0f..max.toFloat()) { translation("error.visual.$key") }
     }
 }

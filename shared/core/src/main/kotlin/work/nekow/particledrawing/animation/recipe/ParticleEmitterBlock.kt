@@ -31,8 +31,6 @@ object ParticleEmitterBlock {
     internal val visualOutputs = setOf(
         "pos", "pos.x", "pos.y", "pos.z", "color", "color.r", "color.g", "color.b", "color.a", "scale",
     )
-    private val staticLook = setOf("texture", "style", "size", "glow")
-    private val dynamicLook = setOf("color", "alpha", "scale")
     private val fixed = mapOf("time.ms" to "t", "time.s" to "(t/1000)",
         "sample.index" to "i", "sample.u" to "u", "sample.count" to "n")
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
@@ -85,7 +83,7 @@ object ParticleEmitterBlock {
             for (name in stateNames) if (name in init.userNames) fail("'$name' is already an init let")
             val state = lower("state", blocks["state"].orEmpty(), init.symbols, stateNames)
             val tick = lower("tick", blocks["tick"].orEmpty(), init.symbols, stateNames)
-            val display = lower("look", blocks["look"].orEmpty(), init.symbols, dynamicLook)
+            val display = lower("look", blocks["look"].orEmpty(), init.symbols, ParticleBlockLook.dynamicFields)
             val frame = lower("frame", blocks["frame"].orEmpty(), init.symbols, visualOutputs)
             val fallback = linkedMapOf<String, String>()
             val frameLets = LinkedHashMap(display.lets)
@@ -116,7 +114,7 @@ object ParticleEmitterBlock {
             while (!take("}")) {
                 if (++entries > 256) fail("too many block statements")
                 val local = section != "state" && take("let")
-                val static = !local && section == "look" && peek() in staticLook
+                val static = !local && section == "look" && peek() in ParticleBlockLook.staticFields
                 val key = word(if (static) Token.KEYWORD else Token.VARIABLE)
                 if (!(if (local) locals else keys).add(key)) fail("duplicate '$key' in $section")
                 if (local || section == "state") {
@@ -124,10 +122,7 @@ object ParticleEmitterBlock {
                         key in setOf("let", "sample", "time", "rand01", "rgb", "mix")) fail("invalid identifier '$key'")
                 }
                 if (static) {
-                    val value = word(if (key == "size") Token.NUMBER else Token.VALUE)
-                    if (key == "size" && value.toDoubleOrNull()?.isFinite() != true) fail("expected numeric size")
-                    if (value.isEmpty() || value in setOf("}", "{", "=")) fail("expected value for '$key'")
-                    appearance[key] = value
+                    appearance[key] = ParticleBlockLook.read(this, key)
                 } else {
                     expect("=")
                     list += Assignment(key, expression(), local)
