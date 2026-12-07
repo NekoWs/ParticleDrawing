@@ -13,6 +13,16 @@ internal open class ParticleBlockReader(
 
     private var cursor = 0
 
+    fun drawFormula(terminators: Set<String>, suggesting: Boolean = false): String {
+        val start = spaces()
+        cursor = drawFormulaEnd(input, start, terminators, suggesting)
+        record(start, cursor, Token.EXPRESSION)
+        return input.substring(start, cursor).trim().also {
+            if (it.isEmpty() || it.length > 2048) fail("invalid expression length")
+        }
+    }
+
+
     fun expression(): String {
         horizontal()
         val start = cursor
@@ -92,12 +102,44 @@ internal open class ParticleBlockReader(
         return input.substring(start, wordEnd(start))
     }
 
+    fun nextOffset(): Int = skipTrivia()
+
     fun word(token: Token = Token.KEYWORD): String {
         val start = spaces()
         cursor = wordEnd(start)
         if (start == cursor) return ""
         record(start, cursor, if (input[start] in SYMBOLS) Token.OPERATOR else token)
         return input.substring(start, cursor)
+    }
+
+    fun value(token: Token = Token.VALUE): String {
+        val start = spaces()
+        if (input.getOrNull(start) != '"') {
+            while (cursor < input.length && !input[cursor].isWhitespace()) cursor++
+            record(start, cursor, token)
+            return input.substring(start, cursor)
+        }
+        cursor++
+        val value = StringBuilder()
+        while (cursor < input.length) {
+            val ch = input[cursor++]
+            if (ch == '"') {
+                val next = input.getOrNull(cursor)
+                if (next != null && !next.isWhitespace() && next !in ";}") fail("expected a separator after the quoted value")
+                record(start, cursor, token)
+                return value.toString()
+            }
+            value.append(if (ch == '\\') {
+                if (cursor == input.length) fail("unclosed quoted value", start)
+                when (val escaped = input[cursor++]) {
+                    'n' -> '\n'
+                    't' -> '\t'
+                    '"', '\\' -> escaped
+                    else -> fail("invalid escape '$escaped'")
+                }
+            } else ch)
+        }
+        fail("unclosed quoted value", start)
     }
 
     fun take(token: String): Boolean {
@@ -122,7 +164,40 @@ internal open class ParticleBlockReader(
     fun fail(message: String, offset: Int = cursor): Nothing =
         throw ParseFailure("$label: $message (character " + (cursor + 1) + ")", offset)
 
-    private companion object {
-        const val SYMBOLS = "{}()=,"
+    companion object {
+        private const val SYMBOLS = "{}()=,"
+        private val drawToken = Regex("""/\*[\s\S]*?(?:\*/|$)|//[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|$)|[A-Za-z_]\w*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\S""")
+
+        /** Locate the end of a bare or grouped draw formula before the following command clause. */
+        fun drawFormulaEnd(input: String, start: Int, terminators: Set<String>, includePartialTerminator: Boolean = false): Int {
+            var depth = 0
+            var scanned = start
+            var previous = ""
+            for (match in drawToken.findAll(input, start)) {
+                val at = match.range.first
+                val token = match.value
+                if (depth == 0) {
+                    for (i in scanned until at) if (input[i] in "\r\n") return i
+                    if (token == ";" || token == "}") return at
+                    val last = previous.lastOrNull()
+                    if (last != null &&
+                        (last.isLetterOrDigit() || last in "_\")]") &&
+                        (last == ')' || input.getOrNull(at - 1)?.isWhitespace() == true)
+                    ) {
+                        val partial = includePartialTerminator && match.range.last == input.lastIndex &&
+                            terminators.any { it.startsWith(token) }
+                        if (token in terminators || partial) return at
+                    }
+                }
+                scanned = match.range.last + 1
+                if (token.startsWith("//") || token.startsWith("/*")) continue
+                when (token) {
+                    "(", "[", "{" -> depth++
+                    ")", "]", "}" -> depth--
+                }
+                previous = token
+            }
+            return input.length
+        }
     }
 }

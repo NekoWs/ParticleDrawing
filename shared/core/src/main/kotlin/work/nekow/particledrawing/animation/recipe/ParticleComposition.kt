@@ -12,6 +12,8 @@ object ParticleComposition {
         val lets: Map<String, String>,
         val outputs: Map<String, String>,
         val look: Map<String, String>,
+        val figure: ComposeFigure? = null,
+        val samples: Int = count,
     )
 
     data class Plan(val lifetime: Int, val dryRun: Boolean, val batches: List<Batch>)
@@ -19,6 +21,22 @@ object ParticleComposition {
     fun parse(text: String): Plan = parse(text, null)
 
     internal fun parse(text: String, tokens: TokenSink?): Plan = Parser(text, tokens).parse()
+
+    internal fun completion(text: String): Pair<Int, List<String>>? {
+        var result: Pair<Int, List<String>>? = null
+        try {
+            Parser(text, null) { from, candidates ->
+                val prefix = text.substring(from)
+                if (text.getOrNull(from - 1)?.isWhitespace() == true && prefix.all { it.isLetter() }) {
+                    val options = candidates.filter { it.startsWith(prefix, ignoreCase = true) && it != prefix }
+                    if (options.isNotEmpty()) result = from to options
+                }
+            }.parse()
+        } catch (_: IllegalArgumentException) {
+            // The cursor can be at a missing or partially typed shape.
+        }
+        return result
+    }
 
     private sealed interface Statement
     private data class Let(val name: String, val expr: String) : Statement
@@ -31,11 +49,15 @@ object ParticleComposition {
     private data class Draw(
         val kind: String, val plane: String, val arguments: List<String>,
         val offsets: List<Pair<String, String>>, val samples: Int, val ribbon: Boolean, val body: List<Statement>,
+        val figure: ComposeFigure?,
     ) : Statement
     private data class Life(val ticks: Int) : Statement
     private data object Burst : Statement
 
-    private class Parser(private val input: String, tokens: TokenSink?) : ParticleBlockReader(input, "compose", tokens) {
+    private class Parser(
+        private val input: String, tokens: TokenSink?, private val suggestDraw: ((Int, Collection<String>) -> Unit)? = null,
+    ) :
+        ParticleBlockReader(input, "compose", tokens) {
         private var statements = 0
 
         fun parse(): Plan {
@@ -103,15 +125,18 @@ object ParticleComposition {
         }
 
         private fun draw(depth: Int): Draw {
+            suggestDraw?.invoke(nextOffset(), ComposeFigure.shapes)
             val kind = word()
+            if (kind !in ComposeFigure.shapes) fail("unknown shape '$kind'")
             var plane = "xz"
+            var figure: ComposeFigure? = null
             val arguments = when (kind) {
                 "circle" -> {
                     plane = plane()
                     expect("radius")
                     listOf(scalar())
                 }
-                "curve" -> listOf(parenthesized())
+                "curve", "expr" -> listOf(drawFormula(curveTerminators, suggestDraw != null))
                 "path" -> when {
                     take("at") -> listOf(parenthesized())
                     take("from") -> {
@@ -121,17 +146,24 @@ object ParticleComposition {
                     }
                     else -> fail("expected 'at' or 'from' after 'draw path'")
                 }
-                "line" -> {
-                    expect("radial")
+                "line" -> if (take("radial")) {
                     expect("from")
                     val from = scalar()
                     expect("to")
                     listOf(from, scalar())
+                } else {
+                    figure = ComposeFigure.parse(kind, this)
+                    emptyList()
                 }
-                else -> fail("unknown shape '$kind'")
+                else -> {
+                    figure = ComposeFigure.parse(kind, this)
+                    emptyList()
+                }
             }
             val offsets = buildList {
-                while (take("offset")) {
+                while (true) {
+                    suggestDraw?.invoke(nextOffset(), curveTerminators)
+                    if (!take("offset")) break
                     val axis = word(Token.VALUE).removePrefix("local.")
                     if (axis !in setOf("x", "y", "z", "radial", "normal", "tangent")) fail("unknown local axis '$axis'")
                     add(axis to scalar())
@@ -157,7 +189,7 @@ object ParticleComposition {
             if (kind == "path" && arguments.size == 1 && (ribbon || samples != 1)) {
                 fail("'draw path at' requires 'render points samples 1'")
             }
-            return Draw(kind, plane, arguments, offsets, samples, ribbon, body)
+            return Draw(kind, plane, arguments, offsets, samples, ribbon, body, figure)
         }
 
         private fun plane(): String {
@@ -195,7 +227,10 @@ object ParticleComposition {
                         expect("=")
                         expression()
                     }
-                    "texture", "style", "glow" -> word(Token.VALUE)
+                    "texture", "style" -> word(Token.VALUE)
+                    "glow" -> word(Token.VALUE).also {
+                        if (it !in setOf("additive", "normal", "none")) fail("unknown glow mode '$it'")
+                    }
                     "size" -> number()
                     else -> fail("unknown look field '$key'")
                 }
@@ -317,42 +352,48 @@ object ParticleComposition {
             }
             localLets(draw.body.filterIsInstance<Let>(), symbols)
             draw.body.filterIsInstance<Look>().singleOrNull()?.let { look(it, symbols) }
-            var position = basePosition()
-            val hasFrame = pathFrame != null || scopes.any { it.frame != null }
-            for ((axis, source) in draw.offsets) {
-                val component = when (axis) {
-                    "x" -> 0
-                    "y" -> 1
-                    "z" -> 2
-                    else -> {
-                        if (!hasFrame) bad("'local.$axis' requires 'along path' or 'draw path'")
-                        listOf("radial", "normal", "tangent").indexOf(axis)
-                    }
-                }
-                val delta = expr(source, symbols)
-                val vector = List(3) { if (it == component) "($delta)" else "0" }
-                position = "($position)+vec3(" + vector.joinToString(",") + ")"
+            if (draw.ribbon && appearance["glow"] in setOf("normal", "none")) bad("ribbon requires 'glow additive'")
+            val bodyRotations = draw.body.filterIsInstance<Transform>().singleOrNull()?.rotations.orEmpty()
+            // A transform declared inside an individual path draw applies in its local path frame.
+            val localPath = pathFrame?.takeIf { bodyRotations.isNotEmpty() }
+            var position = when {
+                localPath != null -> "vec3(0,0,0)"
+                pathFrame != null -> place("vec3(0,0,0)", pathFrame)
+                else -> basePosition()
             }
-            for ((axis, radians) in draw.body.filterIsInstance<Transform>().singleOrNull()?.rotations.orEmpty()) {
+            val shapeFrame = pathFrame?.takeUnless { it == localPath }
+                ?: if (draw.kind == "circle") Frame(Guide(draw.plane, "0"), u) else null
+            val attached = localPath != null || scopes.any { it.frame != null }
+            for ((axis, source) in draw.offsets) {
+                val delta = expr(source, symbols)
+                val offset = if (axis.length == 1) vector("xyz".indexOf(axis), delta) else {
+                    val basis = vector(listOf("radial", "normal", "tangent").indexOf(axis), delta)
+                    if (shapeFrame != null) place(basis, shapeFrame.copy(guide = shapeFrame.guide.copy(radius = "0")))
+                    else if (attached) basis
+                    else bad("'local.$axis' requires a circle, 'along path' or 'draw path'")
+                }
+                position = "($position)+($offset)"
+            }
+            for ((axis, radians) in bodyRotations) {
                 position = "($position).rotate$axis(${expr(radians, symbols)})"
             }
-            if (pathFrame != null) position = place(position, pathFrame)
+            if (localPath != null) position = place(position, localPath)
             for ((rotations, frame) in scopes.asReversed()) {
                 for ((axis, radians) in rotations) position = "($position).rotate$axis($radians)"
                 if (frame != null) position = place(position, frame)
             }
             outputs["pos"] = position
-            return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance)
+            return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, draw.figure, draw.samples)
         }
 
-        private fun basePosition(): String = when (draw.kind) {
-            "circle" -> {
+        private fun basePosition(): String = when {
+            draw.figure != null -> "vec3(seed.pos.x,seed.pos.y,seed.pos.z)"
+            draw.kind == "circle" -> {
                 val r = expr(draw.arguments.single(), symbols)
                 val theta = temp("2*PI*$u")
                 planeVector(draw.plane, "($r)*cos($theta)", "($r)*sin($theta)", "0")
             }
-            "curve" -> expr(draw.arguments.single(), symbols)
-            "path" -> "vec3(0,0,0)"
+            draw.kind == "curve" || draw.kind == "expr" -> expr(draw.arguments.single(), symbols)
             else -> {
                 if (scopes.none { it.frame != null }) bad("'draw line radial' requires 'along path'")
                 val start = temp(expr(draw.arguments[0], symbols))
@@ -360,6 +401,9 @@ object ParticleComposition {
                 "vec3($start+(($end)-$start)*$u,0,0)"
             }
         }
+
+        private fun vector(axis: Int, component: String): String =
+            "vec3(" + List(3) { if (it == axis) "($component)" else "0" }.joinToString(",") + ")"
 
         private fun place(position: String, frame: Frame): String {
             val p = temp(position)
@@ -463,6 +507,7 @@ object ParticleComposition {
     }
 
     private val identifierPattern = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
+    private val curveTerminators = setOf("offset", "render")
 
     private fun bad(message: String): Nothing = throw IllegalArgumentException("compose: $message")
 }

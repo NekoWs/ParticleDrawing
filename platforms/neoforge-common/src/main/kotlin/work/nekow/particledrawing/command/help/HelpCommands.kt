@@ -38,6 +38,7 @@ internal object HelpCommands {
             HelpParam("stagger", "command.help.cmd.draw.stagger"),
             HelpParam("enter", "command.help.cmd.draw.enter"),
             HelpParam("edges", "command.help.cmd.draw.edges"),
+            HelpParam("curve / path", "command.help.cmd.draw.curve_path"),
         )),
         "compose" to ("particle" to listOf(
             HelpParam("repeat / along path", "command.help.cmd.compose.p1"),

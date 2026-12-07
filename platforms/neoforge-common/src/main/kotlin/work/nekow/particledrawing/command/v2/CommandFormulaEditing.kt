@@ -72,6 +72,8 @@ internal object CommandFormulaEditing {
             val from = prefix?.range?.first ?: value.length
             val before = value.substring(0, from).trimEnd()
             val candidates = when {
+                before.endsWith("sample.") && allowedVariables?.contains("sample") == true ->
+                    listOf("index", "count", "u").associateWith { Kind.VARIABLE }
                 before.endsWith("world.") -> WorldProp.entries.associate { it.wire to Kind.VARIABLE }
                 before.endsWith("entity.") -> handles.associateWith { Kind.VARIABLE }
                 entityMember.containsMatchIn(before) ->

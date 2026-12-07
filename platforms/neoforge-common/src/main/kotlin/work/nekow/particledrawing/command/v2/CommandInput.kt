@@ -436,6 +436,23 @@ internal class CommandInput(
         return value
     }
 
+    fun drawFormula(label: String, variables: Set<String>, terminators: Set<String>): String {
+        val from = start()
+        if (reader.peekOrNull() == '"') return formula(label, variables = variables)
+        val end = ParticleBlockReader.drawFormulaEnd(raw, from, terminators, includePartialTerminator = suggesting)
+        reader.cursor = end
+        tokenStart = from
+        val rawFormula = raw.substring(from, end)
+        val code = substituteTemplateValue(rawFormula.trimEnd())
+        if (suggesting && end == raw.length) {
+            completeFormula(CommandFormulaEditing.Text(rawFormula, from, false), variables)
+            if (code.isBlank()) pendingArgument(Argument.EXPRESSION, from)
+        }
+        if (code.isBlank() || code.length > 2048) invalid("$label (1..2048)", code)
+        if (suggesting) inspectFormula(from, end, code, label, quoted = false)
+        return code
+    }
+
     fun condition(terminators: Set<String>): String {
         val from = start()
         if (reader.peekOrNull() == '"') return formula("condition")
@@ -591,10 +608,17 @@ internal class CommandInput(
     /** 当前位置之后的原始文本。 */
     fun remainingRaw(): String = reader.string.substring(start())
 
-    fun <T> readParticleBlock(parse: (String, ParticleBlockReader.TokenSink?) -> T): T {
-        val body = remainingRaw().trimEnd()
+    fun <T> readParticleBlock(
+        parse: (String, ParticleBlockReader.TokenSink?) -> T,
+        complete: ((String) -> Pair<Int, List<String>>?)? = null,
+    ): T {
+        val remaining = remainingRaw()
+        val body = remaining.trimEnd()
         val from = reader.cursor
         reader.cursor = reader.totalLength
+        if (suggesting) complete?.invoke(remaining)?.let { (offset, choices) ->
+            offer(from + offset, choices) { CommandTooltips.keyword(it) }
+        }
         val tokens = if (suggesting) ParticleBlockReader.TokenSink { start, end, token ->
             when (token) {
                 Token.EXPRESSION -> {

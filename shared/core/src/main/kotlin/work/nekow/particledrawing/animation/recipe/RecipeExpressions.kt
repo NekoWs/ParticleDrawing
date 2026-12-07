@@ -201,9 +201,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         return out
     }
 
-    internal fun drawVector(formula: String): (Int, Int, Double) -> Vec3 {
-        val runner = formulaAt("draw expr") {
-            compile(formula, false).also { validate(it.node, setOf("i", "n", "u")) }
+    internal fun drawVector(formula: String, curve: Boolean = false): (Int, Int, Double) -> Vec3 {
+        val aliases = if (curve) mapOf("sample.index" to "i", "sample.count" to "n", "sample.u" to "u") else emptyMap()
+        val runner = formulaAt(if (curve) "draw curve" else "draw expr") {
+            compile(formula, false, aliases).also { validate(it.node, setOf("i", "n", "u")) }
         }
         return { i, n, u ->
             values.clear()
@@ -447,12 +448,13 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     private fun conditionNode(runner: ScriptRuntime.ExpressionRunner): Node = (runner.node as TernaryNode).cond
 
-    private fun compile(expr: String, condition: Boolean): ScriptRuntime.ExpressionRunner {
+    private fun compile(expr: String, condition: Boolean, aliases: Map<String, String> = emptyMap()): ScriptRuntime.ExpressionRunner {
         requireLocalized(expr.isNotBlank() && expr.length <= ParticleRecipe.MAX_EXPRESSION) {
             translation("error.expression.formula_length", ParticleRecipe.MAX_EXPRESSION)
         }
         val node = parseExpression(expr).bindFormulaMembers { path, origin ->
             when {
+                path in aliases -> VarNode(aliases.getValue(path), origin.line, origin.col)
                 path in INPUTS || path in probeKeys -> VarNode(path, origin.line, origin.col)
                 path == "color" -> formulaValue(particleVectors.getValue(path), origin, "color")
                 path in inputVectors -> formulaValue(inputVectors.getValue(path), origin)

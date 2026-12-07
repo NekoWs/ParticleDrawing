@@ -4,6 +4,7 @@ import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.math.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -150,17 +151,130 @@ class ParticleCompositionTest {
             "{ path circle radius 2 draw path at (0) render ribbon samples 2 }",
             "{ draw curve (vec3(1,2,3)) render points samples 1 seam duplicate }",
             "{ draw circle radius 3 render ribbon samples 1 }",
+            "{ look { glow normal }; draw line from 0 0 0 to 1 0 0 render ribbon samples 2 }",
+            "{ draw curve vec3(sample.u) render ribbon samples 2 { look { glow none } } }",
             "{ draw circle radius 3 render points samples 4 look { style line texture pd:test } }",
         )) assertFailsWith<IllegalArgumentException>(source) { ParticleComposition.parse(source) }
+    }
+
+    @Test
+    fun bareAndGroupedCurvesCompileBeforeOffsetsAndRender() {
+        for ((shape, formula) in listOf(
+            "curve" to "vec3(sample.u * 4, 0, sample.index)",
+            "curve" to "(vec3(sample.u * 4, 0, sample.index))",
+            "curve" to "(vec3(sample.u * 2, 0, sample.index / 2)) * 2",
+            "expr" to "vec3(sample.u * 4, 0, sample.index)",
+        )) {
+            val batch = ParticleComposition.parse("""
+                { draw $shape $formula offset local.y (2 * sample.u) render ribbon samples 3 }
+            """.trimIndent()).batches.single()
+            assertEquals(3, batch.count)
+            assertEquals(3, batch.strand)
+            val recipe = expressions(batch)
+            for (i in 0..2) {
+                val output = evaluate(recipe, i, batch.count, 0.0)
+                assertEquals(2.0 * i, output.getValue("pos.x"))
+                assertEquals(i.toDouble(), output.getValue("pos.y"))
+                assertEquals(i.toDouble(), output.getValue("pos.z"))
+            }
+        }
+    }
+
+    @Test
+    fun figureSamplesUseSeedCoordinatesBeforePerCopyOffsets() {
+        val batch = ParticleComposition.parse("""
+            { repeat 2 as row {
+                draw line from 1 0 0 to 5 0 0 offset local.y (4 * row.index + 2 * sample.u) render points samples 3
+              } }
+        """.trimIndent()).batches.single()
+        assertEquals("line", batch.figure?.shape)
+        assertEquals(6, batch.count)
+        assertEquals(3, batch.samples)
+        val recipe = expressions(batch)
+        for (i in 0 until 6) {
+            val seed = Vec3(1.0 + 2 * (i % 3), 0.0, 0.0)
+            val output = evaluate(recipe, i, batch.count, 0.0, seed)
+            assertEquals(seed.x, output.getValue("pos.x"))
+            assertEquals((4 * (i / 3) + i % 3).toDouble(), output.getValue("pos.y"))
+            assertEquals(0.0, output.getValue("pos.z"))
+        }
+    }
+
+    @Test
+    fun legacyFigureArgumentsKeepQuotedNumbersAndUnquotedPunctuation() {
+        val (helix, text) = ParticleComposition.parse("""
+            { draw helix radius "2" height 4 turns 1 render points samples 3;
+              draw text text A,B render points samples 3 }
+        """.trimIndent()).batches
+        val helixPoints = checkNotNull(helix.figure).seeds(helix.samples, helix.count) { error("pointset not expected") }
+            .map { it.position }
+        assertEquals(listOf(2.0, -2.0, 2.0), helixPoints.map { it.x })
+        assertEquals(listOf(-2.0, 0.0, 2.0), helixPoints.map { it.y })
+        val textPoints = checkNotNull(text.figure).seeds(text.samples, text.count) { error("pointset not expected") }
+            .map { it.position }
+        assertTextPoints(listOf(13 to 11, -11 to -1, 1 to -7), 12.0, textPoints)
+    }
+
+    @Test
+    fun composedTextUsesTheSameMultilineGlyphCoordinatesAsTheViewer() {
+        val batch = ParticleComposition.parse("""
+            { draw text text "A猫\n😀" render points samples 6 }
+        """.trimIndent()).batches.single()
+        val points = checkNotNull(batch.figure).seeds(batch.samples, batch.count) { error("pointset not expected") }
+            .map { it.position }
+        assertTextPoints(listOf(10 to 28, 14 to 20, 4 to 10, 14 to 4, -6 to -16, 4 to -24), 33.0, points)
+        val blank = ParticleComposition.parse("""{ draw text text "\t \n" render points samples 1 }""").batches.single()
+        assertFailsWith<IllegalArgumentException> {
+            checkNotNull(blank.figure).seeds(blank.samples, blank.count) { error("pointset not expected") }
+        }
+    }
+
+    private fun assertTextPoints(expected: List<Pair<Int, Int>>, divisor: Double, points: List<Vec3>) {
+        assertEquals(expected.size, points.size)
+        for ((target, point) in expected.zip(points)) {
+            assertEquals(target.first / divisor, point.x, 1e-12)
+            assertEquals(target.second / divisor, point.y, 1e-12)
+            assertEquals(0.0, point.z)
+        }
+    }
+
+    @Test
+    fun shapeCompletionWorksInsideTheDrawStatement() {
+        val prefix = "{ repeat 2 as ring { draw "
+        val full = ParticleComposition.completion(prefix)
+        assertEquals(prefix.length, full?.first)
+        assertEquals(listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle", "hexagram", "rect",
+            "sphere", "cuboid", "text", "sin", "expr", "pointset", "curve", "path"), full?.second)
+        assertEquals(prefix.length to listOf("cuboid", "curve"), ParticleComposition.completion(prefix + "cu"))
+        assertEquals(null, ParticleComposition.completion("{ draw"))
+        assertEquals(null, ParticleComposition.completion("{ draw curve vec3("))
+        val afterFormula = "{ draw curve vec3(0) "
+        assertEquals(afterFormula.length to listOf("render"), ParticleComposition.completion(afterFormula + "r"))
+        assertEquals(afterFormula.length to listOf("offset"), ParticleComposition.completion(afterFormula + "o"))
+    }
+
+    @Test
+    fun cartesianAndDirectionalOffsetsKeepTheirOwnFrames() {
+        val plan = ParticleComposition.parse("""
+            { path circle radius (2);
+              draw path at (0.25) offset local.x (3) offset local.radial (4) render points samples 1;
+              draw circle radius (2) offset local.tangent (3) render points samples 3 }
+        """.trimIndent())
+        val point = evaluate(expressions(plan.batches[0]), 0, 1, 0.0)
+        assertEquals(3.0, point.getValue("pos.x"), 1e-9)
+        assertEquals(6.0, point.getValue("pos.z"), 1e-9)
+        val circle = evaluate(expressions(plan.batches[1]), 1, 3, 0.0)
+        assertEquals(-2.0, circle.getValue("pos.x"), 1e-9)
+        assertEquals(-3.0, circle.getValue("pos.z"), 1e-9)
     }
 
     private fun expressions(batch: ParticleComposition.Batch) = RecipeExpressions(
         ParticleRecipe(ParticleSampling.count(batch.count), lets = batch.lets, birth = batch.outputs, motion = batch.outputs),
     )
 
-    private fun evaluate(recipe: RecipeExpressions, index: Int, count: Int, ms: Double): Map<String, Double> {
+    private fun evaluate(recipe: RecipeExpressions, index: Int, count: Int, ms: Double, seed: Vec3 = Vec3.ZERO): Map<String, Double> {
         recipe.prepare(emptyMap(), index.toDouble(), count.toDouble(), index.toDouble() / maxOf(1, count - 1),
-            ms, 1.0, 0.0, 128.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyMap())
+            ms, 1.0, 0.0, 128.0, 0.0, 0.0, 0.0, 0.0, seed.x, seed.y, seed.z, emptyMap())
         return recipe.evaluateInto(recipe.birth, linkedMapOf())
     }
 

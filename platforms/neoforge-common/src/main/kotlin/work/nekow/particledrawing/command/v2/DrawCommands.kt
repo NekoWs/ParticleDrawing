@@ -5,6 +5,7 @@ import net.minecraft.commands.arguments.coordinates.Coordinates
 import net.minecraft.commands.arguments.coordinates.LocalCoordinates
 import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.animation.recipe.ComposeFigure
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.CurveKey
@@ -55,10 +56,11 @@ internal object DrawCommands {
     private val lineStart = HorizontalOffset(LocalCoordinates(1.5, 1.0, 4.0))
     private val lineEnd = HorizontalOffset(LocalCoordinates(-1.5, 1.0, 4.0))
 
-    private val shapes = listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle", "hexagram",
-        "rect", "sphere", "cuboid", "text", "sin", "expr", "pointset")
+    private val shapes = ComposeFigure.shapes
     private val planes = listOf("xy", "xz", "yz")
-    private val planeFigures = setOf("circle", "disc", "triangle", "hexagram", "rect", "sin")
+    private val planeFigures = setOf("circle", "disc", "triangle", "hexagram", "rect", "sin", "path")
+    private val curveVariables = setOf("i", "n", "u", "sample")
+    private val curveTerminators = setOf("look", "life", "stagger", "enter", "also", "then", "dryrun")
     private val beamLook = setOf("color", "gradient", CommandLook.COLOR_EXPRESSION, "texture", "additive", "glow", "through_blocks",
         "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve")
     private const val MAX_DRAW_MEMBERS = 1_000_000
@@ -202,6 +204,17 @@ internal object DrawCommands {
                 formula = input.formula("position", variables = setOf("i", "n", "u"))
                 if (input.suggesting) vectorExpression(formula)
             }
+            "curve" -> {
+                integer("count", 48)
+                formula = input.drawFormula("position", curveVariables, curveTerminators)
+                if (input.suggesting) vectorExpression(formula, curve = true)
+            }
+            "path" -> {
+                number("radius", 1.5)
+                number("from", 0.0, nonnegative = false)
+                number("to", 1.0, nonnegative = false)
+                integer("count", 48)
+            }
         }
         val options = linkedMapOf<String, String>()
         if (shape in planeFigures && input.take("axis")) options["axis"] = input.choice(planes)
@@ -283,7 +296,8 @@ internal object DrawCommands {
                     n.getValue("density").toInt())
             }
             val custom = when (figure.shape) {
-                "expr" -> expressionPoints(figure, start)
+                "expr", "curve" -> expressionPoints(figure, start)
+                "path" -> pathPoints(figure, start)
                 "text" -> Draw.textPoints(figure.text.orEmpty(), start,
                     FigureDrawing.textRight(figure.textFacing, start, source.position, source.rotation.y),
                     figure.numbers["count"]?.toInt() ?: 1024, figure.numbers["height"] ?: 2.0)
@@ -333,15 +347,33 @@ internal object DrawCommands {
 
     private fun expressionPoints(figure: Figure, origin: Vec3): List<Vec3> {
         val count = figure.numbers.getValue("count").toInt()
-        val vector = vectorExpression(checkNotNull(figure.expression))
+        val vector = vectorExpression(checkNotNull(figure.expression), curve = figure.shape == "curve")
         return List(count) { index ->
             val point = vector(index, count, progress(index, count))
             origin.add(point.x, point.y, point.z)
         }
     }
 
-    private fun vectorExpression(formula: String) =
-        RecipeExpressions(ParticleRecipe(ParticleSampling.count(1))).drawVector(formula)
+    private fun pathPoints(figure: Figure, origin: Vec3): List<Vec3> {
+        val values = figure.numbers
+        val count = values.getValue("count").toInt()
+        val radius = values.getValue("radius")
+        val from = values.getValue("from")
+        val to = values.getValue("to")
+        return List(count) { index ->
+            val angle = 2 * Math.PI * (from + (to - from) * progress(index, count))
+            val x = radius * kotlin.math.cos(angle)
+            val y = radius * kotlin.math.sin(angle)
+            when (figure.options["axis"]) {
+                "xy" -> origin.add(x, y, 0.0)
+                "yz" -> origin.add(0.0, x, y)
+                else -> origin.add(x, 0.0, y)
+            }
+        }
+    }
+
+    private fun vectorExpression(formula: String, curve: Boolean = false) =
+        RecipeExpressions(ParticleRecipe(ParticleSampling.count(1))).drawVector(formula, curve)
 
     private fun progress(index: Int, count: Int) = if (count <= 1) 0.0 else index.toDouble() / (count - 1)
 

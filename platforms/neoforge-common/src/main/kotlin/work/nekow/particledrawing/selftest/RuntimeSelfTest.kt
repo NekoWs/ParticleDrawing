@@ -203,6 +203,42 @@ object RuntimeSelfTest {
                 }
             }
 
+            check("组合图元复用采样顺序并绘制裸写曲线") {
+                val name = "compose_parity"
+                val curveName = "$name.2"
+                val textName = "$name.3"
+                val root = "pdraw particle compose $name at ~ ~ ~"
+                val lines = "repeat 2 as row { draw line from 1 0 0 to 5 0 0 " +
+                    "offset local.y (2*sample.u + row.index*4) render points samples 3 }"
+                val curve = "draw curve vec3(sample.u, 0, 0) render points samples 3"
+                val text = "draw text text A,B render points samples 3"
+                fun points(batch: String): List<Vec3> {
+                    val definition = CommandParticleRecipes.get(dimension, batch)
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(definition.recipe, burst = true)
+                    runtime.tick()
+                    return runtime.particles.map { Vec3(it.x, it.y, it.z) }
+                }
+                fun candidates(command: String): Set<String> = server.commands.dispatcher.getCompletionSuggestions(
+                    server.commands.dispatcher.parse(command, source),
+                ).join().list.filterNot(CommandPreview::isMarker).map { it.text }.toSet()
+                try {
+                    run("$root { $lines; $curve; $text; }") == 3 &&
+                        points(name) == listOf(Vec3(1.0, 0.0, 0.0), Vec3(3.0, 1.0, 0.0), Vec3(5.0, 2.0, 0.0),
+                            Vec3(1.0, 4.0, 0.0), Vec3(3.0, 5.0, 0.0), Vec3(5.0, 6.0, 0.0)) &&
+                        points(curveName) == listOf(Vec3.ZERO, Vec3(0.5, 0.0, 0.0), Vec3(1.0, 0.0, 0.0)) &&
+                        points(textName).let { actual ->
+                            val expected = listOf(Vec3(13.0 / 12, 11.0 / 12, 0.0), Vec3(-11.0 / 12, -1.0 / 12, 0.0),
+                                Vec3(1.0 / 12, -7.0 / 12, 0.0))
+                            actual.size == expected.size && actual.zip(expected).all { (a, b) -> a.distanceTo(b) < 1e-10 }
+                        } &&
+                        candidates("$root { draw ") == candidates("pdraw particle draw ")
+                } finally {
+                    CommandParticleRecipes.remove(dimension, listOf(name, curveName, textName).filter {
+                        CommandParticleRecipes.find(dimension, it) != null
+                    })
+                }
+            }
+
             check("Guide-relative star, directed tail, and read-only phased emitter commands") {
                 val name = "phase_checker"
                 val extra = "$name.2"
@@ -458,6 +494,33 @@ object RuntimeSelfTest {
                     wave.remove()
                     CommandParticleGroups.delete(dimension, "api_helix")
                     CommandParticleGroups.delete(dimension, "api_wave")
+                }
+            }
+            check("独立 curve 与 path 按采样序号绘制") {
+                val center = Vec3(10.0, 70.0, 20.0)
+                val engine = manager.getEngine()
+                fun matches(name: String, offsets: List<Vec3>): Boolean {
+                    val group = CommandParticleGroups.get(dimension, name)?.group ?: return false
+                    val members = engine.getGroup(group.id)?.memberIds() ?: return false
+                    return members.size == offsets.size && members.zip(offsets).all { (id, offset) ->
+                        engine.getParticle(id)?.position()?.distanceTo(center.add(offset))?.let { it < 1e-6 } == true
+                    }
+                }
+                val curve = "pdraw particle draw curve as parity_curve at 10.0 70.0 20.0 count 3"
+                val path = "pdraw particle draw path as parity_path at 10.0 70.0 20.0 radius 2 from .25 to -.25 count 3 axis xy"
+                val code = "vec3(sample.index + i, sample.u + u, sample.count + n)"
+                try {
+                    run("$curve ($code) life 30 dryrun") == 1 &&
+                        run("$curve \"$code\" life 30 dryrun") == 1 &&
+                        run("$curve $code life 30") == 3 &&
+                        matches("parity_curve", listOf(Vec3(0.0, 0.0, 6.0), Vec3(2.0, 1.0, 6.0), Vec3(4.0, 2.0, 6.0))) &&
+                        run("$path life 30") == 3 &&
+                        matches("parity_path", listOf(Vec3(0.0, 2.0, 0.0), Vec3(2.0, 0.0, 0.0), Vec3(0.0, -2.0, 0.0))) &&
+                        suggest("pdraw particle draw ").containsAll(listOf("curve", "path")) &&
+                        "life" in suggest("$curve $code li") && "index" in suggest("$curve vec3(sample.")
+                } finally {
+                    CommandParticleGroups.delete(dimension, "parity_curve")
+                    CommandParticleGroups.delete(dimension, "parity_path")
                 }
             }
             check("立方体按棱逐颗入场、角点去重") {

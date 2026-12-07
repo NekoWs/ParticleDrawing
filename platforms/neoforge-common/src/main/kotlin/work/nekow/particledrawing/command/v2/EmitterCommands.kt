@@ -8,6 +8,7 @@ import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ParticleSourceHandle
+import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.command.CommandNamePattern
@@ -200,7 +201,7 @@ internal object EmitterCommands {
         val location = input.coordinates(CommandInput.Argument.POSITION)
         input.suggest(listOf("{"), keyword = true)
         val plan = try {
-            input.readParticleBlock(ParticleComposition::parse)
+            input.readParticleBlock(ParticleComposition::parse, ParticleComposition::completion)
         } catch (error: IllegalArgumentException) {
             throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
         }
@@ -219,11 +220,18 @@ internal object EmitterCommands {
                     batch.look + ("glow" to "additive")
                 } else batch.look
                 val appearance = blockAppearance(look)
+                val seeds = try {
+                    batch.figure?.seeds(batch.samples, batch.count) { pointset ->
+                        PointSets.get(source.level, pointset).points.points
+                    } ?: ParticleSampling.countSequence(batch.count)
+                } catch (error: IllegalArgumentException) {
+                    throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
+                }
                 val draft = Draft(
                     anchor = anchor, count = batch.count, composition = name, rawBirth = batch.outputs,
                     appearance = LinkedHashMap(appearance),
                     recipe = ParticleRecipe(
-                        seeds = ParticleSampling.countSequence(batch.count), strandSamples = batch.strand,
+                        seeds = seeds, strandSamples = batch.strand,
                         lifetime = plan.lifetime, rate = batch.count, maxAlive = batch.count,
                         lets = batch.lets, motion = batch.outputs,
                     ),
