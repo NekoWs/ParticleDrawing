@@ -119,6 +119,12 @@ def check_recording():
 def select(neoforge, fabric):
     head = os.environ["GITHUB_SHA"]
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    release_tag = re.fullmatch(r"refs/tags/v[0-9][0-9A-Za-z.+-]*", event.get("ref", ""))
+    if release_tag and os.environ["GITHUB_EVENT_NAME"] == "push":
+        # release.yml validates every platform while producing the release artifacts.
+        check_recording()
+        print("Release tag: checking the standalone core here and platforms in Publish GitHub Release.")
+        return [], [], True
     base = comparison_base(event, head)
     changes = None
     if base:

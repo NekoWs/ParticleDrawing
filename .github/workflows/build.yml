@@ -44,9 +44,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
 
       - name: Setup JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
@@ -57,52 +54,16 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # This is needed to be able to run ./gradlew below
-      # You can run `git update-index --chmod +x gradlew` then remove this step.
-      - name: Make Gradle wrapper executable
-        run: chmod +x ./gradlew
-
       - name: Build with Gradle
-        run: ./gradlew -p platforms/${{ matrix.target }} build --console=plain
+        env:
+          PROJECT: platforms/${{ matrix.target }}
+        run: python3 .github/scripts/ci_gradle.py build neoforge "$PROJECT"
 
       - name: Run NeoForge server tests
         timeout-minutes: 15
         env:
-          TARGET: ${{ matrix.target }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          test_log="$(mktemp)"
-          if [ -d "platforms/$TARGET/src/gameTest" ] || [ -d platforms/neoforge-common/src/gameTest ]; then
-            ./gradlew -p "platforms/$TARGET" runGameTestServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
-            if ! grep -Eq '\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed' "$test_log"; then
-              echo "::error::GameTest server did not report a successful run of required tests"
-              exit 1
-            fi
-          else
-            run_dir="run/$TARGET/server"
-            mkdir -p "$run_dir"
-            printf 'eula=true\n' > "$run_dir/eula.txt"
-            printf 'level-type=minecraft:flat\n' > "$run_dir/server.properties"
-            ./gradlew -p "platforms/$TARGET" runServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
-          fi
-          # 框架自带的 GameTest 无法替代各目标共用的 API 自检。
-          if ! grep -q '\[PD-SELFTEST\] PASS' "$test_log"; then
-            echo "::error::Runtime self-test did not pass on this target"
-            hits="$(grep '\[PD-SELFTEST\]' "$test_log" || true)"
-            if [ -n "$hits" ]; then
-              printf '%s\n' "$hits" | tail -n 5 | while IFS= read -r line; do
-                line="${line//'%'/'%25'}"
-                echo "::error title=PD-SELFTEST::$line"
-              done
-            else
-              tail -n 30 "$test_log" | while IFS= read -r line; do
-                line="${line//'%'/'%25'}"
-                echo "::error title=PD-SELFTEST-tail::$line"
-              done
-            fi
-            exit 1
-          fi
+          PROJECT: platforms/${{ matrix.target }}
+        run: python3 .github/scripts/ci_gradle.py server neoforge "$PROJECT"
 
   fabric:
     needs: targets
@@ -128,17 +89,9 @@ jobs:
       - name: Build Fabric artifact
         env:
           MINECRAFT: ${{ matrix.minecraft }}
-        run: bash ./gradlew -p platforms/fabric "-PminecraftVersion=$MINECRAFT" build --console=plain
+        run: python3 .github/scripts/ci_gradle.py build fabric platforms/fabric "$MINECRAFT"
       - name: Run shared server self-test on Fabric
         timeout-minutes: 15
         env:
           MINECRAFT: ${{ matrix.minecraft }}
-        run: |
-          set -euo pipefail
-          run_dir="run/fabric-$MINECRAFT/server"
-          mkdir -p "$run_dir"
-          printf 'eula=true\n' > "$run_dir/eula.txt"
-          printf 'level-type=minecraft:flat\n' > "$run_dir/server.properties"
-          test_log="$(mktemp)"
-          bash ./gradlew -p platforms/fabric "-PminecraftVersion=$MINECRAFT" runServer -PpdSelfTest --console=plain 2>&1 | tee "$test_log"
-          grep -Fq '[PD-SELFTEST] PASS' "$test_log"
+        run: python3 .github/scripts/ci_gradle.py server fabric platforms/fabric "$MINECRAFT"

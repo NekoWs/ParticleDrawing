@@ -56,6 +56,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build release artifacts
+        id: build
         shell: bash
         env:
           PROJECT: ${{ matrix.project }}
@@ -82,12 +83,26 @@ jobs:
               ARTIFACT="$MOD_ID-$VERSION"
               ;;
           esac
-          bash ./gradlew -p "$PROJECT" "${ARGS[@]}" build --console=plain
+          if [[ "$LOADER" != legacy && -f .github/scripts/ci_gradle.py ]]; then
+            python3 .github/scripts/ci_gradle.py build "$LOADER" "$PROJECT" "$MINECRAFT"
+            echo "server_self_test=true" >> "$GITHUB_OUTPUT"
+          else
+            bash ./gradlew -p "$PROJECT" "${ARGS[@]}" build --console=plain
+          fi
           test -s "$LIBS/$ARTIFACT.jar"
           test -s "$LIBS/$ARTIFACT-sources.jar"
           ASSET_DIR="$RUNNER_TEMP/pdraw-release"
           mkdir -p "$ASSET_DIR"
           cp "$LIBS/$ARTIFACT.jar" "$LIBS/$ARTIFACT-sources.jar" "$ASSET_DIR/"
+
+      - name: Run server self-tests before publishing
+        if: ${{ steps.build.outputs.server_self_test == 'true' }}
+        timeout-minutes: 15
+        env:
+          PROJECT: ${{ matrix.project }}
+          LOADER: ${{ matrix.loader }}
+          MINECRAFT: ${{ matrix.minecraft }}
+        run: python3 .github/scripts/ci_gradle.py server "$LOADER" "$PROJECT" "$MINECRAFT"
 
       - name: Upload build outputs
         uses: actions/upload-artifact@v4
