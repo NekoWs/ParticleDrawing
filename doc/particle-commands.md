@@ -397,5 +397,8 @@ execute as @p run pdraw camera stop
 
 ## 组合绘制
 
-用 [组合绘制](composed-drawing.md)
-需要把生成时参数、每刻状态和每帧画面分开时，参见[区块发射器](emitter-block.md)；原来的平铺发射器语法仍然可用。 的局部坐标、重复组和路径附着来组织多条光带或刻度。
+用[组合绘制](composed-drawing.md)的局部坐标、重复组和路径附着来组织多条光带或刻度。可用 `draw curve` 按公式定义曲线，也可用 `draw path from … to …` 绘制导轨区段。
+
+## 区块发射器
+
+用[区块发射器](emitter-block.md)的 `init` 设置出生参数，用 `state` 和 `tick` 保存并更新每刻状态，用 `frame` 计算每帧位置、颜色和缩放。原有的平铺发射器语法也可以继续使用。

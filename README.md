@@ -157,6 +157,8 @@ update variables, or stop playback. [Animation playback](https://github.com/Neko
 - [Build a data pack](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
 - [Particle commands](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
 - [Full command reference](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/command-v2-design.md)
+- [Composed drawing and guide paths](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/composed-drawing.md)
+- [Phased emitter blocks](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/emitter-block.md)
 - [API reference](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)
 - [Kotlin and Java examples](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md)
 - [Animation playback](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)
@@ -186,7 +188,7 @@ to build a specific 26.x target. The Minecraft 1.21.1 target
 
 Set `mod_version` in `gradle.properties` and tag the same commit `v<mod_version>`. Pushing the tag
 triggers Maven Central publication (`publish.yml`) and the GitHub Release (`release.yml`).
-After GitHub publishes the artifacts, `modrinth.yml` verifies their checksums and uploads the
+The GitHub Release jobs build and run server self-tests for each target. After GitHub publishes the artifacts, `modrinth.yml` verifies their checksums and uploads the
 NeoForge and Fabric mod JARs to Modrinth. Each release workflow checks that the tag matches `mod_version`.
 
 To publish a GitHub Release for an existing tag, open **Actions → Publish GitHub Release → Run workflow**
@@ -195,6 +197,8 @@ Rerunning it replaces same-named attachments and preserves the release notes.
 
 To backfill Modrinth from an existing GitHub Release, open **Actions → Publish to Modrinth → Run workflow**.
 Enter `v<version>` and select the loader. The workflow skips versions already listed on Modrinth.
+
+Keep documentation and examples current when adding or changing a feature. See [documentation maintenance](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md#文档维护).
 
 ## License
 

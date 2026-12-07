@@ -152,6 +152,8 @@ OGG/WAV 音频和带脚本的函数对象。
 - [编写数据包](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
 - [粒子命令](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
 - [完整命令参考](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/command-v2-design.md)
+- [组合绘制与导轨](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/composed-drawing.md)
+- [区块发射器](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/emitter-block.md)
 - [API 参考](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)
 - [Kotlin 与 Java 示例](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md)
 - [动画播放](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)
@@ -178,12 +180,15 @@ cd ParticleDrawing
 ## 发布
 
 更新 `gradle.properties` 中的 `mod_version`，并在同一个提交上打标签 `v<mod_version>`。
-推送标签会触发 Maven Central 发布（`publish.yml`）、Modrinth 发布（`modrinth.yml`）和
-GitHub Release（`release.yml`）。三个发布工作流都会校验标签与 `mod_version` 是否一致。
+推送标签会触发 Maven Central 发布（`publish.yml`）和 GitHub Release（`release.yml`）。
+GitHub Release 按目标构建并运行服务端自检。附件发布后，Modrinth 工作流（`modrinth.yml`）校验附件并上传。
+三个发布工作流都会校验标签与 `mod_version` 是否一致。
 
 为已有标签补发 GitHub Release 时，打开 **Actions → Publish GitHub Release → Run workflow**，
 输入 `v<version>`。工作流使用内置 `GITHUB_TOKEN` 的 `contents: write` 权限。
 重跑会替换同名附件并保留发布说明。
+
+新增或改动能力时，同步更新文档和示例。参见[文档维护](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md#文档维护)。
 
 ## 许可证
 

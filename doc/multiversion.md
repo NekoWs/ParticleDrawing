@@ -136,7 +136,10 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 
 - 只改公开文档或 `tools/recording/` 时，检查对应的文档变更或录制工具的 Python 语法及命令行入口。
 - 改动某个加载器版本的目录时，构建并自检该版本，以及复用其适配器或源码的目标。
-- 改动核心、共享代码或构建规则时，运行独立核心与全平台矩阵。版本标签和无法确定基线的提交也跑全矩阵。
+- 改动核心、共享代码或构建规则时，运行独立核心与全平台矩阵。普通标签或无法确定基线的提交也跑全矩阵。
+- 推送发布标签时，Build 检查独立核心，GitHub Release 的打包任务同时运行各平台的服务端自检。
+
+构建遇到 HTTP 429、部分 5xx 或连接超时等临时下载错误时，CI 最多重试两次。NeoForm 从 NeoForge 官方仓库解析。服务端自检通过且世界保存完成后，CI 会清理迟迟未退出的进程。GameTest 目标还须报告 GameTest 通过。
 
 ## 发布
 
@@ -148,6 +151,6 @@ Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>
 `work.nekow:particledrawing:<version>`。`verifyPackagedCore` 检查包内核心与宿主实现，
 `verifyPublishedDependencies` 检查 POM 对独立核心的引用。
 
-一个 `v<version>` 标签对应所有目标。GitHub Release 汇集 NeoForge 与 Fabric 的主 JAR、源码 JAR 和校验文件。
+一个 `v<version>` 标签对应所有目标。GitHub Release 复用各平台通过构建和服务端自检的同批产物，汇集 NeoForge 与 Fabric 的主 JAR、源码 JAR 和 `SHA256SUMS`。
 Modrinth 校验 GitHub Release 的主 JAR 后，按加载器和游戏版本发布。Maven Central 发布 NeoForge 制品。
 已有 GitHub Release 的标签可从 Actions 的 **Publish to Modrinth** 按加载器补发。
