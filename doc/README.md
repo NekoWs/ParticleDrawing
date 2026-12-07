@@ -24,3 +24,7 @@ ParticleDrawing 是面向 NeoForge 和 Fabric 的粒子绘制、编排和动画�
 ## 文档维护
 
 新增能力或改动公开行为时，在同一个提交或 PR 更新对应的参考和示例。命令变更同步命令参考和游戏内帮助，API 变更同步 API 参考和使用指南，平台与发布变更同步多版本构建文档。新增文档页要补上索引入口，新增示例要通过实际使用入口验证。
+
+修改 `/pdraw` 命令语法、候选、默认值、公式求值或执行语义时，在同一任务内同步 ParticleDrawing 和 ParticleViewer。纯编辑器交互可以只在 ParticleViewer 中调整。[ParticleViewer 仓库](https://github.com/NekoWs/ParticleViewer)
+
+用同一组原始命令在 ParticleViewer 预览和 ParticleDrawing 命令入口验收。两端应接受或拒绝相同输入，并在相同原点、时间和资源条件下得到一致的可观察结果。按改动核对粒子数量和顺序、位置、外观、动画、寿命及错误。记录能复现对照结果的用例。发现差异或缺少验证时，在交付中明确记录，双端验收通过后再宣告一致。
