@@ -39,6 +39,10 @@ internal object HelpCommands {
             HelpParam("enter", "command.help.cmd.draw.enter"),
             HelpParam("edges", "command.help.cmd.draw.edges"),
         )),
+        "compose" to ("particle" to listOf(
+            HelpParam("repeat / along path", "command.help.cmd.compose.p1"),
+            HelpParam("draw / look", "command.help.cmd.compose.p2"),
+        )),
         "emitter" to ("emitter" to listOf(
             HelpParam("at", "command.help.cmd.emitter.p1"),
             HelpParam("sample", "command.help.cmd.emitter.p2"),

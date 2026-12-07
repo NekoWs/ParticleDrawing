@@ -1,7 +1,9 @@
 package work.nekow.particledrawing.command.v2
 
 import net.minecraft.commands.CommandSourceStack
+import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ParticleSourceHandle
@@ -34,13 +36,13 @@ internal object EmitterCommands {
     private val burstModes = startModes + "gpu"
 
     private data class Launch(val burst: Boolean, val mode: String) {
-        fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet()): () -> UUID =
+        fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> UUID =
             ServerParticleSources.prepareStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
                 when (mode) {
                     "instanced" -> ParticleRecipeMode.INSTANCED
                     "gpu" -> ParticleRecipeMode.GPU
                     else -> ParticleRecipeMode.STANDARD
-                }, replacing)
+                }, replacing, batchSize = batchSize)
     }
 
     fun parse(op: String, input: CommandInput, source: CommandSourceStack): () -> Int {
@@ -138,6 +140,85 @@ internal object EmitterCommands {
                 }
             }
             else -> throw work.nekow.particledrawing.i18n.LocalizedStateException(translation("error.command.v2.failed"))
+        }
+    }
+
+
+    fun compose(input: CommandInput, source: CommandSourceStack): () -> Int {
+        input.contextualHints()
+        val dimension = ParticleUtils.dimensionUUID(source.level)
+        val name = input.name(CommandParticleRecipes.names(dimension))
+        input.expect("at")
+        val location = input.coordinates(CommandInput.Argument.POSITION)
+        input.suggest(listOf("{"), keyword = true)
+        val body = input.consumeRemaining()
+        val plan = try {
+            ParticleComposition.parse(body)
+        } catch (error: IllegalArgumentException) {
+            throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
+        }
+        return command {
+            val anchor = RecipeAnchor(location.getPosition(source))
+            val launch = Launch(burst = true, mode = "instanced")
+            val previous = CommandParticleRecipes.snapshot(dimension).filterValues { it.composition == name }
+            val intended = plan.batches.mapIndexed { index, batch ->
+                val key = if (index == 0) name else "$name." + (index + 1)
+                requireLocalized(key.length <= 64) { translation("error.compose.name_length") }
+                val old = CommandParticleRecipes.find(dimension, key)
+                requireLocalized(old == null || old.composition == name || index == 0 && old.composition == null) {
+                    translation("error.compose.name_collision", key)
+                }
+                val look = if (batch.strand != 0 && "glow" !in batch.look) {
+                    batch.look + ("glow" to "additive")
+                } else batch.look
+                val appearance = if (look.isEmpty()) emptyMap() else {
+                    val arguments = look.entries.joinToString(" ") { (field, value) ->
+                        if (field != "glow") "$field " + CommandInput.quote(value) else when (value) {
+                            "additive" -> "glow additive"
+                            "normal" -> "glow"
+                            "none" -> "glow false"
+                            else -> throw LocalizedArgumentException(translation("error.compose.glow", value))
+                        }
+                    }
+                    val options = CommandInput(arguments)
+                    CommandLook.parse(options, setOf("texture", "style", "size", "glow", "additive")).also { options.finish() }
+                }
+                val draft = Draft(
+                    anchor = anchor, count = batch.count, composition = name, rawBirth = batch.outputs,
+                    appearance = LinkedHashMap(appearance),
+                    recipe = ParticleRecipe(
+                        seeds = ParticleSampling.countSequence(batch.count), strandSamples = batch.strand,
+                        lifetime = plan.lifetime, rate = batch.count, maxAlive = batch.count,
+                        lets = batch.lets, motion = batch.outputs,
+                    ),
+                )
+                draft.prepareRecipe()
+                key to draft
+            }
+            val replacing = (previous.values + intended.mapNotNull { (key, _) ->
+                CommandParticleRecipes.find(dimension, key)
+            }).flatMap { it.activeHandles() }.map { it.id }.toSet()
+            val prepared = intended.map { (key, draft) ->
+                val updates = anchorUpdates(dimension, key, draft)
+                val start = launch.prepare(source, draft, replacing, batchSize = intended.size)
+                Triple(key, draft, start) to updates
+            }
+            if (!plan.dryRun) {
+                val unused = previous.keys - intended.mapTo(hashSetOf()) { it.first }
+                CommandParticleRecipes.remove(dimension, unused.toList())
+                for ((entry, updates) in prepared) {
+                    val (key, draft, start) = entry
+                    CommandParticleRecipes.find(dimension, key)?.removeParticles()
+                    CommandParticleRecipes.install(dimension, key, draft)
+                    updateAnchors(updates)
+                    draft.record(ParticleSourceHandle(start(), source.level))
+                }
+            }
+            source.reply({
+                translation("command.compose.result", name, intended.size, intended.sumOf { it.second.count },
+                    if (plan.dryRun) translation("command.v2.dryrun") else "").component()
+            })
+            intended.size
         }
     }
 

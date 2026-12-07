@@ -72,14 +72,14 @@ internal object ServerParticleSources {
 
     internal fun prepareStart(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,
-        synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>, owner: UUID? = null,
+        synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>, owner: UUID? = null, batchSize: Int = 1,
     ): () -> UUID {
         recipe.validate()
         requireLocalized(!(burst && owner != null)) { translation("error.recipe.burst_owner") }
         RecipeRuntime.requireCadence(recipe, burst)
         ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
-        requireLocalized(entries.size < MAX_SOURCES ||
-            entries.count { (id, entry) -> id !in replacing && !isStoppedOnly(entry) } < MAX_SOURCES) {
+        requireLocalized(entries.size <= MAX_SOURCES - batchSize ||
+            entries.count { (id, entry) -> id !in replacing && !isStoppedOnly(entry) } <= MAX_SOURCES - batchSize) {
             translation("error.recipe.active_limit", MAX_SOURCES)
         }
         if (synced) {

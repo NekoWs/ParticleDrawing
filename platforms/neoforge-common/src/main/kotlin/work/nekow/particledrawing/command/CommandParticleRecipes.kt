@@ -42,6 +42,7 @@ internal object CommandParticleRecipes {
         val changes: MutableMap<String, String> = linkedMapOf(),
         val appearance: MutableMap<String, String> = linkedMapOf(),
         var rawBirth: Map<String, String>? = null,
+        val composition: String? = null,
         var handle: ParticleSourceHandle? = null,
         val previousBursts: MutableList<ParticleSourceHandle> = arrayListOf(),
     ) {

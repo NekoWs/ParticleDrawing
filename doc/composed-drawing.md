@@ -1,0 +1,40 @@
+# 组合绘制
+
+`/pdraw particle compose <名称> at <坐标> { ... } [dryrun]` 把重复排布、形状和外观分开。每条 `draw` 仍是一批粒子，不会为每个环或每根刻度创建单独的发射器。
+
+## 同一个环的光带、刻度和游星
+
+下例的光带、刻度与游星共用外层旋转。`path` 只是导轨，不画东西。换刻度数只改 `count 32`；删掉 `offset` 就变回直线；改成 `draw curve (vec3(...))` 可以重新定义短线形状，排布和旋转不变。
+
+```mcfunction
+pdraw particle compose orbit_marks at ~ ~7 ~ { \
+  repeat 2 as ring { \
+    let radius = 2.3 + 0.62 * ring.index; \
+    transform rotate_x(0.3 + 0.4 * ring.index), then rotate_y(0.4 * time.s); \
+    path circle plane xz radius (radius); \
+    draw circle plane xz radius (radius) render ribbon samples 81 seam duplicate; \
+    along path count 32 as mark { \
+      let tip = mark.index % 4 == 0 ? 0.23 : 0.09; \
+      draw line radial from -0.16 to (tip) \
+        offset local.tangent (0.03 * sin(4 * time.s + mark.index) * sample.u) \
+        render ribbon samples 5; \
+      look { color = rgb(0.26, 0.88, 1); size 0.20 } \
+    } \
+    along path count 1 as star phase (0.2 * time.s) { \
+      draw curve (vec3(0,0,0)) render points samples 1; \
+      look { color = rgb(1, 0.82, 0.43); size 0.32 glow additive } \
+    } \
+  } \
+  life 128 \
+}
+```
+
+## 刻度、光带和公式
+
+- `repeat <数量> as <名> { ... }` 提供零起点的 `.index`、`.count` 和 `.u = index / max(1, count - 1)`。`along path count <数量> as <名> [phase (<表达式>)] { ... }` 在圆周均匀放置子形状，`.u = index / count`，不重复第一个位置。`phase` 给所有附着位置增加圈数，可用当前 `.u`、父层变量和时间，不改变 `.u` 本身。
+- `path circle [plane xy|xz|yz] radius <半径>` 声明导轨，默认平面是 `xz`。第一版导轨只支持圆；任意曲线可用作 `draw curve` 的形状，暂不能用作导轨。
+- `sample.index`、`sample.u` 和 `sample.count` 每条形状单独计算。`render points samples <数量>` 不连线；`render ribbon samples <数量>` 需要至少 2 点，只连接本形状相邻点。圆默认保留首尾重合的采样点，可写 `seam duplicate` 明示。
+- `offset local.x/y/z (...)` 在形状处叠加位移。沿路径时，这三个轴分别是径向、法向、前进切向，也可写 `local.radial/normal/tangent`。先生成并偏移形状，再做当前块的旋转和路径放置，最后做外层旋转；同一 `transform` 内按书写顺序转动，角度用弧度。
+- 一块内的 `let` 按声明次序求值；下层可读取上层值。`look` 的 `let` 只在该外观块内使用。外观按字段继承，子层可只改 `alpha`、`color` 或 `scale`；`style` 与 `texture` 二选一。`color = rgb(...)` 可用 `mix(起色, 终色, 进度)` 混色。`time.ms` 和 `time.s` 是发射器时钟的毫秒和秒。
+- `life` 默认 80 刻，`burst instanced` 可省略。光带默认 `glow additive`；点也可选 `glow normal` 或 `glow none`。一次组合最多 32 条 `draw`，总计 8192 个采样点。发射器按 `draw` 的书写顺序命名：组合名、组合名加 `.2`、`.3` 等，可用 `emitter inspect` 查看。
+- 在 `.mcfunction` 中使用上例的行尾反斜杠；`let` 和外观公式赋值保留分号，游戏合并换行后仍能区分下一句。聊天栏用单行版本并加前导 `/`。末尾加 `dryrun` 检查配方，不放置粒子。

@@ -142,6 +142,43 @@ object RuntimeSelfTest {
                 server.commands.dispatcher.parse(command, source),
             ).join().list.map { it.text }
 
+
+            check("Composed draw command with ribbon batches and path attachments") {
+                val root = "pdraw particle compose compose_check at ~ ~7 ~"
+                val rings = "repeat 6 as ring { let r = 2 + ring.index; transform rotate_x(0.25), then rotate_y(time.s); " +
+                    "repeat 3 as rail { draw circle radius (r + 0.095*(rail.index-1)) offset local.y (0.083*(rail.index-1)) " +
+                    "render ribbon samples 81 seam duplicate look { texture particledrawing:builtin/keyframe_glow size 0.27 } } }"
+                val marks = "path circle radius 4 along path count 4 as mark { " +
+                    "draw line radial from 0 to (mark.index==0?0.5:0.25) offset local.tangent (0.1*sample.u) render ribbon samples 5 }"
+                val name = "compose_check"
+                val extra = "$name.2"
+                try {
+                    if (run("$root { $rings $marks life 128 } dryrun") != 2 ||
+                        CommandParticleRecipes.find(dimension, name) != null ||
+                        run("$root { $rings $marks life 128 }") != 2
+                    ) return@check false
+                    val shell = CommandParticleRecipes.get(dimension, name)
+                    val ticks = CommandParticleRecipes.get(dimension, extra)
+                    if (shell.recipe.seeds.size != 1458 || shell.recipe.strandSamples != 81 || shell.recipe.lifetime != 128 ||
+                        ticks.recipe.seeds.size != 20 || ticks.recipe.strandSamples != 5 ||
+                        shell.activeHandles().size != 1 || ticks.activeHandles().size != 1
+                    ) return@check false
+                    val engine = work.nekow.particledrawing.animation.recipe.RecipeRuntime(ticks.recipe, burst = true)
+                    engine.tick()
+                    if (engine.particles.size != 20 ||
+                        kotlin.math.abs(engine.particles.first().x - 4.0) > 1e-8 ||
+                        kotlin.math.abs(engine.particles[5].z - 4.0) > 1e-8
+                    ) return@check false
+                    if (run("$root { $rings draw curve (missing_formula) render points samples 1 }") != 0 ||
+                        CommandParticleRecipes.get(dimension, extra) !== ticks
+                    ) return@check false
+                    run("$root { $rings }") == 1 && CommandParticleRecipes.find(dimension, extra) == null
+                } finally {
+                    val present = listOf(name, extra).filter { CommandParticleRecipes.find(dimension, it) != null }
+                    CommandParticleRecipes.remove(dimension, present)
+                }
+            }
+
             check("Live curve command and completions") {
                 val prefix = "pdraw particle emitter"
                 val formula = """sample curve "vec3(u,t,0)""""

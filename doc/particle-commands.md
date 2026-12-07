@@ -393,3 +393,8 @@ execute as @p run pdraw camera stop
 ## 通用运行时
 
 需要实例身份、成员增删、所有者、世界查询、事件、条件守卫、快照恢复等通用能力时见[原子运行时](atomic-runtime.md)。
+
+
+## 组合绘制
+
+用 [组合绘制](composed-drawing.md) 的局部坐标、重复组和路径附着来组织多条光带或刻度。
