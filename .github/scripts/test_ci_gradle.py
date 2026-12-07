@@ -1,8 +1,11 @@
 from io import StringIO
 from pathlib import Path
 import os
+import signal
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
@@ -70,3 +73,45 @@ class CiGradleTest(unittest.TestCase):
             "print('[PD-SELFTEST] PASS'); print('All dimensions are saved'); sys.exit(7)\n"
         )
         self.assertEqual(check_server(command, game_test=False, timeout=3, shutdown_grace=0.3), 7)
+
+    @unittest.skipUnless(os.name == "posix", "requires a POSIX process group")
+    def test_cleans_descendants_after_a_successful_launcher_exit(self):
+        for runner in ("build", "server"):
+            with self.subTest(runner=runner), TemporaryDirectory() as directory:
+                child_pid = Path(directory) / "child-pid"
+                command = python(
+                    "import os, subprocess, sys, time\n"
+                    "from pathlib import Path\n"
+                    "child = ('import os, signal, sys, time; from pathlib import Path; '\n"
+                    "         'signal.signal(signal.SIGTERM, signal.SIG_IGN); '\n"
+                    "         'pid = Path(sys.argv[1]); ready = pid.with_suffix(\".tmp\"); '\n"
+                    "         'ready.write_text(str(os.getpid())); ready.replace(pid); time.sleep(10)')\n"
+                    "output = None if sys.argv[2] == 'build' else subprocess.DEVNULL\n"
+                    "subprocess.Popen([sys.executable, '-c', child, sys.argv[1]], stdout=output, stderr=output)\n"
+                    "deadline = time.monotonic() + 5\n"
+                    "while not Path(sys.argv[1]).exists():\n"
+                    "    if time.monotonic() >= deadline: sys.exit(9)\n"
+                    "    time.sleep(0.01)\n"
+                    "print('[PD-SELFTEST] PASS')\n",
+                    str(child_pid), runner,
+                )
+                started = monotonic()
+                try:
+                    result = build(command) if runner == "build" else check_server(command, game_test=False, timeout=5)
+                    self.assertEqual(result, 0)
+                    self.assertLess(monotonic() - started, 6)
+                    pid = int(child_pid.read_text())
+                    for _ in range(20):
+                        process = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                                 capture_output=True, text=True)
+                        if process.returncode or process.stdout.lstrip().startswith("Z"):
+                            break
+                        sleep(0.05)
+                    else:
+                        self.fail(f"Owned descendant {pid} still running after launcher exit")
+                finally:
+                    if child_pid.exists():
+                        try:
+                            os.kill(int(child_pid.read_text()), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass

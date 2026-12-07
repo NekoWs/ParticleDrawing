@@ -254,6 +254,7 @@ def gradle_launch(args, profile, environment):
     command = (
         f'{subprocess.list2cmdline([shell])} /d /v:off /s /c '
         rf'""%PD_RECORD_ROOT%\gradlew.bat" -p platforms/neoforge-{args.platform} runClient --no-daemon '
+        '-Pkotlin.compiler.execution.strategy=in-process '
         f'--max-workers=2 "-PpdRecordProfile=%PD_RECORD_PROFILE%" -PpdQuickPlay=recording '
         f'-PpdRecordWidth={args.width} -PpdRecordHeight={args.height}'
         + (" --offline" if args.offline else "") + '"'

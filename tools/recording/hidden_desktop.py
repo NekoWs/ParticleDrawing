@@ -25,6 +25,10 @@ class ProcessInfo(ct.Structure):
     ]
 
 
+class StartupInfoEx(ct.Structure):
+    _fields_ = [("info", StartupInfo), ("attributes", ct.c_void_p)]
+
+
 class JobBasicLimits(ct.Structure):
     _fields_ = [
         ("per_process_time", ct.c_int64), ("per_job_time", ct.c_int64), ("flags", wt.DWORD),
@@ -65,27 +69,31 @@ close_desktop = bind(user, "CloseDesktop", wt.BOOL, wt.HANDLE)
 create_job = bind(kernel, "CreateJobObjectW", wt.HANDLE, ct.c_void_p, wt.LPCWSTR)
 create_process = bind(kernel, "CreateProcessW", wt.BOOL, wt.LPCWSTR, wt.LPWSTR,
                       ct.c_void_p, ct.c_void_p, wt.BOOL, wt.DWORD, ct.c_void_p, wt.LPCWSTR,
-                      ct.POINTER(StartupInfo), ct.POINTER(ProcessInfo))
-assign_job = bind(kernel, "AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
+                      ct.POINTER(StartupInfoEx), ct.POINTER(ProcessInfo))
+init_attributes = bind(kernel, "InitializeProcThreadAttributeList", wt.BOOL, ct.c_void_p, wt.DWORD,
+                       wt.DWORD, ct.POINTER(ct.c_size_t))
+update_attribute = bind(kernel, "UpdateProcThreadAttribute", wt.BOOL, ct.c_void_p, wt.DWORD, ct.c_size_t,
+                        ct.c_void_p, ct.c_size_t, ct.c_void_p, ct.c_void_p)
+delete_attributes = bind(kernel, "DeleteProcThreadAttributeList", None, ct.c_void_p)
 set_job_limits = bind(kernel, "SetInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
                       ct.POINTER(JobExtendedLimits), wt.DWORD)
 query_job = bind(kernel, "QueryInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
                  ct.POINTER(JobAccounting), wt.DWORD, ct.c_void_p)
 terminate_job = bind(kernel, "TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
-terminate_process = bind(kernel, "TerminateProcess", wt.BOOL, wt.HANDLE, wt.UINT)
-resume = bind(kernel, "ResumeThread", wt.DWORD, wt.HANDLE)
 wait = bind(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
 get_exit_code = bind(kernel, "GetExitCodeProcess", wt.BOOL, wt.HANDLE, ct.POINTER(wt.DWORD))
 close = bind(kernel, "CloseHandle", wt.BOOL, wt.HANDLE)
 
-CREATE_SUSPENDED = 0x4
 CREATE_UNICODE_ENVIRONMENT = 0x400
 CREATE_NO_WINDOW = 0x08000000
+EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 STARTF_USESTDHANDLES = 0x100
 DESKTOP_ACCESS = 0x01FF
 JOB_BASIC_ACCOUNTING_INFORMATION = 1
 JOB_EXTENDED_LIMIT_INFORMATION = 9
 JOB_LIMIT_KILL_ON_CLOSE = 0x2000
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D
 
 
 def checked(value):
@@ -123,21 +131,36 @@ def stop_job(job):
 
 
 @contextmanager
+def launch_attributes(job, stdin, stdout):
+    size = ct.c_size_t()
+    init_attributes(None, 2, 0, ct.byref(size))
+    attributes = ct.create_string_buffer(size.value)
+    checked(init_attributes(attributes, 2, 0, ct.byref(size)))
+    jobs = (wt.HANDLE * 1)(job)
+    handles = (wt.HANDLE * 2)(stdin, stdout)
+    try:
+        checked(update_attribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs, ct.sizeof(jobs), None, None))
+        checked(update_attribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, ct.sizeof(handles), None, None))
+        yield ct.cast(attributes, ct.c_void_p)
+    finally:
+        delete_attributes(attributes)
+
+
+@contextmanager
 def launch(executable, commandline, cwd, environment, log):
     desktop_name = f"PDRecording-{uuid.uuid4().hex}"
     desktop = checked(create_desktop(desktop_name, None, None, 0, DESKTOP_ACCESS, None))
     process = ProcessInfo()
     job = None
-    assigned = False
     try:
         job = checked(create_job(None, None))
         limits = JobExtendedLimits()
         limits.basic.flags = JOB_LIMIT_KILL_ON_CLOSE
         checked(set_job_limits(job, JOB_EXTENDED_LIMIT_INFORMATION, ct.byref(limits), ct.sizeof(limits)))
-        startup = StartupInfo()
-        startup.cb = ct.sizeof(startup)
-        startup.desktop = desktop_name
-        startup.flags = STARTF_USESTDHANDLES
+        startup = StartupInfoEx()
+        startup.info.cb = ct.sizeof(startup)
+        startup.info.desktop = desktop_name
+        startup.info.flags = STARTF_USESTDHANDLES
         # Gradle must not hand the client off to a daemon outside this job.
         environment = dict(environment)
         gradle_opts = next((key for key in environment if key.upper() == "GRADLE_OPTS"), "GRADLE_OPTS")
@@ -146,25 +169,21 @@ def launch(executable, commandline, cwd, environment, log):
             f"{key}={value}" for key, value in sorted(environment.items(), key=lambda item: item[0].upper())
         ) + "\0")
         with open(os.devnull, "rb") as input_stream, log.open("wb") as output_stream:
-            startup.stdin = msvcrt.get_osfhandle(input_stream.fileno())
-            startup.stdout = startup.stderr = msvcrt.get_osfhandle(output_stream.fileno())
-            os.set_handle_inheritable(startup.stdin, True)
-            os.set_handle_inheritable(startup.stdout, True)
-            checked(create_process(executable, ct.create_unicode_buffer(commandline), None, None, True,
-                                   CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-                                   env, str(cwd), ct.byref(startup), ct.byref(process)))
-        checked(assign_job(job, process.process))
-        assigned = True
-        if resume(process.thread) == 0xFFFFFFFF:
-            raise ct.WinError(ct.get_last_error())
+            startup.info.stdin = msvcrt.get_osfhandle(input_stream.fileno())
+            startup.info.stdout = startup.info.stderr = msvcrt.get_osfhandle(output_stream.fileno())
+            os.set_handle_inheritable(startup.info.stdin, True)
+            os.set_handle_inheritable(startup.info.stdout, True)
+            # The process starts inside the job even if the owner is terminated during creation.
+            with launch_attributes(job, startup.info.stdin, startup.info.stdout) as attributes:
+                startup.attributes = attributes
+                checked(create_process(executable, ct.create_unicode_buffer(commandline), None, None, True,
+                                       EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                                       env, str(cwd), ct.byref(startup), ct.byref(process)))
         yield Process(process.process)
     finally:
         try:
-            if assigned:
-                stop_job(job)
-            elif process.process:
-                checked(terminate_process(process.process, 1))
             if process.process:
+                stop_job(job)
                 result = wait(process.process, 10000)
                 if result == 258:
                     raise TimeoutError("Hidden desktop launcher did not exit")

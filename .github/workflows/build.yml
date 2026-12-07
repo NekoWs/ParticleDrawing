@@ -29,9 +29,8 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x ./gradlew
       - name: Build platform-independent core
-        run: ./gradlew -p shared/core build --console=plain
+        run: python3 .github/scripts/ci_gradle.py build core shared/core
 
   build:
     needs: targets

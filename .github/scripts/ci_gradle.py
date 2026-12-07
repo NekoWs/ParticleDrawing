@@ -25,12 +25,21 @@ GAME_TEST_PASSED = re.compile(r"\[minecraft/GameTestServer\]: All [1-9][0-9]* re
 def build(command):
     for attempt in range(3):
         retryable = False
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              encoding="utf-8", errors="replace") as process:
-            for line in process.stdout:
+
+        def read_output(stream):
+            nonlocal retryable
+            for line in stream:
                 print(line, end="", flush=True)
                 retryable |= bool(TRANSIENT_DOWNLOAD.search(line))
-            result = process.wait()
+
+        with start_process(command) as process:
+            output = Thread(target=read_output, args=(process.stdout,), daemon=True)
+            output.start()
+            try:
+                result = process.wait()
+            finally:
+                stop_process_tree(process)
+                output.join()
         if not result or not retryable or attempt == 2:
             return result
         delay = 15 * (attempt + 1) + random.randint(0, 10)
@@ -52,7 +61,12 @@ def server_output(stream, events):
     events.put("eof")
 
 
-def stop_server(process):
+def start_process(command):
+    return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            encoding="utf-8", errors="replace", start_new_session=os.name == "posix")
+
+
+def stop_process_tree(process):
     try:
         if os.name == "posix":
             os.killpg(process.pid, signal.SIGTERM)
@@ -61,7 +75,7 @@ def stop_server(process):
         process.wait(timeout=5)
     except (ProcessLookupError, subprocess.TimeoutExpired):
         pass
-    # The launcher can exit ahead of its server child.
+    # A launcher may exit before a descendant, even when its output stream is closed.
     if os.name == "posix":
         try:
             os.killpg(process.pid, signal.SIGKILL)
@@ -78,9 +92,9 @@ def check_server(command, game_test, timeout=720, shutdown_grace=30):
     deadline = monotonic() + timeout
     exit_deadline = None
     events = Queue()
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          encoding="utf-8", errors="replace", start_new_session=os.name == "posix") as process:
-        Thread(target=server_output, args=(process.stdout, events), daemon=True).start()
+    with start_process(command) as process:
+        output = Thread(target=server_output, args=(process.stdout, events), daemon=True)
+        output.start()
         try:
             while True:
                 try:
@@ -111,18 +125,23 @@ def check_server(command, game_test, timeout=720, shutdown_grace=30):
                     print("::error::The server did not finish its checks and shut down in time.", flush=True)
                     return 1
         finally:
-            if process.poll() is None or "eof" not in observed:
-                stop_server(process)
+            stop_process_tree(process)
+            output.join()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    if os.name != "posix":
+        parser.error("This runner uses POSIX process groups. On Windows, use tools/recording/gradle_job.py.")
     parser.add_argument("task", choices=("build", "server"))
-    parser.add_argument("loader", choices=("neoforge", "fabric"))
+    parser.add_argument("loader", choices=("core", "neoforge", "fabric"))
     parser.add_argument("project", type=Path)
     parser.add_argument("minecraft", nargs="?")
     args = parser.parse_args()
-    command = ["bash", "./gradlew", "-p", str(args.project), "--console=plain"]
+    if args.loader == "core" and args.task != "build":
+        parser.error("The core has no Minecraft server entry point")
+    command = ["bash", "./gradlew", "-p", str(args.project), "--console=plain",
+               "--no-daemon", "-Pkotlin.compiler.execution.strategy=in-process"]
     if args.loader == "fabric":
         if not args.minecraft:
             parser.error("Fabric builds require a Minecraft version")
@@ -141,9 +160,14 @@ def main():
         (run_dir / "server.properties").write_text("level-type=minecraft:flat\n", encoding="utf-8")
     # The run owns its JVM so the watchdog can stop all of its child processes.
     task = "runGameTestServer" if game_test else "runServer"
-    return check_server([*command, "--no-daemon", task, "-PpdSelfTest"], game_test)
+    return check_server([*command, task, "-PpdSelfTest"], game_test)
+
+
+def exit_on_signal(signum, _frame):
+    raise SystemExit(128 + signum)
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+    signal.signal(signal.SIGTERM, exit_on_signal)
     raise SystemExit(main())

@@ -386,10 +386,14 @@ def fallback_mod(args, root):
         if java is None:
             raise ValueError(f"A JDK is required to build ParticleDrawing for Minecraft {minecraft}.")
     print(f"Building ParticleDrawing for Minecraft {minecraft}...", flush=True)
-    command = [str(root / "gradlew.bat"), "-p", str(target), "jar"]
+    from gradle_job import run_gradle
+
+    command = ["-p", str(target), "jar"]
     if args.offline:
         command.append("--offline")
-    subprocess.run(command, check=True, cwd=root, env=dict(os.environ, JAVA_HOME=str(java.parent.parent)))
+    result = run_gradle(root, java, command)
+    if result:
+        raise subprocess.CalledProcessError(result, command)
     candidates = [jar for jar in (target / "build/libs").glob(pattern)
                   if not jar.name.endswith("-sources.jar") and supports_capture(jar)]
     if not candidates:

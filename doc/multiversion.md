@@ -61,15 +61,13 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 `[PD-SELFTEST] PASS`。CI 的 GameTest 步骤会检查这行标记——26.x 没有注解式 GameTest，
 只靠框架自带的计数无法证明我们的代码真的跑通。
 
-```powershell
-.\gradlew -p platforms/neoforge-26.3 runGameTestServer -PpdSelfTest
-```
+Windows 上的自动化验证使用 `tools/recording/gradle_job.py`。它关闭可复用的 Gradle 和 Kotlin daemon，将 Gradle、Minecraft 和其他子进程绑定到同一个 Windows Job。任务完成、异常、超时或启动器被结束时，系统会清理该任务的进程树。日志位于 `build/guarded-gradle/`，默认超时 30 分钟，可用 `--timeout <秒数>` 调整。
 
 ```powershell
-.\gradlew.bat -p shared/core build
-.\gradlew.bat -p platforms/neoforge-1.21.11 build runServer -PpdSelfTest
-.\gradlew.bat -p platforms/neoforge-26.2 build runGameTestServer -PpdSelfTest
-.\gradlew.bat -p platforms/neoforge-26.3 build runGameTestServer -PpdSelfTest
+python tools/recording/gradle_job.py -- -p shared/core build
+python tools/recording/gradle_job.py -- -p platforms/neoforge-1.21.1 build runGameTestServer -PpdSelfTest
+python tools/recording/gradle_job.py -- -p platforms/neoforge-26.2 build runGameTestServer -PpdSelfTest
+python tools/recording/gradle_job.py -- -p platforms/neoforge-26.3 build runGameTestServer -PpdSelfTest
 ```
 
 `build` 执行回归测试与打包检查。`runServer -PpdSelfTest` 启动专服，完成共享自检后停止。
@@ -83,9 +81,9 @@ Fabric 构建使用 JDK 25 运行 Loom。1.21 系列的编译及游戏运行使�
 `minecraftVersion` 缺省为 26.3，所有目标使用根 `gradle.properties` 的 `mod_version`。
 
 ```powershell
-.\gradlew.bat -p platforms/fabric '-PminecraftVersion=1.21.11' build
-.\gradlew.bat -p platforms/fabric '-PminecraftVersion=26.2' build
-.\gradlew.bat -p platforms/fabric '-PminecraftVersion=26.3' build
+python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=1.21.11' build
+python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=26.2' build
+python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=26.3' build
 ```
 
 产物位于 `platforms/fabric/build/<Minecraft 版本>/libs/`。运行 `runClient` 或 `runServer` 时，游戏目录为
