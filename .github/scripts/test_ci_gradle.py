@@ -12,6 +12,13 @@ from unittest.mock import patch
 from ci_gradle import build, check_server
 
 
+FOOJAY_DIAGNOSTIC = (
+    "- Plugin Repositories (could not resolve plugin artifact "
+    "'org.gradle.toolchains.foojay-resolver-convention:"
+    "org.gradle.toolchains.foojay-resolver-convention.gradle.plugin:1.0.0')"
+)
+
+
 def python(code, *args):
     return [sys.executable, "-u", "-c", code, *args]
 
@@ -41,6 +48,30 @@ class CiGradleTest(unittest.TestCase):
         with patch("ci_gradle.sleep") as pause:
             command = python("import sys; print('Compilation failed'); sys.exit(8)")
             self.assertEqual(build(command), 8)
+            pause.assert_not_called()
+
+    def test_refreshes_dependencies_when_gradle_only_reports_the_missing_foojay_marker(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python(
+                "import sys\n"
+                "if '--refresh-dependencies' not in sys.argv[1:]:\n"
+                f"    print({FOOJAY_DIAGNOSTIC!r})\n"
+                "    sys.exit(1)\n"
+            )
+            self.assertEqual(build(command), 0)
+            pause.assert_called_once()
+
+    def test_missing_foojay_marker_retries_are_bounded(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python(f"import sys; print({FOOJAY_DIAGNOSTIC!r}); sys.exit(7)")
+            self.assertEqual(build(command), 7)
+            self.assertEqual(pause.call_count, 2)
+
+    def test_does_not_retry_an_unrelated_missing_plugin_marker(self):
+        with patch("ci_gradle.sleep") as pause:
+            diagnostic = "- Plugin Repositories (could not resolve plugin artifact 'example:example.gradle.plugin:1.0')"
+            command = python(f"import sys; print({diagnostic!r}); sys.exit(9)")
+            self.assertEqual(build(command), 9)
             pause.assert_not_called()
 
     def test_game_test_requires_both_pass_markers(self):

@@ -19,20 +19,29 @@ TRANSIENT_DOWNLOAD = re.compile(
     r"(?:Read timed out|Connection reset|Temporary failure in name resolution)",
     re.IGNORECASE,
 )
+FOOJAY_MARKER_UNRESOLVED = re.compile(
+    r"^- Plugin Repositories \(could not resolve plugin artifact "
+    r"'org\.gradle\.toolchains\.foojay-resolver-convention:"
+    r"org\.gradle\.toolchains\.foojay-resolver-convention\.gradle\.plugin:[^']+'\)"
+)
 GAME_TEST_PASSED = re.compile(r"\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed")
 
 
 def build(command):
+    refresh_dependencies = False
     for attempt in range(3):
         retryable = False
+        marker_unresolved = False
 
         def read_output(stream):
-            nonlocal retryable
+            nonlocal retryable, marker_unresolved
             for line in stream:
                 print(line, end="", flush=True)
                 retryable |= bool(TRANSIENT_DOWNLOAD.search(line))
+                marker_unresolved |= bool(FOOJAY_MARKER_UNRESOLVED.match(line))
 
-        with start_process(command) as process:
+        attempt_command = [*command, "--refresh-dependencies"] if refresh_dependencies else command
+        with start_process(attempt_command) as process:
             output = Thread(target=read_output, args=(process.stdout,), daemon=True)
             output.start()
             try:
@@ -40,10 +49,14 @@ def build(command):
             finally:
                 stop_process_tree(process)
                 output.join()
-        if not result or not retryable or attempt == 2:
+        if not result or not (retryable or marker_unresolved) or attempt == 2:
             return result
+        # Gradle can report a missing plugin marker without the underlying HTTP error.
+        # Recheck repository metadata instead of reusing a cached missing result.
+        refresh_dependencies |= marker_unresolved
         delay = 15 * (attempt + 1) + random.randint(0, 10)
-        print(f"::warning::Dependency download failed temporarily. Retrying in {delay}s.", flush=True)
+        reason = "Could not resolve the Foojay plugin marker" if marker_unresolved else "Transient dependency download error"
+        print(f"::warning::{reason}. Retrying in {delay}s.", flush=True)
         sleep(delay)
 
 
