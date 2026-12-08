@@ -1,6 +1,7 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.api.ParticleStyle
+import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.util.BuiltinTextures
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +46,26 @@ class BuiltinTexturesTest {
         for (x in 0 until size) {
             assertEquals(alpha(px, x, c), alpha(px, size - 1 - x, c), "x=$x 左右应镜像")
         }
+    }
+
+    @Test
+    fun `高清柔边圆点增加像素密度并保持整图尺寸`() {
+        val size = BuiltinTextures.SOFT_DOT_HD_SIZE
+        assertEquals(128, size)
+        val pixels = BuiltinTextures.pixels(ParticleStyle.SOFT_DOT, size)
+        assertEquals(size * size, pixels.size)
+        val center = size / 2
+        assertEquals(255, alpha(pixels, center, center, size))
+        assertEquals(0, alpha(pixels, 0, center, size))
+        val row = (0 until center).map { alpha(pixels, it, center, size) }
+        assertTrue(row.zipWithNext().all { (outer, inner) -> outer <= inner })
+        assertTrue(row.distinct().size > BuiltinTextures.SIZE)
+
+        val visual = ParticleVisual().texture(BuiltinTextures.SOFT_DOT_HD)
+        assertEquals(1f, ParticleVisual.texScaleOf(visual.toUvData(size, size), size, size))
+        assertEquals(1f, ParticleVisual.texScaleOf(visual.toUvData(0, 0), 0, 0))
+        visual.uv(0f, 0f, 64f, 64f)
+        assertEquals(0.5f, ParticleVisual.texScaleOf(visual.toUvData(size, size), size, size))
     }
 
     @Test

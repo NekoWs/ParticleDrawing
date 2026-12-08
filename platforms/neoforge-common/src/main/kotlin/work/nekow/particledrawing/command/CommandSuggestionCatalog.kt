@@ -22,7 +22,8 @@ internal enum class CommandSuggestionCatalog {
 
     companion object {
         fun textureNames(): List<String> =
-            (TextureRegistry.all().map { it.name } + BuiltinTextures.KEYFRAME_GLOW).distinct().sorted()
+            (TextureRegistry.all().map { it.name } + listOf(BuiltinTextures.KEYFRAME_GLOW, BuiltinTextures.SOFT_DOT_HD))
+                .distinct().sorted()
 
         fun resources(manager: ResourceManager, directories: List<String>, suffix: String): List<String> =
             directories.flatMap { directory ->

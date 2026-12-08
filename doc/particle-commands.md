@@ -138,6 +138,14 @@ pdraw particle draw line as branch from ~ ~1 ~ to ~1 ~1 ~ count 8 then if n > 4 
 
 控制流有界：展开后最多 4096 条指令，`call` 最多嵌套 4 层；`dryrun` 会完整展开并校验但不创建组。模板按维度保存，用 `program list` 查看、`program delete <名称或模式>` 删除。
 
+### 高清柔边圆点
+
+`look texture particledrawing:builtin/soft_dot_hd` 使用 128×128 的内置柔边圆点，适合大尺寸光点和近景。整张贴图的粒子尺寸与 `look style soft_dot` 一致。
+
+```mcfunction
+pdraw particle draw dot at ~ ~2 ~ look texture particledrawing:builtin/soft_dot_hd size 1 life 80
+```
+
 ### 复用原版粒子贴图
 
 用 `look texture particle:minecraft:end_rod` 引用粒子贴图。`#N` 选固定帧，`@FPS` 设循环帧率。资源包只提供外观，运动由本模组控制。

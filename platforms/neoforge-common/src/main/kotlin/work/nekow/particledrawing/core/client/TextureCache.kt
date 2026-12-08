@@ -63,6 +63,10 @@ object TextureCache {
         }
         try {
             if (textureName == KEYFRAME_GLOW) return keyframeGlow()
+            if (textureName == BuiltinTextures.SOFT_DOT_HD) {
+                val size = BuiltinTextures.SOFT_DOT_HD_SIZE
+                return registerPixels(textureName, size, size, BuiltinTextures.pixels(ParticleStyle.SOFT_DOT, size))
+            }
             if (ParticleSheets.isReference(textureName)) return loadSheet(textureName)
             ParticleTextures.parse(textureName)?.let { reference ->
                 val resources = Minecraft.getInstance().resourceManager
@@ -229,7 +233,7 @@ object TextureCache {
         val h = img.height
         val translucent = hasTranslucency(img)
         val dt = try {
-            PlatformCompat.dynamicTexture("PD:$textureName", img)
+            PlatformCompat.dynamicTexture("PD:$textureName", img, linear = textureName == BuiltinTextures.SOFT_DOT_HD)
         } catch (e: Exception) {
             img.close()
             throw e

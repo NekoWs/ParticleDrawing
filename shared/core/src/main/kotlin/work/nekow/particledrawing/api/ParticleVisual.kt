@@ -6,6 +6,7 @@ import work.nekow.particledrawing.light.LightShape
 
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.UvData
+import work.nekow.particledrawing.util.BuiltinTextures
 import work.nekow.particledrawing.util.VisualMath
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -438,6 +439,9 @@ class ParticleVisual {
         fun texScaleOf(uv: UvData?, texW: Int, texH: Int): Float {
             val size = uv?.texSize
             val box = if (size != null) max(size[0], size[1]) else 0
+            if (uv?.texture == BuiltinTextures.SOFT_DOT_HD) {
+                return if (box > 0) box.toFloat() / BuiltinTextures.SOFT_DOT_HD_SIZE else 1f
+            }
             if (box > 0) return box / 16f
             // 整张资源贴图按一张标准图标计，资源包像素密度不改变粒子的世界尺寸。
             if (uv?.texture?.let { it.startsWith("particle:") || ParticleSheets.isReference(it) } == true) return 1f

@@ -10,6 +10,20 @@ internal fun bindGlParticleTexture(unit: Int, texture: Int) {
     if (glParticleSamplerObjects()) glBindSampler(unit, 0)
 }
 
+/** The raw particle passes bind texture IDs without an engine sampler. */
+internal fun enableLinearGlParticleSampling(texture: Int) {
+    val previous = glGetInteger(GL_TEXTURE_BINDING_2D)
+    glBindTexture(GL_TEXTURE_2D, texture)
+    try {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
+    } finally {
+        glBindTexture(GL_TEXTURE_2D, previous)
+    }
+}
+
 internal fun glParticleSamplerObjects(): Boolean = GL.getCapabilities().let { it.OpenGL33 || it.GL_ARB_sampler_objects }
 
 internal fun glParticleTextureFits(texture: Int, width: Int, height: Int): Boolean {

@@ -11,6 +11,8 @@ import kotlin.math.sqrt
  * 两端生成同一份，内置形状不走网络下发，只传「用了哪个形状」。
  */
 object BuiltinTextures {
+    internal const val SOFT_DOT_HD = "particledrawing:builtin/soft_dot_hd"
+    internal const val SOFT_DOT_HD_SIZE = 128
     internal const val KEYFRAME_GLOW = "particledrawing:builtin/keyframe_glow"
 
     /**

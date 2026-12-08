@@ -39,7 +39,8 @@ object PlatformCompat {
         Minecraft.getInstance().levelRenderer.setSectionDirty(sectionX, sectionY, sectionZ)
     fun setPixel(image: NativeImage, x: Int, y: Int, argb: Int) = image.setPixel(x, y, argb)
     fun getPixel(image: NativeImage, x: Int, y: Int): Int = image.getPixel(x, y)
-    fun dynamicTexture(name: String, image: NativeImage) = DynamicTexture({ name }, image)
+    fun dynamicTexture(name: String, image: NativeImage, linear: Boolean = false): DynamicTexture =
+        createExtractedTexture(name, image, linear)
     fun closeTexture(texture: DynamicTexture, image: NativeImage) = texture.close()
     fun biomeId(level: Level, pos: BlockPos): Identifier? =
         level.getBiome(pos).unwrapKey().map(::extractedKeyIdentifier).orElse(null)

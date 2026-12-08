@@ -138,7 +138,7 @@
 | `color` | `<颜色>` 或 `expr <vec3 公式>`。沿用现有具名颜色和 `#RRGGBB` / `#RRGGBBAA`，井号可省略 |
 | `gradient` | `<起色> <终色>`，用于 `draw`，沿用原图元渐变。与 `color` 互斥 |
 | `scale` | `<数>`，粒子倍率 |
-| `style` / `texture` / `model` | `square/soft_dot/line`、贴图引用、模型资源 ID。内置网格为 `particledrawing:builtin/octahedron` 和 `particledrawing:builtin/cube`。`style` 提供默认贴图，显式 `texture` 覆盖它。`model none` 清除模型 |
+| `style` / `texture` / `model` | `square/soft_dot/line`、贴图引用、模型资源 ID。内置网格为 `particledrawing:builtin/octahedron` 和 `particledrawing:builtin/cube`。`style` 提供默认贴图，显式 `texture` 覆盖它，例如 `texture particledrawing:builtin/soft_dot_hd` 选择高清柔边圆点。`model none` 清除模型 |
 | `size` / `size_world` / `size_relative` | `size <边长>` 为世界等宽等高。`size_world <宽> <高>` 为世界尺寸。`size_relative <宽> <高>` 为相对尺寸。三者互斥 |
 | `uv` | `<u> <v> <宽> <高>` |
 | `spin` / `spin_space` | `<x> <y> <z>` 角度与 `world/local`，默认 `local`。`spin_space` 需要 `spin` |

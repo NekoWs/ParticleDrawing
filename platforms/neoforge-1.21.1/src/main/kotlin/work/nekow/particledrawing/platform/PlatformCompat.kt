@@ -64,7 +64,8 @@ object PlatformCompat {
     fun getPixel(image: NativeImage, x: Int, y: Int): Int = readLegacyPixel(image, x, y)
 
     /** 建动态贴图。 */
-    fun dynamicTexture(name: String, image: NativeImage) = createLegacyTexture(name, image)
+    fun dynamicTexture(name: String, image: NativeImage, linear: Boolean = false): DynamicTexture =
+        createLegacyTexture(name, image, linear)
 
     /** 登记失败时释放。 */
     fun closeTexture(texture: DynamicTexture, image: NativeImage) = closeLegacyTexture(texture, image)

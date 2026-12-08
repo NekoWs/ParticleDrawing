@@ -4,6 +4,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.texture.DynamicTexture
 import com.mojang.blaze3d.platform.NativeImage
+import com.mojang.blaze3d.systems.RenderSystem
+import work.nekow.particledrawing.core.client.SceneFilterMode
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
@@ -66,7 +68,14 @@ object PlatformCompat {
     fun getPixel(image: NativeImage, x: Int, y: Int): Int = image.getPixel(x, y)
 
     /** 建动态贴图。26.x 需要带名字的 `Supplier`。 */
-    fun dynamicTexture(name: String, image: NativeImage) = DynamicTexture({ name }, image)
+    fun dynamicTexture(name: String, image: NativeImage, linear: Boolean = false): DynamicTexture =
+        if (linear) LinearTexture(name, image) else DynamicTexture({ name }, image)
+
+    private class LinearTexture(name: String, image: NativeImage) : DynamicTexture({ name }, image) {
+        init {
+            sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
+        }
+    }
 
     /** 登记失败时释放。26.x 由 `DynamicTexture.close()` 连带释放底图。 */
     fun closeTexture(texture: DynamicTexture, image: NativeImage) = texture.close()
