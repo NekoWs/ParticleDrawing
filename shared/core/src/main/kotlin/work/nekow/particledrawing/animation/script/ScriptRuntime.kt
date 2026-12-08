@@ -1061,7 +1061,8 @@ object ScriptRuntime {
             }
             if (objState.globals.containsKey(name)) return objState.globals[name]
             val vars = varsRef
-            if (vars != null && vars.containsKey(name)) return vars[name]
+            val value = vars?.get(name)
+            if (value != null || vars?.containsKey(name) == true) return value
             if (name in CONSTANTS) return CONSTANTS[name]
             if (program.functions.containsKey(name)) return FuncVal(name)
             err("unknown variable '$name'", n)

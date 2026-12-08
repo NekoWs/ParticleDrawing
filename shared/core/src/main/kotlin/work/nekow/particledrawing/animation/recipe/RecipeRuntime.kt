@@ -42,6 +42,7 @@ class RecipeRuntime(
         internal var birthFrame = RecipeFrame.IDENTITY
         internal var event: EventInput? = null
         internal var initBindings: Map<String, Any?> = emptyMap()
+        internal var letCache: RecipeExpressions.SampleLetCache? = null
         internal var triggered = 0
         internal var previousWorldPosition: Vec3? = null
         internal var motionOverride: MotionOverride? = null
@@ -141,6 +142,7 @@ class RecipeRuntime(
         for (p in particles) {
             if (p.regs.size < need) p.regs = p.regs.copyOf(need)
             p.slots = compiled.slots
+            p.letCache = null
         }
     }
 
@@ -625,15 +627,7 @@ class RecipeRuntime(
         for ((name, slot) in persistent) attrMap[name] = p.regs[slot]
         // 慢路径按名字求值：探测结果也写进这张表，公式才读得到。
         inputs.readInto(p, space, neighbors, attrMap)
-        expressions.prepare(
-            attrMap,
-            p.index.toDouble(), sampleCount.toDouble(), p.seed.u, timeMs, 1.0,
-            p.age.toDouble(), p.lifetime.toDouble(),
-            if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0,
-            p.initialPosition.x, p.initialPosition.y, p.initialPosition.z,
-            p.seed.position.x, p.seed.position.y, p.seed.position.z,
-            variables,
-        )
+        expressions.prepareParticle(attrMap, p, sampleCount, timeMs, variables)
     }
 
     /** 写一颗粒子的初值：属性、本刻输入与 state（寄存器数组本身已清零）。 */

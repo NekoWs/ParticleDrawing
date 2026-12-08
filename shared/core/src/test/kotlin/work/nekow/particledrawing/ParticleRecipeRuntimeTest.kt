@@ -74,6 +74,41 @@ class ParticleRecipeRuntimeTest {
         }
     }
 
+    @Test fun `解释器跨刻复用固定样本公式并在配方更新后重新求值`() {
+        val outputs = linkedMapOf("pos" to "vec3(fixed.x + shared + bias, fixed.y, age)", "scale" to "rolling")
+        val spec = recipe(count = 2, rate = 2).copy(
+            variables = mapOf("bias" to 0.0),
+            lets = linkedMapOf(
+                "seeded" to "rand(i)",
+                "fixed" to "vec3(i, seeded, 0)",
+                "shared" to "t / 50",
+                "unseeded" to "rand()",
+                "rolling" to "unseeded + 1",
+            ),
+            birth = outputs,
+            motion = outputs,
+        )
+        val runtime = RecipeRuntime(spec, burst = true, preferFast = false)
+        runtime.tick()
+        val particles = runtime.particles.toList()
+        assertEquals(listOf(0.0, 1.0), particles.map { it.x })
+        val seeded = particles.map { it.y }
+        val random = particles.map { it.value("scale") }
+
+        runtime.tick()
+        assertEquals(listOf(1.0, 2.0), particles.map { it.x })
+        assertEquals(seeded, particles.map { it.y })
+        assertTrue(particles.zip(random).all { (p, previous) -> p.value("scale") != previous })
+
+        runtime.update(spec.copy(
+            variables = mapOf("bias" to 2.0),
+            lets = spec.lets + ("fixed" to "vec3(i + 10, seeded, 0)"),
+        ))
+        runtime.tick()
+        assertEquals(listOf(14.0, 15.0), particles.map { it.x })
+        assertEquals(seeded, particles.map { it.y })
+    }
+
     @Test fun `过程网格按刻筛选超过显式样本表的候选点`() {
         val seeds = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(99.0, 0.0, 99.0), 1.0)
         val spec = ParticleRecipe(seeds, rate = 128, lifetime = -1, maxAlive = 8, where = "pos.x == 0 && pos.z % 25 == 0")

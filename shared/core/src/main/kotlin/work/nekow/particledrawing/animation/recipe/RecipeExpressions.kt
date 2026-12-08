@@ -12,8 +12,13 @@ import work.nekow.particledrawing.i18n.translation
 class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     // 逐粒子逐 tick 复用：只做按名查，不需要保持插入顺序，用 HashMap 省掉链表开销。
     private val values = HashMap<String, Any?>(64)
+    private val reuseParticleInputs = recipe.phases == null
+    private var preparedParticleInputs = false
     private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values)
     private val lets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
+    private val particleLets: List<ParticleLet>
+    private val sampleLetCount: Int
+    private val letCacheOwner = Any()
     private val initLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
     private val tickLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
     private val frameLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
@@ -49,18 +54,36 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         fun validateFormula(node: Node) = validate(node, known, used)
         val emitterInputs = (ANCHOR_INPUTS + recipe.variables.keys).toMutableSet()
         val emitterDependencies = mutableMapOf<String, Set<String>>()
+        val letDependencies = mutableMapOf<String, Int>()
+        var sampleSlot = 0
+        val plannedLets = ArrayList<ParticleLet>(recipe.lets.size)
         lets = recipe.lets.map { (name, expr) ->
-            val references = if (recipe.emitterUpdate.isEmpty()) null else mutableSetOf<String>()
+            val references = mutableSetOf<String>()
+            var dependencies = 0
             val runner = formulaAt("let $name") {
-                compile(expr, false).also { validate(it.node, known, used, references) }
+                compile(expr, false).also {
+                    if (!validate(it.node, known, used, references)) dependencies = LIVE_LET
+                }
             }
             known += name
-            if (references != null && emitterInputs.containsAll(references)) {
+            if (recipe.emitterUpdate.isNotEmpty() && emitterInputs.containsAll(references)) {
                 emitterInputs += name
                 emitterDependencies[name] = references
             }
+            for (reference in references) {
+                dependencies = dependencies or (letDependencies[reference] ?: when (reference) {
+                    "t" -> TIME_LET
+                    "i", "u", "life", "seed.pos.x", "seed.pos.y", "seed.pos.z" -> SAMPLE_LET
+                    else -> LIVE_LET
+                })
+            }
+            letDependencies[name] = dependencies
+            val slot = if (dependencies == SAMPLE_LET && sampleSlot < MAX_CACHED_SAMPLE_LETS) sampleSlot++ else -1
+            plannedLets += ParticleLet(name, runner, dependencies, slot)
             name to runner
         }
+        particleLets = plannedLets
+        sampleLetCount = sampleSlot
         for (name in recipe.emitterUpdate.keys) {
             requireLocalized(name in recipe.variables) { translation("error.expression.read_only", name) }
         }
@@ -140,7 +163,75 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         variables: Map<String, Double>,
         external: Map<String, Double> = emptyMap(),
     ) {
-        values.clear()
+        clearValues()
+        prepareInputs(attributes, i, n, u, t, dt, age, life, progress, dx, dy, dz, sx, sy, sz, variables, external)
+        runLets(lets)
+    }
+
+    internal fun prepareParticle(
+        attributes: Map<String, Double>, p: RecipeRuntime.Particle, n: Int, t: Double, variables: Map<String, Double>,
+    ) {
+        // Ordinary recipes replace every input on each call. Phase bindings can differ across
+        // particles born before and after an update, so those still need a fresh scope.
+        if (!preparedParticleInputs || !reuseParticleInputs) values.clear()
+        preparedParticleInputs = reuseParticleInputs
+        val age = p.age.toDouble()
+        val life = p.lifetime.toDouble()
+        val initial = p.initialPosition
+        val seed = p.seed.position
+        prepareInputs(
+            attributes, p.index.toDouble(), n.toDouble(), p.seed.u, t, 1.0, age, life,
+            if (life > 0.0) age / life else 0.0, initial.x, initial.y, initial.z, seed.x, seed.y, seed.z, variables,
+        )
+        if (sampleLetCount != 0 && p.letCache?.owner !== letCacheOwner) {
+            p.letCache = SampleLetCache(letCacheOwner, arrayOfNulls(sampleLetCount))
+        }
+        val samples = p.letCache?.values
+        val time = t.toRawBits()
+        for (binding in particleLets) {
+            val value = when {
+                binding.sampleSlot >= 0 -> {
+                    val slot = binding.sampleSlot
+                    val cache = checkNotNull(samples)
+                    cache[slot] ?: evaluateLet(binding).also { cache[slot] = it }
+                }
+                binding.dependencies == 0 || binding.dependencies == TIME_LET -> {
+                    val previous = binding.cached
+                    if (previous != null && (binding.dependencies == 0 || binding.cachedTime == time)) previous
+                    else evaluateLet(binding).also {
+                        binding.cached = it
+                        binding.cachedTime = time
+                    }
+                }
+                else -> evaluateLet(binding)
+            }
+            values[binding.name] = value
+        }
+    }
+
+    private fun evaluateLet(binding: ParticleLet): Any = finiteLet(binding.name, binding.runner.evalAny(ctx))
+
+    // Cached values are populated in declaration order after the usual validation. Keep the
+    // per-particle storage bounded even for recipes with large formula tables.
+    internal class SampleLetCache(val owner: Any, val values: Array<Any?>)
+
+    private class ParticleLet(
+        val name: String, val runner: ScriptRuntime.ExpressionRunner, val dependencies: Int, val sampleSlot: Int,
+    ) {
+        var cached: Any? = null
+        var cachedTime: Long = 0
+    }
+
+    @Suppress("LongParameterList")
+    private fun prepareInputs(
+        attributes: Map<String, Double>,
+        i: Double, n: Double, u: Double, t: Double, dt: Double,
+        age: Double, life: Double, progress: Double,
+        dx: Double, dy: Double, dz: Double,
+        sx: Double, sy: Double, sz: Double,
+        variables: Map<String, Double>,
+        external: Map<String, Double> = emptyMap(),
+    ) {
         for ((k, v) in attributes) values[k] = v
         values["i"] = i; values["n"] = n; values["u"] = u; values["t"] = t; values["dt"] = dt
         values["age"] = age; values["life"] = life; values["progress"] = progress
@@ -148,7 +239,11 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         values["seed.pos.x"] = sx; values["seed.pos.y"] = sy; values["seed.pos.z"] = sz
         for ((k, v) in variables) values[k] = v
         values.putAll(external)
-        runLets(lets)
+    }
+
+    private fun clearValues() {
+        values.clear()
+        preparedParticleInputs = false
     }
 
     private fun runLets(program: List<Pair<String, ScriptRuntime.ExpressionRunner>>) {
@@ -207,7 +302,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             compile(formula, false, aliases).also { validate(it.node, setOf("i", "n", "u")) }
         }
         return { i, n, u ->
-            values.clear()
+            clearValues()
             values["i"] = i.toDouble()
             values["n"] = n.toDouble()
             values["u"] = u
@@ -227,7 +322,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
      * 每 tick 调一次，不进逐粒子热路径。
      */
     fun prepareAnchor(t: Double, variables: Map<String, Double> = initialVariables) {
-        values.clear()
+        clearValues()
         values["t"] = t
         values["dt"] = 1.0
         for ((k, v) in variables) values[k] = v
@@ -241,7 +336,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     internal fun updateEmitter(t: Double, variables: MutableMap<String, Double>, out: MutableMap<String, Double>) {
         if (emitterUpdate.isEmpty()) return
-        values.clear()
+        clearValues()
         values["t"] = t
         values["dt"] = 1.0
         values.putAll(variables)
@@ -504,7 +599,8 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         known: Set<String>,
         used: MutableSet<RecipeInput>? = null,
         references: MutableSet<String>? = null,
-    ) {
+    ): Boolean {
+        var deterministic = true
         fun visit(node: Node) {
             when (node) {
                 is NumNode, is BoolNode -> Unit
@@ -524,6 +620,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                     val callee = node.callee as? VarNode
                     requireLocalized(callee != null) { translation("error.expression.math_call") }
                     requireLocalized(callee.name in FUNCTIONS) { translation("error.expression.unknown_function", callee.name) }
+                    if (callee.name == "random" || callee.name == "rand" && node.args.isEmpty()) deterministic = false
                     node.args.forEach(::visit)
                 }
                 is MethodNode -> { requireLocalized(node.method in METHODS) { translation("error.expression.unsupported_method", node.method) }; visit(node.obj); node.args.forEach(::visit) }
@@ -531,9 +628,15 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             }
         }
         visit(root)
+        return deterministic
     }
 
     companion object {
+        private const val TIME_LET = 1
+        private const val SAMPLE_LET = 2
+        private const val LIVE_LET = 4
+        private const val MAX_CACHED_SAMPLE_LETS = 64
+
         /** 每刻注入运行期输入的槽位顺序，紧跟寄存器里的属性之后。 */
         private val BUILTIN_INPUT_SLOTS = listOf(
             "u", "dt", "age", "life", "progress", "initial.pos.x", "initial.pos.y", "initial.pos.z", "seed.pos.x", "seed.pos.y", "seed.pos.z", "acceleration.x", "acceleration.y", "acceleration.z",
