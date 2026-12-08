@@ -14,6 +14,32 @@ import java.util.UUID
 import kotlin.test.*
 
 class ParticleRecipeCodecTest {
+    @Test fun largeFormulaAndVariableMapsRoundTripInDeclarationOrder() {
+        val lets = (0 until 700).associate { i -> "v$i" to if (i == 0) "0" else "v${i - 1}+1" }
+        val variables = (0 until 120).associate { i -> "parameter$i" to i.toDouble() }
+        val recipe = ParticleRecipe(ParticleSampling.countSequence(1), lets = lets, variables = variables,
+            motion = mapOf("pos.x" to "v699"))
+        val decoded = assertNotNull(roundTrip(ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.UPDATE, recipe)).recipe)
+        assertEquals(lets.entries.toList(), decoded.lets.entries.toList())
+        assertEquals(variables.entries.toList(), decoded.variables.entries.toList())
+        decoded.validate()
+    }
+
+    @Test fun formulaAndVariableCountsMustFitInPayload() {
+        for (operation in listOf(RecipeOperation.EDIT, RecipeOperation.VARIABLE)) {
+            for (count in listOf(-1, Int.MAX_VALUE)) {
+                val buf = FriendlyByteBuf(Unpooled.buffer())
+                try {
+                    buf.writeUUID(UUID.randomUUID())
+                    buf.writeVarInt(operation.ordinal)
+                    if (operation == RecipeOperation.EDIT) buf.writeUtf("true")
+                    buf.writeVarInt(count)
+                    assertFailsWith<IllegalArgumentException> { ParticleRecipePayload.STREAM_CODEC.decode(buf) }
+                } finally { buf.release() }
+            }
+        }
+    }
+
     @Test fun phasedEmitterRecipeRoundTrips() {
         val recipe = ParticleRecipe(
             ParticleSampling.countSequence(3),

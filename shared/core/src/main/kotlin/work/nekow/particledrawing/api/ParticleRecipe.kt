@@ -195,10 +195,6 @@ data class ParticleRecipe(
             translation("error.recipe.strand_edge_pairs")
         }
         requireLocalized(visual.lightLevel in 0..15) { translation("error.expression.light") }
-        requireLocalized(listOf(variables, state, lets, birth, motion, emitterUpdate).all { it.size <= MAX_FIELDS }) { translation("error.recipe.fields_limit", MAX_FIELDS) }
-        requireLocalized(phases == null || listOf(phases.initLets, phases.tickLets, phases.frameLets, phases.frame).all { it.size <= MAX_FIELDS }) {
-            translation("error.recipe.fields_limit", MAX_FIELDS)
-        }
         requireLocalized(orbit.length <= MAX_EXPRESSION) { translation("error.recipe.anchor_length", MAX_EXPRESSION) }
         requireLocalized(collisionHalfSize in 0.0..MAX_COLLISION_HALF_SIZE) {
             translation("error.recipe.sweep_size", MAX_COLLISION_HALF_SIZE)
@@ -250,7 +246,6 @@ data class ParticleRecipe(
         const val MAX_SIMULATION_RANGE = 1_000_000.0
         const val MAX_LIFETIME = 1_000_000
         const val MAX_EMIT_TICK = 1_000_000
-        const val MAX_FIELDS = 64
         const val MAX_NEIGHBOR_RADIUS = 1024.0
         const val MAX_EXPRESSION = 2048
     }

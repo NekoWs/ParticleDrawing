@@ -131,6 +131,8 @@
 
 完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 
+配方中的公式、变量和状态表没有固定项数上限。向客户端发送配方时，每项按现有字段长度编码，整份配方受网络载荷大小限制。旧的 `ParticleRecipe.MAX_FIELDS` 常量已移除。
+
 数据包的 `let`、`spawn`、`move` 和 `both` 赋值块使用同一套配方字段与公式规则。 [发射器赋值块](command-v2-design.md#43-公式与求值阶段)
 
 命令 `sample pointset <名> repeat_each <次数>` 会为每个源点连续创建多个 `ParticleSeed`。 [点集采样](command-v2-design.md#42-锚点与采样)

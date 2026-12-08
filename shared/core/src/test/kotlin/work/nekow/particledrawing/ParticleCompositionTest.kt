@@ -16,6 +16,34 @@ import kotlin.test.assertTrue
 
 class ParticleCompositionTest {
     @Test
+    fun largeComposeKeepsLetOrderAndClampsAnimatedAppearance() {
+        val lets = (0 until 700).joinToString("\n") { i ->
+            val previous = if (i == 0) "time.s" else "v${i - 1}"
+            "let v$i = $previous + ${" ".repeat(36)}0.125;"
+        }
+        val plan = ParticleComposition.parse("""
+            { $lets
+              draw curve vec3(v699, sample.u, 0) render ribbon samples 2 {
+                look { let tint = rgb(-0.2, sample.u, 1.4); color = tint; alpha = 1.2; }
+              }
+              life 40
+            }
+        """.trimIndent())
+        val batch = plan.batches.single()
+        assertEquals(40, plan.lifetime)
+        assertEquals(2, batch.count)
+        assertEquals(2, batch.strand)
+        ParticleRecipe(ParticleSampling.count(batch.count), lets = batch.lets, motion = batch.outputs).validate()
+        val recipe = expressions(batch)
+        for (index in 0 until batch.count) {
+            val out = evaluate(recipe, index, batch.count, 500.0)
+            assertEquals(88.0, out.getValue("pos.x"))
+            assertEquals(index.toDouble(), out.getValue("pos.y"))
+            assertEquals(listOf(0.0, index.toDouble(), 1.0, 1.0), listOf("r", "g", "b", "a").map { out.getValue("color.$it") })
+        }
+    }
+
+    @Test
     fun armillaryMatchesOriginalPositionAndLookAtEverySample() {
         val plan = ParticleComposition.parse(armillary)
         val batch = plan.batches.single()

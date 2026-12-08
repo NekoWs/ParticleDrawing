@@ -60,10 +60,7 @@ object ParticleComposition {
         private val input: String, tokens: TokenSink?, private val suggest: ((Int, Collection<String>) -> Unit)? = null,
     ) :
         ParticleBlockReader(input, "compose", tokens) {
-        private var statements = 0
-
         fun parse(): Plan {
-            if (input.length > 32_000) fail("body is too long")
             val body = block(0)
             val dryRun = take("dryrun")
             if (!endOfInput()) fail("expected end of command")
@@ -78,7 +75,6 @@ object ParticleComposition {
             val unique = mutableSetOf<String>()
             while (!take("}")) {
                 if (peek().isEmpty()) fail("expected '}'")
-                if (++statements > 256) fail("too many composition statements")
                 val kind = word()
                 if (kind in setOf("transform", "path", "look", "life", "burst") && !unique.add(kind)) {
                     fail("repeat '$kind' in the same scope")
@@ -218,7 +214,6 @@ object ParticleComposition {
             val lets = mutableListOf<Let>()
             val values = linkedMapOf<String, String>()
             while (!take("}")) {
-                if (++statements > 256) fail("too many composition statements")
                 suggest?.invoke(nextOffset(), (ParticleBlockLook.staticFields + ParticleBlockLook.dynamicFields + "let") - values.keys)
                 val key = word()
                 if (key == "let") {
@@ -383,6 +378,7 @@ object ParticleComposition {
                 if (frame != null) position = place(position, frame)
             }
             outputs["pos"] = position
+            outputs["color.a"]?.let { outputs["color.a"] = "clamp(${temp(it)},0,1)" }
             return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, draw.figure, draw.samples)
         }
 
@@ -438,9 +434,9 @@ object ParticleComposition {
                 when (field) {
                     "color" -> {
                         val v = temp(expr(value, lookSymbols))
-                        outputs["color.r"] = "$v.x"
-                        outputs["color.g"] = "$v.y"
-                        outputs["color.b"] = "$v.z"
+                        outputs["color.r"] = "clamp($v.x,0,1)"
+                        outputs["color.g"] = "clamp($v.y,0,1)"
+                        outputs["color.b"] = "clamp($v.z,0,1)"
                     }
                     "alpha" -> outputs["color.a"] = expr(value, lookSymbols)
                     "scale" -> outputs["scale"] = expr(value, lookSymbols)

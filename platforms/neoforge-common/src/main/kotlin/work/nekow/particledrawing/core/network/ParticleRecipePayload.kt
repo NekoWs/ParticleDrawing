@@ -348,7 +348,7 @@ internal object RecipeCodec {
     }
 
     fun readStrings(buf: FriendlyByteBuf): Map<String, String> = linkedMapOf<String, String>().apply {
-        repeat(count(buf, ParticleRecipe.MAX_FIELDS)) { val k = buf.readUtf(48); require(k !in this); put(k, buf.readUtf(ParticleRecipe.MAX_EXPRESSION)) }
+        repeat(mapCount(buf, minEntryBytes = 2)) { val k = buf.readUtf(48); require(k !in this); put(k, buf.readUtf(ParticleRecipe.MAX_EXPRESSION)) }
     }
 
     fun writeNumbers(buf: FriendlyByteBuf, values: Map<String, Double>) {
@@ -356,7 +356,13 @@ internal object RecipeCodec {
     }
 
     fun readNumbers(buf: FriendlyByteBuf): Map<String, Double> = linkedMapOf<String, Double>().apply {
-        repeat(count(buf, ParticleRecipe.MAX_FIELDS)) { val k = buf.readUtf(48); require(k !in this); put(k, buf.readDouble()) }
+        repeat(mapCount(buf, minEntryBytes = 1 + Double.SIZE_BYTES)) { val k = buf.readUtf(48); require(k !in this); put(k, buf.readDouble()) }
+    }
+
+    private fun mapCount(buf: FriendlyByteBuf, minEntryBytes: Int): Int {
+        val size = buf.readVarInt()
+        requireLocalized(size in 0..buf.readableBytes() / minEntryBytes) { translation("error.packet.recipe_size") }
+        return size
     }
 
     private const val MAX_MATERIAL_LENGTH = 256
