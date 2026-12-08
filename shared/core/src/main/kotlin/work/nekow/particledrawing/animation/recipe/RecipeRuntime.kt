@@ -43,6 +43,7 @@ class RecipeRuntime(
         internal var event: EventInput? = null
         internal var initBindings: Map<String, Any?> = emptyMap()
         internal var letCache: RecipeExpressions.SampleLetCache? = null
+        internal var numericSample: RecipeNumericProgram.Sample? = null
         internal var triggered = 0
         internal var previousWorldPosition: Vec3? = null
         internal var motionOverride: MotionOverride? = null
@@ -140,6 +141,7 @@ class RecipeRuntime(
             if (p.regs.size < need) p.regs = p.regs.copyOf(need)
             p.slots = compiled.slots
             p.letCache = null
+            p.numericSample = null
         }
     }
 
@@ -479,11 +481,14 @@ class RecipeRuntime(
 
     // ── 解释器回退路径 ────────────────────────────────────────────────────────
 
-    private fun advanceSlow(): Boolean =
-        advanceParticles { p ->
+    private fun advanceSlow(): Boolean {
+        val numeric = expressions.numeric
+        val count = sampleCount
+        val time = ticks * 50.0
+        return advanceParticles { p ->
             val override = p.motionOverride
             if (override != null) advanceOverride(p, override)
-            else {
+            else if (numeric == null || !advanceNumeric(p, numeric, count, time)) {
                 prepare(p)
                 if (expressions.kills()) p.alive = false
                 else {
@@ -492,6 +497,17 @@ class RecipeRuntime(
                 }
             }
         }
+    }
+
+    private fun advanceNumeric(p: Particle, numeric: RecipeNumericProgram, count: Int, time: Double): Boolean {
+        val x = p.x
+        val y = p.y
+        val z = p.z
+        if (!numeric.write(p, count, time)) return false
+        integrate(p, x, y, z, expressions.writesMotionX, expressions.writesMotionY, expressions.writesMotionZ)
+        validateParticle(p)
+        return true
+    }
 
     private fun applyMotion(p: Particle, plan: RecipeExpressions) {
         val x = p.x
@@ -504,15 +520,18 @@ class RecipeRuntime(
 
     private fun spawnSlow(p: Particle): Boolean {
         val regs = p.regs
-        prepare(p, p.birthFrame)
-        if (recipe.phases != null) p.initBindings = expressions.captureInit()
-        expressions.writeParticleOutputs(expressions.birth, regs)
+        val numeric = expressions.numeric?.write(p, sampleCount, ticks * 50.0) == true
+        if (!numeric) {
+            prepare(p, p.birthFrame)
+            if (recipe.phases != null) p.initBindings = expressions.captureInit()
+            expressions.writeParticleOutputs(expressions.birth, regs)
+        }
         validateParticle(p)
         p.initialPosition = p.position
         regs[RecipeExpressions.DX] = p.initialPosition.x
         regs[RecipeExpressions.DY] = p.initialPosition.y
         regs[RecipeExpressions.DZ] = p.initialPosition.z
-        if (expressions.acceptsBirthWithoutCheck) return true
+        if (numeric || expressions.acceptsBirthWithoutCheck) return true
         prepare(p, p.birthFrame)
         return expressions.accepts() && !expressions.kills()
     }

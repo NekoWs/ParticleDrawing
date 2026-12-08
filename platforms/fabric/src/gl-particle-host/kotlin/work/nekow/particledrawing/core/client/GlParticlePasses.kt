@@ -30,6 +30,7 @@ internal data class GlParticleBatch(
     val opaque: Boolean = false,
     val emissive: Boolean = false,
     val refractive: Boolean = false,
+    val depthFade: Boolean = false,
 )
 
 /** OIT uses a float target on hosts whose vanilla TextureFormat only exposes RGBA8. */
@@ -156,25 +157,32 @@ internal object GlParticlePasses {
     }
 
     private fun renderMaterials(frame: GlParticleFrame, targets: Targets, batches: List<GlParticleBatch>) {
-        val snapshot = targets.snapshot(frame.depthTexture)
+        val sampleDepth = batches.any { it.refractive || it.depthFade }
+        val snapshot = if (sampleDepth) targets.snapshot(frame.depthTexture) else null
         sceneProgram(frame).also {
             it.applyFrame(frame)
             it.int("PD_EmissionPass", 0)
             it.int("SceneColor", 3)
             it.int("SceneDepth", 4)
         }
-        bindGlParticleTexture(3, snapshot.first.id)
-        bindGlParticleTexture(4, snapshot.second.id)
+        bindGlParticleTexture(3, snapshot?.first?.id ?: frame.lightmap)
+        bindGlParticleTexture(4, snapshot?.second?.id ?: frame.lightmap)
         val renderer = mesh ?: GlParticleMesh().also { mesh = it }
+        var depthCaptured = false
         var previousStage: Pair<Boolean, Boolean>? = null
         for (batch in batches.sortedWith(compareBy({ it.throughBlocks }, { it.refractive }))) {
             val stage = batch.throughBlocks to batch.refractive
             if (stage != previousStage) {
-                targets.scene.bind(GL_READ_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
-                targets.copy.bind(GL_DRAW_FRAMEBUFFER, snapshot.first.id, snapshot.second.id)
-                glBlitFramebuffer(0, 0, frame.width, frame.height, 0, 0, frame.width, frame.height,
-                    GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT, GL_NEAREST)
-                targets.scene.bind(GL_DRAW_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
+                val copyDepth = sampleDepth && !depthCaptured
+                if (batch.refractive || copyDepth) {
+                    val (sceneColor, sceneDepth) = requireNotNull(snapshot)
+                    targets.scene.bind(GL_READ_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
+                    targets.copy.bind(GL_DRAW_FRAMEBUFFER, sceneColor.id, sceneDepth.id)
+                    val mask = (if (batch.refractive) GL_COLOR_BUFFER_BIT else 0) or (if (copyDepth) GL_DEPTH_BUFFER_BIT else 0)
+                    glBlitFramebuffer(0, 0, frame.width, frame.height, 0, 0, frame.width, frame.height, mask, GL_NEAREST)
+                    targets.scene.bind(GL_DRAW_FRAMEBUFFER, frame.colorTexture, frame.depthTexture)
+                    depthCaptured = depthCaptured || copyDepth
+                }
                 previousStage = stage
             }
             if (batch.throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)

@@ -400,6 +400,24 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     /** 编译成功的热路径；null 表示该配方只能走解释器。 */
     val fast: RecipeFast? = if (preferFast && recipe.phases == null) buildFast(recipe) else null
 
+    // Declared lazily so server validation and dryrun do not define classes.
+    internal val numeric: RecipeNumericProgram? by lazy(LazyThreadSafetyMode.NONE) {
+        if (!preferFast || fast != null || recipe.phases != null || recipe.motion.isEmpty() ||
+            recipe.birth != recipe.motion || recipe.where.trim() != "true" || recipe.kill.trim() != "false" ||
+            recipe.probes.isNotEmpty() || externalInputs.isNotEmpty() || recipe.emitterUpdate.isNotEmpty()) {
+            null
+        } else {
+            RecipeNumericProgram.compile(particleLets.map {
+                val scope = when (it.dependencies) {
+                    0, TIME_LET -> RecipeNumericCompiler.Scope.SHARED
+                    SAMPLE_LET -> RecipeNumericCompiler.Scope.SAMPLE
+                    else -> RecipeNumericCompiler.Scope.UPDATE
+                }
+                RecipeNumericCompiler.NumericLet(it.name, it.runner.node, scope)
+            }, motion)
+        }
+    }
+
     /** 每组的输入名；第 0 组保留 `probe.hit` 这类旧名，后续组带序号。 */
     private fun buildProbeKeys(count: Int): List<String> {
         if (count <= 0) return emptyList()

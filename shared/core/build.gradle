@@ -20,7 +20,10 @@ kotlin { jvmToolchain(21) }
 dependencies {
     // 游戏宿主提供自己的 Gson，核心只按较低 API 基线编译，避免覆盖宿主版本。
     compileOnly 'com.google.code.gson:gson:2.10.1'
+    // Minecraft loaders already supply ASM. The ordinary interpreter also works without it.
+    compileOnly 'org.ow2.asm:asm:9.8'
     testImplementation 'com.google.code.gson:gson:2.10.1'
+    testRuntimeOnly 'org.ow2.asm:asm:9.8'
     testImplementation 'org.jetbrains.kotlin:kotlin-test'
 }
 

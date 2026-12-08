@@ -89,7 +89,7 @@ object SceneParticlePass {
         !SceneParticleQuads.opaqueWorld.isEmpty ||
             (!ShaderCompat.legacyPipelines() && ParticleInstanceDraws.hasDraws()) || ParticleOitPass.hasDraws() ||
             SceneParticleQuads.batches.any { (batch, state) ->
-                !state.isEmpty && (!batch.throughBlocks || batch.material.active)
+                !state.isEmpty && (!batch.throughBlocks || batch.material.depthFade > 0f || batch.material.distortion > 0f)
             }
 
     @JvmStatic fun preserveWorldDepth() {
@@ -199,15 +199,26 @@ object SceneParticlePass {
         if (draws.isEmpty()) return
         staged.upload()
         val stages = draws.groupBy { it.throughBlocks to (it.material.distortion > 0f) }
-        for ((_, stage) in stages.toSortedMap(compareBy({ it.first }, { it.second }))) {
-            scene.capture(target, color.texture(), depth.texture())
-            renderMaterials(mc, staged, stage, color, depth, emissive = false)
+        var depthCaptured = false
+        fun captureScene(sampleColor: Boolean, sampleDepth: Boolean) {
+            val copyDepth = sampleDepth && !depthCaptured
+            if (sampleColor || copyDepth) scene.capture(target, color.texture(), depth.texture(), sampleColor, copyDepth)
+            // The material and emission passes only read the depth attachment.
+            depthCaptured = depthCaptured || copyDepth
+        }
+        for ((key, stage) in stages.toSortedMap(compareBy({ it.first }, { it.second }))) {
+            val sampleColor = key.second
+            val sampleDepth = sampleColor || stage.any { it.material.depthFade > 0f }
+            captureScene(sampleColor, sampleDepth)
+            renderMaterials(mc, staged, stage, color, depth, emissive = false, sampleColor, sampleDepth)
         }
         if (work.nekow.particledrawing.config.ParticleDrawingConfig.CLIENT.particleBloom.get()) {
             val emitters = draws.filter { it.material.emission > 0f }
             if (emitters.isNotEmpty()) {
+                val sampleDepth = emitters.any { it.material.depthFade > 0f }
+                captureScene(sampleColor = false, sampleDepth)
                 val emission = bloom.emission(color.getWidth(0), color.getHeight(0))
-                renderMaterials(mc, staged, emitters, emission, depth, emissive = true)
+                renderMaterials(mc, staged, emitters, emission, depth, emissive = true, sampleColor = false, sampleDepth)
                 bloom.composite(color)
             }
         }
@@ -215,7 +226,7 @@ object SceneParticlePass {
 
     private fun renderMaterials(
         mc: Minecraft, staged: StagedVertexBuffer, draws: List<Draw>, color: SceneTextureView,
-        depth: SceneTextureView, emissive: Boolean,
+        depth: SceneTextureView, emissive: Boolean, sampleColor: Boolean, sampleDepth: Boolean,
     ) {
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
@@ -226,9 +237,10 @@ object SceneParticlePass {
         ).use { pass ->
             RenderSystem.bindDefaultUniforms(pass)
             pass.setUniform("DynamicTransforms", transforms)
-            pass.bindSceneTexture("Sampler2", mc.gameRenderer.lightmap(), sampler)
-            // Bind valid textures even for passes that only emit. An attachment cannot be sampled by its own pass.
-            scene.bind(pass)
+            val lightmap = mc.gameRenderer.lightmap()
+            pass.bindSceneTexture("Sampler2", lightmap, sampler)
+            // Unsampled bindings still require a valid texture distinct from the pass attachments.
+            scene.bind(pass, lightmap, sampleColor, sampleDepth)
             for ((layer, draw, throughBlocks) in draws) {
                 val info = staged.getExecuteInfo(draw) ?: continue
                 val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks, color.texture().format, emissive)

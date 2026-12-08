@@ -156,7 +156,12 @@ object SceneParticlePass {
         val previousLightmap = RenderSystem.getShaderTexture(2)
         setLegacyShader(activeShader)
         lightmap.turnOnLightLayer()
-        if (emissive) scene.bind(activeShader)
+        val sampleDepth = sceneMaterials && batches.any { (batch, particles) ->
+            (batch.refractive && !emissive) || particles.any { it.sceneMaterial.depthFade > 0f }
+        }
+        val fallback = RenderSystem.getShaderTexture(2)
+        if (emissive) scene.bind(activeShader, fallback, sampleColor = false, sampleDepth = sampleDepth)
+        var depthCaptured = false
         activeShader.getUniform("PD_EmissionPass")?.set(if (emissive) 1 else 0)
         RenderSystem.disableCull()
         try {
@@ -164,8 +169,10 @@ object SceneParticlePass {
             for ((batch, particles) in batches.entries.sortedWith(compareBy({ it.key.throughBlocks }, { it.key.refractive }))) {
                 val stage = batch.throughBlocks to batch.refractive
                 if (captureScene && stage != previousStage) {
-                    scene.capture(target)
-                    scene.bind(activeShader)
+                    val copyDepth = sampleDepth && !depthCaptured
+                    if (batch.refractive || copyDepth) scene.capture(target, batch.refractive, copyDepth)
+                    scene.bind(activeShader, fallback, batch.refractive, sampleDepth)
+                    depthCaptured = depthCaptured || copyDepth
                     previousStage = stage
                 }
                 if (batch.throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()

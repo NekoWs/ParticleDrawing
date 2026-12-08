@@ -91,7 +91,9 @@ object SceneParticlePass {
                 }
                 builder.build()?.let { mesh ->
                     val emissive = sceneMaterials && particles.any { it.sceneMaterial.emission > 0f }
-                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks, layer.opaque, emissive, layer.refractive)
+                    val depthFade = sceneMaterials && particles.any { it.sceneMaterial.depthFade > 0f }
+                    scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks, layer.opaque,
+                        emissive, layer.refractive, depthFade)
                     if (!layer.opaque) mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
                 }
             }

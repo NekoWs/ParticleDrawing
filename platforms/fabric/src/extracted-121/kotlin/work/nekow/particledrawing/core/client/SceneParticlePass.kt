@@ -85,7 +85,8 @@ object SceneParticlePass {
                         val texture = checkNotNull(minecraft.textureManager.getTexture(layer.textureAtlasLocation()).texture.glTextureIdOrNull())
                         builder.build()?.let { mesh ->
                             scene += GlParticleBatch(texture, mesh, layer.pipeline() === ADDITIVE_PARTICLE, batch.throughBlocks,
-                                emissive = batch.material.emission > 0f, refractive = batch.material.distortion > 0f)
+                                emissive = batch.material.emission > 0f, refractive = batch.material.distortion > 0f,
+                                depthFade = batch.material.depthFade > 0f)
                             mesh.sortQuads(storage, VertexSorting.DISTANCE_TO_ORIGIN)
                         }
                     }

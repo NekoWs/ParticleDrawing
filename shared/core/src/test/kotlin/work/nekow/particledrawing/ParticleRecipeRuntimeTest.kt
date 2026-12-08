@@ -119,6 +119,31 @@ class ParticleRecipeRuntimeTest {
         assertEquals(mapOf("pos.x" to 5.0), target.evaluate(source.birth))
     }
 
+    @Test fun `数值内核保持向量与条件表达式逐刻结果一致`() {
+        val outputs = linkedMapOf(
+            "pos" to "vec3(sampled, phase, 0)",
+            "color" to "phase > 1 && phase < 3 ? tint : vec3(0.2, 0.3, 0.4)",
+        )
+        val spec = recipe(count = 3, rate = 3).copy(
+            lets = linkedMapOf(
+                "sampled" to "rand(i + 13)",
+                "block" to "floor(i / 2)",
+                "phase" to "t / 50 + block",
+                "tint" to "vec3(sampled, 0, 1).lerp(vec3(0, 1, 0), phase / 4)",
+            ),
+            birth = outputs,
+            motion = outputs,
+        )
+        assertNotNull(RecipeExpressions(spec).numeric)
+        val compiled = RecipeRuntime(spec, burst = true)
+        val interpreted = RecipeRuntime(spec, burst = true, preferFast = false)
+        repeat(5) {
+            compiled.tick()
+            interpreted.tick()
+            assertEquals(interpreted.particles.map { it.regs.toList() }, compiled.particles.map { it.regs.toList() })
+        }
+    }
+
     @Test fun `过程网格按刻筛选超过显式样本表的候选点`() {
         val seeds = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(99.0, 0.0, 99.0), 1.0)
         val spec = ParticleRecipe(seeds, rate = 128, lifetime = -1, maxAlive = 8, where = "pos.x == 0 && pos.z % 25 == 0")

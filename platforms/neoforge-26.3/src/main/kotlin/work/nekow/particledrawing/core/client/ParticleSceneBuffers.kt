@@ -10,7 +10,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 internal class ParticleSceneBuffers : AutoCloseable {
     private var snapshot: TextureTarget? = null
 
-    fun capture(source: RenderTarget, color: SceneGpuTexture, depth: SceneGpuTexture) {
+    fun capture(source: RenderTarget, color: SceneGpuTexture, depth: SceneGpuTexture, copyColor: Boolean, copyDepth: Boolean) {
         val current = snapshot
         val target = if (current != null && current.width == source.width && current.height == source.height &&
             current.colorTexture?.format == color.format && current.depthTexture?.format == depth.format
@@ -19,19 +19,20 @@ internal class ParticleSceneBuffers : AutoCloseable {
             TextureTarget("Particle scene", source.width, source.height, color.format, depth.format).also { snapshot = it }
         }
         val encoder = RenderSystem.getDevice().createCommandEncoder()
-        encoder.copyTextureToTexture(
+        if (copyColor) encoder.copyTextureToTexture(
             color, requireNotNull(target.colorTexture), 0, 0, 0, 0, 0, source.width, source.height,
         )
-        encoder.copyTextureToTexture(
+        if (copyDepth) encoder.copyTextureToTexture(
             depth, requireNotNull(target.depthTexture), 0, 0, 0, 0, 0, source.width, source.height,
         )
     }
 
-    fun bind(pass: RenderPass) {
-        val target = requireNotNull(snapshot)
+    fun bind(pass: RenderPass, fallback: SceneTextureView, sampleColor: Boolean, sampleDepth: Boolean) {
+        val depth = if (sampleDepth) requireNotNull(snapshot?.depthTextureView) else fallback
+        val color = if (sampleColor) requireNotNull(snapshot?.colorTextureView) else fallback
         val samplers = RenderSystem.getSamplerCache()
-        pass.setUniform("SceneDepth", requireNotNull(target.depthTextureView), samplers.getClampToEdge(FilterMode.NEAREST))
-        pass.setUniform("SceneColor", requireNotNull(target.colorTextureView), samplers.getClampToEdge(FilterMode.LINEAR))
+        pass.setUniform("SceneDepth", depth, samplers.getClampToEdge(FilterMode.NEAREST))
+        pass.setUniform("SceneColor", color, samplers.getClampToEdge(FilterMode.LINEAR))
     }
 
     override fun close() {

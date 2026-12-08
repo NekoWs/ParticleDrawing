@@ -10,7 +10,7 @@ import org.lwjgl.opengl.GL30
 internal class ParticleSceneBuffers : AutoCloseable {
     private var snapshot: TextureTarget? = null
 
-    fun capture(source: LegacyParticleTarget) {
+    fun capture(source: LegacyParticleTarget, copyColor: Boolean, copyDepth: Boolean) {
         val current = snapshot
         val target = if (current != null && current.width == source.width && current.height == source.height) current else {
             current?.destroyBuffers()
@@ -20,15 +20,14 @@ internal class ParticleSceneBuffers : AutoCloseable {
         GlStateManager._glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.frameBufferId)
         GlStateManager._glBlitFrameBuffer(
             0, 0, source.width, source.height, 0, 0, target.width, target.height,
-            GL30.GL_COLOR_BUFFER_BIT or GL30.GL_DEPTH_BUFFER_BIT, GL30.GL_NEAREST,
+            (if (copyColor) GL30.GL_COLOR_BUFFER_BIT else 0) or (if (copyDepth) GL30.GL_DEPTH_BUFFER_BIT else 0), GL30.GL_NEAREST,
         )
         source.bindWrite(false)
     }
 
-    fun bind(shader: LegacyShader) {
-        val target = requireNotNull(snapshot)
-        shader.bindLegacySampler("SceneDepth", target.depthTextureId)
-        shader.bindLegacySampler("SceneColor", target.colorTextureId)
+    fun bind(shader: LegacyShader, fallback: Int, sampleColor: Boolean, sampleDepth: Boolean) {
+        shader.bindLegacySampler("SceneDepth", if (sampleDepth) requireNotNull(snapshot).depthTextureId else fallback)
+        shader.bindLegacySampler("SceneColor", if (sampleColor) requireNotNull(snapshot).colorTextureId else fallback)
     }
 
     override fun close() {
