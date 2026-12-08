@@ -31,6 +31,10 @@ import work.nekow.particledrawing.i18n.translation
 class ClientParticleEngine {
     private val deferBridgeAdmission by lazy { LoaderPlatform.isModLoaded("asyncparticles") }
     private val pendingBridges = ArrayDeque<BridgeParticle>()
+    internal var bridgeAdmissionEpoch = 0L
+        private set
+
+    fun completeBridgeAdmission() { bridgeAdmissionEpoch++ }
 
     private val particles: MutableMap<UUID, RenderParticle> = ConcurrentHashMap()
     private val bridges: MutableMap<UUID, BridgeParticle> = ConcurrentHashMap()

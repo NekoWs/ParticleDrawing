@@ -43,6 +43,17 @@ class ParticleUvRegionTest {
             listOf(reg.u0, reg.u1, reg.v0, reg.v1))
     }
 
+    @Test
+    fun `单帧图集保留初始帧边距且允许独立的 UV 动画`() {
+        val region = ParticleUvRegion()
+        val sheet = ParticleSpriteAnimation(4, 1, 12.0, frameWidth = 4, columns = 2)
+        val static = UvData("test", UvData.Mode.STATIC, IntArray(2), IntArray(2), IntArray(2), IntArray(2), 0f, 0, false)
+        region.update(static, 8, 4, 0.0, sheet, 120.0, 200)
+        assertEquals(listOf(0.5f / 8, 3.5f / 8, 0.5f / 4, 3.5f / 4), listOf(region.u0, region.u1, region.v0, region.v1))
+        region.update(uv(UvData.Mode.ANIMATED), 8, 4, 0.75, sheet, 120.0, 200)
+        assertEquals(listOf(5.5f / 8, 6.5f / 8, 2.5f / 4, 3.5f / 4), listOf(region.u0, region.u1, region.v0, region.v1))
+    }
+
     private fun uv(mode: UvData.Mode, loop: Boolean = false) =
         UvData("test", mode, intArrayOf(8, 4), intArrayOf(1, 0), intArrayOf(2, 2), intArrayOf(2, 2), 8f, 0, loop)
 }

@@ -31,6 +31,7 @@ internal object ParticleInstanceDraws {
     class Sample {
         lateinit var texture: Identifier
         var model: ParticleModelRenderer.Model? = null
+        var uvGridCell = 0
         var blend = Blend.OPAQUE
         var throughBlocks = false
         val from = Vector3d()
@@ -87,7 +88,7 @@ internal object ParticleInstanceDraws {
             data.putFloat(after.x).putFloat(after.y).putFloat(after.z).putFloat(after.w)
             data.putFloat(orientation?.x() ?: 0f).putFloat(orientation?.y() ?: 0f)
                 .putFloat(orientation?.z() ?: 0f).putFloat(orientation?.w() ?: 0f)
-            data.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f)
+            data.putFloat(sample.uvGridCell.toFloat()).putFloat(0f).putFloat(0f).putFloat(0f)
             count++
         }
 

@@ -14,4 +14,10 @@ abstract class ParticleAdmissionMixin {
         ClientParticleEngine engine = ClientParticleEngine.Companion.instance();
         if (engine != null) engine.submitPendingBridges((ParticleEngine) (Object) this);
     }
+
+    @Inject(method = "tick()V", at = @At("TAIL"))
+    private void particleDrawing$completeAdmission(CallbackInfo ci) {
+        ClientParticleEngine engine = ClientParticleEngine.Companion.instance();
+        if (engine != null) engine.completeBridgeAdmission();
+    }
 }

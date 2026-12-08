@@ -194,6 +194,10 @@ data class ParticleRecipe(
         requireLocalized(!strandEdgePairs || (strandSamples >= 4 && strandSamples % 2 == 0)) {
             translation("error.recipe.strand_edge_pairs")
         }
+        requireLocalized(visual.uvGrid == null || (visual.model == ParticleUvGrid.CUBE && phases == null &&
+            seeds !is ProceduralSamples.Curve && strandSamples == 0 && subEmit == null && emissions.isEmpty())) {
+            translation("error.recipe.uv_grid_appearance")
+        }
         requireLocalized(visual.lightLevel in 0..15) { translation("error.expression.light") }
         requireLocalized(orbit.length <= MAX_EXPRESSION) { translation("error.recipe.anchor_length", MAX_EXPRESSION) }
         requireLocalized(collisionHalfSize in 0.0..MAX_COLLISION_HALF_SIZE) {

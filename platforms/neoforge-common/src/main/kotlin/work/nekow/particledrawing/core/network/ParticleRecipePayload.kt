@@ -17,7 +17,9 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /** 命令生成器的声明、锚点更新和现存成员操作。操作码只追加。 */
-enum class RecipeOperation { START, UPDATE, ANCHOR, STOP, REMOVE, EDIT, VARIABLE, MOTION, RESET_MOTION }
+enum class RecipeOperation { START, UPDATE, ANCHOR, STOP, REMOVE, EDIT, VARIABLE, MOTION, RESET_MOTION, START_REPLACING }
+
+internal const val MAX_REPLACEMENT_TARGETS = 4096
 
 data class ParticleRecipePayload(
     val id: UUID,
@@ -31,6 +33,7 @@ data class ParticleRecipePayload(
     val variables: Map<String, Double> = emptyMap(),
     val mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD,
     val curveElapsed: Int = 0,
+    val replacementTargets: List<UUID> = emptyList(),
 ) : CustomPacketPayload {
     override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
 
@@ -40,13 +43,19 @@ data class ParticleRecipePayload(
             override fun encode(buf: FriendlyByteBuf, p: ParticleRecipePayload) {
                 buf.writeUUID(p.id); buf.writeVarInt(p.operation.ordinal)
                 when (p.operation) {
-                    RecipeOperation.START -> {
+                    RecipeOperation.START, RecipeOperation.START_REPLACING -> {
                         val recipe = requireNotNull(p.recipe)
                         RecipeCodec.write(buf, recipe)
                         RecipeCodec.writeAnchor(buf, requireNotNull(p.anchor))
                         buf.writeBoolean(p.burst)
                         buf.writeVarInt(p.mode.ordinal)
                         if (recipe.seeds is ProceduralSamples.Curve) buf.writeVarInt(p.curveElapsed)
+                        if (p.operation == RecipeOperation.START_REPLACING) {
+                            require(p.replacementTargets.size <= MAX_REPLACEMENT_TARGETS)
+                            buf.writeVarInt(p.replacementTargets.size)
+                            p.replacementTargets.forEach(buf::writeUUID)
+                            buf.writeUtf(p.predicate, ParticleRecipe.MAX_EXPRESSION)
+                        }
                     }
                     RecipeOperation.UPDATE -> RecipeCodec.write(buf, requireNotNull(p.recipe))
                     RecipeOperation.ANCHOR -> RecipeCodec.writeAnchor(buf, requireNotNull(p.anchor))
@@ -64,7 +73,7 @@ data class ParticleRecipePayload(
                 val id = buf.readUUID()
                 val operation = RecipeOperation.entries.getOrNull(buf.readVarInt()) ?: throw LocalizedArgumentException(translation("error.packet.recipe_operation"))
                 return when (operation) {
-                    RecipeOperation.START -> {
+                    RecipeOperation.START, RecipeOperation.START_REPLACING -> {
                         val recipe = RecipeCodec.read(buf)
                         val anchor = RecipeCodec.readAnchor(buf)
                         val burst = buf.readBoolean()
@@ -74,7 +83,14 @@ data class ParticleRecipePayload(
                         val elapsed = if (curve == null) 0 else buf.readVarInt().also {
                             requireLocalized(it in 0 until curve.duration) { translation("error.packet.recipe_size") }
                         }
-                        ParticleRecipePayload(id, operation, recipe, anchor, burst, mode = mode, curveElapsed = elapsed)
+                        if (operation == RecipeOperation.START_REPLACING) {
+                            val count = buf.readVarInt()
+                            requireLocalized(count in 0..MAX_REPLACEMENT_TARGETS) { translation("error.packet.recipe_size") }
+                            val targets = List(count) { buf.readUUID() }
+                            val predicate = buf.readUtf(ParticleRecipe.MAX_EXPRESSION)
+                            ParticleRecipePayload(id, operation, recipe, anchor, burst, predicate = predicate, mode = mode,
+                                curveElapsed = elapsed, replacementTargets = targets)
+                        } else ParticleRecipePayload(id, operation, recipe, anchor, burst, mode = mode, curveElapsed = elapsed)
                     }
                     RecipeOperation.UPDATE -> ParticleRecipePayload(id, operation, recipe = RecipeCodec.read(buf))
                     RecipeOperation.ANCHOR -> ParticleRecipePayload(id, operation, anchor = RecipeCodec.readAnchor(buf))

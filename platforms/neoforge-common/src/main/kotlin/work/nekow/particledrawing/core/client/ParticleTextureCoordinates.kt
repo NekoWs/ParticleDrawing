@@ -15,8 +15,11 @@ internal fun ParticleUvRegion.updateFromTexture(
     val elapsed = if (uv?.mode == UvData.Mode.ANIMATED) {
         (System.nanoTime() - animationStartNanos) / 1_000_000_000.0
     } else 0.0
-    val ageTicks = if (entry.animation != null) {
-        clock?.ageTicks(partialTick)?.toDouble() ?: (age + partialTick).toDouble()
-    } else 0.0
-    update(uv, entry.width, entry.height, elapsed, entry.animation, ageTicks, clock?.lifetimeTicks() ?: -1)
+    val sprite = entry.animation
+    if (sprite?.animated == true) {
+        val ageTicks = clock?.ageTicks(partialTick)?.toDouble() ?: (age + partialTick).toDouble()
+        update(uv, entry.width, entry.height, elapsed, sprite, ageTicks, clock?.lifetimeTicks() ?: -1)
+    } else {
+        update(uv, entry.width, entry.height, elapsed, sprite, 0.0, -1)
+    }
 }

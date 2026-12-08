@@ -78,7 +78,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             "at", "sample", "let", "spawn", "move", "both", "update", "filter", "kill", "orbit", "look", "strand",
             "life", "rate", "interval", "max", "window", "spacing", "sim_range", "follow", "collide", "subemit", "with",
         )
-        private val emitterLook = CommandLook.fields - "gradient"
+        private val emitterLook = CommandLook.emitterFields
         private const val MIN_TEXT_HEIGHT = 0.001
         private const val MAX_TEXT_HEIGHT = 1_000_000.0
         private val default get() = Draft(RecipeAnchor(CoreVec3.ZERO))
@@ -488,7 +488,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             while (input.take("without")) {
                 input.valueSuggestions {
                     ((scalarSections + namedSections + setOf("look", "spawn", "move", "both", "environment", "group")) +
-                        CommandLook.fields.map { "look.$it" } + environmentFields.map { "environment.$it" } +
+                        emitterLook.map { "look.$it" } + environmentFields.map { "environment.$it" } +
                         outputFields.flatMap { listOf("spawn.$it", "move.$it", "both.$it") } +
                         variables.map { "variable.$it" }).filterNot {
                         val section = it.substringBefore('.')
@@ -502,7 +502,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 val field = path.substringAfter('.', "")
                 val slot = if (section == "look") CommandLook.slot(field) else field
                 val valid = when (section) {
-                    "look" -> field.isEmpty() || CommandLook.key(field) in CommandLook.fields
+                    "look" -> field.isEmpty() || CommandLook.key(field) in emitterLook
                     "spawn", "move", "both" -> field.isEmpty() || field in outputFields || identifier.matches(field)
                     "environment" -> field.isEmpty() || field in environmentFields
                     "group" -> field.isEmpty() || field.matches(Regex("[A-Za-z0-9_.:-]{1,64}"))

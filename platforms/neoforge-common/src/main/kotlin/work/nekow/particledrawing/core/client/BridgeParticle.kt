@@ -121,9 +121,7 @@ class BridgeParticle(
      * 贴图晚于粒子到货（运行时登记）时就地重解析。
      */
     private fun refreshTextureIfStale() {
-        if ((texEntry?.animation?.frameWidth ?: 0) > 0) {
-            uv?.texture?.let(TextureCache::touchSheet)
-        }
+        texEntry?.let(TextureCache::touchSheet)
         val version = TextureCache.version()
         if (version == seenTexVersion) return
         seenTexVersion = version
@@ -190,6 +188,7 @@ class BridgeParticle(
     private var effects: ParticleRenderEffects? = null
 
     internal var model: ParticleModelRenderer.Model? = null
+    internal var uvGridCell = 0
     internal var sceneMaterial = work.nekow.particledrawing.api.ParticleSceneMaterial.NONE
     internal var throughBlocks = false
 
@@ -338,6 +337,7 @@ class BridgeParticle(
         color(end, out.color1)
         out.texture = entry.id
         out.model = model
+        out.uvGridCell = uvGridCell
         out.throughBlocks = throughBlocks
         out.blend = when {
             additive -> ParticleInstanceDraws.Blend.ADDITIVE
@@ -408,7 +408,7 @@ class BridgeParticle(
         camera: net.minecraft.client.Camera,
         partialTick: Float
     ) {
-        if (lightOnly || textureClock?.recipeSuspended == true || effects?.trailPaused == true) return
+        if (!isAlive || lightOnly || textureClock?.recipeSuspended == true || effects?.trailPaused == true) return
         val f = frameFactor(partialTick)
         val cam = camera.position()
         if (!ParticleRenderEffects.visible(particleId, cam, x, y, z)) return
@@ -430,7 +430,7 @@ class BridgeParticle(
         val submitInstances = usesInstancePipeline()
         if (submitInstances && !hideHead) {
             var uvChanged = false
-            val animated = entry != null && (entry.animation != null || uv?.mode == UvData.Mode.ANIMATED)
+            val animated = entry != null && (entry.animation?.animated == true || uv?.mode == UvData.Mode.ANIMATED)
             if (animated) {
                 val beforeU0 = getU0(); val beforeV0 = getV0()
                 val beforeU1 = getU1(); val beforeV1 = getV1()
@@ -442,7 +442,7 @@ class BridgeParticle(
             if (trail == null) return
         }
         entry?.let { uvRegion.updateFromTexture(it, uv, animStartNanos, textureClock, age, f) }
-        if (!submitInstances && f <= 0f && effect == null) {
+        if (!submitInstances && f <= 0f && effect == null && model == null) {
             super.extract(state, camera, partialTick)
             return
         }
@@ -495,7 +495,7 @@ class BridgeParticle(
             val w = frameWidth(partialTick)
             val h = frameHeight(partialTick)
             state.pendingWidth = if (w != h) w else -1f
-            state.pendingModel = model
+            state.pendingModel = model?.let { ParticleModelRenderer.withUvCell(it, uvGridCell) }
         }
         super.extractRotatedQuad(state, camera, q, partialTick)
     }

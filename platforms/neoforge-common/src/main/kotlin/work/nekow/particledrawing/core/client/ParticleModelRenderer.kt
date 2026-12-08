@@ -41,7 +41,40 @@ internal object ParticleModelRenderer {
         cache[id] = it
     }
 
+    private val uvModels = linkedMapOf<Int, Model>()
     private val unavailable = linkedSetOf<ResourceId>()
+
+    /** Legacy rendering bakes the same per-face crop that the instance shader evaluates. */
+    fun withUvCell(model: Model, cell: Int): Model {
+        if (cell == 0) return model
+        return uvModels[cell] ?: Model(model.faces.map { face ->
+            val (a, b, c) = face.uv
+            val normal = face.normal
+            Face(face.triangle.copy(uv = Triple(cellUv(cell, normal, a), cellUv(cell, normal, b), cellUv(cell, normal, c))), normal)
+        }).also {
+            if (uvModels.size >= 4096) uvModels.remove(uvModels.keys.first())
+            uvModels[cell] = it
+        }
+    }
+
+    internal fun cellUv(cell: Int, normal: Vec3, corner: ParticleMeshUv): ParticleMeshUv {
+        val bits = cell - 1
+        val x = bits and 15
+        val y = bits shr 4 and 15
+        val z = bits shr 8 and 15
+        val nx = (bits shr 12 and 15) + 1
+        val ny = (bits shr 16 and 15) + 1
+        val nz = (bits shr 20 and 15) + 1
+        val (u, v) = corner
+        return when {
+            normal.x > 0.5 -> ParticleMeshUv((nz - 1 - z + u) / nz, (ny - 1 - y + v) / ny)
+            normal.x < -0.5 -> ParticleMeshUv((z + u) / nz, (ny - 1 - y + v) / ny)
+            normal.y > 0.5 -> ParticleMeshUv((x + u) / nx, (z + v) / nz)
+            normal.y < -0.5 -> ParticleMeshUv((x + u) / nx, (nz - 1 - z + v) / nz)
+            normal.z > 0.5 -> ParticleMeshUv((x + u) / nx, (ny - 1 - y + v) / ny)
+            else -> ParticleMeshUv((nx - 1 - x + u) / nx, (ny - 1 - y + v) / ny)
+        }
+    }
     private val logger = LogUtils.getLogger()
 
     /** A model reference in an animation can outlive the resource pack providing it. */
@@ -59,6 +92,7 @@ internal object ParticleModelRenderer {
 
     fun clear() {
         cache.clear()
+        uvModels.clear()
         unavailable.clear()
     }
 

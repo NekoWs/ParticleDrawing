@@ -103,6 +103,7 @@ object ParticleRenderHandler {
      */
     @JvmStatic
     fun onRenderFrame(partialTick: Float) {
+        TextureCache.beginRenderFrame()
         if (Minecraft.getInstance().level != null) ShaderCompat.refreshFrame()
         ParticleGeometryBudget.beginFrame()
         ClientGpuParticles.partialTick = partialTick

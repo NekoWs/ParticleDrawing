@@ -711,7 +711,8 @@ internal object CommandLook {
     private val widths = mapOf("uv" to 4, "spin" to 3, "light_dir" to 2, "trail_width" to 2)
     private val aliases = mapOf("glowing" to "glow", "intensity" to "light_intensity")
     val fields = ParticleCommandOptionParser.appearanceKeys
-    private val keywords = fields + aliases.keys
+    val emitterFields = (fields - "gradient") + "uv_grid"
+    private val keywords = fields + aliases.keys + "uv_grid"
     private val sizePairs = setOf("size_world", "size_relative")
     internal const val COLOR_EXPRESSION = "color.expr"
 
@@ -761,6 +762,7 @@ internal object CommandLook {
                     values[field] = "$kind ${input.value(field)}"
                 }
                 field == "trail_length" || field == "trail_twist" -> values[field] = input.number(field).toString()
+                field == "uv_grid" -> values[field] = List(3) { input.integer(field) }.joinToString(",")
                 field in widths -> values[field] = List(widths.getValue(field)) { input.number(field) }.joinToString(",")
                 else -> values[field] = input.value(field)
             }

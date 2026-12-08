@@ -674,7 +674,10 @@ class RecipeRuntime(
     }
 
     /** 对选中的现存成员执行一次修改或删除，不改变以后出生的粒子。 */
-    fun edit(predicate: String, changes: Map<String, String>, remove: Boolean): Int {
+    fun edit(predicate: String, changes: Map<String, String>, remove: Boolean): Int =
+        prepareEdit(predicate, changes, remove)()
+
+    internal fun prepareEdit(predicate: String, changes: Map<String, String>, remove: Boolean): () -> Int {
         val plan = recipe.copy(lets = recipe.lets, birth = changes, motion = emptyMap(), where = predicate, kill = "false")
         plan.validate()
         val edit = RecipeExpressions(plan)
@@ -682,17 +685,19 @@ class RecipeRuntime(
         forSelected(edit) { p ->
             selected += p to if (remove) emptyMap() else HashMap(edit.evaluate(edit.birth))
         }
-        for ((p, outputs) in selected) {
-            if (remove) {
-                p.alive = false
-            } else {
-                storeOutputs(p, outputs)
-                if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
-                validateParticle(p)
+        return {
+            for ((p, outputs) in selected) {
+                if (remove) {
+                    p.alive = false
+                } else {
+                    storeOutputs(p, outputs)
+                    if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
+                    validateParticle(p)
+                }
             }
+            collectRemoved()
+            selected.size
         }
-        collectRemoved()
-        return selected.size
     }
 
     /** 选中时绑定当前公式上下文。null 恢复来源运动，空映射只保留积分。 */

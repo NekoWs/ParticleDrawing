@@ -4,6 +4,7 @@ import net.minecraft.commands.CommandSourceStack
 import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
@@ -34,20 +35,30 @@ internal object EmitterCommands {
     private const val MAX_PARAMETERS = 16
     private val parameterName = Regex("[A-Za-z_][A-Za-z0-9_]*")
     private val templates = hashMapOf<UUID, LinkedHashMap<String, Template>>()
-    private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected", "motion")
+    private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected", "motion", "impulse")
     private val startModes = setOf("standard", "instanced", "synced")
     private val burstModes = startModes + "gpu"
 
-    private data class Launch(val burst: Boolean, val mode: String? = null) {
-        fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> UUID =
-            ServerParticleSources.prepareStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
+    private data class Replacement(val group: String, val predicate: String)
+
+    private data class Launch(val burst: Boolean, val mode: String? = null, val replacement: Replacement? = null) {
+        fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> UUID {
+            val removal = replacement?.let { (group, predicate) ->
+                val targets = CommandParticleRecipes.group(ParticleUtils.dimensionUUID(source.level), group)
+                for (target in targets) target.recipe.copy(birth = emptyMap(), where = predicate).validate()
+                val handles = targets.flatMap { it.activeHandles() }.map { it.id }.distinct()
+                requireLocalized(handles.none { it in replacing }) { translation("error.command.v2.replace_target") }
+                ServerParticleSources.Replacement(handles, predicate)
+            }
+            return ServerParticleSources.prepareStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
                 when (mode) {
                     null -> if (draft.recipe.visual.sceneMaterial.active) ParticleRecipeMode.STANDARD
                         else ParticleRecipeMode.INSTANCED
                     "instanced" -> ParticleRecipeMode.INSTANCED
                     "gpu" -> ParticleRecipeMode.GPU
                     else -> ParticleRecipeMode.STANDARD
-                }, replacing, batchSize = batchSize)
+                }, replacing, batchSize = batchSize, replacement = removal)
+        }
     }
 
     fun parse(op: String, input: CommandInput, source: CommandSourceStack): () -> Int {
@@ -61,7 +72,7 @@ internal object EmitterCommands {
                 val name = input.name(names, reserved = operations, argument = CommandInput.Argument.NAME)
                 if (startsBlock(input)) return block(input, source, dimension, name)
                 val declaration = EmitterDeclaration.parse(input, names)
-                val launch = input.launch()
+                val launch = input.launch(dimension)
                 val dryrun = input.end()
                 command {
                     val draft = fresh(source)
@@ -106,7 +117,7 @@ internal object EmitterCommands {
                 val variables = saved?.snapshot?.recipe?.variables?.keys.orEmpty() + saved?.declaration?.declaredVariables().orEmpty()
                 val without = EmitterDeclaration.without(input, variables)
                 val declaration = EmitterDeclaration.parse(input, names, without.variablesAfterRemoval(variables))
-                val launch = input.launch()
+                val launch = input.launch(dimension)
                 val dryrun = input.end()
                 command {
                     val binding = EmitterDeclaration.Binding(source, name)
@@ -118,7 +129,7 @@ internal object EmitterCommands {
             }
             "start", "burst" -> {
                 val name = input.name(names)
-                val launch = input.mode(op == "burst")
+                val launch = input.withReplacement(input.mode(op == "burst"), dimension)
                 val dryrun = input.end()
                 command {
                     val draft = CommandParticleRecipes.get(dimension, name)
@@ -318,10 +329,18 @@ internal object EmitterCommands {
 
     private fun command(action: () -> Int) = action
 
-    private fun CommandInput.launch(): Launch? = when {
-        take("start") -> mode(false)
-        take("burst") -> mode(true)
+    private fun CommandInput.launch(dimension: UUID): Launch? = when {
+        take("start") -> withReplacement(mode(false), dimension)
+        take("burst") -> withReplacement(mode(true), dimension)
         else -> null
+    }
+
+    private fun CommandInput.withReplacement(launch: Launch, dimension: UUID): Launch {
+        if (launch.burst || launch.mode != "instanced" || !take("replace")) return launch
+        expect("group")
+        val group = name(CommandParticleRecipes.groups(dimension))
+        expect("where")
+        return launch.copy(replacement = Replacement(group, formula("where")))
     }
 
     private fun CommandInput.mode(burst: Boolean): Launch {
@@ -387,6 +406,7 @@ internal object EmitterCommands {
             input.finish()
             return { list(source, names, "command.v2.list_empty.emitter") }
         }
+        if (op == "impulse") return impulse(input, source, dimension, names)
         if (op in setOf("apply", "remove_selected", "motion")) return selectParticles(input, source, dimension, names, op)
         val name = input.name(names)
         return when (op) {
@@ -441,6 +461,32 @@ internal object EmitterCommands {
                 }
             }
             else -> error("Unknown emitter operation $op")
+        }
+    }
+
+    private fun impulse(input: CommandInput, source: CommandSourceStack, dimension: UUID, names: List<String>): () -> Int {
+        val grouped = input.take("group")
+        val name = input.name(if (grouped) CommandParticleRecipes.groups(dimension) else names)
+        input.expect("segment")
+        fun point() = Vec3(input.number("x"), input.number("y"), input.number("z"))
+        val start = point()
+        val end = point()
+        input.expect("radius")
+        val outer = input.number("radius")
+        input.expect("inner")
+        val inner = input.number("inner")
+        input.expect("speed")
+        val speed = input.number("speed")
+        val jitter = input.number("jitter")
+        input.expect("radial")
+        val radial = input.number("radial")
+        input.finish()
+        val impulse = RecipeSegmentImpulse(start, end, outer, inner, speed, jitter, radial)
+        return command {
+            val drafts = if (grouped) CommandParticleRecipes.group(dimension, name) else listOf(CommandParticleRecipes.get(dimension, name))
+            val handles = drafts.flatMap { it.activeHandles() }
+            ServerParticleSources.impulse(source.level, handles.map { it.id }, impulse)
+            success(source, name, "impulse")
         }
     }
 
@@ -542,6 +588,7 @@ internal object EmitterCommands {
             "apply" -> "command.v2.op.apply"
             "remove_selected" -> "command.v2.op.remove_selected"
             "motion" -> "command.v2.op.motion"
+            "impulse" -> "command.v2.op.impulse"
             "dryrun" -> "command.v2.op.dryrun"
             "define" -> "command.v2.op.define"
             "copy" -> "command.v2.op.copy"

@@ -14,6 +14,21 @@ import java.util.UUID
 import kotlin.test.*
 
 class ParticleRecipeCodecTest {
+    @Test fun replacementStartRoundTripsItsTargetOrderAndPredicate() {
+        val targets = List(3) { UUID.randomUUID() }
+        val recipe = ParticleRecipe(ParticleSampling.countSequence(2), rate = 2, maxAlive = 2, emitUntilTick = 1)
+        val original = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START_REPLACING,
+            recipe, RecipeAnchor(CoreVec3.ZERO), predicate = "seed.pos.y == 2",
+            mode = ParticleRecipeMode.INSTANCED, replacementTargets = targets)
+        val decoded = roundTrip(original)
+        assertEquals(original.id, decoded.id)
+        assertEquals(original.operation, decoded.operation)
+        assertEquals(original.mode, decoded.mode)
+        assertEquals(original.predicate, decoded.predicate)
+        assertEquals(targets, decoded.replacementTargets)
+        assertEquals(2, decoded.recipe?.seeds?.size)
+    }
+
     @Test fun largeFormulaAndVariableMapsRoundTripInDeclarationOrder() {
         val lets = (0 until 700).associate { i -> "v$i" to if (i == 0) "0" else "v${i - 1}+1" }
         val variables = (0 until 120).associate { i -> "parameter$i" to i.toDouble() }

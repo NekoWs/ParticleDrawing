@@ -47,14 +47,26 @@ vec3 pdStrandAcross(vec3 tangent, vec3 center) {
     return length2 > 0.0 ? across * inversesqrt(length2) : vec3(0.0);
 }
 
+vec2 pdCubeCellUv(float cell, vec3 normal, vec2 corner) {
+    int bits = int(cell) - 1;
+    ivec3 i = ivec3(bits, bits >> 4, bits >> 8) & 15;
+    ivec3 n = (ivec3(bits >> 12, bits >> 16, bits >> 20) & 15) + 1;
+    ivec3 flip = n - 1 - i;
+    if (normal.x != 0.0) return (vec2(normal.x > 0.0 ? flip.z : i.z, flip.y) + corner) / vec2(n.zy);
+    if (normal.y != 0.0) return (vec2(i.x, normal.y > 0.0 ? i.z : flip.z) + corner) / vec2(n.xz);
+    return (vec2(normal.z > 0.0 ? i.x : flip.x, flip.y) + corner) / vec2(n.xy);
+}
+
 bool pdSampleParticle(out vec3 position, out vec2 size, out vec4 color, out vec2 uv,
-                      out vec4 rotation, out int light, vec2 cornerUv) {
+                      out vec4 rotation, out int light, vec2 cornerUv, vec3 faceNormal) {
     int slot = PD_INSTANCE_INDEX;
     if (pdLifetimeStopPartial.w > 0.0) slot = pdOrder[slot / 4][slot % 4];
     PDParticle particle = pdParticles[slot];
     position = pdOriginTick.xyz + particle.positionWidth.xyz;
     size = vec2(particle.positionWidth.w, particle.velocityHeight.w);
     color = particle.color;
+    if (!pdIsStrand() && particle.strandTangents.x > 0.0)
+        cornerUv = pdCubeCellUv(particle.strandTangents.x, faceNormal, cornerUv);
     uv = mix(particle.uv.xy, particle.uv.zw, cornerUv);
     rotation = particle.orientation;
     light = -1;

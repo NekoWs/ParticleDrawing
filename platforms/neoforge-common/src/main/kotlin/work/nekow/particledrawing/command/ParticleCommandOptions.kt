@@ -13,6 +13,7 @@ import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleTrailGeometry
 import work.nekow.particledrawing.api.ParticleTrailProfile
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.api.ParticleUvGrid
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.light.LightFalloff
 import work.nekow.particledrawing.core.easing.EasingType
@@ -53,6 +54,13 @@ internal object ParticleCommandOptionParser {
         values["uv"]?.let {
             val n = floats(it, 4, "uv")
             visual.uv(n[0], n[1], n[2], n[3])
+        }
+        values["uv_grid"]?.let {
+            val n = it.split(',').map(String::toIntOrNull)
+            requireLocalized(n.size == 3 && n.all { axis -> axis != null && axis in 1..16 }) {
+                translation("error.recipe.uv_grid_size")
+            }
+            visual.uvGrid = ParticleUvGrid(checkNotNull(n[0]), checkNotNull(n[1]), checkNotNull(n[2]))
         }
         values["size_relative"]?.let {
             val n = floats(it, 2, "size_relative")

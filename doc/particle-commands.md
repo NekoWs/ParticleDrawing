@@ -171,6 +171,10 @@ pdraw particle draw dot at ~ ~2 ~ look texture sheet:example:sequence size_world
 
 图集可以引用客户端已有的原版方块贴图。例如在描述文件里使用 `minecraft:textures/block/cobblestone.png`，并将帧尺寸设为 16×16、帧数设为 1。搭配 `model particledrawing:builtin/cube` 时，立方体的每个面都显示完整的帧。
 
+常规客户端发射器可以用 `look model particledrawing:builtin/cube uv_grid 5 5 5` 切分原模型的贴图。三个整数分别是立方体局部 X、Y、Z 的划分数，范围为 1 到 16。出生样本按 Z、Y、X 顺序递增，填完一组后从头取样。每颗粒子的六个面从相应位置取色，转动或移动也会携带原来的贴图。可与普通 `look uv` 叠加使用，网格继续划分该 UV 矩形。
+
+一个图集也可以用 `textures` 数组依次引用 1 至 16 张等尺寸 PNG。加载时按顺序水平拼接，配合像素坐标 `look uv` 使用。同一图集中的不同纹理可共用实例批次。原有的 `texture` 仍用于单张图集，不可与数组同时声明。
+
 ## 发射器与模板
 
 ```mcfunction
@@ -203,7 +207,7 @@ pdraw particle emitter drifting_line sample count 24 both "vec3(4*u,age*0.03,0)"
 
 ### 用赋值块组织公式
 
-在 `.mcfunction` 中用 `\` 续行，把长公式分组。下面用 `let` 声明相位，`both` 设置环上的位置和随寿命变化的透明度。
+在 `.mcfunction` 中用 `` 续行，把长公式分组。下面用 `let` 声明相位，`both` 设置环上的位置和随寿命变化的透明度。
 
 ```mcfunction
 pdraw particle emitter fading_ring sample count 32 \
@@ -229,6 +233,16 @@ pdraw particle use wave as blue_wave arg height "1 + age*0.03" look color blue b
 模板中的坐标和选择器在 `use` 时按当时的命令源解析。用 `without orbit`、`without look.trail` 等清除继承值。要在原有效果上修改参数，可用 `emitter edit <名字> …`。需要复用所有设置时可用 `template <名字> from emitter <发射器>` 保存快照。
 
 旧数据包里的 `advanced emitter <名字> <操作>` 改为 `emitter <操作> <名字>`，`advanced group …` 改为 `group …`。列出发射器使用 `emitter list`。定义名与操作同名的发射器时，给名字加双引号。
+
+一次性窗口的客户端发射器可以在启动时替换一组选中的粒子。比如在发射器声明末尾写 `start instanced replace group intact where "floor(seed.pos.y / 16) == 3"`。使用固定锚点和 `window 0 until 1 rate all max all`，客户端成功生成整批新粒子后会在同一个游戏刻移除原粒子。条件对原组的粒子求值。
+
+对客户端发射器的现存粒子施加一次线段冲量时，可以使用
+
+```
+/pdraw particle emitter impulse group cottage_chips segment -2 0.5 4 -2 0.5 -4 radius 1.05 inner 0.08 speed 0.28 0.19 radial 0.086
+```
+
+线段使用各发射器的局部坐标，末端不计入。推力从内圈到外圈平滑衰减。两个 speed 数值是沿线基础速度和按粒子索引计算的随机增量，radial 是垂直于线段的外推系数。冲量累加到当前速度，后续由原配方的运动与阻尼继续推进。也可以将 group 及组名替换成一个发射器名。
 
 ### 采样与发射窗口
 

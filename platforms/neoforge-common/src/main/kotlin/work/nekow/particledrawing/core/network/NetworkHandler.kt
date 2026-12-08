@@ -24,7 +24,7 @@ internal interface PayloadRegistry {
 /** 两种加载器共用载荷集合、编解码器和运行时处理器。 */
 internal object NetworkHandler {
     // 载荷或解码边界变化导致旧端无法读取时提升版本号。
-    const val PROTOCOL = "59"
+    const val PROTOCOL = "60"
 
     fun register(registrar: PayloadRegistry) {
         registrar.playToClient(ParticleKeyframesPayload.TYPE, ParticleKeyframesPayload.CODEC) { payload, context ->
@@ -35,6 +35,9 @@ internal object NetworkHandler {
             context.enqueueWork { work.nekow.particledrawing.core.client.ClientParticleFields.replace(payload.fields) }
         }
         registrar.playToClient(ParticleRecipePayload.TYPE, ParticleRecipePayload.STREAM_CODEC, ClientPayloadHandler::handleRecipe)
+        registrar.playToClient(ParticleRecipeImpulsePayload.TYPE, ParticleRecipeImpulsePayload.CODEC) { payload, context ->
+            context.enqueueWork { work.nekow.particledrawing.core.client.ClientParticleSources.impulse(payload) }
+        }
         registrar.playToClient(ParticleRecipeStatePayload.TYPE, ParticleRecipeStatePayload.CODEC, ClientPayloadHandler::handleRecipeState)
 
         registrar.playToClient(ParticleSpawnPayload.TYPE, ParticleSpawnPayload.STREAM_CODEC, ClientPayloadHandler::handleSpawn)

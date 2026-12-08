@@ -767,6 +767,27 @@ object RuntimeSelfTest {
                     run("pdraw particle emitter $name at 0 60 0 life -1 burst gpu") == 0 &&
                     CommandParticleRecipes.get(dimension, name) === before && before.handle?.isActive() == true
             }
+            check("实例化替换要求首刻完整发射并保留配置编辑") {
+                val solid = "v2_replace_solid"
+                val fragments = "v2_replace_fragments"
+                val declaration = "pdraw particle emitter $fragments sample count 2 rate all max all window 0 until 1"
+                val replace = "replace group v2_replace_body where \"i==0\""
+                try {
+                    run("pdraw particle emitter $solid sample count 2 rate all max all window 0 until 1 " +
+                        "with group v2_replace_body spawn {pos.x=i;} start") == 1 &&
+                        run("$declaration start standard $replace") == 0 &&
+                        run("pdraw particle emitter $fragments sample count 2 rate 1 window 0 until 1 start instanced $replace") == 0 &&
+                        run("$declaration start instanced $replace dryrun") == 1 &&
+                        CommandParticleRecipes.find(dimension, fragments) == null &&
+                        run("$declaration with variable ending 0 start instanced $replace") == 1 &&
+                        run("pdraw particle emitter edit $fragments with variable ending 1") == 1 &&
+                        run("pdraw particle emitter edit $fragments window 0 until 2") == 0 &&
+                        CommandParticleRecipes.get(dimension, fragments).recipe.variables["ending"] == 1.0
+                } finally {
+                    run("pdraw particle delete emitter $fragments")
+                    run("pdraw particle delete emitter $solid")
+                }
+            }
             check("模板按使用位置解析，覆盖和清除独立") {
                 val moved = source.withPosition(Vec3(50.0, 70.0, -4.0))
                 run("pdraw particle template $name at ~ ~2 ~ sample count 2 orbit vec3(1,0,0) look color red glow") == 1 &&

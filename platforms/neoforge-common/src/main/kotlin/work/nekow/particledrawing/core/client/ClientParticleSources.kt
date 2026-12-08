@@ -4,11 +4,13 @@ import net.minecraft.client.Minecraft
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeChildren
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.SubEmit
+import work.nekow.particledrawing.core.network.ParticleRecipeImpulsePayload
 import work.nekow.particledrawing.core.network.ParticleRecipePayload
 import work.nekow.particledrawing.core.network.RecipeOperation
 import work.nekow.particledrawing.i18n.component
@@ -39,8 +41,14 @@ internal object ClientParticleSources {
         val childViews = linkedMapOf<RecipeRuntime, Entry>()
         var suspension = Suspension.ACTIVE
         var warnedCurveLimit = false
+        var replacement: Replacement? = null
+        var firstTickImpulses: MutableList<RecipeSegmentImpulse>? = null
+        var attemptedFirstTick = false
 
         fun particleIds(): List<UUID> = members.values.map { it.id } + childViews.values.flatMap(Entry::particleIds)
+    }
+    private class Replacement(val targets: List<UUID>, val predicate: String) {
+        var spawnEpoch: Long? = null
     }
     private val sources = linkedMapOf<UUID, Entry>()
     private val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
@@ -48,19 +56,25 @@ internal object ClientParticleSources {
     fun handle(p: ParticleRecipePayload) {
         try {
             when (p.operation) {
-                RecipeOperation.START -> {
+                RecipeOperation.START, RecipeOperation.START_REPLACING -> {
                     remove(p.id)
                     ClientGpuParticles.remove(p.id)
                     val recipe = requireNotNull(p.recipe)
                     recipe.validate()
                     val anchor = requireNotNull(p.anchor)
+                    val replacing = p.operation == RecipeOperation.START_REPLACING
+                    if (replacing && p.mode != ParticleRecipeMode.INSTANCED) {
+                        localizedError(translation("error.command.v2.replace_launch"))
+                    }
                     // 调试旧管线时以 CPU 启动 GPU 配方。CPU 实例在渲染阶段按帧选择管线。
                     val legacy = ShaderCompat.legacyPipelines()
                     if (p.mode == ParticleRecipeMode.GPU && !legacy) ClientGpuParticles.start(p.id, recipe, anchor)
                     else {
                         val runtime = RecipeRuntime(recipe, p.burst, world = ClientParticleWorld)
                         runtime.startCurveAt(p.curveElapsed)
-                        sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED)
+                        sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED).also {
+                            if (replacing) it.replacement = Replacement(p.replacementTargets, p.predicate)
+                        }
                     }
                 }
                 RecipeOperation.UPDATE -> sources[p.id]?.runtime?.update(requireNotNull(p.recipe))
@@ -90,11 +104,26 @@ internal object ClientParticleSources {
         } catch (e: RuntimeException) { remove(p.id); error(p.id, e) }
     }
 
+    fun impulse(payload: ParticleRecipeImpulsePayload) {
+        for (id in payload.targets) {
+            val entry = sources[id] ?: continue
+            if (entry.attemptedFirstTick) payload.impulse.apply(entry.runtime.particles)
+            else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it })
+                .add(payload.impulse)
+        }
+    }
+
     fun tick() {
         var childBudget = CHILD_ATTEMPTS_PER_TICK
         var camera: CoreVec3? = null
         for ((id, e) in sources.toList()) {
+            val impulses = e.firstTickImpulses
+            e.firstTickImpulses = null
+            e.attemptedFirstTick = true
             try {
+                val spawnEpoch = e.replacement?.spawnEpoch
+                // ParticleEngine.add queues the bridges until the next vanilla particle tick.
+                if (spawnEpoch != null && requireReplacementEngine().bridgeAdmissionEpoch == spawnEpoch) continue
                 if (e.runtime.curveExpired) {
                     remove(id)
                     continue
@@ -121,17 +150,50 @@ internal object ClientParticleSources {
                 }
                 e.suspension = Suspension.ACTIVE
                 e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
+                impulses?.forEach { it.apply(e.runtime.particles) }
                 if (e.runtime.curveLimited && !e.warnedCurveLimit) {
                     logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
                     e.warnedCurveLimit = true
                 }
+                val replacement = e.replacement
+                if (replacement != null && e.runtime.particles.size != e.runtime.recipe.seeds.size) {
+                    localizedError(translation("error.command.v2.replace_births"))
+                }
                 sync(e)
+                if (replacement != null) {
+                    val engine = requireReplacementEngine()
+                    if (spawnEpoch == null) replacement.spawnEpoch = engine.bridgeAdmissionEpoch
+                    else {
+                        completeReplacement(engine, e, replacement)
+                        e.replacement = null
+                    }
+                }
                 childBudget -= e.children.tick(e.runtime.events, childBudget)
                 for (child in e.children.active) sync(e.childViews.getOrPut(child) { Entry(e.id, child, e.anchor, e.instanced) }, allowCapacityDrop = true)
                 e.children.prune()
                 e.childViews.keys.retainAll(e.children.active)
                 if (e.runtime.finished && e.children.active.isEmpty()) sources.remove(id)
             } catch (ex: RuntimeException) { remove(id); error(id, ex) }
+        }
+    }
+
+    private fun requireReplacementEngine() =
+        ClientParticleEngine.instance() ?: localizedError(translation("error.command.v2.replace_births"))
+
+    private fun completeReplacement(engine: ClientParticleEngine, entry: Entry, replacement: Replacement) {
+        if (entry.members.size != entry.runtime.recipe.seeds.size ||
+            entry.members.values.any { it.binding.bridge?.isAlive != true }) {
+            localizedError(translation("error.command.v2.replace_births"))
+        }
+        val removals = replacement.targets.mapNotNull { id ->
+            val target = sources[id] ?: return@mapNotNull null
+            target to target.runtime.prepareEdit(replacement.predicate, emptyMap(), remove = true)
+        }
+        if (removals.isNotEmpty()) ParticleInstanceDraws.invalidate()
+        for ((target, remove) in removals) {
+            remove()
+            removeDead(engine, target, keepTrails = false)
+            linkStrands(target)
         }
     }
 
@@ -227,6 +289,11 @@ internal object ClientParticleSources {
                 }
                 binding.bridge?.let {
                     it.instanced = e.instanced
+                    e.runtime.recipe.visual.uvGrid?.let { grid ->
+                        val index = p.seed.localIndex.takeIf { localIndex -> localIndex >= 0 }
+                            ?: (p.index % e.runtime.recipe.seeds.size).toInt()
+                        it.uvGridCell = grid.cell(index)
+                    }
                     if (look.trailStyle.lingerTicks > 0) it.trailOwner = e.id
                 }
                 member = Member(binding, position, color, scale, glow, light)

@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
+import work.nekow.particledrawing.api.ParticleUvGrid
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleSceneMaterial
@@ -47,6 +48,7 @@ internal object ParticleVisualCodec {
     private const val FLAG_TRAIL_STYLE = 1 shl 19
     private const val FLAG_THROUGH_BLOCKS = 1 shl 20
     private const val FLAG_TRAIL_GEOMETRY = 1 shl 21
+    private const val FLAG_UV_GRID = 1 shl 22
 
     fun write(buf: FriendlyByteBuf, visual: ParticleVisual?) {
         if (visual == null) {
@@ -90,6 +92,8 @@ internal object ParticleVisualCodec {
         val trailGeometry = visual.trailStyle.geometry
         if (trailGeometry != ParticleTrailGeometry.DEFAULT) flags = flags or FLAG_TRAIL_GEOMETRY
 
+        if (visual.uvGrid != null) flags = flags or FLAG_UV_GRID
+
         buf.writeVarInt(flags)
         if (flags == 0) return
 
@@ -122,6 +126,7 @@ internal object ParticleVisualCodec {
             writeTrailStyle(buf, visual.trailStyle)
         }
         if (flags and FLAG_TRAIL_GEOMETRY != 0) writeTrailGeometry(buf, trailGeometry)
+        visual.uvGrid?.let { buf.writeByte(it.x); buf.writeByte(it.y); buf.writeByte(it.z) }
     }
 
     fun read(buf: FriendlyByteBuf): ParticleVisual? {
@@ -189,6 +194,9 @@ internal object ParticleVisualCodec {
         }
         if (flags and FLAG_TRAIL_GEOMETRY != 0) {
             visual.trailStyle = visual.trailStyle.copy(geometry = readTrailGeometry(buf))
+        }
+        if (flags and FLAG_UV_GRID != 0) {
+            visual.uvGrid = ParticleUvGrid(buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt())
         }
         return visual
     }

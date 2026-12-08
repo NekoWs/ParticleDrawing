@@ -10,7 +10,10 @@ data class ParticleSpriteAnimation(
         require(frameHeight > 0 && frames > 0 && columns > 0 && (frameWidth > 0 || columns == 1))
         require(fps == null || (fps.isFinite() && fps > 0 && fps <= 120))
     }
+    val animated: Boolean get() = frames > 1
+
     fun frameAt(ageTicks: Double, lifetimeTicks: Int): Int {
+        if (!animated) return 0
         val age = ageTicks.coerceAtLeast(0.0)
         if (fps != null) return (floor(age * fps / 20.0) % frames).toInt()
         if (lifetimeTicks > 0) {

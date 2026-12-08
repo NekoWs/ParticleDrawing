@@ -17,7 +17,7 @@ void main() {
     vec2 size;
     vec4 rotation;
     int light;
-    if (!pdSampleParticle(position, size, vertexColor, texCoord, rotation, light, ModelUV)) {
+    if (!pdSampleParticle(position, size, vertexColor, texCoord, rotation, light, ModelUV, FaceNormal)) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         distances = vec2(0.0);
         return;

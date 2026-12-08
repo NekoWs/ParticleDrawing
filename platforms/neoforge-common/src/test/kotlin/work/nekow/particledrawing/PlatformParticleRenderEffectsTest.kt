@@ -11,6 +11,8 @@ import work.nekow.particledrawing.api.ParticleTriangle
 import work.nekow.particledrawing.core.client.ClientParticleWorld
 import work.nekow.particledrawing.core.client.ParticleInstanceGeometry
 import work.nekow.particledrawing.core.client.ParticleRenderEffects
+import work.nekow.particledrawing.api.ParticleMeshUv
+import work.nekow.particledrawing.api.ParticleUvGrid
 import work.nekow.particledrawing.core.client.ParticleModelRenderer
 import work.nekow.particledrawing.core.client.TransparentInstanceRuns
 import work.nekow.particledrawing.math.ResourceId
@@ -24,6 +26,30 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PlatformParticleRenderEffectsTest {
+    @Test
+    fun cubeGridTilesEveryFaceInParentCoordinates() {
+        val grid = ParticleUvGrid(4, 2, 5)
+        val cell = grid.cell(18)
+        assertEquals(cell, grid.cell(18 + 40))
+        assertEquals(0, ParticleUvGrid(1, 1, 1).cell(0))
+        val normalToTile = listOf(
+            CoreVec3(1.0, 0.0, 0.0) to (1.0 / 5 to 0.0),
+            CoreVec3(-1.0, 0.0, 0.0) to (3.0 / 5 to 0.0),
+            CoreVec3(0.0, 1.0, 0.0) to (1.0 / 4 to 3.0 / 5),
+            CoreVec3(0.0, -1.0, 0.0) to (1.0 / 4 to 1.0 / 5),
+            CoreVec3(0.0, 0.0, 1.0) to (1.0 / 4 to 0.0),
+            CoreVec3(0.0, 0.0, -1.0) to (2.0 / 4 to 0.0),
+        )
+        for ((normal, tile) in normalToTile) {
+            assertEquals(ParticleMeshUv(tile.first, tile.second), ParticleModelRenderer.cellUv(cell, normal, ParticleMeshUv(0.0, 0.0)))
+        }
+        val seam = CoreVec3(0.0, 0.0, 1.0)
+        assertEquals(
+            ParticleModelRenderer.cellUv(cell, seam, ParticleMeshUv(1.0, 0.0)),
+            ParticleModelRenderer.cellUv(grid.cell(18 + 10), seam, ParticleMeshUv(0.0, 0.0)),
+        )
+    }
+
     @Test
     fun `播放暂停超过拖尾长度后保留全部采样，再播放才继续推进`() {
         val clock = PlaybackClock()

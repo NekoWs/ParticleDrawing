@@ -10,9 +10,12 @@ import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.SyncedRecipe
 import work.nekow.particledrawing.core.network.ParticleRecipePayload
+import work.nekow.particledrawing.core.network.ParticleRecipeImpulsePayload
+import work.nekow.particledrawing.core.network.MAX_REPLACEMENT_TARGETS
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.network.RecipeOperation
 import work.nekow.particledrawing.util.ParticleUtils
@@ -23,9 +26,11 @@ import work.nekow.particledrawing.i18n.translation
 
 /** 服务端主线程管理配方，按选择下发运行声明或同步服务端模拟状态。 */
 internal object ServerParticleSources {
+    internal data class Replacement(val targets: List<UUID>, val predicate: String)
+
     private class Entry(
         val dimension: UUID, var recipe: ParticleRecipe, var anchor: RecipeAnchor, val burst: Boolean,
-        val synced: ServerSyncedRecipe?, val mode: ParticleRecipeMode,
+        val synced: ServerSyncedRecipe?, val mode: ParticleRecipeMode, val replacement: Replacement?,
     ) {
         val curve = (recipe.seeds as? ProceduralSamples.Curve)?.sampling
         var warnedCurveLimit = false
@@ -73,16 +78,33 @@ internal object ServerParticleSources {
     internal fun prepareStart(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,
         synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>, owner: UUID? = null, batchSize: Int = 1,
+        replacement: Replacement? = null,
     ): () -> UUID {
         recipe.validate()
         requireLocalized(!(burst && owner != null)) { translation("error.recipe.burst_owner") }
         RecipeRuntime.requireCadence(recipe, burst)
         ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
+        if (replacement != null) {
+            requireLocalized(!burst && !synced && mode == ParticleRecipeMode.INSTANCED &&
+                replacement.targets.size <= MAX_REPLACEMENT_TARGETS &&
+                replacement.predicate.length <= ParticleRecipe.MAX_EXPRESSION) {
+                translation("error.command.v2.replace_launch")
+            }
+            validateReplacementRecipe(recipe, anchor)
+            for (target in replacement.targets) {
+                val entry = requireNotNullLocalized(entries[target]) { translation("error.recipe.ended") }
+                requireLocalized(entry.synced == null && entry.mode != ParticleRecipeMode.GPU) {
+                    translation("error.command.v2.replace_target")
+                }
+                checkEdit(target, replacement.predicate, emptyMap())
+            }
+        }
         requireLocalized(entries.size <= MAX_SOURCES - batchSize ||
             entries.count { (id, entry) -> id !in replacing && !isStoppedOnly(entry) } <= MAX_SOURCES - batchSize) {
             translation("error.recipe.active_limit", MAX_SOURCES)
         }
         if (synced) {
+            requireLocalized(recipe.visual.uvGrid == null) { translation("error.recipe.uv_grid_synced") }
             SyncedRecipe.validate(recipe)
             requireLocalized(
                 entries.size < MAX_SYNCED_SOURCES ||
@@ -95,7 +117,7 @@ internal object ServerParticleSources {
         return {
             val id = UUID.randomUUID()
             val serverRecipe = if (synced) ServerSyncedRecipe(id, level, frozen, burst) else null
-            val entry = Entry(ParticleUtils.dimensionUUID(level), frozen, anchor, burst, serverRecipe, mode)
+            val entry = Entry(ParticleUtils.dimensionUUID(level), frozen, anchor, burst, serverRecipe, mode, replacement)
             entries[id] = entry
             // owner 必须在首次 sync 之前登记，否则可见性过滤在首次下发时会被绕过。
             owner?.let { RuntimeServer.claimSourceOwner(id, it) }
@@ -104,20 +126,33 @@ internal object ServerParticleSources {
         }
     }
 
+    private fun validateReplacementRecipe(recipe: ParticleRecipe, anchor: RecipeAnchor) {
+        requireLocalized(anchor.entity == null && recipe.simulationRange == 0.0 && recipe.spacing == 0.0 &&
+            recipe.emitFromTick == 0 && recipe.emitUntilTick == 1 &&
+            recipe.seeds !is ProceduralSamples.Curve && recipe.seeds.size == minOf(recipe.rate, recipe.maxAlive)) {
+            translation("error.command.v2.replace_launch")
+        }
+    }
+
     internal fun checkUpdate(id: UUID, recipe: ParticleRecipe, anchor: RecipeAnchor) {
         val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(entry)
         RecipeRuntime.requireCadence(recipe, entry.burst)
         ParticleRecipeExecution.validate(recipe, anchor, entry.burst, entry.mode)
+        if (entry.replacement != null) validateReplacementRecipe(recipe, anchor)
         requireLocalized(entry.recipe.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
         requireLocalized(ProceduralSamples.same(entry.recipe.seeds, recipe.seeds)) { translation("error.command.v2.live_sample") }
-        if (entry.synced != null) SyncedRecipe.validate(recipe)
+        if (entry.synced != null) {
+            requireLocalized(recipe.visual.uvGrid == null) { translation("error.recipe.uv_grid_synced") }
+            SyncedRecipe.validate(recipe)
+        }
     }
 
     internal fun checkAnchor(id: UUID, anchor: RecipeAnchor) {
         val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(entry)
         ParticleRecipeExecution.validate(entry.recipe, anchor, entry.burst, entry.mode)
+        if (entry.replacement != null) validateReplacementRecipe(entry.recipe, anchor)
     }
 
     internal fun checkEdit(id: UUID, predicate: String, changes: Map<String, String>) {
@@ -139,12 +174,14 @@ internal object ServerParticleSources {
         requireMutable(e)
         RecipeRuntime.requireCadence(recipe, e.burst)
         ParticleRecipeExecution.validate(recipe, e.anchor, e.burst, e.mode)
+        if (e.replacement != null) validateReplacementRecipe(recipe, e.anchor)
         requireLocalized(e.recipe.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
         requireLocalized(e.curve == (recipe.seeds as? ProceduralSamples.Curve)?.sampling) {
             translation("error.command.v2.live_sample")
         }
         val frozen = freeze(recipe)
         if (e.synced != null) {
+            requireLocalized(frozen.visual.uvGrid == null) { translation("error.recipe.uv_grid_synced") }
             SyncedRecipe.validate(frozen)
             e.synced.simulation.runtime.update(frozen)
         }
@@ -156,6 +193,7 @@ internal object ServerParticleSources {
     fun anchor(id: UUID, anchor: RecipeAnchor, level: ServerLevel) {
         val e = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(e)
+        if (e.replacement != null) validateReplacementRecipe(e.recipe, anchor)
         e.anchor = anchor
         send(e, level, ParticleRecipePayload(id, RecipeOperation.ANCHOR, anchor = anchor))
     }
@@ -207,6 +245,22 @@ internal object ServerParticleSources {
         send(e, level, ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = predicate, changes = changes, deleteSelected = remove))
     }
 
+    fun impulse(level: ServerLevel, targets: List<UUID>, impulse: RecipeSegmentImpulse) {
+        val intended = targets.distinct().map { id ->
+            val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
+            requireLocalized(entry.synced == null && entry.mode != ParticleRecipeMode.GPU) {
+                translation("error.recipe.impulse_mode")
+            }
+            id to entry
+        }
+        for (player in level.players()) {
+            intended.mapNotNull { (id, entry) -> id.takeIf { player.uuid in entry.sent } }
+                .chunked(ParticleRecipeImpulsePayload.MAX_TARGETS).forEach {
+                    LoaderPlatform.sendToPlayer(player, ParticleRecipeImpulsePayload(it, impulse))
+                }
+        }
+    }
+
     internal fun prepareMotion(id: UUID, predicate: String, motion: Map<String, String>?, level: ServerLevel): () -> Unit {
         val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(entry)
@@ -251,9 +305,12 @@ internal object ServerParticleSources {
         // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
         if (!RuntimeServer.allowSourceSync(id, player)) return
         if (!e.sent.add(player.uuid)) return
+        val replacement = e.replacement
         LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(
-            id, RecipeOperation.START, e.recipe, e.anchor, e.burst,
+            id, if (replacement == null) RecipeOperation.START else RecipeOperation.START_REPLACING,
+            e.recipe, e.anchor, e.burst, predicate = replacement?.predicate ?: "true",
             mode = e.mode, curveElapsed = if (e.curve == null) 0 else e.ticks.toInt(),
+            replacementTargets = replacement?.targets.orEmpty(),
         ))
     }
 

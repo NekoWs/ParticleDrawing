@@ -14,7 +14,6 @@ import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleTextures
 import work.nekow.particledrawing.util.BuiltinTextures
 import work.nekow.particledrawing.util.HashUtils
-import java.io.BufferedInputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -33,7 +32,10 @@ object TextureCache {
 
     /** 已成功注册的贴图 → Identifier 与原始尺寸，供 UV 归一化。 */
     data class Entry(val id: Identifier, val width: Int, val height: Int, val animation: ParticleSpriteAnimation? = null,
-                     val translucent: Boolean = false)
+                     val translucent: Boolean = false) {
+        internal var sheetLastUseNanos = 0L
+        internal var sheetLastUseFrame = Long.MIN_VALUE
+    }
 
     /** 单张贴图解码上限：16384×1024 之类的极端比例也允许，只要总像素不超 1600 万。 */
     private const val MAX_DIMENSION = 16384
@@ -42,7 +44,8 @@ object TextureCache {
     internal const val KEYFRAME_GLOW_SIZE = 64
     private const val SHEET_CACHE_PIXELS = 110_000_000L
     private const val SHEET_IDLE_NANOS = 8_000_000_000L
-    private val sheetUse = linkedMapOf<String, Long>()
+    private val sheetUse = linkedMapOf<String, Entry>()
+    private var renderFrame = 0L
     private var sheetPixels = 0L
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -58,7 +61,7 @@ object TextureCache {
     @JvmStatic
     fun get(textureName: String): Entry? {
         entries[textureName]?.let {
-            if (ParticleSheets.isReference(textureName)) touchSheet(textureName)
+            touchSheet(it)
             return it
         }
         try {
@@ -132,37 +135,60 @@ object TextureCache {
     private fun loadSheet(name: String): Entry {
         val resources = Minecraft.getInstance().resourceManager
         val sheet = ParticleSheets.read(name) { id -> resources.openAsReader(id.toMinecraft()).use { it.readText() } }
-        resources.open(sheet.image.toMinecraft()).use { raw ->
-            val stream = BufferedInputStream(raw)
-            stream.mark(24)
-            val size = requireNotNull(pngDimensions(stream.readNBytes(24)))
-            stream.reset()
-            val columns = size.first / sheet.width
-            val rows = size.second / sheet.height
-            val pixels = size.first.toLong() * size.second
-            requireLocalized(pixels <= MAX_PIXELS && size.first % sheet.width == 0 &&
-                size.second % sheet.height == 0 && sheet.frames <= columns * rows) {
-                translation("error.texture.sheet", name)
-            }
-            trimSheets(pixels)
-            val sprite = ParticleSpriteAnimation(sheet.height, sheet.frames, sheet.fps, sheet.width, columns)
-            val entry = registerImage(name, NativeImage.read(stream), sprite)
-            sheetUse[name] = System.nanoTime()
-            sheetPixels += pixels
-            return entry
+        val files = sheet.images.map { it.toMinecraft() }
+        val sizes = files.map { id ->
+            resources.open(id).use { raw -> requireNotNull(pngDimensions(raw.readNBytes(24))) }
         }
+        val (tileWidth, height) = sizes.first()
+        val width = tileWidth * files.size
+        val pixels = width.toLong() * height
+        requireLocalized(sizes.all { it == sizes.first() } && width <= MAX_DIMENSION && pixels <= MAX_PIXELS &&
+            width % sheet.width == 0 && height % sheet.height == 0 &&
+            sheet.frames <= (width / sheet.width) * (height / sheet.height)) {
+            translation("error.texture.sheet", name)
+        }
+        trimSheets(pixels)
+        val image = if (files.size == 1) resources.open(files.first()).use { NativeImage.read(it) } else {
+            val atlas = NativeImage(width, height, false)
+            try {
+                for ((index, id) in files.withIndex()) {
+                    resources.open(id).use { raw ->
+                        NativeImage.read(raw).use { tile ->
+                            val offset = index * tileWidth
+                            for (y in 0 until height) for (x in 0 until tileWidth) {
+                                PlatformCompat.setPixel(atlas, offset + x, y, PlatformCompat.getPixel(tile, x, y))
+                            }
+                        }
+                    }
+                }
+                atlas
+            } catch (error: Exception) {
+                atlas.close()
+                throw error
+            }
+        }
+        val sprite = ParticleSpriteAnimation(sheet.height, sheet.frames, sheet.fps, sheet.width, width / sheet.width)
+        val entry = registerImage(name, image, sprite)
+        sheetUse[name] = entry
+        touchSheet(entry)
+        sheetPixels += pixels
+        return entry
     }
 
-    internal fun touchSheet(name: String) {
-        sheetUse.computeIfPresent(name) { _, _ -> System.nanoTime() }
+    internal fun beginRenderFrame() { renderFrame++ }
+
+    internal fun touchSheet(entry: Entry) {
+        if ((entry.animation?.frameWidth ?: 0) == 0 || entry.sheetLastUseFrame == renderFrame) return
+        entry.sheetLastUseFrame = renderFrame
+        entry.sheetLastUseNanos = System.nanoTime()
     }
 
     private fun trimSheets(incomingPixels: Long) {
         val now = System.nanoTime()
         val iterator = sheetUse.iterator()
         while (sheetPixels + incomingPixels > SHEET_CACHE_PIXELS && iterator.hasNext()) {
-            val (name, touched) = iterator.next()
-            if (now - touched < SHEET_IDLE_NANOS) continue
+            val (name, entry) = iterator.next()
+            if (now - entry.sheetLastUseNanos < SHEET_IDLE_NANOS) continue
             iterator.remove()
             entries.remove(name)?.let {
                 Minecraft.getInstance().textureManager.release(it.id)

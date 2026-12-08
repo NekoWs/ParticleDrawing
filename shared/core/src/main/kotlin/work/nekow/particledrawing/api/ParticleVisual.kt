@@ -322,6 +322,8 @@ class ParticleVisual {
         return this
     }
 
+    var uvGrid: ParticleUvGrid? = null
+
     /** 复制一份（含 [uvRect] 数组本身），供同一份外观加局部微调的场景用。 */
     fun copy(): ParticleVisual {
         val c = ParticleVisual()
@@ -351,6 +353,7 @@ class ParticleVisual {
         c.trailSides = trailSides
         c.trailStyle = trailStyle
         c.model = model
+        c.uvGrid = uvGrid
         return c
     }
 
@@ -365,7 +368,7 @@ class ParticleVisual {
         billboard && spinXDeg == 0.0 && spinYDeg == 0.0 && spinZDeg == 0.0 && spinLocal &&
         !additive && !throughBlocks && !glowing && !emitsLight && !lightOnly && lightIntensity == 1f && lightShape == null &&
         !alignVelocity && softFade == 0.0 && !sceneMaterial.active && trailTicks == 0 && trailSides == 0 &&
-        trailStyle == ParticleTrailStyle.DEFAULT && model == null
+        trailStyle == ParticleTrailStyle.DEFAULT && model == null && uvGrid == null
 
     /**
      * 解析成渲染用的 UV，由客户端调用。[texW]/[texH] 是已注册贴图的像素尺寸，未知传 0。
