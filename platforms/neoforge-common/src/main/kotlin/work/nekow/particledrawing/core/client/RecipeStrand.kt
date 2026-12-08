@@ -104,10 +104,11 @@ internal class RecipeStrand {
         val after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
         val axisA = widthAxis(before, a, b, camera).scale(start.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
         val axisB = widthAxis(a, b, after, camera).scale(end.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
-        vertices.addVertex(a.add(axisA), camera, u, v1, aColor, light)
+        // The side vector is tangent × view. Emit the front face toward the camera.
         vertices.addVertex(a.subtract(axisA), camera, u, v0, aColor, light)
-        vertices.addVertex(b.subtract(axisB), camera, u, v0, bColor, light)
+        vertices.addVertex(a.add(axisA), camera, u, v1, aColor, light)
         vertices.addVertex(b.add(axisB), camera, u, v1, bColor, light)
+        vertices.addVertex(b.subtract(axisB), camera, u, v0, bColor, light)
     }
 
     private fun widthAxis(before: Vec3, center: Vec3, after: Vec3, camera: Vec3): Vec3 {
