@@ -418,21 +418,6 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         }
     }
 
-    /** 每组的输入名；第 0 组保留 `probe.hit` 这类旧名，后续组带序号。 */
-    private fun buildProbeKeys(count: Int): List<String> {
-        if (count <= 0) return emptyList()
-        val keys = ArrayList<String>(count * 9)
-        for (i in 0 until count) {
-            val prefix = if (i == 0) "probe" else "probe$i"
-            keys += "$prefix.hit"
-            keys += "$prefix.matches"
-            keys += "$prefix.distance"
-            keys += "$prefix.normal.x"; keys += "$prefix.normal.y"; keys += "$prefix.normal.z"
-            keys += "$prefix.pos.x"; keys += "$prefix.pos.y"; keys += "$prefix.pos.z"
-        }
-        return keys
-    }
-
     private fun buildSlots(recipe: ParticleRecipe): RecipeSlots {
         val map = LinkedHashMap<String, Int>(32)
         for ((name, slot) in Reg.ATTR_SLOTS) map[name] = slot
@@ -594,32 +579,11 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private fun conditionNode(runner: ScriptRuntime.ExpressionRunner): Node = (runner.node as TernaryNode).cond
 
     private fun compile(expr: String, condition: Boolean, aliases: Map<String, String> = emptyMap()): ScriptRuntime.ExpressionRunner {
-        requireLocalized(expr.isNotBlank() && expr.length <= ParticleRecipe.MAX_EXPRESSION) {
-            translation("error.expression.formula_length", ParticleRecipe.MAX_EXPRESSION)
-        }
-        val node = parseExpression(expr).bindFormulaMembers { path, origin ->
-            when {
-                path in aliases -> VarNode(aliases.getValue(path), origin.line, origin.col)
-                path in INPUTS || path in probeKeys -> VarNode(path, origin.line, origin.col)
-                path == "color" -> formulaValue(particleVectors.getValue(path), origin, "color")
-                path in inputVectors -> formulaValue(inputVectors.getValue(path), origin)
-                path.startsWith("probe") && listOf("$path.x", "$path.y", "$path.z").all { it in probeKeys } ->
-                    formulaValue(listOf("$path.x", "$path.y", "$path.z"), origin)
-                else -> null
-            }
-        }
+        val node = parseFormula(expr, probeKeys, aliases)
         if (!condition) return ScriptRuntime.ExpressionRunner(node, ctx, values.items)
         val yes = NumNode(1.0, node.line, node.col)
         val no = NumNode(0.0, node.line, node.col)
         return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col), ctx, values.items)
-    }
-
-    private inline fun <T> formulaAt(field: String, action: () -> T): T = try {
-        action()
-    } catch (error: ScriptException) {
-        throw LocalizedArgumentException(translation("error.expression.formula_field", field, error.message), error)
-    } catch (error: LocalizedArgumentException) {
-        throw LocalizedArgumentException(translation("error.expression.formula_field", field, error.text), error)
     }
 
     private fun finite(value: Double): Double {
@@ -649,38 +613,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         known: Set<String>,
         used: MutableSet<RecipeInput>? = null,
         references: MutableSet<String>? = null,
-    ): Boolean {
-        var deterministic = true
-        fun visit(node: Node) {
-            when (node) {
-                is NumNode, is BoolNode -> Unit
-                is VarNode -> {
-                    requireLocalized(node.name in known) { translation("error.expression.unknown_variable", node.name) }
-                    node.expressionSlot = values.slot(node.name)
-                    references?.add(node.name)
-                    RecipeInput.byKey[node.name]?.let { input -> used?.add(input) }
-                }
-                is UnaryNode -> visit(node.operand)
-                is BinaryNode -> { visit(node.left); visit(node.right) }
-                is TernaryNode -> { visit(node.cond); visit(node.thenExpr); visit(node.elseExpr) }
-                is CompNode -> visit(node.target)
-                is MemberNode -> visit(node.obj)
-                is IndexNode -> { visit(node.target); visit(node.index) }
-                is ArrayNode -> node.items.forEach(::visit)
-                is CallNode -> {
-                    val callee = node.callee as? VarNode
-                    requireLocalized(callee != null) { translation("error.expression.math_call") }
-                    requireLocalized(callee.name in FUNCTIONS) { translation("error.expression.unknown_function", callee.name) }
-                    if (callee.name == "random" || callee.name == "rand" && node.args.isEmpty()) deterministic = false
-                    node.args.forEach(::visit)
-                }
-                is MethodNode -> { requireLocalized(node.method in METHODS) { translation("error.expression.unsupported_method", node.method) }; visit(node.obj); node.args.forEach(::visit) }
-                else -> throw LocalizedArgumentException(translation("error.expression.math_only"))
-            }
-        }
-        visit(root)
-        return deterministic
-    }
+    ): Boolean = visitFormula(root, known::contains, used, references, values::slot)
 
     private class ExpressionValues {
         val items = ArrayList<Any?>()
@@ -719,7 +652,103 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         }
     }
 
+    /** A parsed selection can be checked against several already validated recipe scopes. */
+    internal class SelectorCheck(private val predicate: String) {
+        private val formulas = hashMapOf<Int, Pair<Node, List<String>>>()
+
+        fun validateFor(recipe: ParticleRecipe) {
+            formulaAt("filter") {
+                val (node, probes) = formulas.getOrPut(recipe.probes.size) {
+                    val keys = buildProbeKeys(recipe.probes.size)
+                    parseFormula(predicate, keys) to keys
+                }
+                visitFormula(node, { name ->
+                    name in INPUTS || name in recipe.variables || name in recipe.state || name in recipe.lets || name in probes
+                })
+            }
+        }
+    }
+
     companion object {
+        private fun parseFormula(expr: String, probeKeys: List<String>, aliases: Map<String, String> = emptyMap()): Node {
+            requireLocalized(expr.isNotBlank() && expr.length <= ParticleRecipe.MAX_EXPRESSION) {
+                translation("error.expression.formula_length", ParticleRecipe.MAX_EXPRESSION)
+            }
+            return parseExpression(expr).bindFormulaMembers { path, origin ->
+                when {
+                    path in aliases -> VarNode(aliases.getValue(path), origin.line, origin.col)
+                    path in INPUTS || path in probeKeys -> VarNode(path, origin.line, origin.col)
+                    path == "color" -> formulaValue(particleVectors.getValue(path), origin, "color")
+                    path in inputVectors -> formulaValue(inputVectors.getValue(path), origin)
+                    path.startsWith("probe") && listOf("$path.x", "$path.y", "$path.z").all { it in probeKeys } ->
+                        formulaValue(listOf("$path.x", "$path.y", "$path.z"), origin)
+                    else -> null
+                }
+            }
+        }
+
+        private inline fun <T> formulaAt(field: String, action: () -> T): T = try {
+            action()
+        } catch (error: ScriptException) {
+            throw LocalizedArgumentException(translation("error.expression.formula_field", field, error.message), error)
+        } catch (error: LocalizedArgumentException) {
+            throw LocalizedArgumentException(translation("error.expression.formula_field", field, error.text), error)
+        }
+
+        /** 每组的输入名；第 0 组保留 `probe.hit` 这类旧名，后续组带序号。 */
+        private fun buildProbeKeys(count: Int): List<String> {
+            if (count <= 0) return emptyList()
+            val keys = ArrayList<String>(count * 9)
+            for (i in 0 until count) {
+                val prefix = if (i == 0) "probe" else "probe$i"
+                keys += "$prefix.hit"
+                keys += "$prefix.matches"
+                keys += "$prefix.distance"
+                keys += "$prefix.normal.x"; keys += "$prefix.normal.y"; keys += "$prefix.normal.z"
+                keys += "$prefix.pos.x"; keys += "$prefix.pos.y"; keys += "$prefix.pos.z"
+            }
+            return keys
+        }
+
+        private fun visitFormula(
+            root: Node,
+            known: (String) -> Boolean,
+            used: MutableSet<RecipeInput>? = null,
+            references: MutableSet<String>? = null,
+            bind: ((String) -> Int)? = null,
+        ): Boolean {
+            var deterministic = true
+            fun visit(node: Node) {
+                when (node) {
+                    is NumNode, is BoolNode -> Unit
+                    is VarNode -> {
+                        requireLocalized(known(node.name)) { translation("error.expression.unknown_variable", node.name) }
+                        if (bind != null) node.expressionSlot = bind(node.name)
+                        references?.add(node.name)
+                        RecipeInput.byKey[node.name]?.let { input -> used?.add(input) }
+                    }
+                    is UnaryNode -> visit(node.operand)
+                    is BinaryNode -> { visit(node.left); visit(node.right) }
+                    is TernaryNode -> { visit(node.cond); visit(node.thenExpr); visit(node.elseExpr) }
+                    is CompNode -> visit(node.target)
+                    is MemberNode -> visit(node.obj)
+                    is IndexNode -> { visit(node.target); visit(node.index) }
+                    is ArrayNode -> node.items.forEach(::visit)
+                    is CallNode -> {
+                        val callee = node.callee as? VarNode
+                        requireLocalized(callee != null) { translation("error.expression.math_call") }
+                        requireLocalized(callee.name in FUNCTIONS) { translation("error.expression.unknown_function", callee.name) }
+                        if (callee.name == "random" || callee.name == "rand" && node.args.isEmpty()) deterministic = false
+                        node.args.forEach(::visit)
+                    }
+                    is MethodNode -> { requireLocalized(node.method in METHODS) { translation("error.expression.unsupported_method", node.method) }; visit(node.obj); node.args.forEach(::visit) }
+                    else -> throw LocalizedArgumentException(translation("error.expression.math_only"))
+                }
+            }
+            visit(root)
+            return deterministic
+        }
+
         private const val TIME_LET = 1
         private const val SAMPLE_LET = 2
         private const val LIVE_LET = 4

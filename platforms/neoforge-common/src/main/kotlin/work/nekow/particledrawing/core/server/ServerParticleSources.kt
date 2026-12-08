@@ -9,6 +9,7 @@ import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
@@ -72,15 +73,16 @@ internal object ServerParticleSources {
 
     fun start(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, synced: Boolean = false,
               mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD, owner: UUID? = null): UUID {
-        return prepareStart(level, recipe, anchor, burst, synced, mode, emptySet(), owner)()
+        recipe.validate()
+        return prepareValidatedStart(level, recipe, anchor, burst, synced, mode, emptySet(), owner)()
     }
 
-    internal fun prepareStart(
+    /** Command drafts validate their recipe before preparing the launch. */
+    internal fun prepareValidatedStart(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,
         synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID>, owner: UUID? = null, batchSize: Int = 1,
         replacement: Replacement? = null,
     ): () -> UUID {
-        recipe.validate()
         requireLocalized(!(burst && owner != null)) { translation("error.recipe.burst_owner") }
         RecipeRuntime.requireCadence(recipe, burst)
         ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
@@ -91,12 +93,13 @@ internal object ServerParticleSources {
                 translation("error.command.v2.replace_launch")
             }
             validateReplacementRecipe(recipe, anchor)
+            val selector = RecipeExpressions.SelectorCheck(replacement.predicate)
             for (target in replacement.targets) {
                 val entry = requireNotNullLocalized(entries[target]) { translation("error.recipe.ended") }
                 requireLocalized(entry.synced == null && entry.mode != ParticleRecipeMode.GPU) {
                     translation("error.command.v2.replace_target")
                 }
-                checkEdit(target, replacement.predicate, emptyMap())
+                selector.validateFor(entry.recipe)
             }
         }
         requireLocalized(entries.size <= MAX_SOURCES - batchSize ||

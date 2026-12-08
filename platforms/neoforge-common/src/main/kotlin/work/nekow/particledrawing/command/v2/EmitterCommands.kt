@@ -3,6 +3,7 @@ package work.nekow.particledrawing.command.v2
 import net.minecraft.commands.CommandSourceStack
 import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.api.ParticleSampling
@@ -45,12 +46,13 @@ internal object EmitterCommands {
         fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> UUID {
             val removal = replacement?.let { (group, predicate) ->
                 val targets = CommandParticleRecipes.group(ParticleUtils.dimensionUUID(source.level), group)
-                for (target in targets) target.recipe.copy(birth = emptyMap(), where = predicate).validate()
+                val selector = RecipeExpressions.SelectorCheck(predicate)
+                for (target in targets) selector.validateFor(target.recipe)
                 val handles = targets.flatMap { it.activeHandles() }.map { it.id }.distinct()
                 requireLocalized(handles.none { it in replacing }) { translation("error.command.v2.replace_target") }
                 ServerParticleSources.Replacement(handles, predicate)
             }
-            return ServerParticleSources.prepareStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
+            return ServerParticleSources.prepareValidatedStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
                 when (mode) {
                     null -> if (draft.recipe.visual.sceneMaterial.active) ParticleRecipeMode.STANDARD
                         else ParticleRecipeMode.INSTANCED

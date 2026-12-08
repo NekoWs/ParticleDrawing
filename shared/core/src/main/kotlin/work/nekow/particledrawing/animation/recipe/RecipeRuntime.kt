@@ -679,8 +679,7 @@ class RecipeRuntime(
 
     internal fun prepareEdit(predicate: String, changes: Map<String, String>, remove: Boolean): () -> Int {
         val plan = recipe.copy(lets = recipe.lets, birth = changes, motion = emptyMap(), where = predicate, kill = "false")
-        plan.validate()
-        val edit = RecipeExpressions(plan)
+        val edit = plan.validatedExpressions(preferFast = false)
         val selected = arrayListOf<Pair<Particle, Map<String, Double>>>()
         forSelected(edit) { p ->
             selected += p to if (remove) emptyMap() else HashMap(edit.evaluate(edit.birth))

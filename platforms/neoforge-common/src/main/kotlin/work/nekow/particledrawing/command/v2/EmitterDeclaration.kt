@@ -600,7 +600,8 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                 strandEdgePairs = recipe.strandEdgePairs && (samplesResolved || !strandFromSamples),
             )
             recipe.validate()
-            recipe.copy(birth = changes, where = selector).validate()
+            if (changes.isNotEmpty()) recipe.copy(birth = changes, where = selector).validate()
+            else if (selector != "true" && selector != recipe.where) RecipeExpressions.SelectorCheck(selector).validateFor(recipe)
         }
 
         private fun Vec3.toCore() = CoreVec3(x, y, z)

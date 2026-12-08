@@ -788,6 +788,28 @@ object RuntimeSelfTest {
                     run("pdraw particle delete emitter $solid")
                 }
             }
+            check("替换条件须匹配组内每份配方的作用域") {
+                val solid = "v2_selector_solid"
+                val idle = "v2_selector_idle"
+                val fragments = "v2_selector_fragments"
+                val group = "v2_selector_scope"
+                val layout = "sample count 2 rate all max all window 0 until 1"
+                val replace = "replace group $group where \"selection>0&&i==0\""
+                val launch = "pdraw particle emitter $fragments $layout start instanced $replace"
+                try {
+                    run("pdraw particle emitter $solid $layout with group $group with variable selection 1 start") == 1 &&
+                        run("pdraw particle emitter $idle $layout with group $group") == 1 &&
+                        run(launch) == 0 &&
+                        CommandParticleRecipes.find(dimension, fragments) == null &&
+                        CommandParticleRecipes.get(dimension, solid).handle?.isActive() == true &&
+                        run("pdraw particle delete emitter $idle") == 1 &&
+                        run(launch) == 1
+                } finally {
+                    run("pdraw particle delete emitter $fragments")
+                    if (CommandParticleRecipes.find(dimension, idle) != null) run("pdraw particle delete emitter $idle")
+                    run("pdraw particle delete emitter $solid")
+                }
+            }
             check("模板按使用位置解析，覆盖和清除独立") {
                 val moved = source.withPosition(Vec3(50.0, 70.0, -4.0))
                 run("pdraw particle template $name at ~ ~2 ~ sample count 2 orbit vec3(1,0,0) look color red glow") == 1 &&
@@ -986,6 +1008,7 @@ object RuntimeSelfTest {
                 val id = "particledrawing:selftest_segment"
                 val query = "pdraw particle pointset query_segment v2_segment"
                 val output = "into storage $id hits.indices"
+                run("data remove storage $id sentinel")
                 run("pdraw particle pointset define v2_segment points 8 0 0 0 2 1 0 2 1 0 -1 0 0 5 0 0 2 1.01 0 5.1 0 0 4 0 0") == 1 &&
                     run("data modify storage $id sentinel set value 42") == 1 &&
                     run("$query 0 0 0 4 0 0 radius 1 $output") == 6 &&
