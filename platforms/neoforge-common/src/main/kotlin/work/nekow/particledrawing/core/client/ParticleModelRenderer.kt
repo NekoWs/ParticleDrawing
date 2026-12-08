@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft
 import org.joml.Quaternionf
 import org.joml.Vector3f
 import work.nekow.particledrawing.api.ParticleMeshSampler
+import work.nekow.particledrawing.api.ParticleMeshUv
 import work.nekow.particledrawing.api.ParticleTriangle
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
@@ -19,7 +20,9 @@ import work.nekow.particledrawing.render.WorldBounds
 
 /** 三角网格共用粒子层的颜色、混合、贴图和光图。 */
 internal object ParticleModelRenderer {
-    data class Face(val triangle: ParticleTriangle, val normal: Vec3)
+    data class Face(val triangle: ParticleTriangle, val normal: Vec3) {
+        val uv get() = triangle.uv ?: fallbackUv
+    }
     class Model(val faces: List<Face>, val patches: List<SurfaceDecal.Patch> = emptyList()) {
         val fixedRadius = patches.maxOfOrNull { patch -> patch.vertices.maxOf { it.position.length().toFloat() } } ?: 0f
     }
@@ -27,6 +30,11 @@ internal object ParticleModelRenderer {
     private val cache = linkedMapOf<ResourceId, Model>()
     private val octahedron = ResourceId.parse("particledrawing:builtin/octahedron")
     private val cube = ResourceId.parse("particledrawing:builtin/cube")
+    private val topLeft = ParticleMeshUv(0.0, 0.0)
+    private val bottomLeft = ParticleMeshUv(0.0, 1.0)
+    private val bottomRight = ParticleMeshUv(1.0, 1.0)
+    private val topRight = ParticleMeshUv(1.0, 0.0)
+    private val fallbackUv = Triple(bottomLeft, bottomRight, topLeft)
 
     fun model(id: ResourceId): Model = cache[id] ?: load(id).also {
         if (cache.size >= MAX_CACHE) cache.remove(cache.keys.first())
@@ -64,10 +72,10 @@ internal object ParticleModelRenderer {
                 requireNotNullLocalized(resource) { translation("error.mesh.missing", id) }.open().use(ParticleMeshSampler::readObj)
             }
         }
-        return normalize(mesh)
+        return normalize(mesh, preserveUv = id == cube)
     }
 
-    internal fun normalize(mesh: List<ParticleTriangle>): Model {
+    internal fun normalize(mesh: List<ParticleTriangle>, preserveUv: Boolean = false): Model {
         requireLocalized(mesh.isNotEmpty() && mesh.size <= MAX_FACES) { translation("error.mesh.model_size", MAX_FACES) }
         val vertices = mesh.flatMap { listOf(it.a, it.b, it.c) }
         val low = Vec3(vertices.minOf { it.x }, vertices.minOf { it.y }, vertices.minOf { it.z })
@@ -76,7 +84,9 @@ internal object ParticleModelRenderer {
         val radius = vertices.maxOf { it.distanceTo(center) }
         requireLocalized(radius.isFinite() && radius > 0.0) { translation("error.mesh.empty") }
         fun unit(v: Vec3) = v.subtract(center).scale(1.0 / radius)
-        val triangles = mesh.map { ParticleTriangle(unit(it.a), unit(it.b), unit(it.c)) }.filter {
+        val triangles = mesh.map {
+            ParticleTriangle(unit(it.a), unit(it.b), unit(it.c), uv = if (preserveUv) it.uv else null)
+        }.filter {
             it.b.subtract(it.a).cross(it.c.subtract(it.a)).lengthSqr() > 1e-14
         }
         requireLocalized(triangles.isNotEmpty()) { translation("error.mesh.empty") }
@@ -101,18 +111,19 @@ internal object ParticleModelRenderer {
             Vec3(-1.0, -1.0, -1.0), Vec3(1.0, -1.0, -1.0), Vec3(1.0, 1.0, -1.0), Vec3(-1.0, 1.0, -1.0),
             Vec3(-1.0, -1.0, 1.0), Vec3(1.0, -1.0, 1.0), Vec3(1.0, 1.0, 1.0), Vec3(-1.0, 1.0, 1.0),
         )
-        val faces = listOf(
-            intArrayOf(0, 3, 2, 1), intArrayOf(4, 5, 6, 7),
-            intArrayOf(0, 4, 7, 3), intArrayOf(1, 2, 6, 5),
-            intArrayOf(0, 1, 5, 4), intArrayOf(3, 7, 6, 2),
-        )
-        return faces.flatMap { face ->
-            val a = vertices[face[0]]
-            val b = vertices[face[1]]
-            val c = vertices[face[2]]
-            val d = vertices[face[3]]
-            listOf(ParticleTriangle(a, b, c), ParticleTriangle(a, c, d))
+        // Preserve each face's winding and diagonal. UV corners follow BoxGeometry, with v = 0 at the image top.
+        val corners = listOf(topLeft, bottomLeft, bottomRight, topRight)
+        fun face(a: Int, b: Int, c: Int, d: Int, firstCorner: ParticleMeshUv): List<ParticleTriangle> {
+            val start = corners.indexOf(firstCorner)
+            val uv = List(4) { corners[(start + it) % corners.size] }
+            return listOf(
+                ParticleTriangle(vertices[a], vertices[b], vertices[c], uv = Triple(uv[0], uv[1], uv[2])),
+                ParticleTriangle(vertices[a], vertices[c], vertices[d], uv = Triple(uv[0], uv[2], uv[3])),
+            )
         }
+        return face(0, 3, 2, 1, bottomRight) + face(4, 5, 6, 7, bottomLeft) +
+            face(0, 4, 7, 3, bottomLeft) + face(1, 2, 6, 5, bottomRight) +
+            face(0, 1, 5, 4, bottomLeft) + face(3, 7, 6, 2, topLeft)
     }
 
     fun decal(position: Vec3, hit: Vec3, normal: Vec3, radius: Double, wrap: Boolean): Model? {
@@ -136,25 +147,28 @@ internal object ParticleModelRenderer {
             consumer.addVertex(position.x + point.x.toFloat(), position.y + point.y.toFloat(), position.z + point.z.toFloat())
                 .setUv(u0 + (u1 - u0) * u, v1 + (v0 - v1) * v).setColor(color).setLight(light)
         }
-        for ((face, normal) in model.faces) {
-            val (a, b, c) = face
+        for (face in model.faces) {
+            val (a, b, c) = face.triangle
+            val (uvA, uvB, uvC) = face.uv
+            val normal = face.normal
             rotation.transform(scratch.set(normal.x.toFloat(), normal.y.toFloat(), normal.z.toFloat()))
             val shade = (0.70f + 0.28f * scratch.y + 0.10f * scratch.x).coerceIn(0.32f, 1f)
             val shaded = (color and -0x1000000) or
                 (((color ushr 16 and 255) * shade).toInt() shl 16) or
                 (((color ushr 8 and 255) * shade).toInt() shl 8) or ((color and 255) * shade).toInt()
 
-            fun vertex(point: Vec3, u: Float, v: Float) {
+            fun vertex(point: Vec3, uv: ParticleMeshUv) {
                 rotation.transform(scratch.set((point.x * width).toFloat(), (point.y * height).toFloat(), (point.z * height).toFloat()))
                 consumer.addVertex(position.x + scratch.x, position.y + scratch.y, position.z + scratch.z)
-                    .setUv(u, v).setColor(shaded).setLight(light)
+                    .setUv(u0 + (u1 - u0) * uv.u.toFloat(), v0 + (v1 - v0) * uv.v.toFloat())
+                    .setColor(shaded).setLight(light)
             }
 
             // 粒子通道使用四边形，重复末顶点提交一个退化的第二三角。
-            vertex(a, u0, v1)
-            vertex(b, u1, v1)
-            vertex(c, u0, v0)
-            vertex(c, u0, v0)
+            vertex(a, uvA)
+            vertex(b, uvB)
+            vertex(c, uvC)
+            vertex(c, uvC)
         }
     }
 

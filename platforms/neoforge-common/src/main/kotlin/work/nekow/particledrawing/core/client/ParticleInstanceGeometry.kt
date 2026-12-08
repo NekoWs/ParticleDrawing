@@ -25,10 +25,12 @@ internal object ParticleInstanceGeometry {
             vertex(upperLeft, Vec3.ZERO, 0f, 0f)
             vertex(upperRight, Vec3.ZERO, 1f, 0f)
         } else {
-            for ((triangle, normal) in model.faces) {
-                vertex(triangle.a, normal, 0f, 1f)
-                vertex(triangle.b, normal, 1f, 1f)
-                vertex(triangle.c, normal, 0f, 0f)
+            for (face in model.faces) {
+                val (a, b, c) = face.triangle
+                val (uvA, uvB, uvC) = face.uv
+                vertex(a, face.normal, uvA.u.toFloat(), uvA.v.toFloat())
+                vertex(b, face.normal, uvB.u.toFloat(), uvB.v.toFloat())
+                vertex(c, face.normal, uvC.u.toFloat(), uvC.v.toFloat())
             }
         }
         out.flip()

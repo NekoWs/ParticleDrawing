@@ -169,6 +169,8 @@ pdraw particle draw dot at ~ ~2 ~ look texture sheet:example:sequence size_world
 每张图集最多 256 帧和 16,777,216 像素。显示尺寸由 `size_world` 控制，可以在多个世界坐标放置。
 每帧是粒子四边形的一张贴图，游戏深度会遮挡它。
 
+图集可以引用客户端已有的原版方块贴图。例如在描述文件里使用 `minecraft:textures/block/cobblestone.png`，并将帧尺寸设为 16×16、帧数设为 1。搭配 `model particledrawing:builtin/cube` 时，立方体的每个面都显示完整的帧。
+
 ## 发射器与模板
 
 ```mcfunction

@@ -9,8 +9,11 @@ import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.ParticleTriangle
 import work.nekow.particledrawing.core.client.ClientParticleWorld
+import work.nekow.particledrawing.core.client.ParticleInstanceGeometry
 import work.nekow.particledrawing.core.client.ParticleRenderEffects
 import work.nekow.particledrawing.core.client.ParticleModelRenderer
+import work.nekow.particledrawing.math.ResourceId
+import java.nio.ByteBuffer
 import kotlin.test.Test
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import kotlin.test.assertEquals
@@ -122,5 +125,44 @@ class PlatformParticleRenderEffectsTest {
         val vertices = model.faces.flatMap { listOf(it.triangle.a, it.triangle.b, it.triangle.c) }
         assertEquals(1.0, vertices.maxOf { it.length() }, 1e-9)
         assertTrue(vertices.map { it.z }.distinct().size > 1)
+    }
+
+    @Test
+    fun `立方体六面按图像左上角映射完整纹理`() {
+        val cube = ParticleModelRenderer.model(ResourceId.parse("particledrawing:builtin/cube"))
+        val count = ParticleInstanceGeometry.count(cube)
+        val data = ByteBuffer.allocate(count * ParticleInstanceGeometry.STRIDE)
+        ParticleInstanceGeometry.write(cube, data)
+        assertEquals(36, count)
+        val corners = setOf(0f to 0f, 0f to 1f, 1f to 0f, 1f to 1f)
+        for ((normal, faces) in cube.faces.groupBy { it.normal }) {
+            assertEquals(2, faces.size)
+            val faceCorners = mutableSetOf<Pair<Float, Float>>()
+            for (face in faces) {
+                val (a, b, c) = face.triangle
+                val (uvA, uvB, uvC) = face.uv
+                for ((point, uv) in listOf(a to uvA, b to uvB, c to uvC)) {
+                    val right = when {
+                        normal.x > 0 -> point.z < 0
+                        normal.x < 0 -> point.z > 0
+                        normal.z < 0 -> point.x < 0
+                        else -> point.x > 0
+                    }
+                    val bottom = when {
+                        normal.y > 0 -> point.z > 0
+                        normal.y < 0 -> point.z < 0
+                        else -> point.y < 0
+                    }
+                    val expected = (if (right) 1f else 0f) to (if (bottom) 1f else 0f)
+                    assertEquals(expected, uv.u.toFloat() to uv.v.toFloat())
+                    data.position(data.position() + 6 * Float.SIZE_BYTES)
+                    val actual = data.float to data.float
+                    assertEquals(expected, actual)
+                    faceCorners.add(actual)
+                }
+            }
+            assertEquals(corners, faceCorners)
+        }
+        assertFalse(data.hasRemaining())
     }
 }
