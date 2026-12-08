@@ -147,6 +147,13 @@ object RuntimeSelfTest {
                 0
             }
 
+            fun capture(feedback: MutableList<Component>) = source.withSource(object : CommandSource {
+                override fun sendSystemMessage(message: Component) { feedback += message }
+                override fun acceptsSuccess() = true
+                override fun acceptsFailure() = true
+                override fun shouldInformAdmins() = false
+            })
+
             fun suggest(command: String): List<String> = server.commands.dispatcher.getCompletionSuggestions(
                 server.commands.dispatcher.parse(command, source),
             ).join().list.map { it.text }
@@ -202,6 +209,51 @@ object RuntimeSelfTest {
                 } finally {
                     val present = listOf(name, extra).filter { CommandParticleRecipes.find(dimension, it) != null }
                     CommandParticleRecipes.remove(dimension, present)
+                }
+            }
+
+            check("组合图元采样数量与外观模式诊断") {
+                val name = "shapes"
+                val root = "pdraw particle compose $name at ~ ~ ~"
+                val origin = source.withPosition(Vec3.ZERO)
+                val feedback = mutableListOf<Component>()
+                val capturing = capture(feedback).withPosition(Vec3.ZERO)
+                fun rejects(body: String, vararg expected: String): Boolean {
+                    feedback.clear()
+                    return run("$root { $body }", capturing) == 0 &&
+                        feedback.singleOrNull()?.string?.let { message -> expected.all(message::contains) } == true
+                }
+                fun draws(body: String, points: List<CoreVec3>, glowing: Boolean = false): Boolean {
+                    if (run("$root { $body }", origin) != 1) return false
+                    val recipe = CommandParticleRecipes.get(dimension, name).recipe
+                    if (recipe.visual.glowing != glowing || recipe.visual.additive) return false
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(recipe, burst = true)
+                    for (age in 0..80) {
+                        runtime.tick()
+                        if (age == 80) return runtime.particles.isEmpty()
+                        if (runtime.particles.size != points.size || runtime.particles.zip(points).any { (p, point) ->
+                                p.position.subtract(point).length() >= 1e-8 || p.age != age || p.lifetime != 80 ||
+                                    listOf("color.r", "color.g", "color.b", "color.a").any { p.value(it) != 1.0 }
+                            }) return false
+                    }
+                    return false
+                }
+                val samples = "render points samples 3"
+                val dot = "draw dot render points samples 1"
+                val phi = Math.PI * (3 - kotlin.math.sqrt(5.0))
+                try {
+                    rejects("draw cuboid size 2 count 8 $samples", "render points samples", "particle draw") &&
+                        rejects("draw sphere radius 2 count 8 $samples", "render points samples", "particle draw") &&
+                        rejects("draw sphere radius 2 offset local.x (0) count 8 $samples", "render points samples", "particle draw") &&
+                        rejects("look { glow } $dot", "additive/normal/none") &&
+                        rejects("look { glow bright } $dot", "additive/normal/none") &&
+                        draws("draw cuboid size 2 $samples", listOf(CoreVec3(-1.0, -1.0, -1.0),
+                            CoreVec3(0.5, -1.0, -1.0), CoreVec3(1.5, 1.5, 1.5))) &&
+                        draws("draw sphere radius 2 $samples", listOf(CoreVec3(0.0, 2.0, 0.0),
+                            CoreVec3(2 * kotlin.math.cos(phi), 0.0, 2 * kotlin.math.sin(phi)), CoreVec3(0.0, -2.0, 0.0))) &&
+                        draws("look { glow normal } $dot", listOf(CoreVec3.ZERO), glowing = true)
+                } finally {
+                    if (CommandParticleRecipes.find(dimension, name) != null) CommandParticleRecipes.remove(dimension, listOf(name))
                 }
             }
 
@@ -392,13 +444,7 @@ object RuntimeSelfTest {
 
             check("变量重名回显包含具体字段并复用错误 ID") {
                 val feedback = ArrayList<Component>()
-                val output = object : CommandSource {
-                    override fun sendSystemMessage(message: Component) { feedback += message }
-                    override fun acceptsSuccess() = true
-                    override fun acceptsFailure() = true
-                    override fun shouldInformAdmins() = false
-                }
-                val capturing = source.withSource(output)
+                val capturing = capture(feedback)
                 val command = "pdraw particle emitter diag_overlap with variable gain 1 with state gain 0 dryrun"
                 if (run(command, capturing) != 0 || run(command, capturing) != 0) return@check false
                 val messages = feedback.map { it.string }

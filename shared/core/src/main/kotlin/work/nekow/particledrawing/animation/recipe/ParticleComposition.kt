@@ -172,6 +172,7 @@ object ParticleComposition {
                     if (size > 16) fail("too many offsets")
                 }
             }
+            if (figure != null && peek() == "count") failLocalized("error.compose.count", nextOffset())
             expect("render")
             val ribbon = when (val mode = word(Token.VALUE)) {
                 "ribbon" -> true

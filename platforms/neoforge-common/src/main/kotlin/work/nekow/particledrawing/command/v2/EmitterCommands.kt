@@ -17,6 +17,7 @@ import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
 import work.nekow.particledrawing.command.v2.EmitterDeclaration.Companion.prepareRecipe
 import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
+import work.nekow.particledrawing.i18n.diagnostic
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -166,7 +167,7 @@ internal object EmitterCommands {
         val plan = try {
             input.readParticleBlock(ParticleEmitterBlock::parse)
         } catch (error: IllegalArgumentException) {
-            throw LocalizedArgumentException(translation("error.emitter.block", error.message.orEmpty()), error)
+            throw LocalizedArgumentException(translation("error.emitter.block", error.diagnostic()), error)
         }
         return command {
             val draft = Draft(
@@ -204,7 +205,7 @@ internal object EmitterCommands {
         val plan = try {
             input.readParticleBlock(ParticleComposition::parse, ParticleComposition::completion)
         } catch (error: IllegalArgumentException) {
-            throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
+            throw LocalizedArgumentException(translation("error.compose.syntax", error.diagnostic()), error)
         }
         return command {
             val anchor = RecipeAnchor(location.getPosition(source))

@@ -1,5 +1,9 @@
 package work.nekow.particledrawing.animation.recipe
 
+import work.nekow.particledrawing.i18n.LocalizedFailure
+import work.nekow.particledrawing.i18n.LocalizedText
+import work.nekow.particledrawing.i18n.translation
+
 /** Shared cursor for compact command blocks; it keeps expressions intact for the recipe parser. */
 internal open class ParticleBlockReader(
     private val input: String, private val label: String, private val tokens: TokenSink?,
@@ -9,7 +13,12 @@ internal open class ParticleBlockReader(
         fun record(start: Int, end: Int, token: Token)
     }
 
-    class ParseFailure(message: String, val offset: Int) : IllegalArgumentException(message)
+    open class ParseFailure(message: String, val offset: Int) : IllegalArgumentException(message)
+
+    private class LocalizedParseFailure(override val text: LocalizedText, offset: Int) :
+        ParseFailure(text.resolve(), offset), LocalizedFailure
+
+    fun failLocalized(key: String, offset: Int): Nothing = throw LocalizedParseFailure(translation(key), offset)
 
     private var cursor = 0
 

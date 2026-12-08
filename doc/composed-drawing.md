@@ -36,6 +36,8 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
 
 组合块的 `draw` 与 [`particle draw`](command-v2-design.md#31-声明与几何) 共用形状列表。普通 `line` 和 `beam` 用 `from x y z to x y z` 指定局部端点。其他普通图元可用 `at x y z` 指定局部位置。`render` 的 `samples` 决定每个副本的采样数，`life` 和 `look` 写在组合块中。`curve` 和 `expr` 可直接写 `vec3(...)` 或保留外层括号。
 
+例如，`draw cuboid size 2 render points samples 8` 和 `draw sphere radius 2 render points samples 8` 各输出 8 颗粒子。组合图元省略独立绘制命令中的 `count`。块内写 `glow` 时需指定模式，如 `look { glow normal }`。
+
 组合图元 `draw text` 按内置 GNU Unifont 点阵采样。ParticleViewer 和 ParticleDrawing 使用同一份字形数据，因此本机安装的字体不会改变点坐标或顺序。字符按 Unicode 码点排布，缺字使用替代符，不执行复杂字形连写。可用 `facing north|south|east|west` 指定阅读方向，默认为 `south`。
 
 ```text
