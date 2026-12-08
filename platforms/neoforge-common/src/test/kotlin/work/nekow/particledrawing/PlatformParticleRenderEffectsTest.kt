@@ -12,6 +12,7 @@ import work.nekow.particledrawing.core.client.ClientParticleWorld
 import work.nekow.particledrawing.core.client.ParticleInstanceGeometry
 import work.nekow.particledrawing.core.client.ParticleRenderEffects
 import work.nekow.particledrawing.core.client.ParticleModelRenderer
+import work.nekow.particledrawing.core.client.TransparentInstanceRuns
 import work.nekow.particledrawing.math.ResourceId
 import java.nio.ByteBuffer
 import kotlin.test.Test
@@ -164,5 +165,28 @@ class PlatformParticleRenderEffectsTest {
             assertEquals(corners, faceCorners)
         }
         assertFalse(data.hasRemaining())
+    }
+
+    @Test
+    fun `透明立方体的交错源页可压页，预算不足时保留原绘制`() {
+        val runs = TransparentInstanceRuns(128)
+        repeat(256) { index ->
+            runs.add(newSource = true, newKey = index == 0, geometry = 12)
+        }
+        assertEquals(256, runs.source)
+        assertEquals(2, runs.packed)
+        assertTrue(runs.shouldPack(3072))
+        assertFalse(runs.shouldPack(3071))
+    }
+
+    @Test
+    fun `透明实例压页不跨材质和空间原点`() {
+        val runs = TransparentInstanceRuns(128)
+        repeat(10) { index ->
+            runs.add(newSource = true, newKey = index % 2 == 0, geometry = if (index % 4 < 2) 12 else 0)
+        }
+        assertEquals(10, runs.source)
+        assertEquals(5, runs.packed)
+        assertFalse(runs.shouldPack(200_000))
     }
 }

@@ -15,7 +15,7 @@ import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import java.nio.ByteBuffer
 import kotlin.math.floor
 
-/** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，交错的四边形按此顺序装入连续页。 */
+/** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，同材质实例可按此顺序装入连续页。 */
 internal object ParticleInstanceDraws {
     const val CAPACITY = 128
     private const val RECORD_BYTES = 8 * 16
@@ -322,36 +322,34 @@ internal object ParticleInstanceDraws {
 
     private fun shouldCompactTransparent(): Boolean {
         if (transparent.size < CAPACITY * 2) return false
-        var sourceRuns = 0
-        var packedRuns = 0
-        var packedCount = CAPACITY
+        val runs = TransparentInstanceRuns(CAPACITY)
         var previous: Page? = null
         for (entry in transparent) {
             val page = entry.page
-            if (page.key.material.model != null || page.key.material.strand) return false
-            if (previous !== page) sourceRuns++
-            if (packedCount == CAPACITY || previous?.key != page.key) {
-                packedRuns++
-                packedCount = 0
-            }
+            val material = page.key.material
+            val geometry = (material.model?.faces?.size ?: 0) + if (material.strand) 1 else 0
+            runs.add(
+                newSource = previous !== page,
+                newKey = previous !== page && previous?.key != page.key,
+                geometry = geometry,
+            )
             previous = page
-            packedCount++
         }
-        val compact = sourceRuns > packedRuns * 2
+        val compact = runs.shouldPack(ParticleGeometryBudget.remaining)
         if (ParticleDrawingConfig.CLIENT.debugLogFps.get()) {
             val now = System.nanoTime()
             if (now >= nextAlphaReport) {
                 nextAlphaReport = now + 5_000_000_000L
                 logger.info(
                     "[PD-perf] alpha={} draws={} pageRuns={}", transparent.size,
-                    if (compact) packedRuns else sourceRuns, sourceRuns,
+                    if (compact) runs.packed else runs.source, runs.source,
                 )
             }
         }
         return compact
     }
 
-    /** 深度顺序交错时，把同材质、同原点的相邻四边形连续写入页，减少绘制调用。 */
+    /** 把深度顺序中相邻且同材质、同原点的实例连续写入页。 */
     private fun compactTransparent() {
         recycleCompactPages()
         var current: Page? = null
@@ -414,5 +412,29 @@ internal object ParticleInstanceDraws {
         compactData.close()
         for (block in available) block.close()
         available.clear()
+    }
+}
+
+internal class TransparentInstanceRuns(private val capacity: Int) {
+    var source = 0
+        private set
+    var packed = 0
+        private set
+    private var size = capacity
+    private var geometryCost = 0L
+
+    fun add(newSource: Boolean, newKey: Boolean, geometry: Int) {
+        if (newSource) source++
+        if (size == capacity || newKey) {
+            packed++
+            size = 0
+        }
+        size++
+        geometryCost += geometry.toLong()
+    }
+
+    fun shouldPack(remainingGeometry: Int): Boolean {
+        // Repacking changes run boundaries. Keep the original runs when geometry could be dropped.
+        return source > packed * 2 && geometryCost <= remainingGeometry.toLong()
     }
 }
