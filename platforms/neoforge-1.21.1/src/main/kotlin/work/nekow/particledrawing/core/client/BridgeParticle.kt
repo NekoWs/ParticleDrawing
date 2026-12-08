@@ -12,7 +12,6 @@ import org.joml.Vector3f
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.animation.PlaybackClock
-import work.nekow.particledrawing.animation.ParticleUvRegion
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleVisual
@@ -50,7 +49,18 @@ class BridgeParticle(
 
     // flipbook 计时起点（墙钟）
     private val animStartNanos: Long = System.nanoTime()
-    private val uvRegion = ParticleUvRegion()
+    private val textureSample = ParticleTextureSample()
+    private val uvRegion get() = textureSample.region
+
+    private fun updateTextureRegion(entry: TextureCache.Entry, partialTick: Float): Boolean =
+        textureSample.update(entry, uv, animStartNanos, textureClock, age, frameFactor(partialTick))
+
+    private fun textureSamplesAlpha(partialTick: Float): Boolean {
+        val entry = texEntry ?: return false
+        if (!entry.translucent) return false
+        updateTextureRegion(entry, partialTick)
+        return textureSample.samplesAlpha(uvGridCell)
+    }
 
     // 贴图大小缩放因子：取景框最长边 / 16（基准 16px）。
     private var texScale: Float = texScaleFor()
@@ -159,6 +169,7 @@ class BridgeParticle(
     /** 更新 UV 参数（动画粒子 UV 通常只在 spawn 时设置一次）。 */
     fun setUv(uv: UvData?) {
         this.uv = uv
+        textureSample.invalidate()
         this.texEntry = resolveTexture()
         this.texScale = texScaleFor()
         this.seenTexVersion = TextureCache.version()
@@ -295,7 +306,7 @@ class BridgeParticle(
         out.strand = recipeStrand
         refreshTextureIfStale()
         val entry = texEntry ?: TextureCache.defaultWhite()
-        uvRegion.updateFromTexture(entry, uv, animStartNanos, textureClock, age, frameFactor(partialTick))
+        updateTextureRegion(entry, partialTick)
         val start = frameFactor(0f)
         val end = frameFactor(1f)
         val effect = effects
@@ -311,7 +322,11 @@ class BridgeParticle(
         out.throughBlocks = throughBlocks
         out.blend = when {
             additive -> ParticleInstanceDraws.Blend.ADDITIVE
-            !throughBlocks && !entry.translucent && out.color0.w >= 1f && out.color1.w >= 1f -> ParticleInstanceDraws.Blend.OPAQUE
+            !throughBlocks && out.color0.w >= 1f && out.color1.w >= 1f &&
+                out.strand?.next?.let { end ->
+                    end.sampledAlpha(0f) >= 1f && end.sampledAlpha(1f) >= 1f && end.effects?.translucent != true
+                } != false &&
+                !textureSample.samplesAlpha(uvGridCell, centerColumn = out.strand != null) -> ParticleInstanceDraws.Blend.OPAQUE
             else -> ParticleInstanceDraws.Blend.ALPHA
         }
         out.from.set(sampledX(0f), sampledY(0f), sampledZ(0f))
@@ -394,7 +409,7 @@ class BridgeParticle(
     internal fun weightedAlpha(partialTick: Float): Boolean {
         if (additive || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
         refreshTextureIfStale()
-        return sampledAlpha(partialTick) < 1f || texEntry?.translucent == true || effects?.translucent == true
+        return sampledAlpha(partialTick) < 1f || effects?.translucent == true || textureSamplesAlpha(partialTick)
     }
 
     private fun usesInstancePipeline(): Boolean =
@@ -409,7 +424,7 @@ class BridgeParticle(
         val link = recipeStrand
         if (link != null && link.next == null) return
         if (link != null && !usesInstancePipeline()) {
-            texEntry?.let { uvRegion.updateFromTexture(it, uv, animStartNanos, textureClock, age, f) }
+            texEntry?.let { updateTextureRegion(it, partialTick) }
             ribbonVertices.clear()
             link.append(this, ribbonVertices, CoreVec3(cam.x, cam.y, cam.z), partialTick,
                 getU0(), getU1(), getV0(), getV1(), getLightColor(f))
@@ -422,20 +437,14 @@ class BridgeParticle(
         val hideHead = effect?.hideHead == true
         val submitInstances = usesInstancePipeline()
         if (submitInstances && !hideHead && !scenePass) {
-            var uvChanged = false
-            val animated = entry != null && (entry.animation?.animated == true || uv?.mode == UvData.Mode.ANIMATED)
-            if (animated) {
-                val beforeU0 = getU0(); val beforeV0 = getV0()
-                val beforeU1 = getU1(); val beforeV1 = getV1()
-                uvRegion.updateFromTexture(entry, uv, animStartNanos, textureClock, age, f)
-                uvChanged = beforeU0 != getU0() || beforeV0 != getV0() || beforeU1 != getU1() || beforeV1 != getV1()
-            }
+            val animated = entry?.animatedUv(uv) == true
+            val uvChanged = animated && updateTextureRegion(checkNotNull(entry), partialTick)
             val curved = textureClock?.hasAppearanceCurve() == true || textureClock?.exitFade?.complete == false
             ParticleInstanceDraws.offer(this, animated || curved, uvChanged || curved)
         }
         // 实例主体由粒子通道登记，穿透拖尾由世界合成后的场景通道提交。
         if (submitInstances && (trail == null || !scenePass && deferredThroughBlocks())) return
-        entry?.let { uvRegion.updateFromTexture(it, uv, animStartNanos, textureClock, age, f) }
+        entry?.let { updateTextureRegion(it, partialTick) }
         val cr = rCol
         val cg = gCol
         val cb = bCol
@@ -532,10 +541,12 @@ class BridgeParticle(
 
     override fun getRenderType(): ParticleRenderType {
         refreshTextureIfStale()
-        val translucent = additive || sceneMaterial.active || alpha < 1.0f || texEntry?.translucent == true || effects?.translucent == true
+        val entry = texEntry
+        // Vanilla 1.21.1 fixes the non-instanced batch at insertion. Animated textures may become translucent later.
+        val textureAlpha = if (entry?.animatedUv(uv) == true) entry.translucent else textureSamplesAlpha(ClientGpuParticles.partialTick)
+        val translucent = additive || sceneMaterial.active || alpha < 1.0f || effects?.translucent == true || textureAlpha
         val cached = renderTypeCache
         if (cached != null && translucent == renderTypeTranslucent) return cached
-        val entry = texEntry
         val built = if (entry == null) {
             if (translucent) ParticleRenderType.PARTICLE_SHEET_TRANSLUCENT else ParticleRenderType.PARTICLE_SHEET_OPAQUE
         } else {

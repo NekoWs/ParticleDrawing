@@ -7,6 +7,8 @@ import org.joml.Vector3f
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.animation.PlaybackClock
+import work.nekow.particledrawing.animation.ParticleUvRegion
+import work.nekow.particledrawing.render.TextureAlpha
 import work.nekow.particledrawing.api.ParticleTriangle
 import work.nekow.particledrawing.core.client.ClientParticleWorld
 import work.nekow.particledrawing.core.client.ParticleInstanceGeometry
@@ -26,6 +28,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PlatformParticleRenderEffectsTest {
+    @Test
+    fun cubeTransparencyUsesTheUnionOfItsFaceTiles() {
+        val region = ParticleUvRegion()
+        val alpha = TextureAlpha.read(16, 16, false) { x, y -> if (x == 11 && y == 11) 0 else 255 }
+        val grid = ParticleUvGrid(2, 2, 2)
+        assertFalse(ParticleModelRenderer.cellSamplesAlpha(alpha, region, grid.cell(2)))
+        assertTrue(ParticleModelRenderer.cellSamplesAlpha(alpha, region, grid.cell(0)))
+    }
+
     @Test
     fun cubeGridTilesEveryFaceInParentCoordinates() {
         val grid = ParticleUvGrid(4, 2, 5)

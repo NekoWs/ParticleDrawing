@@ -5,6 +5,7 @@ import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import org.joml.Quaternionf
 import org.joml.Vector3f
+import work.nekow.particledrawing.animation.ParticleUvRegion
 import work.nekow.particledrawing.api.ParticleMeshSampler
 import work.nekow.particledrawing.api.ParticleMeshUv
 import work.nekow.particledrawing.api.ParticleTriangle
@@ -17,6 +18,7 @@ import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.render.SurfaceDecal
 import work.nekow.particledrawing.render.SurfaceDecalWrap
 import work.nekow.particledrawing.render.WorldBounds
+import work.nekow.particledrawing.render.TextureAlpha
 
 /** 三角网格共用粒子层的颜色、混合、贴图和光图。 */
 internal object ParticleModelRenderer {
@@ -42,6 +44,32 @@ internal object ParticleModelRenderer {
     }
 
     private val uvModels = linkedMapOf<Int, Model>()
+    private val uvCellBounds = linkedMapOf<Int, List<Pair<ParticleMeshUv, ParticleMeshUv>>>()
+    private val cubeNormals = listOf(
+        Vec3(1.0, 0.0, 0.0), Vec3(-1.0, 0.0, 0.0),
+        Vec3(0.0, 1.0, 0.0), Vec3(0.0, -1.0, 0.0),
+        Vec3(0.0, 0.0, 1.0), Vec3(0.0, 0.0, -1.0),
+    )
+
+    /** A fragment samples the union of the rectangles on its six faces. */
+    fun cellSamplesAlpha(alpha: TextureAlpha, uv: ParticleUvRegion, cell: Int): Boolean {
+        val bounds = uvCellBounds[cell] ?: cubeNormals.map { normal ->
+            cellUv(cell, normal, topLeft) to cellUv(cell, normal, bottomRight)
+        }.also {
+            if (uvCellBounds.size >= 4096) uvCellBounds.remove(uvCellBounds.keys.first())
+            uvCellBounds[cell] = it
+        }
+        fun mix(start: Float, end: Float, fraction: Double): Float {
+            val ratio = fraction.toFloat()
+            return start * (1f - ratio) + end * ratio
+        }
+        return bounds.any { (start, end) ->
+            alpha.samplesAlpha(
+                mix(uv.u0, uv.u1, start.u), mix(uv.v0, uv.v1, start.v),
+                mix(uv.u0, uv.u1, end.u), mix(uv.v0, uv.v1, end.v),
+            )
+        }
+    }
     private val unavailable = linkedSetOf<ResourceId>()
 
     /** Legacy rendering bakes the same per-face crop that the instance shader evaluates. */
@@ -93,6 +121,7 @@ internal object ParticleModelRenderer {
     fun clear() {
         cache.clear()
         uvModels.clear()
+        uvCellBounds.clear()
         unavailable.clear()
     }
 

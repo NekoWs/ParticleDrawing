@@ -162,6 +162,8 @@ pdraw particle draw dot at ~ ~2 ~ look texture particledrawing:builtin/soft_dot_
 
 ### 预排动画图集
 
+透明度按粒子当前帧实际采样的 UV 区域判定。立方体的 `uv_grid` 会检查各个面的裁剪区域。同一张图集可以同时包含透明和不透明的贴图，不透明区域仍可正常写入深度。
+
 `look texture sheet:<命名空间>:<名称>` 从客户端资源包加载预排图集。将描述文件放在
 `assets/<命名空间>/particle_sheets/<名称>.json`。例如下面的描述读取四列、两行的 320×180 贴图帧，
 有效帧数为 8，按 30 fps 循环。PNG 按从左到右、从上到下排列，整图宽高都须是帧尺寸的整数倍。

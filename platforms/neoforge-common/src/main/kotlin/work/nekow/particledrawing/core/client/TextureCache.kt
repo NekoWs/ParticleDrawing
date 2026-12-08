@@ -12,6 +12,7 @@ import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.api.ParticleSheets
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleTextures
+import work.nekow.particledrawing.render.TextureAlpha
 import work.nekow.particledrawing.util.BuiltinTextures
 import work.nekow.particledrawing.util.HashUtils
 import java.security.MessageDigest
@@ -33,6 +34,7 @@ object TextureCache {
     /** 已成功注册的贴图 → Identifier 与原始尺寸，供 UV 归一化。 */
     data class Entry(val id: Identifier, val width: Int, val height: Int, val animation: ParticleSpriteAnimation? = null,
                      val translucent: Boolean = false) {
+        internal var alphaCoverage: TextureAlpha? = null
         internal var sheetLastUseNanos = 0L
         internal var sheetLastUseFrame = Long.MIN_VALUE
     }
@@ -177,6 +179,8 @@ object TextureCache {
 
     internal fun beginRenderFrame() { renderFrame++ }
 
+    internal fun renderFrameSequence(): Long = renderFrame
+
     internal fun touchSheet(entry: Entry) {
         if ((entry.animation?.frameWidth ?: 0) == 0 || entry.sheetLastUseFrame == renderFrame) return
         entry.sheetLastUseFrame = renderFrame
@@ -257,9 +261,10 @@ object TextureCache {
     private fun registerImage(textureName: String, img: NativeImage, animation: ParticleSpriteAnimation? = null): Entry {
         val w = img.width
         val h = img.height
-        val translucent = hasTranslucency(img)
+        val linear = textureName == BuiltinTextures.SOFT_DOT_HD
+        val coverage = TextureAlpha.read(w, h, linear) { x, y -> PlatformCompat.getPixel(img, x, y) ushr 24 }
         val dt = try {
-            PlatformCompat.dynamicTexture("PD:$textureName", img, linear = textureName == BuiltinTextures.SOFT_DOT_HD)
+            PlatformCompat.dynamicTexture("PD:$textureName", img, linear = linear)
         } catch (e: Exception) {
             img.close()
             throw e
@@ -272,17 +277,10 @@ object TextureCache {
             PlatformCompat.closeTexture(dt, img)
             throw e
         }
-        val entry = Entry(id, w, h, animation, translucent)
+        val entry = Entry(id, w, h, animation, coverage.translucent).also { it.alphaCoverage = coverage }
         entries[textureName] = entry
         versionCounter.incrementAndGet()
         return entry
-    }
-
-    private fun hasTranslucency(img: NativeImage): Boolean {
-        for (y in 0 until img.height) for (x in 0 until img.width) {
-            if (PlatformCompat.getPixel(img, x, y) ushr 24 != 255) return true
-        }
-        return false
     }
 
     /** 清理全部缓存并释放已注册的动态贴图；内置形状会在下次用到时就地重建。 */

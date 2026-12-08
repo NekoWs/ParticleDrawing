@@ -23,3 +23,65 @@ internal fun ParticleUvRegion.updateFromTexture(
         update(uv, entry.width, entry.height, elapsed, sprite, 0.0, -1)
     }
 }
+
+/** Share the selected frame between routing, batch invalidation and vertex submission. */
+internal class ParticleTextureSample {
+    val region = ParticleUvRegion()
+    private var entry: TextureCache.Entry? = null
+    private var frame = Long.MIN_VALUE
+    private var changed = false
+    private var classificationValid = false
+    private var translucent = false
+    private var cell = 0
+    private var centerColumn = false
+
+    fun invalidate() {
+        entry = null
+        classificationValid = false
+    }
+
+    fun update(
+        entry: TextureCache.Entry,
+        uv: UvData?,
+        animationStartNanos: Long,
+        clock: RenderParticle?,
+        age: Int,
+        partialTick: Float,
+    ): Boolean {
+        val current = TextureCache.renderFrameSequence()
+        val sameEntry = entry === this.entry
+        if (sameEntry && frame == current) return changed
+        frame = current
+        this.entry = entry
+        if (sameEntry && !entry.animatedUv(uv)) {
+            changed = false
+            return false
+        }
+        val u0 = region.u0; val v0 = region.v0; val u1 = region.u1; val v1 = region.v1
+        region.updateFromTexture(entry, uv, animationStartNanos, clock, age, partialTick)
+        changed = u0 != region.u0 || v0 != region.v0 || u1 != region.u1 || v1 != region.v1
+        if (changed || !sameEntry) classificationValid = false
+        return changed
+    }
+
+    fun samplesAlpha(cell: Int, centerColumn: Boolean = false): Boolean {
+        val texture = entry ?: return false
+        if (!texture.translucent) return false
+        val alpha = texture.alphaCoverage ?: return true
+        if (!classificationValid || cell != this.cell || centerColumn != this.centerColumn) {
+            val center = (region.u0 + region.u1) * 0.5f
+            translucent = when {
+                centerColumn -> alpha.samplesAlpha(center, region.v0, center, region.v1)
+                cell != 0 -> ParticleModelRenderer.cellSamplesAlpha(alpha, region, cell)
+                else -> alpha.samplesAlpha(region.u0, region.v0, region.u1, region.v1)
+            }
+            this.cell = cell
+            this.centerColumn = centerColumn
+            classificationValid = true
+        }
+        return translucent
+    }
+}
+
+internal fun TextureCache.Entry.animatedUv(uv: UvData?): Boolean =
+    animation?.animated == true || uv?.mode == UvData.Mode.ANIMATED
