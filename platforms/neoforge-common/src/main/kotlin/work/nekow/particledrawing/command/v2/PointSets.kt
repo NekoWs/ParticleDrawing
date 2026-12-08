@@ -1,6 +1,11 @@
 package work.nekow.particledrawing.command.v2
 
+import com.mojang.brigadier.StringReader
 import net.minecraft.commands.CommandSourceStack
+import net.minecraft.commands.arguments.NbtPathArgument
+import net.minecraft.nbt.CompoundTag
+import net.minecraft.nbt.ListTag
+import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.api.PointSourceContext
 import work.nekow.particledrawing.i18n.component
@@ -23,9 +28,11 @@ import java.util.UUID
  * 这里只解析语法与写回结果。变换结果写入 `into <名称>` 指定的点集，写成同名即可原地更新。
  */
 internal object PointSetCommands {
+    private val storagePath = Regex("[A-Za-z0-9_+-]+(?:\\.[A-Za-z0-9_+-]+)*")
+
     fun parse(input: CommandInput, source: CommandSourceStack): () -> Int {
         val dimension = ParticleUtils.dimensionUUID(source.level)
-        return when (input.choice(listOf("define", "list", "inspect", "delete", "copy", "transform", "combine", "filter", "sort", "shuffle"))) {
+        return when (input.choice(listOf("define", "list", "inspect", "delete", "copy", "transform", "combine", "filter", "sort", "shuffle", "query_segment"))) {
             "define" -> define(input, source, dimension)
             "inspect" -> inspect(input, source)
             "delete" -> delete(input, source, dimension)
@@ -33,6 +40,7 @@ internal object PointSetCommands {
             "transform" -> transform(input, source, dimension)
             "combine" -> combine(input, source, dimension)
             "filter" -> filter(input, source, dimension)
+            "query_segment" -> querySegment(input, source, dimension)
             "sort" -> sort(input, source, dimension)
             "shuffle" -> shuffle(input, source, dimension)
             else -> list(source, dimension)
@@ -128,6 +136,36 @@ internal object PointSetCommands {
         return {
             val entry = PointSets.get(source.level, from)
             write(source, to, entry.points.filteredByFormula(formula), "filter $from", dryrun)
+        }
+    }
+
+    private fun querySegment(input: CommandInput, source: CommandSourceStack, dimension: UUID): () -> Int {
+        input.contextualHints()
+        val name = input.name(PointSets.names(dimension))
+        val start = input.vector("segment start").toCore()
+        val end = input.vector("segment end").toCore()
+        input.expect("radius")
+        val radius = input.number("radius")
+        requireLocalized(radius >= 0) { translation("error.pointset.segment") }
+        input.expect("into")
+        input.expect("storage")
+        val storageName = input.value("storage id")
+        val storageId = Identifier.tryParse(storageName)?.takeIf { it.path.isNotEmpty() }
+            ?: input.invalid("storage id", storageName)
+        val field = input.value("storage path")
+        requireLocalized(storagePath.matches(field)) { translation("error.pointset.storage_path") }
+        val path = NbtPathArgument.nbtPath().parse(StringReader(field))
+        input.finish()
+        return {
+            val indices = PointSets.get(source.level, name).points.indicesNearSegment(start, end, radius)
+            val hits = ListTag()
+            for (index in indices) hits.add(CompoundTag().apply { putInt("index", index) })
+            val storage = source.server.commandStorage
+            val result = storage.get(storageId).copy()
+            if (path.set(result, hits) != 0) storage.set(storageId, result)
+            else requireLocalized(path.get(result).singleOrNull() == hits) { translation("error.pointset.storage_path") }
+            source.reply({ translation("command.v2.pointset.query_segment", name, indices.size).component() })
+            indices.size
         }
     }
 

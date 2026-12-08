@@ -12,6 +12,39 @@ import kotlin.test.assertTrue
 
 /** 点集的纯数学操作：变换不修改原对象、筛选公式、排序与选点上限。 */
 class PointSetTest {
+
+    @Test
+    fun segmentQueryPreservesOrderedIndicesAndIncludesBothCaps() {
+        val sample = PointSet(listOf(
+            Vec3.ZERO, Vec3(2.0, 1.0, 0.0), Vec3(2.0, 1.0, 0.0),
+            Vec3(-1.0, 0.0, 0.0), Vec3(5.0, 0.0, 0.0), Vec3(2.0, 1.01, 0.0),
+            Vec3(5.1, 0.0, 0.0), Vec3(4.0, 0.0, 0.0),
+        ))
+        val end = Vec3(4.0, 0.0, 0.0)
+        val expected = listOf(0, 1, 2, 3, 4, 7)
+        assertEquals(expected, sample.indicesNearSegment(Vec3.ZERO, end, 1.0))
+        assertEquals(expected, sample.indicesNearSegment(end, Vec3.ZERO, 1.0))
+        assertEquals(listOf(1, 2), sample.indicesNearSegment(sample.points[1], sample.points[1], 0.0))
+        assertEquals(listOf(0), sample.indicesNearSegment(Vec3.ZERO, Vec3.ZERO, 0.0))
+    }
+
+    @Test
+    fun segmentQueryDoesNotRoundOutsidePointsOntoZeroRadiusSegments() {
+        val offset = 1e300
+        assertEquals(emptyList(), PointSet(listOf(Vec3(offset, 1e-200, 0.0)))
+            .indicesNearSegment(Vec3(offset, 0.0, 0.0), Vec3(offset, 1.0, 1.0), 0.0))
+        assertEquals(emptyList(), PointSet(listOf(Vec3(0.0, 1.0, 0.0)))
+            .indicesNearSegment(Vec3(-1e16, -1e16, 0.0), Vec3(1.0, 1.0, 0.0), 0.0))
+    }
+
+    @Test
+    fun segmentQueryHandlesSmallAndLargeCoordinates() {
+        for (scale in listOf(1e-250, 1e250)) {
+            val sample = PointSet(listOf(Vec3(scale, scale, 0.0), Vec3(scale, 2 * scale, 0.0)))
+            assertEquals(listOf(0), sample.indicesNearSegment(Vec3.ZERO, Vec3(2 * scale, 0.0, 0.0), scale))
+        }
+    }
+
     private fun points(count: Int, radius: Double = 1.0): List<Vec3> = List(count) { i ->
         val angle = 2 * Math.PI * i / count
         Vec3(Math.cos(angle) * radius, 0.0, Math.sin(angle) * radius)

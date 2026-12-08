@@ -107,6 +107,14 @@ pdraw particle draw text as hello at ~ ~2 ~ text "HELLO" size 2 count 512 then m
 
 删除用 `pointset delete <名称或模式>`。
 
+线段查询按到闭线段的最短距离筛选点，包含半径边界和两个端点。两端重合时按球体筛选。坐标使用点集的局部空间。返回值为命中数量，并将从零开始的源点序号写入命令存储。保留原顺序和重合点，零命中会写入空列表。存储路径使用点号分隔的复合标签字段，点集保持原样。
+
+```mcfunction
+pdraw particle pointset query_segment chevron -2 0 0 2 0 0 radius 0.5 into storage demo:query hits
+data get storage demo:query hits[0].index
+```
+
+
 ### 自定义点集连续形变
 
 把手写的三个点作为组的初始形状，然后让同一组粒子先排成竖线，20 刻后再变回原来的形状。

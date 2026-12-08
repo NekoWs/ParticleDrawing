@@ -982,6 +982,28 @@ object RuntimeSelfTest {
                     run("pdraw particle pointset delete v2_word*") == 7 &&
                     PointSets.names(dimension).none { it.startsWith("v2_word") }
             }
+            check("点集线段查询写入命令存储") {
+                val id = "particledrawing:selftest_segment"
+                val query = "pdraw particle pointset query_segment v2_segment"
+                val output = "into storage $id hits.indices"
+                run("pdraw particle pointset define v2_segment points 8 0 0 0 2 1 0 2 1 0 -1 0 0 5 0 0 2 1.01 0 5.1 0 0 4 0 0") == 1 &&
+                    run("data modify storage $id sentinel set value 42") == 1 &&
+                    run("$query 0 0 0 4 0 0 radius 1 $output") == 6 &&
+                    listOf(0, 1, 2, 3, 4, 7).withIndex().all { (position, index) ->
+                        run("data get storage $id hits.indices[$position].index") == index
+                    } &&
+                    run("$query 4 0 0 0 0 0 radius 1 $output") == 6 &&
+                    run("$query 0 0 0 4 0 0 radius -1 $output") == 0 &&
+                    run("data get storage $id hits.indices") == 6 &&
+                    run("$query 0 0 0 4 0 0 radius 1 into storage $id sentinel.indices") == 0 &&
+                    run("data get storage $id sentinel") == 42 &&
+                    run("$query 99 0 0 99 0 0 radius 0 $output") == 0 &&
+                    run("execute if data storage $id hits.indices") == 1 &&
+                    run("execute unless data storage $id hits.indices[0]") == 1 &&
+                    run("$query 2 1 0 2 1 0 radius 0 $output") == 2 &&
+                    run("data get storage $id hits.indices[1].index") == 2 &&
+                    PointSets.find(dimension, "v2_segment")?.points?.size == 8
+            }
             check("点集按点连续展开出生样本") {
                 val points = "v2_seed_axes"
                 val template = "v2_repeat_axes"

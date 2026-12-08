@@ -15,7 +15,7 @@ internal object ParticleCommandsV2 {
         "compose" to "compose <name> at <pos> { ... } [dryrun]",
         "emitter" to "emitter <name> [declaration] [start|burst [mode]] [dryrun] | emitter list|inspect|edit|apply|remove_selected|motion ...",
         "group" to "group list|clear_all | group <name> status|create|reset|append|program|morph ...",
-        "pointset" to "pointset define|copy|transform|combine|filter|sort|shuffle|list|inspect|delete ...",
+        "pointset" to "pointset define|copy|transform|combine|filter|query_segment|sort|shuffle|list|inspect|delete ...",
         "program" to "program define <name> [with <param> <default> ...] [then <action> ...] | program list|inspect|delete ...",
         "template" to "template <name> [from emitter <source> | [param <key> <default> ...] <declaration>] [dryrun]",
         "use" to "use <template> as <name> [arg <key> <value> ...] [without <path>] ... [start|burst [standard|instanced|gpu|synced]] [dryrun]",

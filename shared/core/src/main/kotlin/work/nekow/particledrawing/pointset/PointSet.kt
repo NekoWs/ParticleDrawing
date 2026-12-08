@@ -7,6 +7,8 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.util.rotateAround
+import java.math.BigDecimal
+import kotlin.math.abs
 import kotlin.random.Random
 
 /** 点集的三个轴；旋转与镜像都绕原点。 */
@@ -120,6 +122,93 @@ data class PointSet(val points: List<Vec3>) {
             if (keep) kept += point
         }
         return PointSet(kept)
+    }
+
+    /** Original indices of points within [radius] of the closed segment, in source order. */
+    fun indicesNearSegment(start: Vec3, end: Vec3, radius: Double): List<Int> {
+        requireLocalized(radius.isFinite() && radius >= 0 && start.isFinite() && end.isFinite()) {
+            translation("error.pointset.segment")
+        }
+        val minX = minOf(start.x, end.x) - radius
+        val minY = minOf(start.y, end.y) - radius
+        val minZ = minOf(start.z, end.z) - radius
+        val maxX = maxOf(start.x, end.x) + radius
+        val maxY = maxOf(start.y, end.y) + radius
+        val maxZ = maxOf(start.z, end.z) + radius
+        val magnitude = maxOf(radius, abs(start.x), abs(start.y), abs(start.z), abs(end.x), abs(end.y), abs(end.z))
+        // Powers of two keep ordinary coordinates exact and keep squares finite at extreme scales.
+        val scale = when {
+            magnitude > 1e150 -> Math.scalb(1.0, -600)
+            magnitude > 0 && magnitude < 1e-150 -> Math.scalb(1.0, 600)
+            else -> 1.0
+        }
+        val a = start.scale(scale)
+        val d = end.scale(scale).subtract(a)
+        val length2 = d.lengthSqr()
+        val lengthScale = maxOf(abs(d.x), abs(d.y), abs(d.z))
+        val smallDirection = if (length2 < java.lang.Double.MIN_NORMAL && lengthScale > 0) {
+            Vec3(d.x / lengthScale, d.y / lengthScale, d.z / lengthScale)
+        } else null
+        val smallLength2 = smallDirection?.lengthSqr() ?: 0.0
+        val r = radius * scale
+        // The broad phase limits each candidate coordinate to twice the query magnitude.
+        val roundoff = Math.ulp(magnitude * scale) * 128.0
+        val inner = maxOf(0.0, r - roundoff)
+        val outer = r + roundoff
+        val inner2 = inner * inner
+        val outer2 = outer * outer
+        val exact by lazy(LazyThreadSafetyMode.NONE) { ExactSegment(start, end, radius) }
+        return buildList {
+            for (index in points.indices) {
+                val p = points[index]
+                if (!(p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY && p.z >= minZ && p.z <= maxZ) ||
+                    !p.isFinite()) continue
+                val x = p.x * scale - a.x
+                val y = p.y * scale - a.y
+                val z = p.z * scale - a.z
+                val t = when {
+                    smallDirection != null -> ((x * smallDirection.x + y * smallDirection.y +
+                        z * smallDirection.z) / smallLength2 / lengthScale).coerceIn(0.0, 1.0)
+                    length2 > 0 -> ((x * d.x + y * d.y + z * d.z) / length2).coerceIn(0.0, 1.0)
+                    else -> 0.0
+                }
+                val dx = x - d.x * t
+                val dy = y - d.y * t
+                val dz = z - d.z * t
+                val distance2 = dx * dx + dy * dy + dz * dz
+                if (distance2 < inner2 || (!(distance2 > outer2) && exact.contains(p))) add(index)
+            }
+        }
+    }
+
+    private fun Vec3.isFinite() = x.isFinite() && y.isFinite() && z.isFinite()
+
+    /** Compare squared distances exactly only when floating-point rounding can affect the result. */
+    private class ExactSegment(start: Vec3, end: Vec3, radius: Double) {
+        private val a = ExactPoint(start)
+        private val b = ExactPoint(end)
+        private val direction = b - a
+        private val length2 = direction.dot(direction)
+        private val r2 = BigDecimal(radius).pow(2)
+
+        fun contains(point: Vec3): Boolean {
+            val p = ExactPoint(point)
+            val offset = p - a
+            val projection = offset.dot(direction)
+            if (projection.signum() <= 0) return offset.dot(offset) <= r2
+            if (projection >= length2) {
+                val fromEnd = p - b
+                return fromEnd.dot(fromEnd) <= r2
+            }
+            return (offset.dot(offset) - r2) * length2 <= projection * projection
+        }
+    }
+
+    private class ExactPoint(val x: BigDecimal, val y: BigDecimal, val z: BigDecimal) {
+        constructor(p: Vec3) : this(BigDecimal(p.x), BigDecimal(p.y), BigDecimal(p.z))
+
+        operator fun minus(p: ExactPoint) = ExactPoint(x - p.x, y - p.y, z - p.z)
+        fun dot(p: ExactPoint) = x * p.x + y * p.y + z * p.z
     }
 
     /** 按标量排序，用于 `allocation index` 的配对顺序；排序稳定。 */
