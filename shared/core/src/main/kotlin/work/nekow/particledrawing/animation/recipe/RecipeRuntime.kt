@@ -99,12 +99,9 @@ class RecipeRuntime(
 
     /** 慢路径专用的复用表与校验槽位（只在配方编不过时用到）。 */
     private val attrMap = HashMap<String, Double>(32)
-    private val motionOut = LinkedHashMap<String, Double>()
-    private val birthOut = LinkedHashMap<String, Double>()
     private val renderOut = LinkedHashMap<String, Double>()
     internal var frame: RecipeFrame? = RecipeFrame.IDENTITY
         private set
-    private var persistent: Map<String, Int> = emptyMap()
     private var checkSlots: IntArray = intArrayOf()
     private var checkNames: Array<String> = arrayOf()
 
@@ -153,7 +150,7 @@ class RecipeRuntime(
     private fun rebuildLayout() {
         listens.fill(false)
         for (rule in recipe.emissions) listens[rule.event.ordinal] = true
-        persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS && it !in recipe.emitterUpdate }
+        val persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS && it !in recipe.emitterUpdate }
         checkSlots = persistent.values.toIntArray()
         checkNames = persistent.keys.toTypedArray()
     }
@@ -443,7 +440,7 @@ class RecipeRuntime(
         if (fast != null) advanceFastParticle(p, fast, override.inputs)
         else {
             prepare(p, expressions = plan, inputs = override.inputs, variables = override.variables)
-            applyMotion(p, plan.evaluateInto(plan.motion, motionOut))
+            applyMotion(p, plan)
         }
     }
 
@@ -457,6 +454,7 @@ class RecipeRuntime(
         regs[RecipeExpressions.DX] = p.initialPosition.x
         regs[RecipeExpressions.DY] = p.initialPosition.y
         regs[RecipeExpressions.DZ] = p.initialPosition.z
+        if (expressions.acceptsBirthWithoutCheck) return true
         // 出生后的筛选与销毁：where 在 base，kill 在 base+1
         inputs.prepare(p, p.birthFrame, neighbors)
         fast.check.program.exec(regs, fast.checkStack, null)
@@ -490,17 +488,17 @@ class RecipeRuntime(
                 if (expressions.kills()) p.alive = false
                 else {
                     if (recipe.phases != null) expressions.prepareTick(p.initBindings)
-                    applyMotion(p, expressions.evaluateInto(expressions.motion, motionOut))
+                    applyMotion(p, expressions)
                 }
             }
         }
 
-    private fun applyMotion(p: Particle, outputs: Map<String, Double>) {
+    private fun applyMotion(p: Particle, plan: RecipeExpressions) {
         val x = p.x
         val y = p.y
         val z = p.z
-        storeOutputs(p, outputs)
-        integrate(p, x, y, z, "pos.x" in outputs, "pos.y" in outputs, "pos.z" in outputs)
+        plan.writeParticleOutputs(plan.motion, p.regs)
+        integrate(p, x, y, z, plan.writesMotionX, plan.writesMotionY, plan.writesMotionZ)
         validateParticle(p)
     }
 
@@ -508,12 +506,13 @@ class RecipeRuntime(
         val regs = p.regs
         prepare(p, p.birthFrame)
         if (recipe.phases != null) p.initBindings = expressions.captureInit()
-        storeOutputs(p, expressions.evaluateInto(expressions.birth, birthOut))
+        expressions.writeParticleOutputs(expressions.birth, regs)
         validateParticle(p)
         p.initialPosition = p.position
         regs[RecipeExpressions.DX] = p.initialPosition.x
         regs[RecipeExpressions.DY] = p.initialPosition.y
         regs[RecipeExpressions.DZ] = p.initialPosition.z
+        if (expressions.acceptsBirthWithoutCheck) return true
         prepare(p, p.birthFrame)
         return expressions.accepts() && !expressions.kills()
     }
@@ -615,7 +614,7 @@ class RecipeRuntime(
         for ((name, value) in outputs) p.regs[slots[name] ?: continue] = value
     }
 
-    /** 把持久槽读进复用的 map，供解释器按名字取值。 */
+    /** 域查询写入复用表，粒子自身属性由配方直接读取寄存器。 */
     private fun prepare(
         p: Particle, space: RecipeFrame? = inputFrame(p),
         expressions: RecipeExpressions = this.expressions, inputs: RecipeInputReader = this.inputs,
@@ -624,8 +623,6 @@ class RecipeRuntime(
         timeMs: Double = ticks * 50.0,
     ) {
         attrMap.clear()
-        for ((name, slot) in persistent) attrMap[name] = p.regs[slot]
-        // 慢路径按名字求值：探测结果也写进这张表，公式才读得到。
         inputs.readInto(p, space, neighbors, attrMap)
         expressions.prepareParticle(attrMap, p, sampleCount, timeMs, variables)
     }

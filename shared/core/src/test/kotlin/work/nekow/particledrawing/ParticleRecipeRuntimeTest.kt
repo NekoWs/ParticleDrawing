@@ -109,6 +109,16 @@ class ParticleRecipeRuntimeTest {
         assertEquals(seeded, particles.map { it.y })
     }
 
+    @Test fun `表达式可以使用另一配方准备的命名输入`() {
+        val source = RecipeExpressions(recipe().copy(birth = mapOf("pos.x" to "i + 1")))
+        val target = RecipeExpressions(recipe())
+        target.prepare(
+            emptyMap(), 4.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, emptyMap(),
+        )
+        assertEquals(mapOf("pos.x" to 5.0), target.evaluate(source.birth))
+    }
+
     @Test fun `过程网格按刻筛选超过显式样本表的候选点`() {
         val seeds = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(99.0, 0.0, 99.0), 1.0)
         val spec = ParticleRecipe(seeds, rate = 128, lifetime = -1, maxAlive = 8, where = "pos.x == 0 && pos.z % 25 == 0")

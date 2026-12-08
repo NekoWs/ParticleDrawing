@@ -189,15 +189,30 @@ object ScriptRuntime {
     class ExpressionRunner internal constructor(val node: Node, groupFormula: Boolean) {
         constructor(node: Node) : this(node, false)
         constructor(expr: String) : this(parseExpression(expr))
+        internal constructor(node: Node, context: ProcessCtx, variables: List<Any?>) : this(node, false) {
+            boundContext = context
+            boundVariables = variables
+        }
 
         private val program = ScriptProgram(emptyList(), emptyList(), emptyList(), emptyMap())
         private val obj = createObjectState(0)
         private val rt = Runtime("expr", program, obj, null, null, groupFormula)
         private val topScope = HashMap<String, Any?>()
+        private var boundContext: ProcessCtx? = null
+        private var boundVariables: List<Any?>? = null
+        private var usingBindings = false
 
         /** 求值为任意脚本值；公式里的向量/矩阵中间量走这里。 */
         fun evalAny(ctx: ProcessCtx): Any? {
-            rt.resetExpr(ctx, topScope)
+            // Validated recipe formulas have no local declarations or user functions.
+            // Their runtime scope stays empty while the caller replaces the slot values.
+            if (ctx === boundContext) {
+                if (!usingBindings) rt.resetExpr(ctx, topScope, boundVariables)
+                usingBindings = true
+            } else {
+                rt.resetExpr(ctx, topScope)
+                usingBindings = false
+            }
             return rt.evalExpr(node)
         }
 
@@ -229,6 +244,9 @@ object ScriptRuntime {
         private val scopes = ArrayList<MutableMap<String, Any?>>()
         private val constSets = ArrayList<MutableSet<String>?>()
         private var varsRef: Map<String, Any?>? = null
+        private var indexedVars: List<Any?>? = null
+        private var argumentBuffers: ArrayList<ArrayList<Any?>>? = null
+        private var argumentDepth = 0
         private val receiverStack = ArrayList<ParticleValue>()
         private var funcDepth = 0
         private var inFunction = false
@@ -265,9 +283,10 @@ object ScriptRuntime {
         }
 
         /** 复用表达式执行器：切换到下一次求值的 ProcessCtx 并重建变量表。 */
-        fun resetExpr(ctx: ProcessCtx?, topScope: MutableMap<String, Any?>) {
+        fun resetExpr(ctx: ProcessCtx?, topScope: MutableMap<String, Any?>, indexedVars: List<Any?>? = null) {
             this.pctx = ctx
             this.ctx = null
+            this.indexedVars = indexedVars
             scopes.clear()
             constSets.clear()
             funcDepth = 0
@@ -852,7 +871,10 @@ object ScriptRuntime {
             is StrNode -> n.value
             is BoolNode -> n.value
             is UndefinedNode -> Undefined
-            is VarNode -> lookupName(n.name, n)
+            is VarNode -> {
+                val bound = if (n.expressionSlot >= 0) indexedVars?.get(n.expressionSlot) else null
+                bound ?: lookupName(n.name, n)
+            }
             is ArrayNode -> n.items.map { evalExpr(it) }.toMutableList()
             is UnaryNode -> {
                 val v = evalExpr(n.operand)
@@ -968,20 +990,35 @@ object ScriptRuntime {
             return if (op == "++") v + 1.0 else v - 1.0
         }
 
-        private fun evalCall(n: CallNode): Any? {
-            val args = n.args.map { evalExpr(it) }
+        /** Bound recipe calls consume their arguments immediately. Nested calls use the next buffer. */
+        private inline fun <T> withArguments(nodes: List<Node>, action: (List<Any?>) -> T): T {
+            if (nodes.isEmpty()) return action(emptyList())
+            if (indexedVars == null) return action(nodes.map { evalExpr(it) })
+            val buffers = argumentBuffers ?: arrayListOf<ArrayList<Any?>>().also { argumentBuffers = it }
+            if (argumentDepth == buffers.size) buffers += ArrayList<Any?>(nodes.size)
+            val args = buffers[argumentDepth++]
+            try {
+                for (i in nodes.indices) args.add(evalExpr(nodes[i]))
+                return action(args)
+            } finally {
+                args.clear()
+                argumentDepth--
+            }
+        }
+
+        private fun evalCall(n: CallNode): Any? = withArguments(n.args) { args ->
             val callee = n.callee
             if (callee is VarNode) {
-                if (callee.name in BUILTINS) return callBuiltin(callee.name, args, n)
+                if (callee.name in BUILTINS) return@withArguments callBuiltin(callee.name, args, n)
                 if (groupFormula && (callee.name == "mix" || callee.name == "lerp")) {
                     if (args.size != 3) err("${callee.name} expects 3 arguments", n)
-                    return lerp(args[0], args[1], num(args[2], "${callee.name} t", n), n)
+                    return@withArguments lerp(args[0], args[1], num(args[2], "${callee.name} t", n), n)
                 }
-                if (program.functions.containsKey(callee.name)) return callUserFunc(program.functions[callee.name]!!, args, n)
+                if (program.functions.containsKey(callee.name)) return@withArguments callUserFunc(program.functions[callee.name]!!, args, n)
             }
             val fn = evalExpr(callee)
-            if (fn is FuncVal) return callUserFunc(program.functions[fn.name] ?: err("function '${fn.name}' not found", n), args, n)
-            if (fn is LambdaVal) return callLambda(fn, args, n)
+            if (fn is FuncVal) return@withArguments callUserFunc(program.functions[fn.name] ?: err("function '${fn.name}' not found", n), args, n)
+            if (fn is LambdaVal) return@withArguments callLambda(fn, args, n)
             err("value of type ${typeName(fn)} is not callable", n)
         }
 
@@ -1005,7 +1042,7 @@ object ScriptRuntime {
                 val w = try { c.spawnConfig(cfg) } catch (e: Exception) { err("spawn failed: ${e.message}", n) }
                 return ParticleValue(w)
             }
-            return invokeMethod(n.obj, n.method, n.args.map { evalExpr(it) }, n)
+            return withArguments(n.args) { args -> invokeMethod(n.obj, n.method, args, n) }
         }
 
         private fun invokeMethod(objNode: Node, method: String, args: List<Any?>, n: Node): Any? {

@@ -10,11 +10,8 @@ import work.nekow.particledrawing.i18n.translation
 
 /** 复用脚本数学表达式，限制为无赋值、无循环的纯求值；每个输出分量独立求值。 */
 class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
-    // 逐粒子逐 tick 复用：只做按名查，不需要保持插入顺序，用 HashMap 省掉链表开销。
-    private val values = HashMap<String, Any?>(64)
-    private val reuseParticleInputs = recipe.phases == null
-    private var preparedParticleInputs = false
-    private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values)
+    private val values = ExpressionValues()
+    private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
     private val lets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
     private val particleLets: List<ParticleLet>
     private val sampleLetCount: Int
@@ -79,7 +76,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             }
             letDependencies[name] = dependencies
             val slot = if (dependencies == SAMPLE_LET && sampleSlot < MAX_CACHED_SAMPLE_LETS) sampleSlot++ else -1
-            plannedLets += ParticleLet(name, runner, dependencies, slot)
+            plannedLets += ParticleLet(name, values.slot(name), runner, dependencies, slot)
             name to runner
         }
         particleLets = plannedLets
@@ -106,6 +103,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 compile(value, false).also { validate(it.node, scope, used) }
             }
             scope += name
+            values.slot(name)
             name to runner
         }
         val baseScope = known.toMutableSet()
@@ -163,18 +161,18 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         variables: Map<String, Double>,
         external: Map<String, Double> = emptyMap(),
     ) {
-        clearValues()
-        prepareInputs(attributes, i, n, u, t, dt, age, life, progress, dx, dy, dz, sx, sy, sz, variables, external)
+        values.clear()
+        prepareInputs(attributes, i, n, u, t, dt, age, life, progress, dx, dy, dz, sx, sy, sz, variables, external, completeInputSlots)
         runLets(lets)
     }
 
     internal fun prepareParticle(
         attributes: Map<String, Double>, p: RecipeRuntime.Particle, n: Int, t: Double, variables: Map<String, Double>,
     ) {
-        // Ordinary recipes replace every input on each call. Phase bindings can differ across
-        // particles born before and after an update, so those still need a fresh scope.
-        if (!preparedParticleInputs || !reuseParticleInputs) values.clear()
-        preparedParticleInputs = reuseParticleInputs
+        values.clear()
+        for (i in particleInputSlots.indices) {
+            values.setNumber(particleInputSlots[i], p.regs[particleInputRegisters[i]])
+        }
         val age = p.age.toDouble()
         val life = p.lifetime.toDouble()
         val initial = p.initialPosition
@@ -205,7 +203,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 }
                 else -> evaluateLet(binding)
             }
-            values[binding.name] = value
+            values.items[binding.slot] = value
         }
     }
 
@@ -216,7 +214,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     internal class SampleLetCache(val owner: Any, val values: Array<Any?>)
 
     private class ParticleLet(
-        val name: String, val runner: ScriptRuntime.ExpressionRunner, val dependencies: Int, val sampleSlot: Int,
+        val name: String, val slot: Int, val runner: ScriptRuntime.ExpressionRunner, val dependencies: Int, val sampleSlot: Int,
     ) {
         var cached: Any? = null
         var cachedTime: Long = 0
@@ -231,19 +229,16 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         sx: Double, sy: Double, sz: Double,
         variables: Map<String, Double>,
         external: Map<String, Double> = emptyMap(),
+        inputs: IntArray = inputSlots,
     ) {
         for ((k, v) in attributes) values[k] = v
-        values["i"] = i; values["n"] = n; values["u"] = u; values["t"] = t; values["dt"] = dt
-        values["age"] = age; values["life"] = life; values["progress"] = progress
-        values["initial.pos.x"] = dx; values["initial.pos.y"] = dy; values["initial.pos.z"] = dz
-        values["seed.pos.x"] = sx; values["seed.pos.y"] = sy; values["seed.pos.z"] = sz
+        values.setNumber(inputs[0], i); values.setNumber(inputs[1], n); values.setNumber(inputs[2], u)
+        values.setNumber(inputs[3], t); values.setNumber(inputs[4], dt)
+        values.setNumber(inputs[5], age); values.setNumber(inputs[6], life); values.setNumber(inputs[7], progress)
+        values.setNumber(inputs[8], dx); values.setNumber(inputs[9], dy); values.setNumber(inputs[10], dz)
+        values.setNumber(inputs[11], sx); values.setNumber(inputs[12], sy); values.setNumber(inputs[13], sz)
         for ((k, v) in variables) values[k] = v
         values.putAll(external)
-    }
-
-    private fun clearValues() {
-        values.clear()
-        preparedParticleInputs = false
     }
 
     private fun runLets(program: List<Pair<String, ScriptRuntime.ExpressionRunner>>) {
@@ -276,9 +271,27 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
      */
     fun evaluateInto(groups: List<OutputGroup>, out: MutableMap<String, Double>): MutableMap<String, Double> {
         out.clear()
+        evaluateOutputs(groups) { g, component, value -> out[g.names[component]] = value }
+        return out
+    }
+
+    internal fun writeParticleOutputs(groups: List<OutputGroup>, registers: DoubleArray) {
+        var written = 0
+        evaluateOutputs(groups) { g, component, value ->
+            val slot = g.registers[component]
+            if (slot >= 0) {
+                pendingSlots[written] = slot
+                pendingValues[written++] = value
+            }
+        }
+        // All formulas must see the same input state, even when an output rewrites one of its fields.
+        for (i in 0 until written) registers[pendingSlots[i]] = pendingValues[i]
+    }
+
+    private inline fun evaluateOutputs(groups: List<OutputGroup>, store: (OutputGroup, Int, Double) -> Unit) {
         for (g in groups) {
             if (g.names.size == 1) {
-                out[g.names[0]] = finite(g.runner.eval(ctx))
+                store(g, 0, finite(g.runner.eval(ctx)))
             } else {
                 val v = g.runner.evalAny(ctx)
                 val color = g.names[0] == "color.r"
@@ -289,11 +302,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 for (k in 0 until count) {
                     val value = finite(component(v, g.components[k], g.names[k]))
                     if (color) requireLocalized(value in 0.0..1.0) { translation("error.command.v2.color_range") }
-                    out[g.names[k]] = value
+                    store(g, k, value)
                 }
             }
         }
-        return out
     }
 
     internal fun drawVector(formula: String, curve: Boolean = false): (Int, Int, Double) -> Vec3 {
@@ -302,7 +314,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             compile(formula, false, aliases).also { validate(it.node, setOf("i", "n", "u")) }
         }
         return { i, n, u ->
-            clearValues()
+            values.clear()
             values["i"] = i.toDouble()
             values["n"] = n.toDouble()
             values["u"] = u
@@ -322,7 +334,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
      * 每 tick 调一次，不进逐粒子热路径。
      */
     fun prepareAnchor(t: Double, variables: Map<String, Double> = initialVariables) {
-        clearValues()
+        values.clear()
         values["t"] = t
         values["dt"] = 1.0
         for ((k, v) in variables) values[k] = v
@@ -336,7 +348,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     internal fun updateEmitter(t: Double, variables: MutableMap<String, Double>, out: MutableMap<String, Double>) {
         if (emitterUpdate.isEmpty()) return
-        clearValues()
+        values.clear()
         values["t"] = t
         values["dt"] = 1.0
         values.putAll(variables)
@@ -362,6 +374,25 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     /** 每颗粒子的固定槽位：16 个属性 + state；运行期由调用方按顺序写入本刻输入。 */
     val slots: RecipeSlots = buildSlots(recipe)
+    private val outputCapacity = maxOf(birth.sumOf { it.names.size }, motion.sumOf { it.names.size })
+    private val pendingSlots = IntArray(outputCapacity)
+    private val pendingValues = DoubleArray(outputCapacity)
+    internal val writesMotionX = "pos.x" in recipe.motion || "pos" in recipe.motion
+    internal val writesMotionY = "pos.y" in recipe.motion || "pos" in recipe.motion
+    internal val writesMotionZ = "pos.z" in recipe.motion || "pos" in recipe.motion
+
+    init {
+        for (group in birth + motion) {
+            group.registers = group.names.map { slots.map[it] ?: -1 }.toIntArray()
+        }
+    }
+    private val inputSlots = EXPRESSION_INPUTS.map(values::indexOf).toIntArray()
+    private val completeInputSlots by lazy(LazyThreadSafetyMode.NONE) { EXPRESSION_INPUTS.map(values::slot).toIntArray() }
+    private val particleInputFields = (ATTRIBUTES + recipe.state.keys).filter { it !in INPUT_SLOTS && values.indexOf(it) >= 0 }
+    private val particleInputSlots = particleInputFields.map(values::indexOf).toIntArray()
+    private val particleInputRegisters = particleInputFields.map(slots::slot).toIntArray()
+    internal val acceptsBirthWithoutCheck = recipe.where.trim() == "true" && recipe.kill.trim() == "false" &&
+        recipe.probes.isEmpty() && externalInputs.isEmpty() && particleLets.none { it.dependencies and LIVE_LET != 0 }
 
     /** 本刻输入槽（u 起，共 14 项）之后接 state；再往后是各程序的临时槽。 */
     private val base = Reg.VAR_START + BUILTIN_INPUT_SLOTS.size + recipe.state.size + externalInputs.size + probeKeys.size + recipe.emitterUpdate.size
@@ -428,15 +459,14 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             checkConds, constants,
         ) ?: return null
 
-        val motion = recipe.motion
         return RecipeFast(
             base = base,
             birth = birth,
             check = check,
             tick = tick,
-            writesX = "pos.x" in motion || "pos" in motion,
-            writesY = "pos.y" in motion || "pos" in motion,
-            writesZ = "pos.z" in motion || "pos" in motion,
+            writesX = writesMotionX,
+            writesY = writesMotionY,
+            writesZ = writesMotionZ,
         )
     }
 
@@ -485,7 +515,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     /** 一组输出：单名或一个向量表达式拆出的三分量。 */
-    class OutputGroup(val names: Array<String>, val components: IntArray, val runner: ScriptRuntime.ExpressionRunner)
+    class OutputGroup(val names: Array<String>, val components: IntArray, val runner: ScriptRuntime.ExpressionRunner) {
+        internal var registers = intArrayOf()
+    }
 
     /** 标量直接一组一名；向量写法整段编一个执行器，分量在求值后再取。 */
     private fun compileOutputs(
@@ -558,10 +590,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 else -> null
             }
         }
-        if (!condition) return ScriptRuntime.ExpressionRunner(node)
+        if (!condition) return ScriptRuntime.ExpressionRunner(node, ctx, values.items)
         val yes = NumNode(1.0, node.line, node.col)
         val no = NumNode(0.0, node.line, node.col)
-        return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col))
+        return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col), ctx, values.items)
     }
 
     private inline fun <T> formulaAt(field: String, action: () -> T): T = try {
@@ -606,6 +638,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 is NumNode, is BoolNode -> Unit
                 is VarNode -> {
                     requireLocalized(node.name in known) { translation("error.expression.unknown_variable", node.name) }
+                    node.expressionSlot = values.slot(node.name)
                     references?.add(node.name)
                     RecipeInput.byKey[node.name]?.let { input -> used?.add(input) }
                 }
@@ -631,11 +664,52 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         return deterministic
     }
 
+    private class ExpressionValues {
+        val items = ArrayList<Any?>()
+        private val slots = HashMap<String, Int>()
+        private val other = HashMap<String, Any?>()
+        // evaluateInto also accepts runners compiled against another recipe's context.
+        val named: Map<String, Any?> = object : AbstractMap<String, Any?>() {
+            override fun get(key: String): Any? = slots[key]?.let(items::get) ?: other[key]
+            override fun containsKey(key: String): Boolean = get(key) != null || other.containsKey(key)
+            override val entries: Set<Map.Entry<String, Any?>>
+                get() = buildMap {
+                    putAll(other)
+                    for ((name, slot) in slots) items[slot]?.let { put(name, it) }
+                }.entries
+        }
+
+        fun slot(name: String): Int = slots.getOrPut(name) { items.size.also { items.add(null) } }
+        fun indexOf(name: String): Int = slots[name] ?: -1
+        fun clear() {
+            java.util.Collections.fill(items, null)
+            other.clear()
+        }
+        fun getValue(name: String): Any? = items[slots.getValue(name)]
+
+        operator fun set(name: String, value: Any?) {
+            val slot = indexOf(name)
+            if (slot >= 0) items[slot] = value else other[name] = value
+        }
+
+        fun setNumber(slot: Int, value: Double) {
+            if (slot >= 0) items[slot] = value
+        }
+
+        fun putAll(values: Map<String, Any?>) {
+            for ((name, value) in values) this[name] = value
+        }
+    }
+
     companion object {
         private const val TIME_LET = 1
         private const val SAMPLE_LET = 2
         private const val LIVE_LET = 4
         private const val MAX_CACHED_SAMPLE_LETS = 64
+        private val EXPRESSION_INPUTS = listOf(
+            "i", "n", "u", "t", "dt", "age", "life", "progress",
+            "initial.pos.x", "initial.pos.y", "initial.pos.z", "seed.pos.x", "seed.pos.y", "seed.pos.z",
+        )
 
         /** 每刻注入运行期输入的槽位顺序，紧跟寄存器里的属性之后。 */
         private val BUILTIN_INPUT_SLOTS = listOf(

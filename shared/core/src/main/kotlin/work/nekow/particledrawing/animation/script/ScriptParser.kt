@@ -30,7 +30,9 @@ class NumNode(val value: Double, override val line: Int, override val col: Int) 
 class StrNode(val value: String, override val line: Int, override val col: Int) : Node()
 class BoolNode(val value: Boolean, override val line: Int, override val col: Int) : Node()
 class UndefinedNode(override val line: Int, override val col: Int) : Node()
-class VarNode(val name: String, override val line: Int, override val col: Int) : Node()
+class VarNode(val name: String, override val line: Int, override val col: Int) : Node() {
+    internal var expressionSlot = -1
+}
 class ArrayNode(val items: List<Node>, override val line: Int, override val col: Int) : Node()
 class UnaryNode(val op: String, val operand: Node, override val line: Int, override val col: Int) : Node()
 class BinaryNode(val op: String, val left: Node, val right: Node, override val line: Int, override val col: Int) : Node()
