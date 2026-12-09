@@ -72,13 +72,21 @@ object PlatformCompat {
         val height = image.height
         val pixels = image.use { it.getPixels() }
         val metadata = TextureMetadataSection(linear, true, MipmapStrategy.AUTO, TextureMetadataSection.DEFAULT_ALPHA_CUTOFF_BIAS)
-        Minecraft.getInstance().textureManager.registerProvider(id, object : TextureProvider2d() {
+        val manager = Minecraft.getInstance().textureManager
+        manager.registerProvider(id, object : TextureProvider2d() {
             override fun prepareState(manager: ResourceManager, location: Identifier): TextureContents {
                 val copy = NativeImage(width, height, false)
                 for (y in 0 until height) for (x in 0 until width) copy.setPixel(x, y, pixels[y * width + x])
                 return TextureContents(copy, metadata)
             }
         })
+        // The first lookup uploads the texture. Particle render passes may already be open by then.
+        try {
+            manager.getTexture(id)
+        } catch (error: Exception) {
+            manager.release(id)
+            throw error
+        }
     }
 
     /** 群系 ID；方块查询用。26.x 的资源键取 `identifier()`。 */

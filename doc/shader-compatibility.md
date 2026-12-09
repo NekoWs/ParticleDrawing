@@ -86,8 +86,11 @@ NeoForge 26.2 同时加载 LambDynamicLights 4.12.4、Particle Core 0.3.3+fix1�
 
 深度合并只写 ParticleDrawing 自己的附件。Fabric 1.21.1 在启用和关闭 Iris 时都验证了不透明与半透明粒子的远景遮挡。26.3 分别在 Fabric 的 Iris 光影和 NeoForge 的原版改进透明度下通过远墙测试，CPU 实例、GPU 粒子与显式穿墙均保留。Fabric 的实机测试还覆盖了窗口缩放。Insanity 1.650 本身没有 DH 地形程序，同一金墙场景在该包下显示远空，普通粒子仍然可见。[Insanity 1.650](https://modrinth.com/shader/insanity-shader/version/TK0ZSsk0)
 
+Fabric 26.4 在 OpenGL 下使用 Iris 1.12.3、Sodium 0.9.4、Distant Horizons 3.4.1 和 Complementary Reimagined r5.7.1 验证了远景遮挡。Iris 接管 DH 渲染时，ParticleDrawing 会在同一帧借用 Iris 的远景深度纹理。金墙挡住了墙后的粉色粒子，墙前的绿色粒子和显式穿墙的蓝色粒子仍可见。[Iris](https://modrinth.com/mod/iris/version/azsy2hvt) · [Sodium](https://modrinth.com/mod/sodium/version/Q5eO2uNw) · [Distant Horizons](https://www.curseforge.com/minecraft/mc-mods/distant-horizons/files/10154236)
+
 ## 版本组合
 
+- **Minecraft 26.4** 的 NeoForge 和 Fabric 客户端均通过了 Sodium 0.9.4 的 Vulkan 与 OpenGL 粒子绘制测试。NeoForge 另通过了 Distant Horizons 3.4.1 的 Vulkan 测试和与 Sodium 同装的 OpenGL 测试。Iris 1.12.3 的 26.4 文件只适用于 Fabric。在测试机 RX 7800 XT 上，启用 Complementary 的 Iris Vulkan 组合在进世界前崩溃，移除 ParticleDrawing 的对照也在启动阶段失败。[Sodium（NeoForge）](https://modrinth.com/mod/sodium/version/dlZOrj9H) · [Iris 26.4](https://modrinth.com/mod/iris/version/azsy2hvt)
 - NeoForge 26.2 使用 Distant Horizons 3.3.3 时，Iris 1.11.2 缺少 DH 调用的 `IrisApi.isReverseZDuringShaders()`。Iris 1.11.4、Sodium 0.9.2 的组合成功进入世界，通过了同一套近场粒子检查。[Distant Horizons 3.3.3](https://modrinth.com/mod/distanthorizons/version/3.3.3-26.2) · [Iris 1.11.4](https://modrinth.com/mod/iris/version/k55HdONq)
 - **NeoForge 26.3.0.101** 可搭配 **Iris 1.11.7 和 Sodium 0.9.3-beta.1**。在正式客户端启用 Complementary Reimagined r5.10 后，实墙后普通、加权透明、CPU 实例和 GPU 粒子均被挡住。三个显式穿墙样本可见，墙前的透明重叠、加色、贴图和两种实例也可见。安装时需选 NeoForge 文件和准确的 Sodium 测试版号。[Iris 1.11.7](https://modrinth.com/mod/iris/version/Ag5S66CF) · [Sodium 0.9.3-beta.1](https://modrinth.com/mod/sodium/version/SS023RVV)
 - 同一 26.3.0.101 组合实际开启了 12 款光影。上表下载榜前八款，以及 Nostalgia 5.1、Kappa 5.3、Chocapic13 V9 High，均通过实墙和前景的画面对照。另在 Body Camera 1.6.2 与 BSL 10.1.8 下复测了条纹墙。贴近墙面的粒子比远离墙面的样本淡，折射改变了背景条纹，软边贴图拖尾与签名动画也在同一场景播放。[BSL](https://modrinth.com/shader/bsl-shaders/version/Y68yiql9) · [Body Camera](https://modrinth.com/shader/body-camera-shader/version/5iEu1h6y) · [Chocapic13](https://www.curseforge.com/minecraft/shaders/chocapic13-shaders/files/3059792)

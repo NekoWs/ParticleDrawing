@@ -100,8 +100,48 @@ private object DhDepthEvents : DhApiBeforeRenderCleanupEvent() {
             val texture = proxy.dhDepthTextureGlId.payload ?: return null
             return if (texture > 0) DistantTerrainDepth.Frame(texture, null, forward, reversed, zeroToOne) else null
         }
-        val wrapped = proxy.dhDepthTextureBlazeWrapper.payload?.wrappedMcObject as? Array<*> ?: return null
-        val texture = wrapped.firstOrNull() ?: return null
-        return DistantTerrainDepth.Frame(-1, wrapped.getOrNull(1), forward, reversed, zeroToOne, texture)
+        val wrapped = proxy.dhDepthTextureBlazeWrapper.payload?.wrappedMcObject as? Array<*>
+        val texture = wrapped?.firstOrNull()
+        if (texture != null) return DistantTerrainDepth.Frame(-1, wrapped.getOrNull(1), forward, reversed, zeroToOne, texture)
+        return if (ShaderCompat.shaderpackActive()) IrisDistantDepth.current() else null
+    }
+}
+
+/** Iris 1.12 owns the depth attachment when it supplies DH's render definition. */
+private object IrisDistantDepth {
+    private val logger = LogManager.getLogger("ParticleDrawing")
+
+    private class Access {
+        private val renderer = Class.forName("net.irisshaders.iris.compat.dh.DHCompatInternal")
+        private val current = renderer.getMethod("current")
+        private val enabled = renderer.getMethod("hasRenderingEnabled")
+        private val depth = renderer.getMethod("getDepthTexture", Boolean::class.javaPrimitiveType)
+        private val projection = Class.forName("net.irisshaders.iris.compat.dh.DHCompat").getMethod("getProjection")
+
+        fun frame(): DistantTerrainDepth.Frame? {
+            if (enabled.invoke(null) != true) return null
+            val instance = current.invoke(null) ?: return null
+            val view = depth.invoke(instance, false) ?: return null
+            val matrix = projection.invoke(null) as? Matrix4f ?: return null
+            // Iris stores reversed window depth, with a matching forward OpenGL projection for shader reconstruction.
+            return DistantTerrainDepth.Frame(-1, view, matrix, reversed = true, zeroToOne = false)
+        }
+    }
+
+    private val access by lazy {
+        try {
+            Access()
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+    }
+
+    fun current(): DistantTerrainDepth.Frame? = try {
+        access?.frame()
+    } catch (error: ReflectiveOperationException) {
+        logger.debug("Cannot borrow Iris's Distant Horizons depth view", error)
+        null
     }
 }
