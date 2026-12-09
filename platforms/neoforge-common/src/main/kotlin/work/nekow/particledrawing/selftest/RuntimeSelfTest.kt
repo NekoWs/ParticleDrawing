@@ -579,8 +579,21 @@ object RuntimeSelfTest {
             }
             check("普通绘制和发射器可超过旧容量") {
                 run("pdraw draw circle count 8193 dryrun") == 1 &&
-                    run("pdraw draw circle count 8193 then delay 1 dryrun") == 0 &&
+                    run("pdraw draw circle count 8193 then delay 1 dryrun") == 1 &&
+                    run("pdraw draw circle count 65537 then delay 1 dryrun") == 0 &&
                     run("pdraw particle emitter wide at 0 60 0 sample count 100000 rate all max 2000000 burst dryrun") == 1
+            }
+            check("大型组合、区块爆发与曲线采样走实际命令入口") {
+                val compose = "pdraw particle compose bound at 0.0 60 0.0"
+                val line = "draw line from 0 0 0 to 2 0 0 render ribbon samples 1024"
+                val phases = "pdraw particle emitter dense at 0.0 60 0.0"
+                val curve = "pdraw particle emitter dense_curve sample curve \"vec3(u,t,0)\""
+                run("$compose { repeat 1024 as row { $line } } dryrun") == 1 &&
+                    run("$compose { repeat 1025 as row { $line } } dryrun") == 0 &&
+                    run("$compose { ${"draw dot render points samples 1; ".repeat(40)} } dryrun") == 40 &&
+                    run("$phases { emit burst count 65537; life 2 ticks; init { pos.x = i; } } dryrun") == 1 &&
+                    run("$curve count 65536 life 2 burst dryrun") == 1 &&
+                    run("$curve count 65537 life 2 burst dryrun") == 0
             }
             check("曲线绘图 API 与命令的采样坐标一致") {
                 val center = Vec3(10.0, 70.0, 20.0)
@@ -941,7 +954,7 @@ object RuntimeSelfTest {
                 run("pdraw particle emitter v2_text sample text \"SELFTEST\\nV2\" count 512 height 2") == 1 &&
                     CommandParticleRecipes.get(dimension, "v2_text").recipe.seeds.size == 512 &&
                     run("pdraw particle draw text as v2_letters at 0 70 0 text A size 2 count 6000") == 6000 &&
-                    run("pdraw particle draw text as v2_letters at 0 70 0 text A count 8193") == 0 &&
+                    run("pdraw particle draw text as v2_letters at 0 70 0 text A count 65537") == 0 &&
                     CommandParticleGroups.get(dimension, "v2_letters")?.group?.size() == 6000
             }
             check("图元合并、颜色公式与出错回滚") {
@@ -1033,7 +1046,7 @@ object RuntimeSelfTest {
                     it.seeds.map { seed -> seed.position.x } == listOf(1.0, 1.0, 1.0, -1.0, -1.0, -1.0) &&
                         it.strandSamples == 3 && it.rate == 6 && it.maxAlive == 6
                 } && PointSets.find(dimension, points)?.points?.size == 2 &&
-                    run("pdraw particle emitter edit $emitter sample pointset $points repeat_each 4097") == 0 &&
+                    run("pdraw particle emitter edit $emitter sample pointset $points repeat_each 32769") == 0 &&
                     CommandParticleRecipes.get(dimension, emitter) === before &&
                     run("pdraw particle emitter edit $emitter sample pointset $points strand 0") == 1 &&
                     CommandParticleRecipes.get(dimension, emitter).recipe.seeds.size == 2
@@ -1076,8 +1089,8 @@ object RuntimeSelfTest {
             }
             check("程序上界错误") {
                 run("pdraw particle draw line as v2_bad from 0 70 0 to 1 70 0 count 4 then if n >= 4 then delay 1 else then delay -1 end") == 0 &&
-                    run("pdraw particle draw line as v2_bad from 0 70 0 to 1 70 0 count 4 then repeat 257 then delay 1 end") == 0 &&
-                    run("pdraw particle draw line as v2_dry from 0 70 0 to 1 70 0 count 4 then repeat 2 then delay 1 end dryrun") == 1 &&
+                    run("pdraw particle draw line as v2_bad from 0 70 0 to 1 70 0 count 4 then repeat 65537 then delay 1 end") == 0 &&
+                    run("pdraw particle draw line as v2_dry from 0 70 0 to 1 70 0 count 4 then repeat 65536 then delay 1 end dryrun") == 1 &&
                     CommandParticleGroups.get(dimension, "v2_dry") == null
             }
             check("程序嵌套深度") {

@@ -1,8 +1,8 @@
 package work.nekow.particledrawing.animation.recipe
 
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
-import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSeed
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.math.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
@@ -25,19 +25,19 @@ class ComposeFigure private constructor(
     val pointset: String?,
 ) {
     fun seeds(samples: Int, count: Int, resolvePointSet: (String) -> List<Vec3>): List<ParticleSeed> {
-        require(count in 1..ParticleRecipe.MAX_SEEDS && samples in 1..count && count % samples == 0)
-        val points = points(samples, resolvePointSet)
-        return List(count) { i ->
-            val index = (progress(i % samples, samples) * (points.size - 1)).roundToInt()
-            ParticleSeed(points[index], u = progress(i, count), localIndex = i)
+        require(count in 1..ParticleComposition.MAX_SAMPLES && samples in 1..count && count % samples == 0)
+        val geometry = points(samples, resolvePointSet)
+        val selected = if (geometry.size <= samples) geometry else List(samples) {
+            geometry[(progress(it, samples) * (geometry.size - 1)).roundToInt()]
         }
+        return ProceduralSamples.Geometry(selected, samples, count)
     }
 
     private fun points(samples: Int, resolvePointSet: (String) -> List<Vec3>): List<Vec3> {
         val points = ArrayList<Vec3>()
         fun place(point: Vec3) {
             val position = origin.add(point)
-            require(points.size < ParticleRecipe.MAX_SEEDS) { "$shape exceeds the geometry sample limit" }
+            require(points.size < ParticleComposition.MAX_SAMPLES) { "$shape exceeds the geometry sample limit" }
             require(position.x.isFinite() && position.y.isFinite() && position.z.isFinite()) { "invalid $shape position" }
             points += position
         }
@@ -128,13 +128,16 @@ class ComposeFigure private constructor(
         val nx = floor(width / step).toInt() + 1
         val ny = floor(height / step).toInt() + 1
         val nz = if (shape == "rect") 0 else floor(depth / step).toInt() + 1
-        for (x in 0..nx) for (y in 0..ny) {
-            val inside = hollow && x in 1 until nx && y in 1 until ny
-            if (inside && shape == "rect") continue
-            val a = x * step - width / 2
-            val b = y * step - height / 2
-            for (z in 0..nz step if (inside && nz > 0) nz else 1) {
-                place(if (shape == "rect") inPlane(a, b) else Vec3(a, b, z * step - depth / 2))
+        for (x in 0..nx) {
+            val interiorColumn = hollow && x in 1 until nx
+            val yStride = if (interiorColumn && shape == "rect") maxOf(1, ny) else 1
+            for (y in 0..ny step yStride) {
+                val interior = interiorColumn && y in 1 until ny
+                val a = x * step - width / 2
+                val b = y * step - height / 2
+                for (z in 0..nz step if (interior && nz > 0) nz else 1) {
+                    place(if (shape == "rect") inPlane(a, b) else Vec3(a, b, z * step - depth / 2))
+                }
             }
         }
     }
@@ -177,7 +180,7 @@ class ComposeFigure private constructor(
             fun subdivisions(key: String, fallback: Int, min: Int = 1) {
                 val raw = if (take(key)) value(Token.NUMBER) else fallback.toString()
                 val count = raw.toIntOrNull()
-                if (!integer.matches(raw) || count == null || count !in min..ParticleRecipe.MAX_SEEDS) fail("invalid $key")
+                if (!integer.matches(raw) || count == null || count !in min..ParticleComposition.MAX_SAMPLES) fail("invalid $key")
                 dimensions[key] = count.toDouble()
             }
             val pointset = if (shape == "pointset") value().also { if (!name.matches(it)) fail("invalid pointset name") } else null

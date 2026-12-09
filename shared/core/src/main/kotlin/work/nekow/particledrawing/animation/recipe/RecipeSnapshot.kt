@@ -120,10 +120,11 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
 
     companion object {
         /** 同步模式的逐帧状态行上限。首帧含完整尾迹，单包预算约 192 KB，不能随意放大。 */
-        const val MAX_PARENT = 64
-        // 子配方单事件允许 MAX_CHILD_SEEDS(128) 个样本；预算低于它会让 65..128 号样本永远不出生。
+        const val MAX_SOURCES = 8192
+        const val MAX_PARENT = 256
+        // 一次事件的全部子样本必须能放进单刻预算。
         const val MAX_CHILDREN = work.nekow.particledrawing.api.RecipeEmission.MAX_CHILD_SEEDS
-        const val MAX_DETACHED = 64
+        const val MAX_DETACHED = 256
         const val MAX_PARTICLES = MAX_PARENT + MAX_CHILDREN + MAX_DETACHED
 
         fun validate(recipe: ParticleRecipe) {

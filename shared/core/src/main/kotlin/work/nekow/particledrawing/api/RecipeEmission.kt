@@ -35,10 +35,9 @@ data class RecipeEmission(
     }
 
     companion object {
-        /** 事件规则数与子配方样本数一起受单个自定义包 1 MiB 限制，不能只按性能放开。 */
-        const val MAX_RULES = 16
+        const val MAX_RULES = 64
         const val MAX_DECAL_RADIUS = 64.0
-        const val MAX_CHILD_SEEDS = 128
+        const val MAX_CHILD_SEEDS = 1024
         const val MAX_CHILD_LIFETIME = ParticleRecipe.MAX_LIFETIME
     }
 }

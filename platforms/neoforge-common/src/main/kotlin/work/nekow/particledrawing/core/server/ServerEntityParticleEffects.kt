@@ -27,7 +27,7 @@ internal object ServerEntityParticleEffects {
     }
 
     private const val MAX_BINDINGS = 1_000_000
-    private const val MAX_EVENTS = 16
+    private const val MAX_EVENTS = 64
     private val bindings = hashMapOf<Entity, MutableMap<String, Binding>>()
     private var bindingCount = 0
     private val logger = LogManager.getLogger("ParticleDrawing")

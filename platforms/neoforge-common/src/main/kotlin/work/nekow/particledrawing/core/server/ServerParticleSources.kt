@@ -68,7 +68,6 @@ internal object ServerParticleSources {
     }
     private val entries = linkedMapOf<UUID, Entry>()
     private val logger = LogManager.getLogger("ParticleDrawing")
-    private const val MAX_SYNCED_SOURCES = 4096
     private const val MAX_SOURCES = 1_000_000
 
     fun start(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, synced: Boolean = false,
@@ -109,11 +108,12 @@ internal object ServerParticleSources {
         if (synced) {
             requireLocalized(recipe.visual.uvGrid == null) { translation("error.recipe.uv_grid_synced") }
             SyncedRecipe.validate(recipe)
+            val available = SyncedRecipe.MAX_SOURCES - batchSize
             requireLocalized(
-                entries.size < MAX_SYNCED_SOURCES ||
-                    entries.count { (id, entry) -> id !in replacing && entry.synced != null && !isStoppedOnly(entry) } < MAX_SYNCED_SOURCES,
+                entries.size <= available ||
+                    entries.count { (id, entry) -> id !in replacing && entry.synced != null && !isStoppedOnly(entry) } <= available,
             ) {
-                translation("error.recipe.synced_sources", MAX_SYNCED_SOURCES)
+                translation("error.recipe.synced_sources", SyncedRecipe.MAX_SOURCES)
             }
         }
         val frozen = freeze(recipe)

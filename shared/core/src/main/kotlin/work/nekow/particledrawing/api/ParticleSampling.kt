@@ -2,6 +2,7 @@ package work.nekow.particledrawing.api
 
 import work.nekow.particledrawing.math.Vec3
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
@@ -79,6 +80,27 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
         override fun get(index: Int): ParticleSeed {
             checkIndex(index)
             return ParticleSeed(Vec3.ZERO, u = fraction(index), localIndex = index)
+        }
+    }
+
+    /** One position table for all copies of a compose draw. */
+    class Geometry(val points: List<Vec3>, val samples: Int, override val size: Int) : ProceduralSamples() {
+        init {
+            require(size in 1..ParticleRecipe.MAX_RATE && samples in 1..size && size % samples == 0)
+            require(points.size in 1..samples)
+            require(points.all { it.x.isFinite() && it.y.isFinite() && it.z.isFinite() })
+        }
+        override val descriptor = listOf(points, samples, size)
+
+        override fun get(index: Int): ParticleSeed {
+            checkIndex(index)
+            val sample = index % samples
+            val pointIndex = if (samples == points.size) sample else {
+                val u = sample.toDouble() / maxOf(1, samples - 1)
+                (u * (points.size - 1)).roundToInt()
+            }
+            val point = points[pointIndex]
+            return ParticleSeed(point, u = fraction(index), localIndex = index)
         }
     }
 

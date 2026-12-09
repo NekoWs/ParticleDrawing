@@ -8,9 +8,13 @@ import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.ParticleDrawing
+import work.nekow.particledrawing.core.network.AnimationProgramAppendPayload
+import work.nekow.particledrawing.core.network.AnimationProgramPayload
 import work.nekow.particledrawing.core.network.AnimationSyncRequestPayload
 import work.nekow.particledrawing.core.network.EffectDataPayload
 import work.nekow.particledrawing.core.network.PayloadContext
+import work.nekow.particledrawing.core.network.ParticleRecipePayload
+import work.nekow.particledrawing.core.network.ParticleRecipeStatePayload
 import work.nekow.particledrawing.core.network.PlayAnimationDataPayload
 import work.nekow.particledrawing.core.network.PlayAnimationPayload
 import work.nekow.particledrawing.core.network.StreamCodecs
@@ -18,7 +22,7 @@ import java.io.ByteArrayOutputStream
 import java.util.WeakHashMap
 
 /**
- * Fabric 配置请求和动画内容可能超过原版自定义包大小。三版共用一套分片，
+ * 配置请求、动画和大型配方可能超过原版自定义包大小。Fabric 各版本共用一套分片，
  * 完整报文仍由各载荷原有的编解码器读写。
  */
 internal object FabricLargePayloads {
@@ -26,7 +30,11 @@ internal object FabricLargePayloads {
     private const val MAX_SIZE = 64 * 1024 * 1024 + 4096
 
     private val serverbound = setOf(AnimationSyncRequestPayload.TYPE.id())
-    private val clientbound = setOf(EffectDataPayload.TYPE.id(), PlayAnimationPayload.TYPE.id(), PlayAnimationDataPayload.TYPE.id())
+    private val clientbound = setOf(
+        EffectDataPayload.TYPE.id(), PlayAnimationPayload.TYPE.id(), PlayAnimationDataPayload.TYPE.id(),
+        AnimationProgramPayload.TYPE.id(), AnimationProgramAppendPayload.TYPE.id(), ParticleRecipePayload.TYPE.id(),
+        ParticleRecipeStatePayload.TYPE.id(),
+    )
     private val encoders = HashMap<Identifier, (FriendlyByteBuf, CustomPacketPayload) -> Unit>()
     private val serverDecoders = HashMap<Identifier, (FriendlyByteBuf, PayloadContext) -> Unit>()
     private val clientDecoders = HashMap<Identifier, (FriendlyByteBuf, PayloadContext) -> Unit>()

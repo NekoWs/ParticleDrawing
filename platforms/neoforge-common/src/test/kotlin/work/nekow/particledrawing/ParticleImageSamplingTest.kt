@@ -45,9 +45,9 @@ class ParticleImageSamplingTest {
     @Test fun `坏图片全透明图与过密采样明确报错`() {
         assertFailsWith<IllegalArgumentException> { ParticleImageSampler.sample(ByteArrayInputStream(byteArrayOf(0, 1, 2))) }
         assertFailsWith<IllegalArgumentException> { ParticleImageSampler.sample(ByteArrayInputStream(png(BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)))) }
-        val image = BufferedImage(100, 100, BufferedImage.TYPE_INT_RGB)
+        val image = BufferedImage(256, 257, BufferedImage.TYPE_INT_RGB)
         assertFailsWith<IllegalArgumentException> { ParticleImageSampler.sample(ByteArrayInputStream(png(image))) }
-        assertEquals(2500, ParticleImageSampler.sample(ByteArrayInputStream(png(image)), ParticleImageSampler.Options(stride = 2)).size)
+        assertEquals(128 * 129, ParticleImageSampler.sample(ByteArrayInputStream(png(image)), ParticleImageSampler.Options(stride = 2)).size)
     }
 
     @Test fun `图片可跨刻发完全部采样并按寿命回收`() {

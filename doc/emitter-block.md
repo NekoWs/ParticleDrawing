@@ -30,3 +30,4 @@ pdraw particle emitter orbit_core at ~ ~7 ~ { \
 - 静态 `look` 可写 `emission`、`depth_fade`、`distortion`、`dispersion` 和 `refraction_tint`，范围见[普通外观](command-v2-design.md#32-外观-look)。启用泛光、深度淡出或折射时自动使用标准渲染。
 - `time.ms` 和 `time.s` 是自发射器启动后的毫秒和秒，流式发射的粒子共享这个时钟；`age` 是每颗粒子已活的整刻数。`sample.index` 是从零递增的出生序号，`sample.u` 是种子上的归一化位置。`rand01(channel)` 为每颗粒子和每个通道返回稳定的 [0,1) 数，通道须是非负整数常量。
 - `dryrun` 校验语法和配方而不真正发射。逐帧阶段在客户端求值，不能切换为 GPU 或 synced 模式；服务器和客户端都要使用支持新配方协议的版本。
+- `emit burst count` 一次可发射最多 1,048,576 个样本。

@@ -40,7 +40,6 @@ object ParticleEmitterBlock {
     private data class Emit(val burst: Boolean, val count: Int, val rate: Int, val max: Int)
 
     private class Parser(body: String, tokens: TokenSink?) : ParticleBlockReader(body, "emitter block", tokens) {
-        private var entries = 0
         private val appearance = linkedMapOf<String, String>()
 
         fun parse(): Plan {
@@ -56,7 +55,7 @@ object ParticleEmitterBlock {
                     "emit" -> emit = when (val mode = word()) {
                         "burst" -> {
                             expect("count")
-                            val count = number(ParticleRecipe.MAX_SEEDS)
+                            val count = number(ParticleRecipe.MAX_RATE)
                             Emit(true, count, count, count)
                         }
                         "stream" -> {
@@ -112,7 +111,6 @@ object ParticleEmitterBlock {
             val keys = hashSetOf<String>()
             val locals = hashSetOf<String>()
             while (!take("}")) {
-                if (++entries > 256) fail("too many block statements")
                 val local = section != "state" && take("let")
                 val static = !local && section == "look" && peek() in ParticleBlockLook.staticFields
                 val key = word(if (static) Token.KEYWORD else Token.VARIABLE)

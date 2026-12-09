@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import work.nekow.particledrawing.animation.recipe.RecipeLook
+import work.nekow.particledrawing.animation.recipe.SyncedRecipe
 import work.nekow.particledrawing.core.network.ParticleRecipeStatePayload
 import work.nekow.particledrawing.core.network.ParticleRecipeStatePayload.Content
 import work.nekow.particledrawing.core.network.RecipeStateRow
@@ -49,9 +50,6 @@ internal object ClientSyncedRecipes {
         }
     }
 
-    /** 客户端同时跟踪的同步配方条目上限；只发 Look 不发帧的异常流不能无限堆。 */
-    private const val MAX_ENTRIES = 256
-
     private val entries = linkedMapOf<UUID, Entry>()
 
     /** 只收到 Look、迟迟没有帧的条目最多保留多少 tick（60 秒）。 */
@@ -60,8 +58,8 @@ internal object ClientSyncedRecipes {
 
     fun receive(payload: ParticleRecipeStatePayload) {
         try {
-            if (payload.id !in entries && entries.size >= MAX_ENTRIES) {
-                entries.keys.firstOrNull()?.let(entries::remove)
+            if (payload.id !in entries && entries.size >= SyncedRecipe.MAX_SOURCES) {
+                entries.keys.firstOrNull()?.let(::remove)
             }
             val entry = entries.getOrPut(payload.id, ::Entry)
             entry.lastActiveTick = clockTicks

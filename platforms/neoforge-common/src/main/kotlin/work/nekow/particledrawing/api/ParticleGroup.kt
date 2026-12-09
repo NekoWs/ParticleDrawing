@@ -53,7 +53,7 @@ class ParticleGroup(
 
     internal var drawCollector: ((Draw.Placement) -> Unit)? = null
     internal val programCursorMs: Int get() = cursorMs
-    internal val programEntities: List<String> get() = entityBindings.map { it.handle }
+    internal val programEntities: List<String> get() = entityBindings.keys.toList()
     internal val programVariables: Set<String> get() = vars.keys
     internal val hasProgramExpression: Boolean get() = expressionMode
     internal val programElapsedMs: Long get() = clock.elapsedMs(manager.level.gameTime)
@@ -69,6 +69,28 @@ class ParticleGroup(
 
     /** 已录制的指令流（未下发部分）。 */
     private val instructions = ArrayList<AnimInstruction>()
+
+    // A command can emit thousands of instructions in one tick. Keep the first full packet
+    // immediate and combine subsequent appends until the next variable update or command end.
+    private var commandAppends: MutableList<AnimInstruction>? = null
+
+    internal fun recordCommand(actions: () -> Unit) {
+        check(commandAppends == null)
+        commandAppends = ArrayList()
+        try {
+            actions()
+        } finally {
+            val batch = checkNotNull(commandAppends)
+            commandAppends = null
+            sendCommandAppends(batch)
+        }
+    }
+
+    private fun sendCommandAppends(batch: MutableList<AnimInstruction>) {
+        if (batch.isEmpty()) return
+        ServerProgramDelivery.sendAppendToSent(id, manager.getPlayers()) { player -> sendAppends(batch, listOf(player)) }
+        batch.clear()
+    }
 
     /** 已下发程序的完整指令快照，供迟到玩家补发全量。 */
     private val deliveredInstructions = ArrayList<AnimInstruction>()
@@ -105,7 +127,7 @@ class ParticleGroup(
     private val clock = GroupClock()
 
     /** 实体注册表与初始变量。 */
-    private val entityBindings = ArrayList<EntityBinding>()
+    private val entityBindings = LinkedHashMap<String, EntityBinding>()
     private val vars = LinkedHashMap<String, Double>()
 
     /** 可读表达式 DSL 登记过的参数名与调试元数据，防止重复绑定/命名冲突。 */
@@ -119,14 +141,14 @@ class ParticleGroup(
 
     /** handle 在实体注册表中必须唯一，也不得与程序变量重名，同名会在公式环境里互相覆盖。 */
     private fun requireFreeHandle(handle: String) {
-        requireLocalized(entityBindings.none { it.handle == handle } && handle !in vars) { translation("error.group.handle_taken", handle) }
+        requireLocalized(handle !in entityBindings && handle !in vars) { translation("error.group.handle_taken", handle) }
     }
 
     /** 可读表达式构建时检查实体句柄是否已登记。 */
-    internal fun hasEntityHandle(handle: String): Boolean = entityBindings.any { it.handle == handle }
+    internal fun hasEntityHandle(handle: String): Boolean = handle in entityBindings
 
     private fun validateFormula(code: String, block: Boolean = false) {
-        val inputs = GroupFormulaInputs(entityBindings.withIndex().associate { it.value.handle to it.index })
+        val inputs = GroupFormulaInputs(entityBindings.keys.withIndex().associate { it.value to it.index })
         try {
             if (block) {
                 requireLocalized(inputs.compile(code, vars.keys) != null) {
@@ -461,7 +483,6 @@ class ParticleGroup(
 
     /** 首次全量下发，其后增量追加。指令按单包上限拆段，成员数超限直接报错。 */
     private fun flush(nowTick: Long) {
-        val players = manager.getPlayers()
         // 锚点必须与 level.gameTime 同源：客户端用它对齐自己的 level.gameTime，消除双端时钟漂移。
         // 进程级计数器与存档 gameTime 不同源，会让时间线整体错位
         if (!armed) {
@@ -490,14 +511,18 @@ class ParticleGroup(
             deliveryPivot = pivot
             ServerProgramDelivery.register(id, manager.dimensionId, members) { player -> sendFullProgram(player) }
             val candidates = manager.getEngine().playersTrackingAny(members)
-            ServerProgramDelivery.sendToAny(id, players, candidates)
+            ServerProgramDelivery.sendToAny(id, manager.getPlayers(), candidates)
             armed = true
         } else if (instructions.isNotEmpty()) {
             val batch = instructions.map { it.shiftStartMs(clock.shiftMs) }
             instructions.clear()
             deliveredInstructions.addAll(batch)
-            ServerProgramDelivery.update(id, manager.dimensionId, deliveryMembers) { player -> sendFullProgram(player) }
-            ServerProgramDelivery.sendAppendToSent(id, players) { player -> sendAppends(batch, listOf(player)) }
+            val queued = commandAppends
+            if (queued == null) {
+                ServerProgramDelivery.sendAppendToSent(id, manager.getPlayers()) { player -> sendAppends(batch, listOf(player)) }
+            } else {
+                queued.addAll(batch)
+            }
         }
         clock.onEmit(nowTick, cursorMs)
     }
@@ -513,12 +538,12 @@ class ParticleGroup(
                 manager.level.gameTime,
                 deliveryAnchorTick,
                 deliveryPivot,
-                entityBindings.toList(),
+                entityBindings.values.toList(),
                 vars.toMap(),
                 head,
             ),
         )
-        val rest = deliveredInstructions.drop(head.size)
+        val rest = deliveredInstructions.subList(head.size, deliveredInstructions.size)
         if (rest.isNotEmpty()) sendAppends(rest, listOf(player))
     }
 
@@ -878,16 +903,19 @@ class ParticleGroup(
         // 实体注册表只随首次全量程序下发；已下发后重建会重置时间轴与变换基准，属于 API 误用，
         // 必须显式失败而不是静默只影响新玩家。
         requireLocalized(!armed) { translation("error.group.define_entity_delivered") }
-        entityBindings.add(EntityBinding(handle, uuid))
+        AnimationProgramCodecs.checkDeclarations(entityBindings.size + 1, vars.size)
+        entityBindings[handle] = EntityBinding(handle, uuid)
         return this
     }
 
     /** 设置程序静态变量（编译进公式环境的常量）。 */
     fun setVariable(name: String, value: Double): ParticleGroup {
-        requireLocalized(entityBindings.none { it.handle == name }) { translation("error.group.variable_handle_conflict", name) }
+        requireLocalized(name !in entityBindings) { translation("error.group.variable_handle_conflict", name) }
+        if (name !in vars) AnimationProgramCodecs.checkDeclarations(entityBindings.size, vars.size + 1)
         vars[name] = value
         if (armed) {
             // 已下发：走增量变量通道；全量重发会把程序时间轴重置成 0 并二次叠加变换。
+            commandAppends?.let(::sendCommandAppends)
             val literal = numberLiteral(value)
             for (player in manager.getPlayers()) {
                 LoaderPlatform.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, literal))
@@ -955,6 +983,7 @@ class ParticleGroup(
      * 立即赋值会取消该变量正在进行的缓动（连同它在完成账本上的终点）。
      */
     fun setVariableLive(name: String, value: String) {
+        commandAppends?.let(::sendCommandAppends)
         validateFormula(value)
         varEaseEndTicks.remove(name)
         ledgerChanged()
@@ -990,6 +1019,7 @@ class ParticleGroup(
         }
         // 重定向与取消都要重排兜底，旧任务按版本失效，否则会按老时刻提前收走这个组
         ledgerChanged()
+        commandAppends?.let(::sendCommandAppends)
         val payload = work.nekow.particledrawing.core.network.SetProgramVarEasePayload(
             id, name, value, ticks * 50, easing,
         )
@@ -1009,7 +1039,7 @@ class ParticleGroup(
         private const val MAX_MEMBERS_PER_PROGRAM = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
 
         /** 没有成员时最多缓存多少条待发指令（之后丢弃并告警，避免无限增长）。 */
-        private const val MAX_PENDING_INSTRUCTIONS = 4096
+        private const val MAX_PENDING_INSTRUCTIONS = 65_536
 
         private val LOGGER = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
     }

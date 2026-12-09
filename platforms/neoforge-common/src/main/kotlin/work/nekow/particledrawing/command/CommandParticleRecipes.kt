@@ -111,8 +111,7 @@ internal object CommandParticleRecipes {
         drafts.forEach(Draft::removeParticles)
         entries.keys.removeAll(targets)
     }
-    fun resolveAnchors(dimension: UUID, name: String, candidate: Draft): Map<String, RecipeAnchor> {
-        val drafts = snapshot(dimension) + (name to candidate)
+    fun resolveAnchors(drafts: Map<String, Draft>): Map<String, RecipeAnchor> {
         val resolved = linkedMapOf<String, RecipeAnchor>()
         val resolving = hashSetOf<String>()
         fun resolve(target: String): RecipeAnchor {

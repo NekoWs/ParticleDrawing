@@ -57,6 +57,6 @@ data class ParticleForceField(
     }
 
     companion object {
-        const val MAX_FIELDS = 32
+        const val MAX_FIELDS = 256
     }
 }

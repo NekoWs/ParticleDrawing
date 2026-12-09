@@ -22,16 +22,22 @@ internal object AnimationProgramCodecs {
     const val MAX_INSTRUCTIONS_PER_PAYLOAD = 512
 
     /** 一个组的成员上限：受控清单一次发完。 */
-    const val MAX_PROGRAM_MEMBERS = 8192
+    const val MAX_PROGRAM_MEMBERS = 65_536
     /** 单条编排里实体绑定与变量数量的上限。 */
-    const val MAX_ENTITY_BINDINGS = 1024
-    const val MAX_VARS = 1024
+    const val MAX_ENTITY_BINDINGS = 8192
+    const val MAX_VARS = 8192
 
-    // 一个坐标列表可占约 384 KiB，单独分包以免多段形变挤进同一份载荷。
+    fun checkDeclarations(entities: Int, variables: Int) {
+        requireLocalized(entities in 0..MAX_ENTITY_BINDINGS && variables in 0..MAX_VARS) {
+            translation("error.program.declarations", entities, MAX_ENTITY_BINDINGS, variables, MAX_VARS)
+        }
+    }
+
+    // 形变坐标表最多 3 MiB，路径和公式也有变长正文，单独发送以免重复动作挤进同一份载荷。
     fun instructionChunks(instructions: List<AnimInstruction>): Sequence<List<AnimInstruction>> = sequence {
         var start = 0
         for ((index, instruction) in instructions.withIndex()) {
-            if (instruction is AnimInstruction.Morph && instruction.slots != null) {
+            if (instruction is AnimInstruction.Morph || instruction is AnimInstruction.MovePath) {
                 if (start < index) yield(instructions.subList(start, index))
                 yield(listOf(instruction))
                 start = index + 1
@@ -69,7 +75,7 @@ internal object AnimationProgramCodecs {
 
     fun readUuidList(buf: FriendlyByteBuf): List<UUID> {
         val n = buf.readVarInt()
-        requireLocalized(n in 0..MAX_PROGRAM_MEMBERS) { translation("error.packet.program_members", n, MAX_PROGRAM_MEMBERS) }
+        requireLocalized(n in 0..MAX_PROGRAM_MEMBERS && n <= buf.readableBytes() / 16) { translation("error.packet.program_members", n, MAX_PROGRAM_MEMBERS) }
         return List(n) { StreamCodecs.UUID_CODEC.decode(buf) }
     }
 
@@ -83,7 +89,8 @@ internal object AnimationProgramCodecs {
 
     fun readEntityBindings(buf: FriendlyByteBuf): List<EntityBinding> {
         val n = buf.readVarInt()
-        requireLocalized(n in 0..MAX_ENTITY_BINDINGS) { translation("error.packet.program_members", n, MAX_ENTITY_BINDINGS) }
+        checkDeclarations(n, 0)
+        requireLocalized(n <= buf.readableBytes() / 17) { translation("error.packet.program_members", n, MAX_ENTITY_BINDINGS) }
         return List(n) { EntityBinding(buf.readUtf(), StreamCodecs.UUID_CODEC.decode(buf)) }
     }
 
@@ -97,7 +104,8 @@ internal object AnimationProgramCodecs {
 
     fun readVars(buf: FriendlyByteBuf): Map<String, Double> {
         val n = buf.readVarInt()
-        requireLocalized(n in 0..MAX_VARS) { translation("error.packet.program_members", n, MAX_VARS) }
+        checkDeclarations(0, n)
+        requireLocalized(n <= buf.readableBytes() / 9) { translation("error.packet.program_members", n, MAX_VARS) }
         val out = LinkedHashMap<String, Double>(n)
         repeat(n) { out[buf.readUtf()] = buf.readDouble() }
         return out
@@ -131,6 +139,7 @@ class AnimationProgramPayload(
     val instructions: List<AnimInstruction> = AnimationProgramCodecs.snapshotInstructions(instructions)
 
     init {
+        AnimationProgramCodecs.checkDeclarations(entityBindings.size, vars.size)
         requireLocalized(particleIds.size <= AnimationProgramCodecs.MAX_PROGRAM_MEMBERS) {
             translation("error.packet.program_members", particleIds.size, AnimationProgramCodecs.MAX_PROGRAM_MEMBERS)
         }

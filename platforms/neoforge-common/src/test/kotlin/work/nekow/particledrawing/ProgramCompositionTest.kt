@@ -44,8 +44,10 @@ class ProgramCompositionTest {
         assertFailsWith<CommandSyntaxException> {
             ProgramCommands.chain(CommandInput("then repeat 0 then delay 1 end"))
         }
+        val repeat = ProgramCommands.chain(CommandInput("then repeat 65536 then delay 1 end")).single() as ProgramCommands.Node.Repeat
+        assertEquals(65_536, repeat.times)
         assertFailsWith<CommandSyntaxException> {
-            ProgramCommands.chain(CommandInput("then repeat 257 then delay 1 end"))
+            ProgramCommands.chain(CommandInput("then repeat 65537 then delay 1 end"))
         }
         assertFailsWith<CommandSyntaxException> {
             ProgramCommands.chain(CommandInput("then if n > 1 then delay 1"))

@@ -3,6 +3,7 @@ package work.nekow.particledrawing
 import io.netty.buffer.Unpooled
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.ParticleEntityQuery
 import work.nekow.particledrawing.animation.recipe.ParticleProbe
 import work.nekow.particledrawing.animation.recipe.RecipeCollision
@@ -114,6 +115,32 @@ class ParticleRecipeCodecTest {
         assertEquals(visual.sceneMaterial, decoded.visual.sceneMaterial)
         assertFailsWith<IllegalArgumentException> { source.copy(strandSamples = 3).validate() }
         assertFailsWith<IllegalArgumentException> { source.copy(strandSamples = 5).validate() }
+    }
+
+    @Test fun largeComposeGeometrySendsOnePositionTableAndPreservesSeedIndices() {
+        val batch = ParticleComposition.parse(
+            "{ repeat 1024 as row { draw line from 0 0 0 to 2 0 0 render ribbon samples 1024 } }",
+        ).batches.single()
+        val seeds = assertNotNull(batch.figure).seeds(batch.samples, batch.count) { error("Unexpected point set") }
+        val recipe = ParticleRecipe(seeds, rate = batch.count, maxAlive = batch.count, strandSamples = batch.strand,
+            lets = batch.lets, motion = batch.outputs)
+        val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe, RecipeAnchor(Vec3.ZERO), burst = true)
+        val buf = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            ParticleRecipePayload.STREAM_CODEC.encode(buf, payload)
+            assertTrue(buf.readableBytes() < 32 * 1024)
+            val decoded = assertNotNull(ParticleRecipePayload.STREAM_CODEC.decode(buf).recipe)
+            decoded.validate()
+            assertEquals(1_048_576, decoded.seeds.size)
+            assertEquals(1024, decoded.strandSamples)
+            for (i in listOf(0, 1023, 1024, 65_536, decoded.seeds.lastIndex)) {
+                assertEquals(seeds[i], decoded.seeds[i])
+                assertEquals(i, decoded.seeds[i].localIndex)
+            }
+            assertEquals(CoreVec3(2.0, 0.0, 0.0), decoded.seeds[1023].position)
+            assertEquals(CoreVec3.ZERO, decoded.seeds[1024].position)
+            assertEquals(1.0, decoded.seeds.last().u)
+        } finally { buf.release() }
     }
 
     @Test fun curveDescriptorAndElapsedTimeRoundTrip() {

@@ -79,7 +79,7 @@ data class SubEmit(
     companion object {
         const val MAX_FACE_INDEX = 1_000_000
         const val MAX_MEMBERS = 100_000
-        const val MAX_COUNT = 1024
+        const val MAX_COUNT = 4096
         const val MAX_SPEED = 64.0
         const val MIN_SCALE = 0.001
         const val MAX_SCALE = 64.0
@@ -192,7 +192,7 @@ data class ParticleRecipe(
         requireLocalized(emitUntilTick == -1 || emitUntilTick in (emitFromTick + 1)..MAX_EMIT_TICK) {
             translation("error.recipe.emit_window", MAX_EMIT_TICK)
         }
-        requireLocalized(strandSamples == 0 || (strandSamples in 2..MAX_SEEDS && seeds.size % strandSamples == 0 &&
+        requireLocalized(strandSamples == 0 || (strandSamples in 2..MAX_RATE && seeds.size % strandSamples == 0 &&
             !visual.lightOnly && visual.model == null && visual.trailTicks == 0 &&
             subEmit == null && emissions.isEmpty())) { translation("error.recipe.strand_appearance") }
         requireLocalized(!strandEdgePairs || (strandSamples >= 4 && strandSamples % 2 == 0)) {
@@ -239,9 +239,9 @@ data class ParticleRecipe(
     companion object {
         const val MAX_FACE_INDEX = 1_000_000
         const val MAX_MEMBERS = 100_000
-        const val MAX_PROBES = 16
-        /** 出生样本表随声明整体下发，受单个自定义包大小约束，不能无限放大。 */
-        const val MAX_SEEDS = 8192
+        const val MAX_PROBES = 64
+        /** 显式出生样本表的容量。程序化采样另行校验。 */
+        const val MAX_SEEDS = 65_536
         /** 同时存活的粒子数上限；只是安全上界，实际由服务端与客户端配置决定。 */
         const val MAX_ALIVE = Int.MAX_VALUE
         const val MAX_RATE = 1_048_576

@@ -170,9 +170,24 @@ class ParticleCompositionTest {
     }
 
     @Test
+    fun largeDrawsShareTheBurstBudgetWithoutAFixedBatchLimit() {
+        val draw = "draw dot render points samples 1;"
+        val source = "{ " + draw.repeat(40) +
+            " repeat 1024 as ring { draw circle radius 3 render ribbon samples 1023 } }"
+        val plan = ParticleComposition.parse(source)
+        assertEquals(41, plan.batches.size)
+        assertEquals(1_047_592, plan.batches.sumOf { it.count })
+        assertEquals(1023, plan.batches.last().strand)
+        assertEquals(ParticleComposition.MAX_SAMPLES, ParticleComposition.parse(
+            "{ draw circle radius 3 render ribbon samples 1048576 }",
+        ).batches.single().strand)
+    }
+
+    @Test
     fun invalidQuantitiesAndUnavailableGuideAreRejected() {
         for (source in listOf(
-            "{ repeat 33 as a { draw circle radius 3 render ribbon samples 256 } }",
+            "{ repeat 1025 as a { draw circle radius 3 render ribbon samples 1024 } }",
+            "{ draw circle radius 3 render ribbon samples 1048576 draw dot render points samples 1 }",
             "{ along path count 3 as a { draw circle radius 3 render points samples 4 } }",
             "{ draw line radial from 0 to 1 render points samples 4 }",
             "{ draw path at (0) render points samples 1 }",

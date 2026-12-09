@@ -38,10 +38,12 @@ internal object ProgramCommands {
     }
 
     /** 展开上限：与线性写法一致，防止 repeat/call 组合爆量。 */
-    const val MAX_EXPANDED_ACTIONS = 4096
-    const val MAX_REPEAT = 256
-    const val MAX_CALL_DEPTH = 4
-    private const val MAX_CHAIN = 4096
+    const val MAX_EXPANDED_ACTIONS = 65_536
+    const val MAX_REPEAT = MAX_EXPANDED_ACTIONS
+    const val MAX_CALL_DEPTH = 32
+    private const val MAX_CHAIN = MAX_EXPANDED_ACTIONS
+    private const val MAX_BLOCK_DEPTH = 32
+    private const val MAX_EXPANSION_VISITS = 4 * MAX_EXPANDED_ACTIONS
 
     private val terminators = setOf("then", "else", "end", "dryrun")
     private val placeholder = Regex("\\{([A-Za-z0-9_.:-]+)\\}")
@@ -52,15 +54,16 @@ internal object ProgramCommands {
     fun chain(input: CommandInput): List<Node> = block(input)
 
     /** 块由连续的 `then <节点>` 组成；遇到 `else` / `end` / 命令结束就停。 */
-    private fun block(input: CommandInput): List<Node> = buildList {
+    private fun block(input: CommandInput, depth: Int = 0): List<Node> = buildList {
+        requireLocalized(depth <= MAX_BLOCK_DEPTH) { translation("error.program.block_depth", MAX_BLOCK_DEPTH) }
         while (input.take("then")) {
             if (size == MAX_CHAIN) input.invalid("up to $MAX_CHAIN actions")
             input.suggest(compositionSuggestions, keyword = true)
-            add(node(input))
+            add(node(input, depth))
         }
     }
 
-    private fun node(input: CommandInput): Node = when (input.peek()) {
+    private fun node(input: CommandInput, depth: Int): Node = when (input.peek()) {
         "if" -> {
             input.take("if")
             input.suggest(listOf(IF_EXAMPLE), keyword = true)
@@ -68,11 +71,11 @@ internal object ProgramCommands {
             val condition = input.condition(terminators)
             ScriptRuntime.ExpressionRunner(condition)
             val thenMark = input.mark()
-            block(input)
+            block(input, depth + 1)
             val thenRaw = input.rawSince(thenMark)
             val elseRaw = if (input.take("else")) {
                 val elseMark = input.mark()
-                block(input)
+                block(input, depth + 1)
                 input.rawSince(elseMark)
             } else null
             input.expect("end")
@@ -83,7 +86,7 @@ internal object ProgramCommands {
             input.suggest(listOf(REPEAT_EXAMPLE), keyword = true)
             val times = input.integer("times", 1, MAX_REPEAT)
             val bodyMark = input.mark()
-            block(input)
+            block(input, depth + 1)
             val bodyRaw = input.rawSince(bodyMark)
             input.expect("end")
             Node.Repeat(times, bodyRaw)
@@ -127,16 +130,22 @@ internal object ProgramCommands {
      */
     fun expand(nodes: List<Node>, source: CommandSourceStack, dimension: UUID, members: Int): List<Step> {
         val steps = ArrayList<Step>()
-        expandInto(nodes, source, dimension, members, mapOf("n" to members.toString()), 0, steps, validateOnly = false)
+        var visits = 0
+        expandInto(nodes, source, dimension, members, mapOf("n" to members.toString()), 0, steps, validateOnly = false) {
+            requireLocalized(++visits <= MAX_EXPANSION_VISITS) {
+                translation("error.program.expansion_work", MAX_EXPANSION_VISITS)
+            }
+        }
         requireLocalized(steps.size <= MAX_EXPANDED_ACTIONS) { translation("error.program.too_large", MAX_EXPANDED_ACTIONS) }
         return steps
     }
 
     private fun expandInto(
         nodes: List<Node>, source: CommandSourceStack, dimension: UUID, members: Int,
-        parameters: Map<String, String>, depth: Int, out: MutableList<Step>, validateOnly: Boolean,
+        parameters: Map<String, String>, depth: Int, out: MutableList<Step>, validateOnly: Boolean, visit: () -> Unit,
     ) {
         for (node in nodes) {
+            visit()
             when (node) {
                 is Node.Plain -> {
                     var step = node.build(source)
@@ -151,12 +160,12 @@ internal object ProgramCommands {
                     val (chosen, other) = if (branch) node.thenRaw to node.elseRaw else node.elseRaw to node.thenRaw
                     if (chosen != null) {
                         expandInto(parseTemplateBody(substitute(chosen, parameters)), source, dimension, members,
-                            parameters, depth, out, validateOnly)
+                            parameters, depth, out, validateOnly, visit)
                     }
                     if (other != null) {
                         val otherSteps = ArrayList<Step>()
                         expandInto(parseTemplateBody(substitute(other, parameters)), source, dimension, members,
-                            parameters, depth, otherSteps, validateOnly = true)
+                            parameters, depth, otherSteps, validateOnly = true, visit = visit)
                         validate(otherSteps, relaxed = true)
                     }
                 }
@@ -164,7 +173,7 @@ internal object ProgramCommands {
                     val body = parseTemplateBody(substitute(node.bodyRaw, parameters))
                     for (index in 0 until node.times) {
                         val iteration = parameters + ("r" to index.toString())
-                        expandInto(body, source, dimension, members, iteration, depth + 1, out, validateOnly)
+                        expandInto(body, source, dimension, members, iteration, depth, out, validateOnly, visit)
                     }
                 }
                 is Node.Invoke -> {
@@ -179,7 +188,7 @@ internal object ProgramCommands {
                     for ((key, value) in merged) combined[key] = value
                     expandInto(
                         parseTemplateBody(substitute(template.body, combined)), source, dimension, members,
-                        combined, depth + 1, out, validateOnly,
+                        combined, depth + 1, out, validateOnly, visit,
                     )
                 }
             }
@@ -440,9 +449,12 @@ internal object ProgramCommands {
             val context = PointSourceContext(source.level)
             val prepared = target.toSource(source).prepare(context, members)
             requireLocalized(prepared.count > 0) { translation("error.morph.target_empty") }
+            requireLocalized(prepared.count <= AnimationProgramCodecs.MAX_PROGRAM_MEMBERS) {
+                translation("error.morph.slot_count", AnimationProgramCodecs.MAX_PROGRAM_MEMBERS)
+            }
             step.copy(
                 morph = morph.copy(
-                    slotCount = prepared.count.coerceIn(1, AnimationProgramCodecs.MAX_PROGRAM_MEMBERS),
+                    slotCount = prepared.count,
                     preparedTarget = prepared,
                 ),
             )
@@ -515,13 +527,14 @@ internal object ProgramCommands {
                     requireLocalized(!expression) { translation("error.group.morph_position") }
                     val morph = checkNotNull(step.morph)
                     validateMorph(morph)
-                    (morph.ticks.toLong() + morph.stagger.toLong() * (morph.slotCount - 1)) * 50L
+                    (morph.ticks.toLong() + (if (morph.slotCount > 1) morph.stagger.toLong() else 0L)) * 50L
                 }
                 else -> 0L
             }
             requireLocalized(duration in 0..(Int.MAX_VALUE - elapsed - cursor)) { translation("error.command.v2.timeline_limit") }
             if (action.activates && (action !is Action.Delay || action.ticks != 0)) active = true
         }
+        AnimationProgramCodecs.checkDeclarations(entities.size, variables.size)
         return State(active, cursor, expression, entities, variables)
     }
 
@@ -550,6 +563,8 @@ internal object ProgramCommands {
     }
 
     private fun apply(group: ParticleGroup, steps: List<Step>) {
-        for (step in steps) GroupActions.applyAction(group, step.action, step.morph)
+        group.recordCommand {
+            for (step in steps) GroupActions.applyAction(group, step.action, step.morph)
+        }
     }
 }

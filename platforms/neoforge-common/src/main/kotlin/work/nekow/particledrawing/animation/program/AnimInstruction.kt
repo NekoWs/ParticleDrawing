@@ -203,6 +203,7 @@ sealed class AnimInstruction {
                 InstructionType.ROTATE_ONCE -> RotateOnce(startMs, readVec(buf), buf.readDouble(), buf.readVarInt(), readEasing(buf))
                 InstructionType.MOVE_PATH -> {
                     val n = buf.readVarInt()
+                    requireLocalized(n in 0..(buf.readableBytes() / 24)) { translation("error.packet.instruction_count", n) }
                     MovePath(startMs, List(n) { readVec(buf) }, buf.readVarInt(), readEasing(buf))
                 }
                 InstructionType.SPIN -> Spin(startMs, readVec(buf), buf.readDouble())
@@ -506,7 +507,10 @@ private fun readMorph(startMs: Int, buf: FriendlyByteBuf): AnimInstruction.Morph
     val targetType = buf.readUnsignedByte().toInt()
     requireLocalized(targetType in MORPH_FORMULAS..MORPH_APPEARANCE) { translation("error.morph.slot_type", targetType) }
     val slots = if (targetType == MORPH_FORMULAS) null else {
-        requireLocalized(count in 1..AnimationProgramCodecs.MAX_PROGRAM_MEMBERS) { translation("error.morph.slot_count_invalid", count) }
+        val bytesPerSlot = if (targetType == MORPH_APPEARANCE) 48 else 24
+        requireLocalized(count in 1..AnimationProgramCodecs.MAX_PROGRAM_MEMBERS && count <= buf.readableBytes() / bytesPerSlot) {
+            translation("error.morph.slot_count_invalid", count)
+        }
         fun readOptionalDouble() = buf.readDouble().takeUnless { it.isNaN() }
         List(count) {
             val position = StreamCodecs.readVec(buf)

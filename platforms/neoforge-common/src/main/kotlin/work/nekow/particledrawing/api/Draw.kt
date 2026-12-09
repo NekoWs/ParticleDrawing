@@ -400,10 +400,10 @@ object Draw {
         val nu = (width / sp).toInt() + 1
         val nv = (height / sp).toInt() + 1
         var placed = 0
-        val total = ((nu + 1) * (nv + 1)).coerceAtLeast(1)
+        val total = ((nu + 1.0) * (nv + 1.0)).coerceAtLeast(1.0)
         for (iu in 0..nu) {
-            for (iv in 0..nv) {
-                if (hollow && iu > 0 && iu < nu && iv > 0 && iv < nv) continue
+            val stride = if (hollow && iu in 1 until nu) maxOf(1, nv) else 1
+            for (iv in 0..nv step stride) {
                 val u = center.x - width / 2 + iu * sp
                 val v = center.y - height / 2 + iv * sp
                 val t = placed.toDouble() / total
@@ -470,14 +470,14 @@ object Draw {
         val ny = (height / sp).toInt() + 1
         val nz = (depth / sp).toInt() + 1
         var placed = 0
-        val total = ((nx + 1) * (ny + 1) * (nz + 1)).coerceAtLeast(1)
+        val total = ((nx + 1.0) * (ny + 1.0) * (nz + 1.0)).coerceAtLeast(1.0)
         for (ix in 0..nx) {
             val x = center.x - width / 2 + ix * sp
             for (iy in 0..ny) {
                 val y = center.y - height / 2 + iy * sp
-                for (iz in 0..nz) {
+                val stride = if (hollow && ix in 1 until nx && iy in 1 until ny) maxOf(1, nz) else 1
+                for (iz in 0..nz step stride) {
                     val z = center.z - depth / 2 + iz * sp
-                    if (hollow && ix > 0 && ix < nx && iy > 0 && iy < ny && iz > 0 && iz < nz) continue
                     val t = placed.toDouble() / total
                     place(manager, g, Vec3(x, y, z), colorFn.colorAt(t), scale, t, visual, false, placed++, stagger, lifeCurve, lifetime)
                 }

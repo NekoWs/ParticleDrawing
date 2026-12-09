@@ -219,7 +219,7 @@ data class PointSet(val points: List<Vec3>) {
     fun shuffled(seed: Long): PointSet = PointSet(points.shuffled(Random(seed)))
 
     companion object {
-        const val MAX_POINTS = 8192
+        const val MAX_POINTS = 65_536
         val EMPTY = PointSet(emptyList())
 
         fun of(points: List<Vec3>): PointSet = if (points.isEmpty()) EMPTY else PointSet(points)

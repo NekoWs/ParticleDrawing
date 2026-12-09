@@ -33,7 +33,7 @@ internal object EmitterCommands {
     private data class Template(val declaration: EmitterDeclaration?, val snapshot: Draft?, val body: ParameterizedBody?)
     private data class ParameterizedBody(val defaults: Map<String, String>, val text: String)
 
-    private const val MAX_PARAMETERS = 16
+    private const val MAX_PARAMETERS = 128
     private val parameterName = Regex("[A-Za-z_][A-Za-z0-9_]*")
     private val templates = hashMapOf<UUID, LinkedHashMap<String, Template>>()
     private val operations = setOf("list", "inspect", "edit", "apply", "remove_selected", "motion", "impulse")
@@ -257,19 +257,18 @@ internal object EmitterCommands {
             val replacing = (previous.values + intended.mapNotNull { (key, _) ->
                 CommandParticleRecipes.find(dimension, key)
             }).flatMap { it.activeHandles() }.map { it.id }.toSet()
+            val drafts = intended.toMap()
+            val unused = previous.keys - drafts.keys
+            val updates = anchorUpdates(dimension, drafts, unused)
             val prepared = intended.map { (key, draft) ->
-                val updates = anchorUpdates(dimension, key, draft)
-                val start = launch.prepare(source, draft, replacing, batchSize = intended.size)
-                Triple(key, draft, start) to updates
+                Triple(key, draft, launch.prepare(source, draft, replacing, batchSize = intended.size))
             }
             if (!plan.dryRun) {
-                val unused = previous.keys - intended.mapTo(hashSetOf()) { it.first }
                 CommandParticleRecipes.remove(dimension, unused.toList())
-                for ((entry, updates) in prepared) {
-                    val (key, draft, start) = entry
+                updateAnchors(updates)
+                for ((key, draft, start) in prepared) {
                     CommandParticleRecipes.find(dimension, key)?.removeParticles()
                     CommandParticleRecipes.install(dimension, key, draft)
-                    updateAnchors(updates)
                     draft.record(ParticleSourceHandle(start(), source.level))
                 }
             }
@@ -364,12 +363,18 @@ internal object EmitterCommands {
         source?.let { RecipeAnchor(it.position) } ?: RecipeAnchor(Vec3.ZERO),
     )
 
-    private fun anchorUpdates(dimension: UUID, name: String, draft: Draft): List<Pair<Draft, RecipeAnchor>> {
-        val values = CommandParticleRecipes.resolveAnchors(dimension, name, draft)
-        draft.anchor = values.getValue(name)
-        return CommandParticleRecipes.snapshot(dimension).mapNotNull { (key, existing) ->
+    private fun anchorUpdates(dimension: UUID, name: String, draft: Draft): List<Pair<Draft, RecipeAnchor>> =
+        anchorUpdates(dimension, mapOf(name to draft))
+
+    private fun anchorUpdates(
+        dimension: UUID, candidates: Map<String, Draft>, removed: Set<String> = emptySet(),
+    ): List<Pair<Draft, RecipeAnchor>> {
+        val current = CommandParticleRecipes.snapshot(dimension)
+        val values = CommandParticleRecipes.resolveAnchors(current + candidates)
+        candidates.forEach { (key, draft) -> draft.anchor = values.getValue(key) }
+        return current.mapNotNull { (key, existing) ->
             val anchor = values.getValue(key)
-            if (key == name || existing.anchor == anchor) null else {
+            if (key in candidates || key in removed || existing.anchor == anchor) null else {
                 existing.activeHandles().forEach { ServerParticleSources.checkAnchor(it.id, anchor) }
                 existing to anchor
             }

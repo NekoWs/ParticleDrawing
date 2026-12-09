@@ -109,6 +109,7 @@ internal object ClientAnimationProgramManager {
         val startAnchor: Long,
         val states: MutableMap<UUID, PState>,
     ) {
+        val memberIds = particleIds.toHashSet()
         val slots = ArrayList<Slot>()
         // 轴心
         var pivotFixed: Vec3 = Vec3.ZERO
@@ -257,7 +258,7 @@ internal object ClientAnimationProgramManager {
      */
     fun onParticleSpawned(programId: UUID, particleId: UUID) {
         val p = programs[programId] ?: return
-        if (particleId !in p.particleIds || p.states.containsKey(particleId)) return
+        if (particleId !in p.memberIds || p.states.containsKey(particleId)) return
         val engine = ClientParticleEngine.instance() ?: return
         addState(p, engine, particleId)
     }
@@ -437,7 +438,6 @@ internal object ClientAnimationProgramManager {
             if (end > p.instructionEndMs) p.instructionEndMs = end
         }
         p.slots.add(Slot(ins))
-        prepareExpressionBuffers(p)
     }
 
     /**

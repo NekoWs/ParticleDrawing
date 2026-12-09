@@ -81,8 +81,28 @@ class AnimationProgramInstructionTest {
     }
 
     @Test
+    fun `完整程序和追加包保留全部 65536 个静态槽位及全局成员顺序`() {
+        val count = 65_536
+        val ids = List(count) { UUID(0L, it.toLong()) }
+        val slots = List(count) { ParticleMorphSlot(Vec3(it.toDouble(), 0.0, 0.0), yaw = it.toDouble()) }
+        val morph = AnimInstruction.Morph(0, count, "", spec = MorphSpec(writeAttributes = true), slots = slots)
+        val bindings = List(8192) { work.nekow.particledrawing.animation.program.EntityBinding("e$it", ids[it]) }
+        val variables = (0 until 8192).associate { "v$it" to it.toDouble() }
+        val program = AnimationProgramPayload(UUID.randomUUID(), ids, 0L, 0L, Vec3.ZERO, bindings, variables, listOf(morph))
+        val full = roundTrip(AnimationProgramPayload.STREAM_CODEC, program)
+        assertEquals(ids, full.particleIds)
+        assertEquals(bindings, full.entityBindings)
+        assertEquals(variables, full.vars)
+        assertFailsWith<IllegalArgumentException> { AnimationProgramCodecs.checkDeclarations(8193, 0) }
+        assertFailsWith<IllegalArgumentException> { AnimationProgramCodecs.checkDeclarations(0, 8193) }
+        assertEquals(morph, full.instructions.single())
+        val append = AnimationProgramAppendPayload(program.programId, listOf(morph))
+        assertEquals(morph, roundTrip(AnimationProgramAppendPayload.STREAM_CODEC, append).instructions.single())
+    }
+
+    @Test
     fun `完整包排队后保留原指令顺序与迟到时钟`() {
-        val original = sample.dropLast(1)
+        val original = sample.takeWhile { it !is AnimInstruction.MovePath }
         val delivered = ArrayList(original)
         val programId = UUID.randomUUID()
         val packet = AnimationProgramPayload(

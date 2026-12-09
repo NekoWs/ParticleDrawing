@@ -18,10 +18,11 @@ class ParticleRecipeCommandsTest {
             CommandParticleRecipes.install(dim, "layer", layer)
             CommandParticleRecipes.install(dim, "tail", tail)
             val moved = origin.copy(anchor = RecipeAnchor(Vec3(4.0, 5.0, 6.0)))
-            val resolved = CommandParticleRecipes.resolveAnchors(dim, "origin", moved)
+            val saved = CommandParticleRecipes.snapshot(dim)
+            val resolved = CommandParticleRecipes.resolveAnchors(saved + ("origin" to moved))
             assertEquals(moved.anchor, resolved["tail"])
             assertFailsWith<IllegalArgumentException> {
-                CommandParticleRecipes.resolveAnchors(dim, "origin", moved.copy(anchorLink = "tail"))
+                CommandParticleRecipes.resolveAnchors(saved + ("origin" to moved.copy(anchorLink = "tail")))
             }
             assertFailsWith<IllegalArgumentException> { CommandParticleRecipes.remove(dim, "origin") }
             assertEquals(origin.anchor, CommandParticleRecipes.get(dim, "origin").anchor)

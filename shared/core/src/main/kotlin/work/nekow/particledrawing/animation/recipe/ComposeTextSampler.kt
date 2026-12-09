@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.animation.recipe
 
-import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.math.Vec3
 import java.util.zip.GZIPInputStream
 import kotlin.math.ceil
@@ -37,7 +36,7 @@ internal object ComposeTextSampler {
 
     fun sample(text: String, count: Int, height: Double): List<Vec3> {
         require(text.length in 1..512) { "text must contain 1 to 512 UTF-16 code units" }
-        require(count in 1..ParticleRecipe.MAX_SEEDS) { "invalid text sample count" }
+        require(count in 1..ParticleComposition.MAX_SAMPLES) { "invalid text sample count" }
         require(height.isFinite() && height > 0) { "invalid text height" }
 
         val lines = text.split(newline).map { line -> line.codePoints().toArray().map(::glyph) }

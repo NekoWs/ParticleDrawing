@@ -19,7 +19,7 @@ import work.nekow.particledrawing.i18n.translation
 /** 命令生成器的声明、锚点更新和现存成员操作。操作码只追加。 */
 enum class RecipeOperation { START, UPDATE, ANCHOR, STOP, REMOVE, EDIT, VARIABLE, MOTION, RESET_MOTION, START_REPLACING }
 
-internal const val MAX_REPLACEMENT_TARGETS = 4096
+internal const val MAX_REPLACEMENT_TARGETS = 65_536
 
 data class ParticleRecipePayload(
     val id: UUID,
@@ -135,6 +135,14 @@ internal object RecipeCodec {
                 StreamCodecs.writeVec(buf, seeds.min); StreamCodecs.writeVec(buf, seeds.max); buf.writeDouble(seeds.step)
                 return
             }
+            is ProceduralSamples.Geometry -> {
+                buf.writeVarInt(GEOMETRY_SEQUENCE)
+                buf.writeVarInt(seeds.size)
+                buf.writeVarInt(seeds.samples)
+                buf.writeVarInt(seeds.points.size)
+                seeds.points.forEach { StreamCodecs.writeVec(buf, it) }
+                return
+            }
         }
         buf.writeVarInt(seeds.size)
         for (seed in seeds) {
@@ -238,13 +246,21 @@ internal object RecipeCodec {
                     else CurveSampling.Fixed(limit)
                 ProceduralSamples.Curve(CurveSampling(expression, strategy, live, duration))
             }
+            GEOMETRY_SEQUENCE -> {
+                val size = count(buf, if (allowChildren) ParticleRecipe.MAX_RATE else max)
+                val samples = count(buf, size)
+                val points = count(buf, minOf(samples, buf.readableBytes() / (3 * Double.SIZE_BYTES)))
+                ProceduralSamples.Geometry(List(points) { StreamCodecs.readVec(buf).toCore() }, samples, size)
+            }
             else -> null
         }
         if (sequence != null) {
             requireLocalized(allowChildren || sequence.size <= max) { translation("error.packet.recipe_size") }
             return sequence
         }
-        requireLocalized(kind in 0..max) { translation("error.packet.recipe_size") }
+        // A seed always contains a position, a color, u, and three flags.
+        val minSeedBytes = 3 * Double.SIZE_BYTES + 4 * Float.SIZE_BYTES + Double.SIZE_BYTES + 3
+        requireLocalized(kind in 0..minOf(max, buf.readableBytes() / minSeedBytes)) { translation("error.packet.recipe_size") }
         return List(kind) {
             val position = StreamCodecs.readVec(buf).toCore()
             val color = Color.of(buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat())
@@ -302,7 +318,7 @@ internal object RecipeCodec {
         val neighborRadius = buf.readDouble()
         val simulationRange = buf.readDouble()
         val preserveSimulation = buf.readBoolean()
-        val strandSamples = count(buf, ParticleRecipe.MAX_SEEDS)
+        val strandSamples = count(buf, ParticleRecipe.MAX_RATE)
         val strandEdgePairs = buf.readBoolean()
         val probes = List(count(buf, ParticleRecipe.MAX_PROBES)) {
             val range = buf.readDouble()
@@ -386,6 +402,7 @@ internal object RecipeCodec {
     private const val RANGE_SEQUENCE = -2
     private const val GRID_SEQUENCE = -3
     private const val CURVE_SEQUENCE = -4
+    private const val GEOMETRY_SEQUENCE = -5
 
     private fun count(buf: FriendlyByteBuf, max: Int) = buf.readVarInt().also { requireLocalized(it in 0..max) { translation("error.packet.recipe_size") } }
 }

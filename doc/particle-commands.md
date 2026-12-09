@@ -138,13 +138,13 @@ pdraw particle draw text as hello at ~ ~2 ~ text "HI" size 2 count 64 then call 
 pdraw particle program inspect wave
 ```
 
-模板在服务端展开成线性指令，客户端不需要新协议。`then if <条件>` 按展开时的参数、成员数 `n` 与重复序号 `r` 选一支执行，`then repeat <次数> then … end` 最多 256 次：
+模板在服务端展开成线性指令，客户端不需要新协议。`then if <条件>` 按展开时的参数、成员数 `n` 与重复序号 `r` 选一支执行，`then repeat <次数> then … end` 最多 65,536 次：
 
 ```mcfunction
 pdraw particle draw line as branch from ~ ~1 ~ to ~1 ~1 ~ count 8 then if n > 4 then repeat 2 then delay 2 end else then delay 4 end
 ```
 
-控制流有界：展开后最多 4096 条指令，`call` 最多嵌套 4 层；`dryrun` 会完整展开并校验但不创建组。模板按维度保存，用 `program list` 查看、`program delete <名称或模式>` 删除。
+控制流有界：展开后最多 65,536 条指令，`call` 最多嵌套 32 层；`dryrun` 会完整展开并校验但不创建组。模板按维度保存，用 `program list` 查看、`program delete <名称或模式>` 删除。
 
 ### 高清柔边圆点
 
@@ -256,7 +256,7 @@ pdraw particle use wave as blue_wave arg height "1 + age*0.03" look color blue b
 
 ### 采样与发射窗口
 
-`sample count` 在 0 到 1 之间取参数，`sample range` 以指定步长取值，`sample grid` 以给定边界和步长取点。这三种采样按发射预算生成候选点，超过 8192 点的网格也能在一条命令内提交。图片和 OBJ 可从工作目录的 `particleImages`、`particleMeshes` 读取，也可用 `resource` 引用数据包资源。图片、模型等显式样本表最多 8192 点。图片用 `pixel_spacing` 调整像素间距，独立的 `spacing` 控制按锚点移动距离发射。
+`sample count` 在 0 到 1 之间取参数，`sample range` 以指定步长取值，`sample grid` 以给定边界和步长取点。这三种采样按发射预算生成候选点，候选点总数可到 2,147,483,647。图片和 OBJ 可从工作目录的 `particleImages`、`particleMeshes` 读取，也可用 `resource` 引用数据包资源。图片、模型、文字等显式样本表最多 65,536 点。图片用 `pixel_spacing` 调整像素间距，独立的 `spacing` 控制按锚点移动距离发射。
 
 `window 10 until 240` 在第 10 刻开始发射，第 240 刻停止。`window 10 for 1` 只在第 10 刻发射。`interval` 设按刻发射的间隔，`rate` 控制每次最多尝试的样本数。样本量大于 `max` 时满额等待空位。`burst` 遍历一轮采样，可以跨多刻。用 `rate all max all` 按采样数设置这两个值。
 
@@ -316,7 +316,7 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 ### 服务端同步
 
-`start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，服务端最多同时运行 4096 个同步源。
+`start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，每个同步源的 `rate` 和 `max` 最多 256，全服最多同时运行 8192 个同步源。
 
 ### 读取场景的粒子外观
 

@@ -142,7 +142,7 @@ internal object RuntimeCommands {
                         }
                         input.take("owner") -> ownerFilter = parseOwner(input, source)
                         input.take("tag") -> tag = input.value("tag")
-                        input.take("limit") -> limit = input.integer("limit", 1, 256)
+                        input.take("limit") -> limit = input.integer("limit", 1, 65536)
                         else -> break
                     }
                 }
@@ -526,8 +526,8 @@ internal object RuntimeCommands {
                     val value = input.choice(listOf("exposed", "all"))
                     sampling = sampling.copy(faces = SampleFaces.parse(value) ?: SampleFaces.EXPOSED)
                 }
-                input.take("sample_limit") -> sampling = sampling.copy(perMemberLimit = input.integer("sample_limit", 1, 8192))
-                input.take("bind_limit") -> sampling = sampling.copy(bindLimit = input.integer("bind_limit", 1, 4096))
+                input.take("sample_limit") -> sampling = sampling.copy(perMemberLimit = input.integer("sample_limit", 1, 65536))
+                input.take("bind_limit") -> sampling = sampling.copy(bindLimit = input.integer("bind_limit", 1, 65536))
                 input.take("param") -> {
                     val field = input.name(RuntimeDefinitions.get(definitionName)?.params?.params?.map { it.name } ?: emptyList())
                     val paramSpec = RuntimeDefinitions.get(definitionName)?.params?.params?.firstOrNull { it.name == field }
@@ -637,7 +637,7 @@ internal object RuntimeCommands {
                 input.expect("to")
                 val to = input.coordinates().getPosition(source).toCore()
                 val matcher = if (input.take("where")) parseMatcher(input) else null
-                val limit = if (input.take("limit")) input.integer("limit", 1, 8192) else 256
+                val limit = if (input.take("limit")) input.integer("limit", 1, 65536) else 256
                 val order = if (input.take("nearest")) work.nekow.particledrawing.runtime.ScanOrder.NEAREST_FIRST
                 else work.nekow.particledrawing.runtime.ScanOrder.ROW_MAJOR
                 input.finish()
@@ -1210,7 +1210,7 @@ internal object RuntimeCommands {
                     val value = input.choice(listOf("none", "include", "exclude"))
                     boundary = CoverageBoundary.entries.first { it.name.equals(value, ignoreCase = true) }
                 }
-                input.take("limit") -> limit = input.integer("limit", 1, 8192)
+                input.take("limit") -> limit = input.integer("limit", 1, 65536)
                 else -> break
             }
         }
@@ -1269,7 +1269,7 @@ internal object RuntimeCommands {
                 while (true) {
                     when {
                         input.take("where") -> matcher = parseMatcher(input)
-                        input.take("limit") -> limit = input.integer("limit", 1, 4096)
+                        input.take("limit") -> limit = input.integer("limit", 1, 65536)
                         input.take("key") -> keyPattern = input.value("key")
                         else -> break
                     }
@@ -1294,7 +1294,7 @@ internal object RuntimeCommands {
                     when {
                         input.take("radius") -> radius = input.number("radius")
                         input.take("type") -> type = ResourceId.parse(input.value("type"))
-                        input.take("limit") -> limit = input.integer("limit", 1, 1024)
+                        input.take("limit") -> limit = input.integer("limit", 1, 65536)
                         input.take("key") -> keyPattern = input.value("key")
                         else -> break
                     }

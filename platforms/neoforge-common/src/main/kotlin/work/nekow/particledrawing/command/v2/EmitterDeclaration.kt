@@ -148,7 +148,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
                     }
                     "strand" -> {
                         val all = input.take("all")
-                        val samples = if (all) 0 else input.integer(field, 0, ParticleRecipe.MAX_SEEDS)
+                        val samples = if (all) 0 else input.integer(field, 0, ParticleRecipe.MAX_RATE)
                         val edgePairs = input.take("edge_pairs")
                         add(field) {
                             strandFromSamples = all

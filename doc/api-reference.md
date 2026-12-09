@@ -37,7 +37,7 @@
 | `ParticleManager` | 按维度创建粒子、粒子组和发射器，登记并同步贴图 |
 | `ParticleHandle.Builder`、`ParticleHandle` | 设置出生规格和延迟，运行时控制单颗粒子 |
 | `ParticleGroup` | 绑定轴心，录制组动画、公式、编队形变和退场 |
-| `ParticleMorphSlot` | 为 `ParticleGroup.morphSlots` 指定世界坐标（`MorphOptions.space = LOCAL` 时为组锚点相对坐标）、yaw、pitch 和 size |
+| `ParticleMorphSlot` | 最多支持 65,536 个静态槽位。为 `ParticleGroup.morphSlots` 指定世界坐标（`MorphOptions.space = LOCAL` 时为组锚点相对坐标）、yaw、pitch 和 size |
 | `ParticleBatch` | 管理可逐刻增删的粒子集，批量移动、施力和清理 |
 | `ParticleSpawnSpec`、`SpawnResult`、`SpawnRejection` | 描述出生属性与初始运动，读取 `spawnAllDetailed` 按输入下标返回的结果 |
 | `Draw`、`ColorSource`、`Color` | 绘制预设或参数形状，指定 RGBA、渐变、彩虹或自定义颜色函数 |
@@ -93,7 +93,7 @@
 | --- | --- |
 | `ParticleEmitter`、`EmitterHandle` | 按距离或间隔沿锚点生成粒子，更新参数或停止生成 |
 | `ParticleSampling`、`ParticleImageSampler`、`ParticleSeed` | 计数、范围、网格和图片样本 |
-| `ParticleSampling.points(points: List<math.Vec3>, repeatEach: Int = 1)` | 按原序为每个坐标连续生成 `repeatEach` 个 `ParticleSeed`。展开后共 1 至 8192 个样本。Java 可用一参或二参静态重载 |
+| `ParticleSampling.points(points: List<math.Vec3>, repeatEach: Int = 1)` | 按原序为每个坐标连续生成 `repeatEach` 个 `ParticleSeed`。展开后共 1 至 65,536 个样本。Java 可用一参或二参静态重载 |
 | `ParticleTextSampler` | 从字符串的字形笔画生成指定数量的坐标；用 `Draw.textPoints` 直接取得世界坐标 |
 | `ParticleRecipe`、`RecipeAnchor` | 用样本、公式、筛选、发射窗口（`emitFromTick` / `emitUntilTick`）和锚点声明出生与运动，配置方块或液体碰撞 |
 | `SubEmit` | 在配方粒子自然到期或满足 `kill` 时沿球面方向发射一层子粒子 |
@@ -117,7 +117,7 @@
 
 | 调用 | 参数与返回值 |
 | --- | --- |
-| `ParticleSampling.count(count: Int): List<ParticleSeed>` | 1..8192 个归一化采样，公式可用 `i`、`n`、`u`。`range(begin, end, step)` 和 `grid(min, max, step)` 可生成区间或网格 |
+| `ParticleSampling.count(count: Int): List<ParticleSeed>` | 1 至 65,536 个归一化采样，公式可用 `i`、`n`、`u`。`range(begin, end, step)` 和 `grid(min, max, step)` 可生成区间或网格 |
 | `ParticleSampling.countSequence` / `rangeSequence` / `gridSequence` | 按索引生成样本，联机只发送采样参数。把返回值直接传给 `ParticleRecipe` 可使用大范围采样 |
 | `ParticleRecipe(seeds, rate = 8, interval = 1, lifetime = 80, maxAlive = Int.MAX_VALUE, …)` | Kotlin 用命名参数设置 `birth`、`motion`、`lets`、`variables`、`state`、`where`、`kill` 等。`birth/motion/lets` 使用 `Map<String, String>`，`where/kill` 是独立表达式字符串，状态和变量用 `Map<String, Double>` |
 | `RecipeAnchor(position: CoreVec3, entity: UUID? = null, entityId: Int = -1, offset: CoreVec3 = ZERO, local: Boolean = false)` | 固定锚点只给位置。实体锚点使用 UUID，数字 ID 为客户端查找提示。游戏坐标可先 `toCore()` |
@@ -143,7 +143,7 @@
 | --- | --- |
 | `PointSource` | 可被形变等消费者使用的点来源：`Formula` / `Text` / `Image` / `Mesh` / `GroupRef` / `NamedSet` / `Points`，也可自定义实现 |
 | `PointSource.prepare(context, members)`、`PreparedPointSource.morphPoints(context, anchor, local)` | 准备阶段缓存采样点；真正使用时才取组/点集快照，并按 `world` / `local` 落锚点 |
-| `PointSet` | `work.nekow.particledrawing.pointset` 中的不可变点集：`transformed` / `concatenated` / `filteredByFormula` / `sortedBy` / `shuffled`，所有操作返回新对象 |
+| `PointSet` | `work.nekow.particledrawing.pointset` 中的不可变点集，每集最多 65,536 点：`transformed` / `concatenated` / `filteredByFormula` / `sortedBy` / `shuffled`，所有操作返回新对象 |
 | `PointAxis`、`PointTransform` | 平移、绕轴旋转、缩放、镜像；旋转与缩放相对原点，按顺序应用 |
 | `ParticleGroup.morph(source)` / `morph(pointSet)` | 直接以点源或核心点集为目标，槽位数按点集长度生成 |
 | `PointSets` | 维度内命名点集库：`define` / `find` / `get` / `names` / `remove` / `discard`，只存相对坐标 |

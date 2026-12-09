@@ -16,7 +16,7 @@ import java.util.UUID
  * 因此参数可以出现在公式、文字、数字与点源名称里，客户端仍然只收到展开后的线性指令。
  */
 internal object ProgramTemplateCommands {
-    private const val MAX_PARAMETERS = 16
+    private const val MAX_PARAMETERS = 128
     private val PARAMETER = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
     fun parse(input: CommandInput, source: CommandSourceStack): () -> Int {

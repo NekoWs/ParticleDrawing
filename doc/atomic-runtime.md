@@ -128,8 +128,8 @@ Frame(origin, yaw, pitch, scale, velocity)
   max_gap <r>        # 覆盖目标允许的最大间隙
   boundary none|include|exclude
   faces exposed|all  # 默认只采外露面；all 连被遮挡的内侧面一起采，方块被挖开后相邻面仍有覆盖
-  sample_limit <n>   # 每个成员样本上限，默认 4096
-  bind_limit <n>     # 本次实际发行的粒子来源上限，默认 1024
+  sample_limit <n>   # 每个成员样本上限，默认 4096，最大 65,536
+  bind_limit <n>     # 本次实际发行的粒子来源上限，默认 1024，最大 65,536
   param <名> <数字>    # 实例级参数，进入成员参数与配方变量
   tag <tag>          # 可重复
   priority <n>
@@ -343,7 +343,7 @@ pdraw runtime instance inspect pd_demo_surface
 
 ## 10. 限制与非目标
 
-- `MERGED` 绑定在成员增删时会重建实例级来源；`PER_MEMBER` 才是增量绑定。合并模式的样本总数受单个配方 8192 样本上限约束。
+- `MERGED` 绑定在成员增删时会重建实例级来源；`PER_MEMBER` 才是增量绑定。合并模式的样本总数受单个配方 65,536 样本上限约束。
 - 区块级对账只对 `BLOCK`/`REGION` owner 生效；`RETAIN` 政策不因区块卸载暂停。
 - LOD 目前以“停止/恢复成员来源”实现冻结；恢复会重新出生粒子，不承诺逐粒子位置连续。
 - 指标是服务端计数的近似值（standard 来源的客户端粒子不计入逐粒子统计）。
@@ -351,7 +351,7 @@ pdraw runtime instance inspect pd_demo_surface
 - JSON 编解码严格执行：未知枚举、非法数字类型、非正快照版本都拒绝加载；数字参数只接受 JSON 数字。
 - `Item` owner 与 `GPU` 实例模式在运行时层显式返回 `unsupported`。定义引用支持命名发射器与命令回放，不解析锚点的发射器模板暂未接入。
 - 没有显式 `at` 时实例跟随 owner：实体 owner 每 tick 更新位置/朝向（`bind merged` 的来源锚点同步移动）；`from entities` 的成员位置是实例化时的快照，实体移动后需要重建实例才能刷新。
-- `bind merged` 失败（样本超过 8192、来源容量不足）会让实例化整体失败；`bind per_member` 允许部分成员未绑定，但会记录每个成员的 `limit` 错误，全部失败则实例化失败。
+- `bind merged` 失败（样本超过 65,536、来源容量不足）会让实例化整体失败；`bind per_member` 允许部分成员未绑定，但会记录每个成员的 `limit` 错误，全部失败则实例化失败。
 - 区域来源超过 `limit` 时显式失败（`error.runtime.region_truncated`），不静默少成员。
 - 定义引用目前支持命名发射器（`from emitter`）与命令回放；模板引用需要命令源解析锚点，暂未接入。
 - 单服务器存档范围；不做跨服分布式持久化。

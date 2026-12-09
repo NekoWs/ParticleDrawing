@@ -6,6 +6,9 @@ import work.nekow.particledrawing.api.ParticleRecipe
 
 /** Authoring layer for grouped draws. The runtime receives ordinary sampled particle recipes. */
 object ParticleComposition {
+    // Each draw is a burst that emits all its samples in one tick.
+    const val MAX_SAMPLES = ParticleRecipe.MAX_RATE
+
     data class Batch(
         val count: Int,
         val strand: Int,
@@ -86,7 +89,7 @@ object ParticleComposition {
                             expect("path")
                             expect("count")
                         }
-                        val count = integer(1, ParticleRecipe.MAX_SEEDS)
+                        val count = integer(1, MAX_SAMPLES)
                         expect("as")
                         val name = identifier()
                         val phase = if (kind == "along" && take("phase")) parenthesized() else null
@@ -165,7 +168,6 @@ object ParticleComposition {
                     val axis = word(Token.VALUE).removePrefix("local.")
                     if (axis !in setOf("x", "y", "z", "radial", "normal", "tangent")) fail("unknown local axis '$axis'")
                     add(axis to scalar())
-                    if (size > 16) fail("too many offsets")
                 }
             }
             if (figure != null && peek() == "count") failLocalized("error.compose.count", nextOffset())
@@ -176,7 +178,7 @@ object ParticleComposition {
                 else -> fail("unknown render mode '$mode'")
             }
             expect("samples")
-            val samples = integer(if (ribbon) 2 else 1, ParticleRecipe.MAX_SEEDS)
+            val samples = integer(if (ribbon) 2 else 1, MAX_SAMPLES)
             if (take("seam")) {
                 if (kind != "circle") fail("'seam' is only available for circles")
                 expect("duplicate")
@@ -201,7 +203,6 @@ object ParticleComposition {
         private fun transform(): Transform {
             val rotations = mutableListOf<Pair<Char, String>>()
             do {
-                if (rotations.size == 16) fail("too many rotations")
                 val name = word(Token.FUNCTION)
                 if (name !in setOf("rotate_x", "rotate_y", "rotate_z")) fail("unknown transform '$name'")
                 rotations += name.last().uppercaseChar() to parenthesized()
@@ -274,8 +275,7 @@ object ParticleComposition {
                     is Draw -> {
                         val count = product(copies, statement.samples)
                         total += count
-                        if (total > ParticleRecipe.MAX_SEEDS) bad("total samples exceed " + ParticleRecipe.MAX_SEEDS)
-                        if (batches.size >= 32) bad("too many draw declarations (maximum 32)")
+                        if (total > MAX_SAMPLES) bad("total samples exceed $MAX_SAMPLES")
                         batches += Lowering(statement).lower(scopes, count)
                     }
                     is Repeat -> visit(scopes + Scope(statement, statement.body), product(copies, statement.count))
@@ -285,7 +285,7 @@ object ParticleComposition {
         }
 
         private fun product(a: Int, b: Int): Int {
-            if (a > ParticleRecipe.MAX_SEEDS / b) bad("total samples exceed " + ParticleRecipe.MAX_SEEDS)
+            if (a > MAX_SAMPLES / b) bad("total samples exceed $MAX_SAMPLES")
             return a * b
         }
     }
@@ -367,14 +367,14 @@ object ParticleComposition {
                     else if (attached) basis
                     else bad("'local.$axis' requires a circle, 'along path' or 'draw path'")
                 }
-                position = "($position)+($offset)"
+                position = temp("($position)+($offset)")
             }
             for ((axis, radians) in bodyRotations) {
-                position = "($position).rotate$axis(${expr(radians, symbols)})"
+                position = temp("($position).rotate$axis(${expr(radians, symbols)})")
             }
             if (localPath != null) position = place(position, localPath)
             for ((rotations, frame) in scopes.asReversed()) {
-                for ((axis, radians) in rotations) position = "($position).rotate$axis($radians)"
+                for ((axis, radians) in rotations) position = temp("($position).rotate$axis($radians)")
                 if (frame != null) position = place(position, frame)
             }
             outputs["pos"] = position

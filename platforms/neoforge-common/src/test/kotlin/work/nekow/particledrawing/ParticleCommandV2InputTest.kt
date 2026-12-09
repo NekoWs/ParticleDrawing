@@ -668,8 +668,8 @@ class ParticleCommandV2InputTest {
         input.finish()
         assertTrue(config.autoSlots)
         val step = ProgramCommands.Step(GroupActions.Action.MorphStart, config)
-        val resolved = checkNotNull(ProgramCommands.resolveAutoSlots(listOf(step), 4096).single().morph)
-        assertEquals(4096, resolved.slotCount)
+        val resolved = checkNotNull(ProgramCommands.resolveAutoSlots(listOf(step), 65_536).single().morph)
+        assertEquals(65_536, resolved.slotCount)
         assertFalse(resolved.autoSlots)
         // 草稿本身不被改写，之后还能换一个成员数再解析。
         assertTrue(config.autoSlots)
