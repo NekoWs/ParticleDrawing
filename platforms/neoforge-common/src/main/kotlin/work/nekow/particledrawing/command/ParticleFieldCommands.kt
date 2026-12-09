@@ -8,7 +8,6 @@ import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
-import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.commands.arguments.EntityArgument
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
 import work.nekow.particledrawing.api.ForceFieldKind
@@ -24,14 +23,13 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.math.Vec3
-import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.platform.toCore
 
 internal object ParticleFieldCommands {
     fun tree(): LiteralArgumentBuilder<CommandSourceStack> {
-        val root = Commands.literal("field").requires(PlatformCompat.gamemastersOnly())
+        val root = Commands.literal("field").requires(CommandPlatform.gamemastersOnly())
         for (kind in ForceFieldKind.entries) {
-            val strength = Commands.argument("strength", DoubleArgumentType.doubleArg(-4.0, 4.0))
+            val strength = Commands.argument("strength", CommandPlatform.double(-4.0, 4.0))
             if (kind == ForceFieldKind.WIND || kind == ForceFieldKind.VORTEX) {
                 strength.then(Commands.argument("direction", ParticleCommandArguments.textType()).executes { ctx ->
                     configure(ctx, kind)
@@ -39,10 +37,10 @@ internal object ParticleFieldCommands {
             } else {
                 strength.executes { ctx -> configure(ctx, kind) }
             }
-            root.then(Commands.literal(kind.name.lowercase()).then(Commands.argument("id", StringArgumentType.string()).suggests(::suggestIds)
-                .then(Commands.argument("radius", DoubleArgumentType.doubleArg(0.05, 128.0)).then(strength))))
+            root.then(Commands.literal(kind.name.lowercase()).then(Commands.argument("id", CommandPlatform.string()).suggestsOnServer(::suggestIds)
+                .then(Commands.argument("radius", CommandPlatform.double(0.05, 128.0)).then(strength))))
         }
-        root.then(Commands.literal("anchor").then(Commands.argument("id", StringArgumentType.string()).suggests(::suggestIds)
+        root.then(Commands.literal("anchor").then(Commands.argument("id", CommandPlatform.string()).suggestsOnServer(::suggestIds)
             .then(Commands.literal("fixed").then(Commands.argument("position", Vec3Argument.vec3()).executes { ctx -> safe(ctx, "command.field.anchored") {
                 ParticleForceFields.anchor(ctx.source.level, id(ctx), RecipeAnchor(Vec3Argument.getVec3(ctx, "position")))
             } }))
@@ -50,9 +48,9 @@ internal object ParticleFieldCommands {
                 val entity = EntityArgument.getEntity(ctx, "entity")
                 ParticleForceFields.anchor(ctx.source.level, id(ctx), RecipeAnchor(entity.position(), entity.uuid, entity.id, local = true))
             } }))))
-        root.then(Commands.literal("remove").then(Commands.argument("id", StringArgumentType.greedyString())
-            .suggests { ctx, builder ->
-                SharedSuggestionProvider.suggest(ParticleForceFields.ids(ctx.source.level).map { it.toString() } + "*", builder)
+        root.then(Commands.literal("remove").then(Commands.argument("id", CommandPlatform.greedyString())
+            .suggestsOnServer { ctx, builder ->
+                CommandPlatform.suggest(ParticleForceFields.ids(ctx.source.level).map { it.toString() } + "*", builder)
             }.executes(::remove)))
         root.then(Commands.literal("list").executes { ctx ->
             val ids = ParticleForceFields.ids(ctx.source.level)

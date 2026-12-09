@@ -281,7 +281,7 @@ runs {
         }
         if (project.hasProperty('pdBackgroundCapture') || project.hasProperty('pdCaptureDir') || project.hasProperty('pdRecordProfile')) {
             systemProperty 'pd.backgroundCapture', 'true'
-            if (targetProperties.getProperty('minecraft_version') == '26.3') {
+            if (minecraft_version in ['26.3', '26.4']) {
                 environmentVariables.put('SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0')
                 environmentVariables.put('SDL_WINDOW_ACTIVATE_WHEN_RAISED', '0')
             }

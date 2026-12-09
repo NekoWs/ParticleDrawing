@@ -1,12 +1,13 @@
 package work.nekow.particledrawing.command.v2
 
+import work.nekow.particledrawing.command.CommandPlatform
+import work.nekow.particledrawing.command.suggestsOnServer
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
 import work.nekow.particledrawing.command.CommandFailureReporter
 import work.nekow.particledrawing.command.help.HelpBook
-import work.nekow.particledrawing.platform.PlatformCompat
 
 internal object ParticleCommandsV2 {
     private const val INPUT = "declaration"
@@ -43,13 +44,13 @@ internal object ParticleCommandsV2 {
     }
 
     fun quickDraw(): LiteralArgumentBuilder<CommandSourceStack> = Commands.literal("draw")
-        .requires(PlatformCompat.gamemastersOnly())
+        .requires(CommandPlatform.gamemastersOnly())
         .executes { HelpBook.quickstart(it.source) }
         .then(declaration("draw") { input, source -> DrawCommands.parse(input, source, quick = true) })
 
     private fun declaration(path: String, parse: (CommandInput, CommandSourceStack) -> () -> Int) =
-        Commands.argument(INPUT, StringArgumentType.greedyString())
-            .suggests { ctx, builder ->
+        Commands.argument(INPUT, CommandPlatform.greedyString())
+            .suggestsOnServer { ctx, builder ->
                 val input = CommandInput(builder.remaining, suggesting = true, suggestionSource = ctx.source)
                 input.editSuggestions(builder, ctx) { parse(input, ctx.source) }
             }

@@ -3,6 +3,7 @@ package work.nekow.particledrawing
 import work.nekow.particledrawing.core.client.particleLayer
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.platform.toMinecraft
+import java.util.function.Function
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -12,8 +13,7 @@ import kotlin.test.assertTrue
 /**
  * 加色 / 半透明 / 不透明三种粒子层的对外契约。
  *
- * 26.2 与 26.3 的管线实现各自用了一代不同的渲染 API（26.3 有 OIT），文件因此分开；
- * 但三个层对引擎暴露的行为必须一致，这个用例放在共享测试里钉住那部分行为。
+ * 26.2 至 26.4 的渲染 API 各有不同，三个粒子层仍对引擎提供同一套行为。
  * 1.21.1 没有 `particleLayer`（走另一代渲染桥），所以那一端在 shared_exclusions 里排除本文件。
  */
 class ParticleLayerContractTest {
@@ -28,7 +28,7 @@ class ParticleLayerContractTest {
     @Test
     fun `加色层只测试深度，不遮挡后方粒子`() {
         val additive = particleLayer(texture, translucent = true, additive = true)
-        assertFalse(writesDepth(additive.pipeline()))
+        assertFalse(writesDepth(standardPipeline(additive)))
     }
 
     @Test
@@ -48,6 +48,14 @@ class ParticleLayerContractTest {
                 assertEquals(texture, particleLayer(texture, translucent, additive).textureAtlasLocation)
             }
         }
+    }
+
+    private fun standardPipeline(layer: Any): Any {
+        val direct = layer.javaClass.methods.firstOrNull { it.name == "pipeline" && it.parameterCount == 0 }
+        if (direct != null) return direct.invoke(layer)
+        val provider = layer.javaClass.getMethod("pipelineProvider").invoke(layer)
+        // 26.4 的 null 阶段对应普通透明绘制。
+        return assertNotNull(Function::class.java.getMethod("apply", Any::class.java).invoke(provider, null))
     }
 
     private fun writesDepth(pipeline: Any): Boolean {

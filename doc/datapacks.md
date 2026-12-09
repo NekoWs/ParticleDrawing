@@ -19,6 +19,12 @@ pd_demo/
 
 将 `pd_demo` 文件夹放进世界的 `datapacks/`。单人存档通常在 `saves/<世界名>/datapacks/`，独立服务器使用其 `level-name` 对应的世界目录。打包成 ZIP 时让 `pack.mcmeta` 和 `data/` 直接位于压缩包根目录。使用单数目录 `function`，文件保存为 UTF-8。
 
+**Minecraft 26.4 的 `pack.mcmeta`**
+
+```json
+{"pack":{"description":"ParticleDrawing ring","min_format":[129,0],"max_format":[129,0]}}
+```
+
 **Minecraft 26.3 的 `pack.mcmeta`**
 
 ```json
@@ -49,8 +55,9 @@ pd_demo/
 | 1.21.7、1.21.8 | `81` | `64` |
 | 1.21.9、1.21.10 | `[88,0]` | `[69,0]` |
 | 1.21.11 | `[94,1]` | `[75,0]` |
+| 26.4 | `[129,0]` | `[104,0]` |
 
-格式依据 [Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
+格式依据 [Minecraft 26.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)、[Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
 
 **`data/pd_demo/function/ring/start.mcfunction`**
 

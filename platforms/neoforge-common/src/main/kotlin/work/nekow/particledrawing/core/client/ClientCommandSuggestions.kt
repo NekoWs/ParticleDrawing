@@ -3,7 +3,7 @@ package work.nekow.particledrawing.core.client
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.Suggestion
 import com.mojang.brigadier.ParseResults
-import com.mojang.brigadier.arguments.StringArgumentType
+import work.nekow.particledrawing.command.CommandPlatform
 import com.mojang.brigadier.tree.ArgumentCommandNode
 import net.minecraft.ChatFormatting
 import net.minecraft.client.Minecraft
@@ -82,7 +82,7 @@ internal object ClientCommandSuggestions {
     fun hasPreviewArgument(parse: ParseResults<*>): Boolean {
         val nodes = parse.context.lastChild.nodes
         val argument = nodes.lastOrNull()?.node as? ArgumentCommandNode<*, *> ?: return false
-        if ((argument.type as? StringArgumentType)?.type != StringArgumentType.StringType.GREEDY_PHRASE) return false
+        if (!CommandPlatform.isGreedyString(argument.type)) return false
         return nodes.first().node.name == "pdraw" &&
             (argument.name == "declaration" || nodes.getOrNull(1)?.node?.name == "runtime")
     }

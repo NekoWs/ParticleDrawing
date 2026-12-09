@@ -7,13 +7,13 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
-import net.minecraft.commands.arguments.EntityArgument
 import net.minecraft.commands.arguments.coordinates.Coordinates
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
 import net.minecraft.commands.arguments.selector.EntitySelector
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentUtils
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.script.ScriptException
@@ -128,7 +128,7 @@ internal class CommandInput(
             Suggestions.create(builder.input, base.list + kind.marker(builder.input, builder.start + catalogStart))
         } else base
         if (selectorStart < suggestionStart) return CompletableFuture.completedFuture(regular)
-        return EntityArgument.entity().listSuggestions(context, builder.createOffset(builder.start + selectorStart))
+        return CommandPlatform.suggestEntity(context, builder.createOffset(builder.start + selectorStart))
             .thenApply { Suggestions.merge(builder.input, listOf(regular, it)) }
     }
 
@@ -396,7 +396,7 @@ internal class CommandInput(
             }
         }
         val selector = try {
-            EntityArgument.entity().parse(reader)
+            CommandPlatform.parseEntity(reader)
         } catch (error: CommandSyntaxException) {
             if (suggesting && (from < reader.totalLength || completionStart() != null)) selectorStart = from
             if (contextualUsage && argument != null && raw.substring(from) == "@") {

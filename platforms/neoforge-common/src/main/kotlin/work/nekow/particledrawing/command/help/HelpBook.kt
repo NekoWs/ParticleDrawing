@@ -5,7 +5,7 @@ import net.minecraft.commands.CommandSourceStack
 import net.minecraft.network.chat.Component
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.translation
-import work.nekow.particledrawing.platform.PlatformCompat
+import work.nekow.particledrawing.command.CommandPlatform
 
 /**
  * `/pdraw help` 的交互式聊天帮助。
@@ -95,7 +95,7 @@ internal object HelpBook {
     fun quickstart(source: CommandSourceStack): Int {
         val lines = buildList {
             add(HelpChat.header(HelpChat.translated("command.help.quickstart.title")))
-            if (!PlatformCompat.gamemastersOnly().test(source)) {
+            if (!CommandPlatform.gamemastersOnly().test(source)) {
                 add(HelpChat.translated("command.help.quickstart.permission"))
             }
             add(HelpChat.translated("command.help.quickstart.fill"))

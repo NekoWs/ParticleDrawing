@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.command
 
-import work.nekow.particledrawing.platform.PlatformCompat
 import com.mojang.brigadier.arguments.FloatArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
@@ -9,11 +8,11 @@ import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
-import net.minecraft.commands.SharedSuggestionProvider
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.core.network.ParticleKeyframesPayload
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
 import work.nekow.particledrawing.platform.LoaderPlatform
+import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.lighting.DynamicLightManager
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.AnimationLoader
@@ -48,19 +47,19 @@ object ParticleDrawCommands {
     @JvmStatic
     fun register(dispatcher: com.mojang.brigadier.CommandDispatcher<CommandSourceStack>) {
         val animation = Commands.literal("animation")
-                .requires(work.nekow.particledrawing.platform.PlatformCompat.gamemastersOnly())
+                .requires(CommandPlatform.gamemastersOnly())
                 .safeExecutes("animation usage") { ctx -> animationUsage(ctx) }
                 .then(Commands.literal("list").safeExecutes("animation list") { ctx -> listAnimations(ctx) })
                 .then(Commands.literal("play")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests(::suggestAnimations)
+                    .then(Commands.argument("name", CommandPlatform.string())
+                        .suggestsOnServer(::suggestAnimations)
                         .safeExecutes("animation play") { ctx -> playAnimation(ctx) }
                         .then(Commands.argument("pos", Vec3Argument.vec3()).safeExecutes("animation play") { ctx -> playAnimation(ctx) })))
                 .then(Commands.literal("stop").safeExecutes("animation stop") { ctx -> stopAnimations(ctx) })
                 .then(Commands.literal("keyframes")
                     .then(Commands.literal("play")
-                        .then(Commands.argument("asset", StringArgumentType.greedyString())
-                            .suggests { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.KEYFRAMES) }
+                        .then(Commands.argument("asset", CommandPlatform.greedyString())
+                            .suggestsOnServer { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.KEYFRAMES) }
                             .safeExecutes("animation keyframes play") { ctx ->
                                 val name = StringArgumentType.getString(ctx, "asset")
                                 val asset = Identifier.tryParse(name)
@@ -93,18 +92,18 @@ object ParticleDrawCommands {
                 .then(Commands.literal("camera")
                     .safeExecutes("animation camera usage") { ctx -> cameraUsage(ctx) }
                     .then(Commands.literal("stop").safeExecutes("animation camera stop") { ctx -> stopCamera(ctx) })
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.CAMERA) }
+                    .then(Commands.argument("name", CommandPlatform.string())
+                        .suggestsOnServer { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.CAMERA) }
                         .safeExecutes("animation camera") { ctx -> switchCamera(ctx) }))
                 .then(Commands.literal("debug").safeExecutes("animation debug") { ctx -> debugAnimations(ctx) })
                 .then(Commands.literal("var")
-                    .then(Commands.argument("name", StringArgumentType.string())
-                        .suggests { ctx, builder ->
+                    .then(Commands.argument("name", CommandPlatform.string())
+                        .suggestsOnServer { ctx, builder ->
                             val dimension = ParticleUtils.dimensionUUID(ctx.source.level)
                             CommandSuggestionCatalog.suggestBrigadierStrings(builder, ServerAnimationManager.variableNames(dimension))
                                 .buildFuture()
                         }
-                        .then(Commands.argument("value", StringArgumentType.greedyString()).safeExecutes("animation var") { ctx -> updateVariable(ctx) })))
+                        .then(Commands.argument("value", CommandPlatform.greedyString()).safeExecutes("animation var") { ctx -> updateVariable(ctx) })))
 
         dispatcher.register(
             Commands.literal("pdraw")
@@ -114,8 +113,8 @@ object ParticleDrawCommands {
                 .then(RuntimeCommands.tree())
                 .then(Commands.literal("help")
                     .safeExecutes("help") { HelpBook.open(it.source, 1) }
-                    .then(Commands.argument("args", StringArgumentType.greedyString())
-                        .suggests(::suggestHelpArgs)
+                    .then(Commands.argument("args", CommandPlatform.greedyString())
+                        .suggestsOnServer(::suggestHelpArgs)
                         .safeExecutes("help") { ctx -> openHelp(ctx, StringArgumentType.getString(ctx, "args")) }))
                 .then(animation)
                 .then(Commands.literal("texture")
@@ -126,12 +125,12 @@ object ParticleDrawCommands {
                     .then(Commands.literal("stop").safeExecutes("camera stop") { ctx -> stopFreeCamera(ctx) })
                     .then(Commands.literal("pos")
                         .then(Commands.argument("pos", Vec3Argument.vec3())
-                            .then(Commands.argument("yaw", FloatArgumentType.floatArg(-180.0f, 180.0f))
-                                .then(Commands.argument("pitch", FloatArgumentType.floatArg(-90.0f, 90.0f))
+                            .then(Commands.argument("yaw", CommandPlatform.float(-180.0f, 180.0f))
+                                .then(Commands.argument("pitch", CommandPlatform.float(-90.0f, 90.0f))
                                     .safeExecutes("camera pos") { ctx -> applyFreeCameraPos(ctx, 70.0f, 12.0f) }
-                                    .then(Commands.argument("fov", FloatArgumentType.floatArg(1.0f, 179.0f))
+                                    .then(Commands.argument("fov", CommandPlatform.float(1.0f, 179.0f))
                                         .safeExecutes("camera pos") { ctx -> applyFreeCameraPos(ctx, FloatArgumentType.getFloat(ctx, "fov"), 12.0f) }
-                                        .then(Commands.argument("smooth", FloatArgumentType.floatArg(0.0f, 60.0f))
+                                        .then(Commands.argument("smooth", CommandPlatform.float(0.0f, 60.0f))
                                             .safeExecutes("camera pos") { ctx ->
                                                 applyFreeCameraPos(
                                                     ctx,
@@ -143,9 +142,9 @@ object ParticleDrawCommands {
                         .then(Commands.argument("pos", Vec3Argument.vec3())
                             .then(Commands.argument("target", Vec3Argument.vec3())
                                 .safeExecutes("camera look") { ctx -> applyFreeCameraLook(ctx, 70.0f, 12.0f) }
-                                .then(Commands.argument("fov", FloatArgumentType.floatArg(1.0f, 179.0f))
+                                .then(Commands.argument("fov", CommandPlatform.float(1.0f, 179.0f))
                                     .safeExecutes("camera look") { ctx -> applyFreeCameraLook(ctx, FloatArgumentType.getFloat(ctx, "fov"), 12.0f) }
-                                    .then(Commands.argument("smooth", FloatArgumentType.floatArg(0.0f, 60.0f))
+                                    .then(Commands.argument("smooth", CommandPlatform.float(0.0f, 60.0f))
                                         .safeExecutes("camera look") { ctx ->
                                             applyFreeCameraLook(
                                                 ctx,
@@ -185,7 +184,7 @@ object ParticleDrawCommands {
             before == "page" -> (1..HelpBook.pageCount()).map(Int::toString)
             else -> emptyList()
         }
-        return SharedSuggestionProvider.suggest(options, builder.createOffset(builder.start + start))
+        return CommandPlatform.suggest(options, builder.createOffset(builder.start + start))
     }
 
     /**

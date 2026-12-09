@@ -4,6 +4,8 @@ import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
 import work.nekow.particledrawing.platform.LoaderPlatform
 
+internal const val PARTICLE_FULLSCREEN_VERTEX_SHADER = "core/screenquad"
+
 internal typealias SceneGpuFormat = com.mojang.renderpearl.api.GpuFormat
 internal typealias SceneBindGroupLayout = com.mojang.renderpearl.api.pipeline.BindGroupLayout
 internal typealias SceneBlendFunction = com.mojang.renderpearl.api.pipeline.BlendFunction
@@ -65,3 +67,47 @@ internal fun useWeightedParticleTransparency(): Boolean =
 
 internal fun createFloatParticleTarget(label: String, width: Int, height: Int, format: SceneGpuFormat) =
     com.mojang.blaze3d.pipeline.TextureTarget(label, width, height, format, null)
+
+internal fun opaqueScenePipeline(original: SceneRenderPipeline, colorFormat: SceneGpuFormat, cache: MutableMap<Pair<SceneRenderPipeline, SceneGpuFormat>, SceneRenderPipeline>): SceneRenderPipeline {
+    val state = original.particleColorState()
+    return if (state.format() == colorFormat) original else cache.getOrPut(original to colorFormat) {
+        SceneRenderPipeline.builder(net.minecraft.client.renderer.RenderPipelines.PARTICLE_SNIPPET)
+            .withLocation(net.minecraft.resources.Identifier.fromNamespaceAndPath("particledrawing",
+                "external_opaque/${original.location.namespace}/${original.location.path}/${colorFormat.name.lowercase()}"))
+            .withColorTargetState(SceneColorTargetState(state.blendFunction(), colorFormat, state.writeMask()))
+            .build()
+    }
+}
+
+private class BorrowedColor(
+    id: Int, width: Int, height: Int, format: SceneGpuFormat, private val cache: SceneGlFramebufferCache,
+) : SceneGlTexture(
+    SceneGpuTexture.USAGE_RENDER_ATTACHMENT or SceneGpuTexture.USAGE_COPY_SRC,
+    "Iris final particle color", format, width, height, 1, 1, id, cache,
+) {
+    private val framebuffers = mutableSetOf<SceneGlFramebufferKey>()
+
+    override fun addAssociatedFbo(key: SceneGlFramebufferKey) { framebuffers.add(key) }
+    override fun removeAssociatedFbo(key: SceneGlFramebufferKey) { framebuffers.remove(key) }
+    override fun close() {
+        while (framebuffers.isNotEmpty()) cache.destroyFbo(framebuffers.first())
+    }
+}
+
+private val cacheField by lazy {
+    SceneGlTexture::class.java.declaredFields.firstOrNull {
+        it.type == SceneGlFramebufferCache::class.java && it.trySetAccessible()
+    }
+}
+
+internal fun sceneGlId(texture: SceneGpuTexture): Int? = (texture as? SceneGlTexture)?.glId()
+
+internal fun borrowSceneTexture(reference: SceneGpuTexture, id: Int, width: Int, height: Int, format: SceneGpuFormat, color: Boolean): SceneGpuTexture? {
+    val cache = cacheField?.get(reference) as? SceneGlFramebufferCache ?: return null
+    if (color) return BorrowedColor(id, width, height, format, cache)
+    return object : SceneGlTexture(SceneGpuTexture.USAGE_TEXTURE_BINDING, "Distant Horizons depth", format, width, height, 1, 1, id, cache) {
+        override fun close() = Unit
+    }
+}
+
+internal fun releaseBorrowedSceneTexture(texture: SceneGpuTexture) = texture.close()

@@ -32,7 +32,25 @@ kotlin.jvmToolchain(javaVersion)
 
 // 共享游戏实现、Minecraft 版本适配、Fabric 接线分别加入同一个模组。
 def nativeDir = new File(repositoryRoot, "platforms/${target.getProperty('minecraft_adapter')}")
-def nativeSource = new File(nativeDir, 'src/main')
+def readNativeProperties = { File dir ->
+    def properties = new Properties()
+    new File(dir, 'target.properties').withInputStream { properties.load(it) }
+    properties
+}
+def nativeProperties = readNativeProperties(nativeDir)
+def nativeDirs = [nativeDir]
+def nativeTargets = [nativeProperties]
+def inheritedAdapter = nativeProperties.getProperty('minecraft_adapter')
+if (inheritedAdapter != null) {
+    def inheritedDir = new File(repositoryRoot, "platforms/${inheritedAdapter}")
+    def inheritedFile = new File(inheritedDir, 'target.properties')
+    if (!inheritedFile.isFile() || inheritedDir == nativeDir) {
+        throw new GradleException("Unknown Fabric Minecraft adapter: ${inheritedAdapter}")
+    }
+    nativeDirs.add(inheritedDir)
+    nativeTargets.add(readNativeProperties(inheritedDir))
+}
+def nativeSources = nativeDirs.collect { new File(it, 'src/main') }
 def sharedSource = new File(repositoryRoot, 'platforms/neoforge-common/src/main')
 def fabricSource = file('src/main')
 def sodiumSource = new File(repositoryRoot, 'platforms/render-adapters/src/sodium-terrain')
@@ -43,10 +61,8 @@ def familySources = target.getProperty('fabric_adapter').tokenize(',').collect {
 }
 def targetSource = new File(targetDir, 'src/main')
 def coreSource = new File(repositoryRoot, 'shared/core/src/main')
-def nativeProperties = new Properties()
-new File(nativeDir, 'target.properties').withInputStream { nativeProperties.load(it) }
-def nativeExclusions = ['shared_replacements', 'shared_exclusions'].collectMany { key ->
-    nativeProperties.getProperty(key, '').tokenize(',')
+def nativeExclusions = nativeTargets.collectMany { properties ->
+    ['shared_replacements', 'shared_exclusions'].collectMany { key -> properties.getProperty(key, '').tokenize(',') }
 }.toSet()
 def targetExclusions = target.getProperty('source_exclusions', '').tokenize(',').collect { it.trim() }.toSet()
 def loaderFiles = [
@@ -69,8 +85,8 @@ def loaderFiles = [
     'platform/VersionPlatform.kt',
 ]
 def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
-def sharedGameRoots = [sharedSource, nativeSource]
-def sourcePriority = [targetSource] + familySources + [fabricSource, sodiumSource, nativeSource, sharedSource, coreSource]
+def sharedGameRoots = [sharedSource] + nativeSources
+def sourcePriority = [targetSource] + familySources + [fabricSource, sodiumSource] + nativeSources + [sharedSource, coreSource]
 def sourceRoots = ['java', 'kotlin', 'resources'].collectEntries { type ->
     [(type): sourcePriority.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
 }
@@ -99,7 +115,17 @@ sourceSets.main {
     resources.exclude 'META-INF/neoforge.mods.toml', 'particledrawing.mixins.json',
             'particledrawing.sodium.mixins.json', 'particledrawing.sodium-terrain.mixins.json'
 }
-sourceSets.test.kotlin.srcDir(new File(nativeDir, 'src/test/kotlin'))
+def testRoots = nativeDirs.collect { new File(it, 'src/test/kotlin').toPath().toAbsolutePath().normalize() }
+sourceSets.test.kotlin {
+    srcDirs(testRoots.collect { it.toFile() })
+    exclude { element ->
+        def path = element.file.toPath().toAbsolutePath().normalize()
+        int index = testRoots.findIndexOf { path.startsWith(it) }
+        if (index <= 0) return false
+        def relative = testRoots[index].relativize(path)
+        testRoots.take(index).any { it.resolve(relative).toFile().isFile() }
+    }
+}
 
 tasks.named('sourcesJar') {
     exclude { element -> excludedSource(element.file, 'kotlin') || excludedSource(element.file, 'java') }

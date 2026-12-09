@@ -63,16 +63,26 @@ def is_recording_tool(path):
     return path.is_relative_to("tools/recording")
 
 
-def target_inputs(directory):
+def target_properties(directory):
     descriptor = Path(directory / "target.properties")
-    properties = dict(
+    return dict(
         line.split("=", 1) for line in descriptor.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     )
+
+
+def target_inputs(directory):
+    properties = target_properties(directory)
     inputs = [directory]
     if "minecraft_adapter" in properties:
         native = PurePosixPath("platforms", properties["minecraft_adapter"])
         inputs.extend((native / "src", native / "target.properties"))
+        if directory.is_relative_to("platforms/fabric/targets"):
+            # Fabric can build a game adapter on top of an earlier NeoForge source tree.
+            inherited_adapter = target_properties(native).get("minecraft_adapter")
+            if inherited_adapter:
+                inherited = PurePosixPath("platforms", inherited_adapter)
+                inputs.extend((inherited / "src", inherited / "target.properties"))
     inputs.extend(PurePosixPath(path.strip()) for path in properties.get("source_overlays", "").split(",") if path.strip())
     return inputs
 

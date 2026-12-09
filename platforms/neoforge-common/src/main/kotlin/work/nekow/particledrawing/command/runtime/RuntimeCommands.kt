@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.command.runtime
 
+import work.nekow.particledrawing.command.CommandPlatform
+import work.nekow.particledrawing.command.suggestsOnServer
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.suggestion.Suggestions
@@ -22,7 +24,6 @@ import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.math.Vec3
-import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.runtime.AnchorSpec
@@ -79,11 +80,11 @@ internal object RuntimeCommands {
 
     fun tree(): LiteralArgumentBuilder<CommandSourceStack> =
         Commands.literal("runtime")
-            .requires(PlatformCompat.gamemastersOnly())
+            .requires(CommandPlatform.gamemastersOnly())
             .executes { usage(it.source) }
             .then(
-                Commands.argument("args", StringArgumentType.greedyString())
-                    .suggests { ctx, builder -> suggest(ctx.source, builder, ctx) }
+                Commands.argument("args", CommandPlatform.greedyString())
+                    .suggestsOnServer { ctx, builder -> suggest(ctx.source, builder, ctx) }
                     .executes { ctx ->
                         CommandFailureReporter.execute(ctx, "runtime") {
                             parse(CommandInput(StringArgumentType.getString(ctx, "args"), suggestionSource = ctx.source), ctx.source)()

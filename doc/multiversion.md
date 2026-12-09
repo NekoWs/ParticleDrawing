@@ -1,6 +1,6 @@
 # 多版本构建
 
-NeoForge 和 Fabric 均支持 Minecraft 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3。安装要求见[快速开始](getting-started.md)。
+NeoForge 和 Fabric 均支持 Minecraft 1.21 至 1.21.11 的所有正式版本，以及 26.2、26.3、26.4。安装要求见[快速开始](getting-started.md)。
 
 ## 代码边界
 
@@ -68,6 +68,7 @@ python tools/recording/gradle_job.py -- -p shared/core build
 python tools/recording/gradle_job.py -- -p platforms/neoforge-1.21.1 build runGameTestServer -PpdSelfTest
 python tools/recording/gradle_job.py -- -p platforms/neoforge-26.2 build runGameTestServer -PpdSelfTest
 python tools/recording/gradle_job.py -- -p platforms/neoforge-26.3 build runGameTestServer -PpdSelfTest
+python tools/recording/gradle_job.py -- -p platforms/neoforge-26.4 build runGameTestServer -PpdSelfTest
 ```
 
 `build` 执行回归测试与打包检查。`runServer -PpdSelfTest` 启动专服，完成共享自检后停止。
@@ -84,6 +85,7 @@ Fabric 构建使用 JDK 25 运行 Loom。1.21 系列的编译及游戏运行使�
 python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=1.21.11' build
 python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=26.2' build
 python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=26.3' build
+python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=26.4' build
 ```
 
 产物位于 `platforms/fabric/build/<Minecraft 版本>/libs/`。运行 `runClient` 或 `runServer` 时，游戏目录为
@@ -107,7 +109,7 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 | 1.21.2–1.21.4 | 保留同一粒子几何与合成过程，按原版着色器管理器解析程序 |
 | 1.21.5–1.21.8 | 接入 GPU 纹理和缓冲，使用共用的 OpenGL 粒子合成 |
 | 1.21.9–1.21.11 | 从原版粒子渲染状态提取几何，复用同一 OpenGL 合成实现 |
-| 26.2、26.3 | 使用原版渲染设备提交粒子与加权透明 |
+| 26.2、26.3、26.4 | 使用原版渲染设备提交粒子与加权透明 |
 
 ## 适配与迁移
 
@@ -142,7 +144,7 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 ## 发布
 
 每个目标生成 `particledrawing-<Minecraft版本>-neoforge-<version>.jar`，主 JAR 内嵌核心。
-1.21 至 1.21.3 将 Kotlin 标准库并入同一个 FML 模块。1.21.4 至 1.21.11、26.2 和 26.3 通过 Jar-in-Jar 提供 Kotlin 标准库。
+1.21 至 1.21.3 将 Kotlin 标准库并入同一个 FML 模块。1.21.4 至 1.21.11、26.2、26.3 和 26.4 通过 Jar-in-Jar 提供 Kotlin 标准库。
 源码 JAR 包含同一次构建的核心与平台源码。
 
 Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>`，旧发行版使用

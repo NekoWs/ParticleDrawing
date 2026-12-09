@@ -8,7 +8,6 @@ import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.client.renderer.BindGroupLayouts
-import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.client.renderer.StagedVertexBuffer
 import net.minecraft.resources.Identifier
 import org.lwjgl.opengl.ARBDirectStateAccess
@@ -120,7 +119,7 @@ object SceneParticlePass {
             val pipeline = viewportDepthPipelines.getOrPut(color.texture().format) {
                 particleDepthPipeline(color.texture().format)
                     .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "viewport_depth"))
-                    .withVertexShader("core/screenquad")
+                    .withVertexShader(PARTICLE_FULLSCREEN_VERTEX_SHADER)
                     .withFragmentShader(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "core/viewport_depth"))
                     .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
                     .withBindGroupLayout(SceneBindGroupLayout.builder()
@@ -278,14 +277,7 @@ object SceneParticlePass {
                 val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
                 val original = layer.pipeline()
                 val colorFormat = color.texture().format
-                val state = original.particleColorState()
-                val pipeline = if (state.format() == colorFormat) original else opaqueColorPipelines.getOrPut(original to colorFormat) {
-                    SceneRenderPipeline.builder(RenderPipelines.PARTICLE_SNIPPET)
-                        .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID,
-                            "external_opaque/${original.location.namespace}/${original.location.path}/${colorFormat.name.lowercase()}"))
-                        .withColorTargetState(SceneColorTargetState(state.blendFunction(), colorFormat, state.writeMask()))
-                        .build()
-                }
+                val pipeline = opaqueScenePipeline(original, colorFormat, opaqueColorPipelines)
                 pass.useScenePipeline(pipeline)
                 pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                 pass.setVertexBuffer(0, info.vertexBuffer().slice())
@@ -330,26 +322,6 @@ object SceneParticlePass {
 
 /** 仅持有 Iris 颜色纹理的视图和 PD 创建的帧缓冲对象。 */
 private object IrisParticleColor {
-    private class BorrowedColor(
-        id: Int, width: Int, height: Int, format: SceneGpuFormat, private val cache: SceneGlFramebufferCache,
-    ) : SceneGlTexture(
-        SceneGpuTexture.USAGE_RENDER_ATTACHMENT or SceneGpuTexture.USAGE_COPY_SRC,
-        "Iris final particle color", format, width, height, 1, 1, id, cache,
-    ) {
-        private val framebuffers = mutableSetOf<SceneGlFramebufferKey>()
-
-        override fun addAssociatedFbo(key: SceneGlFramebufferKey) { framebuffers.add(key) }
-        override fun removeAssociatedFbo(key: SceneGlFramebufferKey) { framebuffers.remove(key) }
-        override fun close() {
-            while (framebuffers.isNotEmpty()) cache.destroyFbo(framebuffers.first())
-        }
-    }
-
-    private val cacheField by lazy {
-        SceneGlTexture::class.java.declaredFields.firstOrNull {
-            it.type == SceneGlFramebufferCache::class.java && it.trySetAccessible()
-        }
-    }
     private val formats by lazy {
         SceneGpuFormat.entries
             .filter { it.name.endsWith("_UNORM") || it.name.endsWith("_SNORM") || it.name.endsWith("_FLOAT") }
@@ -360,10 +332,10 @@ private object IrisParticleColor {
     private var reportedFailure = false
 
     fun view(id: Int, main: RenderTarget): SceneTextureView? {
-        val mainColor = main.colorTexture as? SceneGlTexture
+        val mainColor = main.colorTexture?.let(::sceneGlId)
             ?: return unavailable(id, "world color is ${main.colorTexture?.javaClass?.name}")
-        if (id <= 0 || id == mainColor.glId() || !GL11C.glIsTexture(id)) {
-            return unavailable(id, "not an external OpenGL color texture (world color ${mainColor.glId()})")
+        if (id <= 0 || id == mainColor || !GL11C.glIsTexture(id)) {
+            return unavailable(id, "not an external OpenGL color texture (world color ${mainColor})")
         }
         val caps = GL.getCapabilities()
         val direct = caps.OpenGL45 || caps.GL_ARB_direct_state_access
@@ -387,13 +359,13 @@ private object IrisParticleColor {
             if (!direct) GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, oldBinding)
         }
         val current = view
-        val texture = current?.texture() as? BorrowedColor
-        if (texture?.glId() == id && texture.format == format &&
+        val texture = current?.texture()
+        if (texture != null && sceneGlId(texture) == id && texture.format == format &&
             current.getWidth(0) == main.width && current.getHeight(0) == main.height) return current
-        val cache = cacheField?.get(mainColor) as? SceneGlFramebufferCache
-            ?: return unavailable(id, "world framebuffer cache unavailable")
         close()
-        return RenderSystem.getDevice().createTextureView(BorrowedColor(id, main.width, main.height, format, cache))
+        val borrowed = borrowSceneTexture(requireNotNull(main.colorTexture), id, main.width, main.height, format, true)
+            ?: return unavailable(id, "world framebuffer cache unavailable")
+        return RenderSystem.getDevice().createTextureView(borrowed)
             .also { view = it }
     }
 
@@ -410,25 +382,18 @@ private object IrisParticleColor {
         view = null
         val texture = previous.texture()
         previous.close()
-        texture.close()
+        releaseBorrowedSceneTexture(texture)
     }
 }
 
 /** 将 Iris 管理的远景深度换算到粒子使用的世界投影。 */
 private object ParticleDistantDepthPass {
-    private val framebufferCache by lazy {
-        SceneGlTexture::class.java.declaredFields.firstOrNull {
-            it.type == SceneGlFramebufferCache::class.java && it.trySetAccessible()
-        }.also { field ->
-            if (field == null) LogUtils.getLogger().warn("[PD-compat] Cannot wrap the Iris Distant Horizons depth texture")
-        }
-    }
     private val pipelines = hashMapOf<SceneGpuFormat, SceneRenderPipeline>()
 
     private fun pipeline(format: SceneGpuFormat): SceneRenderPipeline = pipelines.getOrPut(format) {
         particleDepthPipeline(format)
             .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "distant_depth"))
-            .withVertexShader("core/screenquad")
+            .withVertexShader(PARTICLE_FULLSCREEN_VERTEX_SHADER)
             .withFragmentShader(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "core/distant_depth"))
             .withBindGroupLayout(BindGroupLayouts.PROJECTION)
             .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
@@ -441,28 +406,20 @@ private object ParticleDistantDepthPass {
     }
 
     // DH 拥有 OpenGL 纹理。这个包装只用于采样，不注册 framebuffer，不销毁纹理。
-    private class BorrowedDepth(id: Int, width: Int, height: Int, cache: SceneGlFramebufferCache) : SceneGlTexture(
-        SceneGpuTexture.USAGE_TEXTURE_BINDING, "Distant Horizons depth", SceneGpuFormat.D32_FLOAT,
-        width, height, 1, 1, id, cache,
-    ) {
-        override fun close() = Unit
-    }
-
     private var inputView: SceneTextureView? = null
     private var targetWidth = 0
     private var targetHeight = 0
 
     fun view(textureId: Int, worldDepth: SceneTextureView): SceneTextureView? {
         if (textureId <= 0) return null
-        val worldTexture = worldDepth.texture() as? SceneGlTexture ?: return null
-        if (textureId == worldTexture.glId() || !GL11C.glIsTexture(textureId)) return null
+        val worldTexture = worldDepth.texture()
+        if (sceneGlId(worldTexture) == null || textureId == sceneGlId(worldTexture) || !GL11C.glIsTexture(textureId)) return null
         val width = worldDepth.getWidth(0)
         val height = worldDepth.getHeight(0)
         val current = inputView
-        if ((current?.texture() as? BorrowedDepth)?.glId() == textureId && targetWidth == width && targetHeight == height) {
+        if (current?.texture()?.let(::sceneGlId) == textureId && targetWidth == width && targetHeight == height) {
             return current
         }
-        val cache = framebufferCache?.get(worldTexture) as? SceneGlFramebufferCache ?: return null
         close()
         val caps = GL.getCapabilities()
         val boundTexture = if (caps.OpenGL45 || caps.GL_ARB_direct_state_access) 0 else {
@@ -480,7 +437,7 @@ private object ParticleDistantDepthPass {
             if (depthWidth <= 0 || depthHeight <= 0) return null
             targetWidth = width
             targetHeight = height
-            val borrowed = BorrowedDepth(textureId, depthWidth, depthHeight, cache)
+            val borrowed = borrowSceneTexture(worldTexture, textureId, depthWidth, depthHeight, SceneGpuFormat.D32_FLOAT, false) ?: return null
             return RenderSystem.getDevice().createTextureView(borrowed).also { inputView = it }
         } finally {
             if (!caps.OpenGL45 && !caps.GL_ARB_direct_state_access) {

@@ -32,6 +32,7 @@ orientation, additive blending, and dynamic lighting.
 | 1.21–1.21.11 | [See the version table](doc/getting-started.md) | 21 |
 | 26.2 | 26.2.0.59 | 25 |
 | 26.3 | 26.3.0.101 | 25 |
+| 26.4 | 26.4.0.0-beta | 25 |
 
 1. Install NeoForge or Fabric Loader for your Minecraft version. Fabric also requires Fabric API.
 2. Place the ParticleDrawing JAR for your Minecraft version and loader in `mods/`. In multiplayer, install the same build on the server and each client.
@@ -179,7 +180,7 @@ cd ParticleDrawing
 After cloning, you can record effects from an existing NeoForge instance with a version of ParticleDrawing that supports automated capture, without running Gradle. See the [recording guide](doc/background-capture.md).
 
 The root build targets Minecraft 26.3 and requires JDK 25. Use
-`./gradlew -p platforms/neoforge-26.2 build` or `./gradlew -p platforms/neoforge-26.3 build`
+`./gradlew -p platforms/neoforge-26.2 build` or `./gradlew -p platforms/neoforge-26.3 build` or `./gradlew -p platforms/neoforge-26.4 build`
 to build a specific 26.x target. The Minecraft 1.21.1 target
 (`./gradlew -p platforms/neoforge-1.21.1 build`) and the standalone core
 (`./gradlew -p shared/core build`) target Java 21.

@@ -64,6 +64,21 @@ object PlatformCompat {
     fun getPixel(image: NativeImage, x: Int, y: Int): Int = readLegacyPixel(image, x, y)
 
     /** 建动态贴图。 */
+    fun registerTexture(id: Identifier, name: String, image: NativeImage, linear: Boolean = false) {
+        val texture = try {
+            dynamicTexture(name, image, linear)
+        } catch (e: Exception) {
+            image.close()
+            throw e
+        }
+        try {
+            Minecraft.getInstance().textureManager.register(id, texture)
+        } catch (e: Exception) {
+            closeTexture(texture, image)
+            throw e
+        }
+    }
+
     fun dynamicTexture(name: String, image: NativeImage, linear: Boolean = false): DynamicTexture =
         createLegacyTexture(name, image, linear)
 

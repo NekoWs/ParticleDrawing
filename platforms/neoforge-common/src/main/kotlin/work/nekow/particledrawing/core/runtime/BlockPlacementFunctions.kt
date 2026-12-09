@@ -6,6 +6,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.ParticleDrawing
+import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.runtime.Pos3i
@@ -16,7 +17,7 @@ internal object BlockPlacementFunctions {
     private val pending = LinkedHashMap<Pair<ServerLevel, BlockPos>, Identifier>()
 
     fun enqueue(level: ServerLevel, position: Pos3i, block: ResourceId?) {
-        if (block == null || level.server.functions.getTag(tag).isEmpty()) return
+        if (block == null || !CommandPlatform.hasFunctionTag(level.server.functions, tag)) return
         pending[level to BlockPos(position.x, position.y, position.z)] = block.toMinecraft()
     }
 
@@ -30,7 +31,7 @@ internal object BlockPlacementFunctions {
             if (BuiltInRegistries.BLOCK.getKey(level.getBlockState(position).block) != block) continue
             val functions = level.server.functions
             val source = functions.gameLoopSender.withLevel(level).withPosition(Vec3.atCenterOf(position))
-            for (function in functions.getTag(tag)) functions.execute(function, source)
+            CommandPlatform.runFunctionTag(functions, tag, source)
         }
     }
 

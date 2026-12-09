@@ -7,14 +7,13 @@ import net.minecraft.commands.CommandSource
 import net.minecraft.network.RegistryFriendlyByteBuf
 import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
-import net.minecraft.commands.arguments.EntityArgument
-import net.minecraft.commands.arguments.coordinates.LocalCoordinates
 import net.minecraft.core.BlockPos
 import net.minecraft.world.entity.projectile.Projectile
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.EntityHitResult
 import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.morph.MorphOptions
 import work.nekow.particledrawing.animation.morph.MorphParticle
 import work.nekow.particledrawing.animation.morph.MorphRuntime
@@ -138,11 +137,11 @@ object RuntimeSelfTest {
             check("中文文案可解析") { text.resolve(Locale.SIMPLIFIED_CHINESE).isNotBlank() }
             check("英文文案可解析") { text.resolve(Locale.ENGLISH).isNotBlank() }
 
-            val source = server.createCommandSourceStack()
+            val source = requireNotNull(server.createCommandSourceStack())
             val dimension = work.nekow.particledrawing.util.ParticleUtils.dimensionUUID(level)
 
             fun run(command: String, commandSource: net.minecraft.commands.CommandSourceStack = source): Int = try {
-                server.commands.dispatcher.execute(command, commandSource)
+                CommandPlatform.execute(command, commandSource)
             } catch (_: com.mojang.brigadier.exceptions.CommandSyntaxException) {
                 0
             }
@@ -154,9 +153,7 @@ object RuntimeSelfTest {
                 override fun shouldInformAdmins() = false
             })
 
-            fun suggest(command: String): List<String> = server.commands.dispatcher.getCompletionSuggestions(
-                server.commands.dispatcher.parse(command, source),
-            ).join().list.map { it.text }
+            fun suggest(command: String): List<String> = CommandPlatform.suggestions(command, source).join().list.map { it.text }
 
             check("Long command preview survives the Minecraft suggestion packet codec") {
                 val length = 9_000
@@ -272,9 +269,7 @@ object RuntimeSelfTest {
                     runtime.tick()
                     return runtime.particles.map { Vec3(it.x, it.y, it.z) }
                 }
-                fun candidates(command: String): Set<String> = server.commands.dispatcher.getCompletionSuggestions(
-                    server.commands.dispatcher.parse(command, source),
-                ).join().list.filterNot(CommandPreview::isMarker).map { it.text }.toSet()
+                fun candidates(command: String): Set<String> = CommandPlatform.suggestions(command, source).join().list.filterNot(CommandPreview::isMarker).map { it.text }.toSet()
                 try {
                     run("$root { $lines; $curve; $text; }") == 3 &&
                         points(name) == listOf(Vec3(1.0, 0.0, 0.0), Vec3(3.0, 1.0, 0.0), Vec3(5.0, 2.0, 0.0),
@@ -312,9 +307,7 @@ object RuntimeSelfTest {
                     val dot = CommandParticleRecipes.get(dimension, point)
                     val block = CommandParticleRecipes.get(dimension, emitter)
                     val lookInput = "$root { look { refraction_"
-                    val candidates = server.commands.dispatcher.getCompletionSuggestions(
-                        server.commands.dispatcher.parse(lookInput, source),
-                    ).join().list.map { it.text }
+                    val candidates = CommandPlatform.suggestions(lookInput, source).join().list.map { it.text }
                     ribbon.recipe.visual.sceneMaterial == expected && ribbon.recipe.strandSamples == 3 &&
                         ribbon.recipe.visual.glowing && ribbon.recipe.visual.additive && ribbon.activeHandles().size == 1 &&
                         dot.recipe.visual.sceneMaterial == ParticleSceneMaterial(dispersion = 0.5f, refractionTint = 0.25f) &&
@@ -453,9 +446,8 @@ object RuntimeSelfTest {
                     Regex("[0-9a-f]{8}").containsMatchIn(messages[0])
             }
             check("配方语法错误保留 Brigadier 位置") {
-                val reader = server.commands.dispatcher
                 val command = "pdraw particle emitter diag_missing life"
-                val error = runCatching { reader.execute(command, source) }.exceptionOrNull()
+                val error = runCatching { CommandPlatform.execute(command, source) }.exceptionOrNull()
                     as? com.mojang.brigadier.exceptions.CommandSyntaxException ?: return@check false
                 error.input == command && error.cursor == command.length && error.message.orEmpty().contains("life") &&
                     Regex("[0-9a-f]{8}").containsMatchIn(error.message.orEmpty())
@@ -524,7 +516,7 @@ object RuntimeSelfTest {
                         group().pivot.distanceTo(Vec3(6.0, 71.6, 20.0)) > 1e-5
                     ) return@check false
                     if (run("$draw at ^ ^ ^4", tilted) != 48 ||
-                        group().pivot != LocalCoordinates(0.0, 0.0, 4.0).getPosition(tilted)
+                        group().pivot != CommandPlatform.localCoordinates(0.0, 0.0, 4.0).getPosition(tilted)
                     ) return@check false
                     if (run("$draw at ~ ~1 ~ count 7 look color red glow false life 12 also dot", tilted) != 8 ||
                         group().pivot != Vec3(10.0, 71.0, 20.0)
@@ -905,7 +897,7 @@ object RuntimeSelfTest {
                         run("""summon minecraft:arrow 2.5 201.5 0.5 {Tags:["pd_selftest_arrow"]}""") != 1 ||
                         run(bind) != 2 || run(bind) != 2 || run(mark) != 2 || run(bind) != 0
                     ) return@check false
-                    val arrows = EntityArgument.entities().parse(StringReader(selector))
+                    val arrows = CommandPlatform.parseEntity(StringReader(selector), single = false)
                         .findEntities(source.withPosition(Vec3(0.0, 201.0, 0.0))).filterIsInstance<Projectile>()
                         .sortedBy { it.x }
                     if (arrows.size != 2 || !arrows.all { EntityParticleEffects.isBound(it, "arrow_fx") }) return@check false
@@ -935,7 +927,7 @@ object RuntimeSelfTest {
             check("生物可单独绑定死亡事件") {
                 val target = "@e[type=minecraft:pig,tag=pd_selftest_living,limit=1]"
                 if (run("""summon minecraft:pig 0.5 201.5 0.5 {Tags:["pd_selftest_living"],NoAI:1b}""") != 1) return@check false
-                val pig = EntityArgument.entity().parse(StringReader(target)).findSingleEntity(source)
+                val pig = CommandPlatform.parseEntity(StringReader(target)).findSingleEntity(source)
                 try {
                     run("pdraw particle bind death_fx on death burst v2_hit", source.withEntity(pig)) == 1 &&
                         run("damage $target 100 minecraft:generic") == 1 &&

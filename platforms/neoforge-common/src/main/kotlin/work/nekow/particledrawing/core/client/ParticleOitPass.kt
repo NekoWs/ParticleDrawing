@@ -41,7 +41,7 @@ internal object ParticleOitPass {
     private fun composite(format: SceneGpuFormat): SceneRenderPipeline = composites.getOrPut(format) {
         SceneRenderPipeline.builder()
             .withLocation(id("oit_composite"))
-            .withVertexShader("core/screenquad")
+            .withVertexShader(PARTICLE_FULLSCREEN_VERTEX_SHADER)
             .withFragmentShader(id("core/oit_composite"))
             .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)
             .withPrimitiveTopology(SceneTopology.TRIANGLES)

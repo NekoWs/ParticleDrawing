@@ -5,7 +5,6 @@ import work.nekow.particledrawing.platform.toMinecraft
 
 import com.mojang.blaze3d.platform.NativeImage
 import net.minecraft.client.Minecraft
-import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.platform.PlatformCompat
 import org.apache.logging.log4j.LogManager
@@ -263,20 +262,8 @@ object TextureCache {
         val h = img.height
         val linear = textureName == BuiltinTextures.SOFT_DOT_HD
         val coverage = TextureAlpha.read(w, h, linear) { x, y -> PlatformCompat.getPixel(img, x, y) ushr 24 }
-        val dt = try {
-            PlatformCompat.dynamicTexture("PD:$textureName", img, linear = linear)
-        } catch (e: Exception) {
-            img.close()
-            throw e
-        }
         val id = Identifier.fromNamespaceAndPath(NAMESPACE, PREFIX + "/" + sanitize(textureName))
-        try {
-            Minecraft.getInstance().textureManager.register(id, dt)
-        } catch (e: Exception) {
-            // register 抛出时纹理系统还没接管 NativeImage，必须由这里释放。
-            PlatformCompat.closeTexture(dt, img)
-            throw e
-        }
+        PlatformCompat.registerTexture(id, "PD:$textureName", img, linear = linear)
         val entry = Entry(id, w, h, animation, coverage.translucent).also { it.alphaCoverage = coverage }
         entries[textureName] = entry
         versionCounter.incrementAndGet()
@@ -326,19 +313,8 @@ object TextureCache {
                 PlatformCompat.setPixel(img, x, y, -1) // ARGB 0xFFFFFFFF，不透明白
             }
         }
-        val dt = try {
-            PlatformCompat.dynamicTexture("PD:$DEFAULT_WHITE", img)
-        } catch (e: Exception) {
-            img.close()
-            throw e
-        }
         val id = Identifier.fromNamespaceAndPath(NAMESPACE, PREFIX + "/" + DEFAULT_WHITE)
-        try {
-            Minecraft.getInstance().textureManager.register(id, dt)
-        } catch (e: Exception) {
-            PlatformCompat.closeTexture(dt, img)
-            throw e
-        }
+        PlatformCompat.registerTexture(id, "PD:$DEFAULT_WHITE", img)
         val entry = Entry(id, 8, 8)
         entries[DEFAULT_WHITE] = entry
         versionCounter.incrementAndGet()

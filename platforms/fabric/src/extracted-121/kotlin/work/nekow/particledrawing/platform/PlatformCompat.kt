@@ -39,6 +39,21 @@ object PlatformCompat {
         Minecraft.getInstance().levelRenderer.setSectionDirty(sectionX, sectionY, sectionZ)
     fun setPixel(image: NativeImage, x: Int, y: Int, argb: Int) = image.setPixel(x, y, argb)
     fun getPixel(image: NativeImage, x: Int, y: Int): Int = image.getPixel(x, y)
+    fun registerTexture(id: Identifier, name: String, image: NativeImage, linear: Boolean = false) {
+        val texture = try {
+            dynamicTexture(name, image, linear)
+        } catch (e: Exception) {
+            image.close()
+            throw e
+        }
+        try {
+            Minecraft.getInstance().textureManager.register(id, texture)
+        } catch (e: Exception) {
+            closeTexture(texture, image)
+            throw e
+        }
+    }
+
     fun dynamicTexture(name: String, image: NativeImage, linear: Boolean = false): DynamicTexture =
         createExtractedTexture(name, image, linear)
     fun closeTexture(texture: DynamicTexture, image: NativeImage) = texture.close()

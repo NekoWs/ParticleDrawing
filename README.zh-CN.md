@@ -29,6 +29,7 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 | 1.21–1.21.11 | [查看版本表](doc/getting-started.md) | 21 |
 | 26.2 | 26.2.0.59 | 25 |
 | 26.3 | 26.3.0.101 | 25 |
+| 26.4 | 26.4.0.0-beta | 25 |
 
 1. 安装对应 Minecraft 版本的 NeoForge 或 Fabric Loader。Fabric 还需要 Fabric API。
 2. 将对应游戏版本和加载器的 ParticleDrawing JAR 放进 `mods/`。联机时，服务端与所有客户端使用同一构建。

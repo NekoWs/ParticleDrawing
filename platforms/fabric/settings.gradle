@@ -8,8 +8,8 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins {
-        id 'net.fabricmc.fabric-loom' version '1.18.4'
-        id 'net.fabricmc.fabric-loom-remap' version '1.18.4'
+        id 'net.fabricmc.fabric-loom' version '1.19.7'
+        id 'net.fabricmc.fabric-loom-remap' version '1.19.7'
         id 'org.jetbrains.kotlin.jvm' version '2.4.10'
     }
 }

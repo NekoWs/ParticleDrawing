@@ -142,7 +142,7 @@ object RecordingCapture {
                         override fun acceptsFailure() = true
                         override fun shouldInformAdmins() = false
                     }
-                    val source = server.createCommandSourceStack().withSource(output).withEntity(player)
+                    val source = requireNotNull(server.createCommandSourceStack()).withSource(output).withEntity(player)
                         .withPosition(playerSource.position).withRotation(playerSource.rotation).withLevel(playerSource.level)
                         .withCallback(CommandResultCallback { ok, result ->
                             callbackSuccess = callbackSuccess || ok

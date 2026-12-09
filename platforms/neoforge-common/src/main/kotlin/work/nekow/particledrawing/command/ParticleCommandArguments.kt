@@ -2,7 +2,6 @@ package work.nekow.particledrawing.command
 
 import com.mojang.brigadier.StringReader
 import com.mojang.brigadier.arguments.ArgumentType
-import com.mojang.brigadier.arguments.StringArgumentType
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -10,7 +9,7 @@ import work.nekow.particledrawing.i18n.translation
 
 /** 完整保留贴图引用、资源路径和逗号坐标；使用原版可同步的字符串参数类型。 */
 internal object ParticleCommandArguments {
-    fun textType(): ArgumentType<String> = StringArgumentType.greedyString()
+    fun textType(): ArgumentType<String> = CommandPlatform.greedyString()
 
     fun text(raw: String): String {
         val value = raw.trim()

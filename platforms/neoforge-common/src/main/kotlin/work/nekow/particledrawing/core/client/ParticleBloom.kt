@@ -37,7 +37,7 @@ internal class ParticleBloom : AutoCloseable {
         val pipeline = pipelines.getOrPut(phase to colorFormat) {
             SceneRenderPipeline.builder()
                 .withLocation(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "particle_bloom/$phase/${colorFormat.name.lowercase()}"))
-                .withVertexShader("core/screenquad")
+                .withVertexShader(PARTICLE_FULLSCREEN_VERTEX_SHADER)
                 .withFragmentShader(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "core/particle_bloom"))
                 .withShaderDefine("PD_BLOOM_PASS", phase)
                 .withBindGroupLayout(BindGroupLayouts.IN_SAMPLER)

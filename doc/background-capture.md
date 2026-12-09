@@ -53,7 +53,7 @@ python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实
 
 ## 单帧截图
 
-`-PpdCaptureDir` 启用开发客户端的截图通道，同时关闭鼠标抓取。26.3 启动时也关闭 SDL 的窗口自动激活。
+`-PpdCaptureDir` 启用开发客户端的截图通道，同时关闭鼠标抓取。26.3 和 26.4 启动时也关闭 SDL 的窗口自动激活。
 需要空闲时继续推进场景的验收存档，在开发客户端的 `options.txt` 中保留 `pauseOnLostFocus:false`。
 常规构建不编译截图工具。
 

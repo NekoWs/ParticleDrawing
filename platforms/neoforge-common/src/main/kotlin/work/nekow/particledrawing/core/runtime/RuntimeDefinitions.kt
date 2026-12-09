@@ -7,6 +7,7 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.storage.LevelResource
 import org.apache.logging.log4j.LogManager
+import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.command.CommandFailureReporter
 import work.nekow.particledrawing.command.CommandParticleRecipes
@@ -150,7 +151,7 @@ internal object RuntimeDefinitions {
 
     /** 按依赖顺序回放 COMMAND 定义；单条失败只记录并计数，不阻塞其它定义。返回失败条数。 */
     private fun replayCommands(server: MinecraftServer): Int {
-        val source = server.createCommandSourceStack()
+        val source = requireNotNull(server.createCommandSourceStack())
         var failures = 0
         for (definition in store.loadOrder()) {
             val command = (definition.source as? DefinitionSource.Command)?.command ?: continue
@@ -164,7 +165,7 @@ internal object RuntimeDefinitions {
         val result = try {
             // 内部命令不能提前回调外层的 return run 或 execute store。
             val isolated = source.withCallback(CommandResultCallback.EMPTY)
-            source.server.commands.dispatcher.execute(command, isolated)
+            CommandPlatform.execute(command, isolated)
         } catch (error: CommandSyntaxException) {
             CommandFailureReporter.report(source, operation, command, error)
             return false

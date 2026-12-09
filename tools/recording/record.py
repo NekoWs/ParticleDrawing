@@ -59,7 +59,7 @@ def parse_args():
                         help="record an MP4, or pack an existing capture directory, and remove raw frames after verification")
     parser.add_argument("--filmstrip", type=filmstrip_count, nargs="?", const=6, metavar="FRAMES",
                         help="sample a recording into a horizontal PNG strip (default: 6 frames)")
-    parser.add_argument("--platform", choices=("1.21.1", "26.2", "26.3"), default="26.3",
+    parser.add_argument("--platform", choices=("1.21.1", "26.2", "26.3", "26.4"), default="26.3",
                         help="Minecraft version for the Gradle development client")
     parser.add_argument("--java-home", type=Path, help="JDK for the client (21 for 1.21.1, 25 for 26.x)")
     parser.add_argument("--instance", type=Path, help="installed game directory or Prism instance directory")

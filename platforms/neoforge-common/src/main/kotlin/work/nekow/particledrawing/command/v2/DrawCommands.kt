@@ -5,6 +5,7 @@ import net.minecraft.commands.arguments.coordinates.Coordinates
 import net.minecraft.commands.arguments.coordinates.LocalCoordinates
 import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.recipe.ComposeFigure
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.api.Color
@@ -51,10 +52,10 @@ internal object DrawCommands {
             local.getPosition(source.withRotation(Vec2(0f, source.rotation.y)))
     }
 
-    private val lowCenter = HorizontalOffset(LocalCoordinates(0.0, 0.3, 4.0))
-    private val raisedCenter = HorizontalOffset(LocalCoordinates(0.0, 1.6, 4.0))
-    private val lineStart = HorizontalOffset(LocalCoordinates(1.5, 1.0, 4.0))
-    private val lineEnd = HorizontalOffset(LocalCoordinates(-1.5, 1.0, 4.0))
+    private val lowCenter = HorizontalOffset(CommandPlatform.localCoordinates(0.0, 0.3, 4.0))
+    private val raisedCenter = HorizontalOffset(CommandPlatform.localCoordinates(0.0, 1.6, 4.0))
+    private val lineStart = HorizontalOffset(CommandPlatform.localCoordinates(1.5, 1.0, 4.0))
+    private val lineEnd = HorizontalOffset(CommandPlatform.localCoordinates(-1.5, 1.0, 4.0))
 
     private val shapes = ComposeFigure.shapes
     private val planes = listOf("xy", "xz", "yz")

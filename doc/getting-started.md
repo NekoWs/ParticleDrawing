@@ -18,6 +18,7 @@
 | 1.21.11 | 21.11.48 | 21 | `particledrawing-neoforge-1.21.11` |
 | 26.2 | 26.2.0.59 | 25 | `particledrawing-neoforge-26.2` |
 | 26.3 | 26.3.0.101 | 25 | `particledrawing-neoforge-26.3` |
+| 26.4 | 26.4.0.0-beta | 25 | `particledrawing-neoforge-26.4` |
 
 NeoForge 和 Fabric 均支持表中的 Minecraft 版本。Fabric 需要安装对应版本的 Fabric API。
 选择对应游戏版本和加载器的 JAR 放入 `mods/`，联机时客户端与服务端安装相同构建。进游戏后执行 `/pdraw` 打开入门帮助。有命令权限时，面向空地，在聊天栏输入下面这条命令就能画一个圆。
