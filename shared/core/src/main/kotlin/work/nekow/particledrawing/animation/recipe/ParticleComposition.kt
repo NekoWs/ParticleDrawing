@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation.recipe
 
+import work.nekow.particledrawing.animation.script.CommandFormulaNames
+
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
 import work.nekow.particledrawing.api.ParticleRecipe
@@ -91,7 +93,7 @@ object ParticleComposition {
                         }
                         val count = integer(1, MAX_SAMPLES)
                         expect("as")
-                        val name = identifier()
+                        val name = identifier(alias = true)
                         val phase = if (kind == "along" && take("phase")) parenthesized() else null
                         Repeat(count, name, block(depth + 1), kind == "along", phase)
                     }
@@ -244,8 +246,9 @@ object ParticleComposition {
         private fun integer(min: Int, max: Int): Int =
             word(Token.NUMBER).toIntOrNull()?.takeIf { it in min..max } ?: fail("expected integer in $min..$max")
 
-        private fun identifier(): String = word(Token.VARIABLE).also {
-            if (!identifierPattern.matches(it) || it in setOf("sample", "time", "path") || it.startsWith("__pd")) {
+        private fun identifier(alias: Boolean = false): String = word(Token.VARIABLE).also {
+            if (!identifierPattern.matches(it) || it in CommandFormulaNames.fixedConstants || it.startsWith("__pd") ||
+                alias && it in setOf("sample", "time", "path")) {
                 fail("invalid composition identifier '$it'")
             }
         }
@@ -302,6 +305,7 @@ object ParticleComposition {
             val sample = temp("mod(i," + draw.samples + ")")
             u = temp("$sample/" + maxOf(1, draw.samples - 1))
             symbols["sample.index"] = sample
+            symbols["sample.ordinal"] = sample
             symbols["sample.u"] = u
             symbols["sample.count"] = draw.samples.toString()
             var stride = count
@@ -456,6 +460,14 @@ object ParticleComposition {
         mixCalls(reference.replace(source) { match ->
             val token = match.value
             if (token.startsWith("__pd")) bad("reserved formula identifier '$token'")
+            var after = match.range.last + 1
+            while (after < source.length && source[after].isWhitespace()) after++
+            val call = source.getOrNull(after) == '('
+            if (call && (token == "rgb" || token == "math.rgb")) return@replace "vec3"
+            if (call && (token.removePrefix("math.") in RecipeExpressions.FUNCTIONS ||
+                token == "mix" || token == "math.mix" || token == "rand01")) return@replace token
+            if (token !in symbols && '.' in token &&
+                (CommandFormulaNames.isQualified(token) || token in RecipeExpressions.INPUTS)) return@replace token
             var root = token
             var replacement: String? = null
             while (root.isNotEmpty()) {
@@ -465,7 +477,6 @@ object ParticleComposition {
             }
             when {
                 replacement != null -> replacement + token.substring(root.length)
-                token == "rgb" -> "vec3"
                 else -> token
             }
         })
@@ -473,7 +484,7 @@ object ParticleComposition {
     // Recipe formulas use the vector lerp method. The authoring form names its two endpoints.
     private fun expr(source: String, symbols: Map<String, String>): String = expressionAliases(source, symbols)
 
-    private val mixStart = Regex("(?<![A-Za-z0-9_.])mix\\s*\\(")
+    private val mixStart = Regex("(?<![A-Za-z0-9_.])(?:math\\.)?mix\\s*\\(")
     private fun mixCalls(expression: String, depth: Int = 0): String {
         if (depth > 24) bad("mix expression is too deeply nested")
         val result = StringBuilder()

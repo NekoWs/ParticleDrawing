@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation.recipe
 
+import work.nekow.particledrawing.animation.script.CommandFormulaNames
+
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
 import work.nekow.particledrawing.api.ParticleEmitterPhases
@@ -31,8 +33,7 @@ object ParticleEmitterBlock {
     internal val visualOutputs = setOf(
         "pos", "pos.x", "pos.y", "pos.z", "color", "color.r", "color.g", "color.b", "color.a", "scale",
     )
-    private val fixed = mapOf("time.ms" to "t", "time.s" to "(t/1000)",
-        "sample.index" to "i", "sample.u" to "u", "sample.count" to "n")
+    private val fixed = mapOf("sample.index" to "sample.ordinal")
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
     private val randomCall = Regex("(?<![A-Za-z0-9_.])rand01\\s*\\(\\s*([0-9]+)\\s*\\)")
 
@@ -117,7 +118,7 @@ object ParticleEmitterBlock {
                 if (!(if (local) locals else keys).add(key)) fail("duplicate '$key' in $section")
                 if (local || section == "state") {
                     if (!identifier.matches(key) || key.startsWith("__pd") ||
-                        key in setOf("let", "sample", "time", "rand01", "rgb", "mix")) fail("invalid identifier '$key'")
+                        key == "let" || key in CommandFormulaNames.fixedConstants) fail("invalid identifier '$key'")
                 }
                 if (static) {
                     appearance[key] = ParticleBlockLook.read(this, key)
@@ -143,7 +144,7 @@ object ParticleEmitterBlock {
             for ((key, source, local) in items) {
                 val formula = randomCall.replace(ParticleComposition.expressionAliases(source, symbols)) { call ->
                     val channel = call.groupValues[1].toIntOrNull() ?: fail("rand01 channel must be in 0..2147483647")
-                    "fract(sin((i+1)*12.9898+($channel+1)*78.233)*43758.5453)"
+                    "fract(sin((sample.ordinal+1)*12.9898+($channel+1)*78.233)*43758.5453)"
                 }
                 if (local) {
                     val id = "__pd_" + phase + "_" + lets.size

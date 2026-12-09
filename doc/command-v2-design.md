@@ -158,6 +158,8 @@
 
 `draw` 的公式以各图元的最终点序提供 `i/n/u`，只接受这些采样变量、常量和允许的公式函数。准备阶段固定本次绘制的随机输入与求值结果，提交直接使用结果。`emitter` 和 `use` 的颜色公式在出生阶段求值，输入与同阶段其他公式一致。每颗粒子只求值一次，RGB 三分量必须在 `0..1`，保留未显式覆盖的 alpha。发射器同时用 `spawn set color.r/g/b` 写相同分量时，报字段冲突。已解析的外观字段按别名归一后合并，尺寸和色源各自为一个合并单元。
 
+固定成员组的 `then expression` 公式可用 `sample.index`、`sample.count`、`sample.u` 读成员信息，`time.ms`、`time.s` 读当前 expression 的时钟。它不是发射器时钟。该入口的裸内置读值 `i`、`n`、`t` 已废弃，当前仅为兼容保留，Release 时移除。`PI`、`E` 等数学常量不可赋值。
+
 ### 3.3 动作与时间轴
 
 ```text
@@ -362,9 +364,9 @@ both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - ag
 - `template`、`use` 和 `emitter edit` 也使用这些声明段，可逐字段覆盖或用 `without` 清除继承的配置。块和单项写法可以混用。
 
 - `spawn`、`move` 和 `both` 可分别写多次，也可在同一段连续写 `set <属性> <公式>`。`both` 的公式在出生和后续逐刻阶段分别求值，各自读取该阶段的输入。属性包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错，`both` 在两个阶段参与检查。
-- 复用样本和配方输入。`i/n/u` 表示采样索引、样本数和采样参数，`t` 是发射器运行毫秒，`age/life/dt` 以刻计。属性和世界输入只在现有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
-- `with variable` 为每个发射器实例提供独立的数值初值。`update set` 只能写入已声明的变量，公式可读这些变量、`t`、`dt` 及只依赖这些输入的 `let`。逐粒子的 `with state`、样本属性和世界查询属于粒子阶段。
-- 每个模拟刻先执行一次 `update`，即使这一刻没有粒子出生。首刻的 `t` 为 0，`dt` 固定为 1。多条更新都读该刻开始时的旧值，全部求值成功后统一提交。随后 `orbit`、`spawn`、`filter`、`kill`、`move` 读取更新后的值。暂停模拟时也暂停更新。
+- 内置输入优先写成带前缀的字段，见下表。属性和世界输入仍只在原有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
+- `with variable` 为每个发射器实例提供独立的数值初值。`update set` 只能写入已声明的变量，公式可读这些变量、`time.ms`、`time.s`、`time.deltaTicks` 及只依赖这些输入的 `let`。逐粒子的 `with state`、样本属性和世界查询属于粒子阶段。
+- 每个模拟刻先执行一次 `update`，即使这一刻没有粒子出生。首刻的 `time.ms` 为 0，`time.deltaTicks` 固定为 1。多条更新都读该刻开始时的旧值，全部求值成功后统一提交。随后 `orbit`、`spawn`、`filter`、`kill`、`move` 读取更新后的值。暂停模拟时也暂停更新。
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
 - 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色提供 RGB 和缺省 alpha，`spawn set color.a` 或 `both set color.a` 可以覆盖 alpha。`look` 的颜色与显式出生 RGB 分量互斥。静态 `look scale` 与出生 `scale` 公式互斥。
 
@@ -372,18 +374,22 @@ both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - ag
 
 | 类别 | 可读字段 |
 | --- | --- |
-| 样本与时钟 | `i` 从 0 开始递增，`n` 是一次采样的点数，`u` 是样本参数。发射器 `t` 为运行毫秒，`age/life/dt` 为游戏刻，`progress` 为寿命比例（无限寿命时为 0） |
+| 样本 | `sample.ordinal` 是从零开始的顺序编号，`sample.count` 是样本数，`sample.u` 是采样参数。平铺发射器已有的 `sample.index` 仍是种子的局部编号，不等同于 `sample.ordinal` |
+| 时钟 | `time.ms` / `time.s` 是发射器运行的毫秒 / 秒；`time.deltaTicks` 是模拟步长（刻）。要读累计整刻，可用 `floor(time.ms / 50)` |
+| 单粒子 | `particle.ageTicks` / `particle.lifeTicks` 是已生存 / 总寿命刻数，`particle.progress` 是寿命比例（无限寿命时为 0） |
 | 相对坐标 | `pos.x/y/z` 为当前位置，`initial.pos.x/y/z` 为出生后的初始位置，`seed.pos.x/y/z` 为原始样本位置。需要世界坐标时用 `world.pos.x/y/z` |
-| 当前外观和运动 | `velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`。RGBA 各分量为 0..1，`light` 为 0..15，`scale` 非负 |
+| 当前外观和运动 | `velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`particle.scale`、`particle.glow`、`particle.light`。RGBA 各分量为 0..1，`light` 为 0..15，`scale` 非负 |
 | 方块与介质 | `world.loaded`、`world.blockLight`、`world.skyLight`、`world.openSky`、`world.inSolid`、`world.inFluid`、`world.flow.x/y/z` |
 | 实体、邻居与力场 | `nearestEntity.exists`、`nearestEntity.offset.x/y/z`。`neighbor.count`、`neighbor.offset.x/y/z`、`neighbor.velocity.x/y/z`。`field.acceleration.x/y/z` |
 | 探测 | 首组为 `probe.hit`、`probe.matches`、`probe.distance`、`probe.normal.x/y/z`、`probe.pos.x/y/z`。第二组起用 `probe1.`、`probe2.` 等前缀 |
 | 事件子配方 | `event.pos.x/y/z`、`event.normal.x/y/z`、`event.velocity.x/y/z`，分别是世界位置、接触法线和入射速度 |
 | 几何采样 | `sample.normal.x/y/z`、`sample.uv.u/v`、`sample.hasUv`，以及 [样本元数据](atomic-runtime.md#5-公式里的采样元数据cp-17) |
 
-常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))` 沿圆周采样，`move set velocity.y "0.03 + 0.01*sin(t/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
+**已废弃（将在 Release 移除）**：平铺发射器公式中的裸内置读值 `i`、`n`、`u`、`t`、`dt`、`age`、`life`、`progress`、`scale`、`glow`、`light` 只为兼容旧命令保留。新命令用上表的带前缀字段。同名局部变量独立于内置读值，不随兼容别名移除；`PI`、`E`、`TAU` 等固定常量仍不能重新定义。新公式可写 `math.pi`、`math.e` 等显式常量。仅废弃读取别名，不改变赋值目标；例如写入粒子缩放仍用 `scale = ...`。此变更不涉及旧 `.pdraw` 动画脚本。
 
-声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。名称也要避开保留属性（如 `age`、`t`）、函数名和已配置的探测输入（如 `probe.hit`）。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
+常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(math.tau*sample.ordinal/sample.count),0,sin(math.tau*sample.ordinal/sample.count))` 沿圆周采样，`move set velocity.y "0.03 + 0.01*sin(time.ms/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
+
+声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。声明名须为裸标识符，可与裸内置读值或函数同名。固定常量不可声明，逐粒子状态名也不能占用粒子输出字段。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
 
 ### 4.4 运行参数与动作
 

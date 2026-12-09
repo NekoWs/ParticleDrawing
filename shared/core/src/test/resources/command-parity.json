@@ -1,0 +1,171 @@
+[
+  {
+    "id": "compose-let-i",
+    "kind": "compose",
+    "source": "{ let i = 2; draw curve vec3(i, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-pos",
+    "kind": "compose",
+    "source": "{ let pos = 2; draw curve vec3(pos, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-PI",
+    "kind": "compose",
+    "source": "{ let PI = 2; draw curve vec3(PI, 0, 0) render points samples 1; }",
+    "reject": "reservedName"
+  },
+  {
+    "id": "compose-let-E",
+    "kind": "compose",
+    "source": "{ let E = 2; draw curve vec3(E, 0, 0) render points samples 1; }",
+    "reject": "reservedName"
+  },
+  {
+    "id": "compose-let-expression",
+    "kind": "compose",
+    "source": "{ let expression = 2; draw curve vec3(expression, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-expr",
+    "kind": "compose",
+    "source": "{ let expr = 2; draw curve vec3(expr, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-b",
+    "kind": "compose",
+    "source": "{ let b = 2; draw curve vec3(b, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-sample",
+    "kind": "compose",
+    "source": "{ let sample = 2; draw curve vec3(sample + sample.index, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-time",
+    "kind": "compose",
+    "source": "{ let time = 2; draw curve vec3(time + time.s, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-path",
+    "kind": "compose",
+    "source": "{ let path = 2; draw curve vec3(path, 0, 0) render points samples 1; }",
+    "expected": [
+      2,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "compose-let-__pd0",
+    "kind": "compose",
+    "source": "{ let __pd0 = 2; draw curve vec3(__pd0, 0, 0) render points samples 1; }",
+    "reject": "reservedName"
+  },
+  {
+    "id": "compose-vector-rotate-x",
+    "kind": "compose",
+    "source": "{ draw curve vec3(0, 1, 0).rotateX(0.5) render points samples 1; }",
+    "expected": [
+      0,
+      0.8775825618903728,
+      0.479425538604203
+    ]
+  },
+  {
+    "id": "emitter-let-age",
+    "kind": "emitter",
+    "source": "pdraw particle emitter parity at ~ ~ ~ sample count 1 let { age = 0.25; } both { pos.x = age; } life 20 burst instanced",
+    "letName": "age",
+    "expected": [
+      0.25,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "emitter-let-sin",
+    "kind": "emitter",
+    "source": "pdraw particle emitter parity at ~ ~ ~ sample count 1 let { sin = 0.25; } both { pos.x = sin; } life 20 burst instanced",
+    "letName": "sin",
+    "expected": [
+      0.25,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "emitter-let-b",
+    "kind": "emitter",
+    "source": "pdraw particle emitter parity at ~ ~ ~ sample count 1 let { b = 0.25; } both { pos.x = b; } life 20 burst instanced",
+    "letName": "b",
+    "expected": [
+      0.25,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "emitter-let-expression",
+    "kind": "emitter",
+    "source": "pdraw particle emitter parity at ~ ~ ~ sample count 1 let { expression = 0.25; } both { pos.x = expression; } life 20 burst instanced",
+    "letName": "expression",
+    "expected": [
+      0.25,
+      0,
+      0
+    ]
+  },
+  {
+    "id": "emitter-let-PI",
+    "kind": "emitter",
+    "source": "pdraw particle emitter parity at ~ ~ ~ sample count 1 let { PI = 0.25; } both { pos.x = PI; } life 20 burst instanced",
+    "letName": "PI",
+    "reject": "reservedName"
+  },
+  {
+    "id": "compose-namespace-math-and-local",
+    "kind": "compose",
+    "source": "{ let sin = 2; draw curve vec3(sin + math.sin(math.pi / 2), 0, 0) render points samples 1; }",
+    "expected": [
+      3,
+      0,
+      0
+    ]
+  }
+]

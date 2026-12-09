@@ -199,16 +199,16 @@ class ParticleRecipeRuntimeTest {
         assertContains(text.resolve(Locale.ENGLISH), "gain")
     }
 
-    @Test fun `探测键只在对应探测组实际配置时保留`() {
-        val spec = recipe().copy(state = mapOf("probe1" to 1.0))
+    @Test fun `探测属性和同名裸变量互不干扰`() {
+        val spec = recipe().copy(state = mapOf("probe1" to 1.0),
+            birth = mapOf("pos.x" to "probe1 + probe1.distance"))
         val probe = ParticleProbe(4.0)
-        spec.copy(probes = listOf(probe)).validate()
-        val ex = assertFailsWith<IllegalArgumentException> {
-            spec.copy(probes = listOf(probe, probe)).validate()
+        assertFailsWith<IllegalArgumentException> { spec.copy(probes = listOf(probe)).validate() }
+        for (preferFast in listOf(true, false)) {
+            val runtime = RecipeRuntime(spec.copy(probes = listOf(probe, probe)), burst = true, preferFast = preferFast)
+            runtime.tick()
+            assertEquals(5.0, runtime.particles.single().x, "preferFast=$preferFast")
         }
-        val text = (ex as LocalizedFailure).text
-        assertEquals("particledrawing.error.expression.probe_name", text.key)
-        assertEquals(listOf("state", "probe1"), text.arguments)
     }
 
     @Test fun `公式语法错误包含字段和具体位置`() {

@@ -1,5 +1,9 @@
 package work.nekow.particledrawing.api
 
+import work.nekow.particledrawing.animation.script.BuiltinRegistry
+import work.nekow.particledrawing.animation.script.CommandFormulaNames
+import work.nekow.particledrawing.animation.script.bindFormulaMembers
+import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.script.ScriptRuntime
 import work.nekow.particledrawing.animation.script.Vec3 as ScriptVec3
@@ -44,7 +48,15 @@ internal data class CurveSampling(
     /** Parameter indices stay in insertion order; only interval traversal uses sorted parameters. */
     class Cursor internal constructor(private val sampling: CurveSampling, initial: List<Double>) {
         private val parameters = ArrayList(initial)
-        private val runner = formula { ScriptRuntime.ExpressionRunner(sampling.expression) }
+        private val runner = formula {
+            val node = parseExpression(sampling.expression).bindFormulaMembers(
+                methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) },
+            ) { path, origin ->
+                // Adaptive probes have a parameter but no final index or sample count.
+                CommandFormulaNames.bind(path, origin, mapOf("sample.u" to "u", "time.ms" to "t"), clock = "t")
+            }
+            ScriptRuntime.ExpressionRunner(node)
+        }
         private val variables = hashMapOf<String, Any?>()
         private val context = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, variables)
 

@@ -17,12 +17,13 @@ internal fun AssignTarget.formulaName(): String? = when (this) {
 
 internal fun Node.bindFormulaMembers(
     checkCall: (VarNode) -> Unit = {},
+    methodFunction: (MethodNode) -> String? = { null },
     resolve: (String, Node) -> Node?,
 ): Node {
     if (this is VarNode || this is MemberNode || this is CompNode) {
         memberPath()?.let { resolve(it, this) }?.let { return it }
     }
-    fun bind(node: Node) = node.bindFormulaMembers(checkCall, resolve)
+    fun bind(node: Node) = node.bindFormulaMembers(checkCall, methodFunction, resolve)
     return when (this) {
         is UnaryNode -> UnaryNode(op, bind(operand), line, col)
         is BinaryNode -> BinaryNode(op, bind(left), bind(right), line, col)
@@ -39,7 +40,11 @@ internal fun Node.bindFormulaMembers(
             val function = if (callee is VarNode) callee.also(checkCall) else bind(callee)
             CallNode(function, args.map(::bind), line, col)
         }
-        is MethodNode -> MethodNode(bind(obj), method, args.map(::bind), line, col)
+        is MethodNode -> {
+            val function = methodFunction(this)
+            if (function == null) MethodNode(bind(obj), method, args.map(::bind), line, col)
+            else CallNode(VarNode(function, line, col), args.map(::bind), line, col)
+        }
         else -> this
     }
 }

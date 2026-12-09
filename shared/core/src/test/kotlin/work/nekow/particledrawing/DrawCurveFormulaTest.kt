@@ -2,7 +2,6 @@ package work.nekow.particledrawing
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.script.Vec3
@@ -14,10 +13,11 @@ class DrawCurveFormulaTest {
     fun curveBindsStandaloneAndSampleCoordinates() {
         val expressions = RecipeExpressions(ParticleRecipe(ParticleSampling.count(1)))
         val formula = "vec3(sample.index + i, sample.u + u, sample.count + n)"
-        val evaluate = expressions.drawVector(formula, curve = true)
-        assertEquals(listOf(Vec3(0.0, 0.0, 6.0), Vec3(2.0, 1.0, 6.0), Vec3(4.0, 2.0, 6.0)),
-            List(3) { evaluate(it, 3, it / 2.0) })
-        assertFailsWith<IllegalArgumentException> { expressions.drawVector(formula) }
+        for (curve in listOf(true, false)) {
+            val evaluate = expressions.drawVector(formula, curve = curve)
+            assertEquals(listOf(Vec3(0.0, 0.0, 6.0), Vec3(2.0, 1.0, 6.0), Vec3(4.0, 2.0, 6.0)),
+                List(3) { evaluate(it, 3, it / 2.0) }, "curve=$curve")
+        }
     }
 
     @Test

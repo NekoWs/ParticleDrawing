@@ -27,6 +27,9 @@ class GroupFormulaInputs(private val handles: Map<String, Int>) {
             val target = statement.target
             val names = if (target is UnpackTarget) target.names else listOfNotNull(target.formulaName())
             for (name in names) {
+                if (name in CommandFormulaNames.fixedConstants) {
+                    throw ScriptException("cannot assign to formula constant '$name'", target.line, target.col)
+                }
                 if (name in removedOutputs || name == "position") {
                     throw ScriptException("old formula output '$name'; use named particle properties", target.line, target.col)
                 }
@@ -42,7 +45,7 @@ class GroupFormulaInputs(private val handles: Map<String, Int>) {
         if (call.name.startsWith("get_entity_") || call.name.startsWith("get_world_")) {
             throw ScriptException("use entity.<binding>.<property> or world.<property>", call.line, call.col)
         }
-    }) { path, node ->
+    }, methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) }) { path, node ->
         fun read(name: String, key: InputKey): String {
             inputs.putIfAbsent(name, key)
             return name
@@ -67,15 +70,19 @@ class GroupFormulaInputs(private val handles: Map<String, Int>) {
                     VarNode(read(path, InputKey.Entity(index, prop)), node.line, node.col)
                 }
             }
+            particle && path == "sample.u" -> parseExpression("i / max(1, n - 1)")
             particle && path in Reg.ATTR_SLOTS -> VarNode(path, node.line, node.col)
             particle && path in groupVectors -> formulaValue(
                 groupVectors.getValue(path), node, if (path == "color") "color" else "vec3",
             )
-            else -> null
+            else -> CommandFormulaNames.bind(path, node, if (particle) groupContext else emptyMap(), clock = if (particle) "t" else null)
         }
     }
 
     companion object {
+        private val groupContext = mapOf(
+            "sample.index" to "i", "sample.ordinal" to "i", "sample.count" to "n", "time.ms" to "t",
+        )
         private val removedOutputs = setOf("x", "y", "z", "r", "g", "b", "a", "vx", "vy", "vz", "sc")
 
         private val entityVectors = mapOf(

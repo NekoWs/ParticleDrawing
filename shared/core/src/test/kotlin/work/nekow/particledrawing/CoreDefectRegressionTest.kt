@@ -60,12 +60,16 @@ class CoreDefectRegressionTest {
             runtime.tick()
             assertEquals(7.0, runtime.particles.single().value("pos.x"), "preferFast=$preferFast")
         }
-        // 命名空间根不能被用户变量覆盖。
-        assertFailsWith<Exception> {
-            work.nekow.particledrawing.api.ParticleRecipe(
-                seeds = listOf(work.nekow.particledrawing.api.ParticleSeed(work.nekow.particledrawing.math.Vec3.ZERO)),
-                variables = mapOf("world" to 1.0),
-            ).validate()
+        // 通配的裸名与明确限定的原始点位可以独立读取。
+        val qualified = recipe.copy(
+            variables = mapOf("sample" to 7.0, "world" to 11.0),
+            birth = mapOf("pos.x" to "sample + sample.face", "pos.y" to "world + world.pos.y"),
+        )
+        for (preferFast in listOf(true, false)) {
+            val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(qualified, burst = true, preferFast = preferFast)
+            runtime.tick()
+            assertEquals(10.0, runtime.particles.single().value("pos.x"), "preferFast=$preferFast")
+            assertEquals(11.0, runtime.particles.single().value("pos.y"), "preferFast=$preferFast")
         }
     }
 }

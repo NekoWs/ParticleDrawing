@@ -152,12 +152,12 @@ class RecipeRuntime(
     private fun rebuildLayout() {
         listens.fill(false)
         for (rule in recipe.emissions) listens[rule.event.ordinal] = true
-        val persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS && it !in recipe.emitterUpdate }
+        val persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS && !expressions.isRuntimeVariableSlot(it) }
         checkSlots = persistent.values.toIntArray()
         checkNames = persistent.keys.toTypedArray()
     }
 
-    private fun variableSlots() = recipe.emitterUpdate.keys.map { it to expressions.slots.slot(it) }
+    private fun variableSlots() = recipe.emitterUpdate.keys.map { it to expressions.variableSlot(it) }
 
     private fun writeVariables(regs: DoubleArray) {
         for ((name, slot) in variableSlots) regs[slot] = variables.getValue(name)
@@ -629,8 +629,7 @@ class RecipeRuntime(
     }
 
     private fun storeOutputs(p: Particle, outputs: Map<String, Double>) {
-        val slots = expressions.slots.map
-        for ((name, value) in outputs) p.regs[slots[name] ?: continue] = value
+        for ((name, value) in outputs) p.regs[expressions.outputSlot(name) ?: continue] = value
     }
 
     /** 域查询写入复用表，粒子自身属性由配方直接读取寄存器。 */
@@ -670,7 +669,7 @@ class RecipeRuntime(
         regs[RecipeExpressions.SX] = seed.position.x
         regs[RecipeExpressions.SY] = seed.position.y
         regs[RecipeExpressions.SZ] = seed.position.z
-        for ((name, value) in recipe.state) regs[expressions.slots.slot(name)] = value
+        for ((name, value) in recipe.state) regs[expressions.stateSlot(name)] = value
     }
 
     /** 对选中的现存成员执行一次修改或删除，不改变以后出生的粒子。 */
