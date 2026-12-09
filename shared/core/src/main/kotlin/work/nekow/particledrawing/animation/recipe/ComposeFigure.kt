@@ -23,9 +23,16 @@ class ComposeFigure private constructor(
     private val text: String?,
     private val facing: String,
     val pointset: String?,
+    private val grid: ProceduralSamples.Grid? = null,
 ) {
+    internal val gridSize: Int? get() = grid?.size
+
     fun seeds(samples: Int, count: Int, resolvePointSet: (String) -> List<Vec3>): List<ParticleSeed> {
         require(count in 1..ParticleComposition.MAX_SAMPLES && samples in 1..count && count % samples == 0)
+        grid?.let {
+            require(samples == it.size)
+            return if (count == samples) it else ProceduralSamples.Selection(it, count)
+        }
         val geometry = points(samples, resolvePointSet)
         val selected = if (geometry.size <= samples) geometry else List(samples) {
             geometry[(progress(it, samples) * (geometry.size - 1)).roundToInt()]
@@ -173,6 +180,15 @@ class ComposeFigure private constructor(
                 return value
             }
             fun vector() = Vec3(number("position"), number("position"), number("position"))
+            if (shape == "grid") {
+                expect("from")
+                val min = vector()
+                expect("to")
+                val max = vector()
+                expect("step")
+                val grid = ProceduralSamples.Grid(min, max, number("step", Double.MIN_VALUE))
+                return ComposeFigure(shape, Vec3.ZERO, Vec3.ZERO, emptyMap(), "xz", false, false, null, "south", null, grid)
+            }
             val dimensions = LinkedHashMap<String, Double>()
             fun size(key: String, fallback: Double, min: Double = 0.0) {
                 dimensions[key] = if (take(key)) number(key, min) else fallback

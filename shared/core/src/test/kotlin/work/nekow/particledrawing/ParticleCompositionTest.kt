@@ -2,8 +2,10 @@ package work.nekow.particledrawing
 
 import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
+import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.math.Vec3
 import kotlin.math.PI
 import kotlin.math.cos
@@ -287,13 +289,14 @@ class ParticleCompositionTest {
         val full = ParticleComposition.completion(prefix)
         assertEquals(prefix.length, full?.first)
         assertEquals(listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle", "hexagram", "rect",
-            "sphere", "cuboid", "text", "sin", "expr", "pointset", "curve", "path"), full?.second)
+            "sphere", "cuboid", "text", "sin", "expr", "pointset", "curve", "path", "grid"), full?.second)
         assertEquals(prefix.length to listOf("cuboid", "curve"), ParticleComposition.completion(prefix + "cu"))
         assertEquals(null, ParticleComposition.completion("{ draw"))
         assertEquals(null, ParticleComposition.completion("{ draw curve vec3("))
         val afterFormula = "{ draw curve vec3(0) "
         assertEquals(afterFormula.length to listOf("render"), ParticleComposition.completion(afterFormula + "r"))
         assertEquals(afterFormula.length to listOf("offset"), ParticleComposition.completion(afterFormula + "o"))
+        assertEquals(afterFormula.length to listOf("where"), ParticleComposition.completion(afterFormula + "w"))
     }
 
     @Test
@@ -309,6 +312,119 @@ class ParticleCompositionTest {
         val circle = evaluate(expressions(plan.batches[1]), 1, 3, 0.0)
         assertEquals(-2.0, circle.getValue("pos.x"), 1e-9)
         assertEquals(-3.0, circle.getValue("pos.z"), 1e-9)
+    }
+
+    @Test
+    fun conditionalRingBakesItsLocalMaskOnce() {
+        val batch = batch("""{
+            draw grid from -4 0 -4 to 4 0 4 step 0.2
+                where (length(sample.pos) >= 2 && length(sample.pos) <= 4)
+                render points { look { alpha = sample.u; } }
+        }""")
+        val seeds = batch.resolveSeeds { error("pointset not expected") }
+        assertEquals(1681, batch.count)
+        val expected = ParticleSampling.gridSequence(Vec3(-4.0, 0.0, -4.0), Vec3(4.0, 0.0, 4.0), 0.2)
+            .filter { it.position.length() in 2.0..4.0 }
+        assertEquals(expected, seeds)
+        assertEquals(listOf(20, 55, 56), seeds.take(3).map { it.localIndex })
+        val runtime = runtime(batch)
+        runtime.tick()
+        assertEquals(expected.map { it.position }, runtime.particles.map { it.position })
+        for ((particle, seed) in runtime.particles.zip(seeds)) {
+            assertEquals(seed.u, particle.value("color.a"), 1e-12)
+        }
+        assertEquals("true", runtime.recipe.where)
+    }
+
+    @Test
+    fun filteredCurvesKeepTheirFirstFrameSelectionAndOriginalLocalMetadata() {
+        val source = """{
+            repeat 2 as row {
+                let chosen = row.index + 1;
+                draw curve vec3(sample.index + 10 * time.s, 0, 0)
+                    offset local.y (10 * row.index)
+                    where (sample.pos.x == chosen && sample.ordinal == sample.index)
+                    render points samples 4 { look { alpha = sample.u; scale = sample.count; } }
+            }
+        }"""
+        for (fast in listOf(false, true)) {
+            val runtime = runtime(batch(source), fast)
+            runtime.tick()
+            assertEquals(listOf(1, 6), runtime.particles.map { it.seed.localIndex })
+            assertEquals(listOf(Vec3(1.0, 0.0, 0.0), Vec3(2.0, 10.0, 0.0)), runtime.particles.map { it.position })
+            for (step in 1..5) runtime.tick()
+            assertEquals(listOf(1, 6), runtime.particles.map { it.seed.localIndex })
+            assertTrue(runtime.particles.first().x > 2.0) // the rejected samples have not been swapped in
+            val (first, second) = runtime.particles
+            assertEquals(1 / 3.0, first.value("color.a"), 1e-12)
+            assertEquals(2 / 3.0, second.value("color.a"), 1e-12)
+            assertEquals(4.0, first.value("scale"))
+        }
+    }
+
+    @Test
+    fun gridNativeCardinalityOrderAndSparseSelectionsStayProcedural() {
+        val regular = batch("{ draw grid from 0 0 0 to 0.7 1 1 step 0.5 render points }")
+        val actual = regular.resolveSeeds { error("pointset not expected") }
+        assertTrue(actual is ProceduralSamples.Grid)
+        assertEquals(18, actual.size)
+        assertEquals(listOf(Vec3.ZERO, Vec3(0.5, 0.0, 0.0), Vec3(0.0, 0.5, 0.0)),
+            actual.take(3).map { it.position })
+        assertEquals(Vec3(0.5, 1.0, 1.0), actual.last().position)
+
+        val sparse = batch("""{
+            draw grid from 0 0 0 to 100000 0 0 step 1
+                where (sample.index == 0 || sample.index == 7 || sample.index == 8 || sample.index == 65536 || sample.index == 100000)
+                render points
+        }""")
+        val sparseSeeds = sparse.resolveSeeds { error("pointset not expected") }
+        assertTrue(sparseSeeds is ProceduralSamples.Selection)
+        val expected = listOf(0, 7, 8, 65536, 100000)
+        assertEquals(expected, sparseSeeds.map { it.localIndex })
+        val mask = checkNotNull(sparseSeeds.mask())
+        assertEquals(12501, mask.size)
+        assertEquals(sparseSeeds, ProceduralSamples.Selection.fromMask(sparseSeeds.source, sparse.count, expected.size, mask))
+        val badTail = mask.clone().also { it[it.lastIndex] = (it.last().toInt() or 0x80).toByte() }
+        assertFailsWith<IllegalArgumentException> {
+            ProceduralSamples.Selection.fromMask(sparseSeeds.source, sparse.count, expected.size + 1, badTail)
+        }
+    }
+
+    @Test
+    fun pointsetFilterReadsBeforePlacementAndEmptyResultsAreValid() {
+        val points = listOf(Vec3(1.0, 0.0, 0.0), Vec3(2.0, 0.0, 0.0), Vec3(3.0, 0.0, 0.0))
+        val (filtered, empty) = ParticleComposition.parse("""{
+            transform rotate_y(time.s);
+            draw pointset cloud offset local.x (10) where (sample.pos.x == 2) render points samples 3;
+            draw dot where (false) render points samples 1
+        }""").batches
+        assertEquals(listOf(1), filtered.resolveSeeds { name -> assertEquals("cloud", name); points }.map { it.localIndex })
+        assertTrue(empty.resolveSeeds { error("pointset not expected") }.isEmpty())
+    }
+
+    @Test
+    fun illegalWhereAndGridArgumentsFailClearly() {
+        for (draw in listOf(
+            "draw line from 0 0 0 to 4 0 0 where (true) render ribbon samples 3",
+            "draw grid from 0 0 0 to 1 0 0 step 1 render ribbon",
+            "draw grid from 0 0 0 to 1 0 0 step 1 render points samples 2",
+            "draw grid from 1 0 0 to 0 0 0 step 1 render points",
+            "draw grid from 0 0 0 to 1 0 0 step 0 render points",
+            "draw grid from 0 0 0 to 1048576 0 0 step 1 where (false) render points",
+        )) assertFailsWith<IllegalArgumentException>(draw) { batch("{ $draw }") }
+        for (predicate in listOf("time.ms > 0", "clock > 0", "rand() > 0", "world.blockLight > 0", "i > 0", "seed.pos.x", "1 / 0", "vec3(1)", "vec3(1,0,0)", "sqrt(-1)")) {
+            val b = batch("{ let clock = time.s; draw dot where ($predicate) render points samples 1 }")
+            assertFailsWith<IllegalArgumentException>(predicate) { b.resolveSeeds { error("pointset not expected") } }
+        }
+    }
+
+    private fun batch(source: String) = ParticleComposition.parse(source).batches.single()
+
+    private fun runtime(batch: ParticleComposition.Batch, fast: Boolean = true): RecipeRuntime {
+        val seeds = batch.resolveSeeds { error("pointset not expected") }
+        val recipe = ParticleRecipe(seeds, rate = seeds.size, maxAlive = seeds.size, lets = batch.lets, birth = batch.outputs, motion = batch.outputs)
+        recipe.validate()
+        return RecipeRuntime(recipe, burst = true, preferFast = fast)
     }
 
     private fun expressions(batch: ParticleComposition.Batch) = RecipeExpressions(

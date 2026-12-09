@@ -224,34 +224,37 @@ internal object EmitterCommands {
             val anchor = RecipeAnchor(location.getPosition(source))
             val launch = Launch(burst = true)
             val previous = CommandParticleRecipes.snapshot(dimension).filterValues { it.composition == name }
-            val intended = plan.batches.mapIndexed { index, batch ->
+            val intended = plan.batches.mapIndexedNotNull { index, batch ->
                 val key = if (index == 0) name else "$name." + (index + 1)
-                requireLocalized(key.length <= 64) { translation("error.compose.name_length") }
-                val old = CommandParticleRecipes.find(dimension, key)
-                requireLocalized(old == null || old.composition == name || index == 0 && old.composition == null) {
-                    translation("error.compose.name_collision", key)
-                }
                 val look = if (batch.strand != 0 && "glow" !in batch.look) {
                     batch.look + ("glow" to "additive")
                 } else batch.look
                 val appearance = blockAppearance(look)
                 val seeds = try {
-                    batch.figure?.seeds(batch.samples, batch.count) { pointset ->
-                        PointSets.get(source.level, pointset).points.points
-                    } ?: ParticleSampling.countSequence(batch.count)
+                    batch.resolveSeeds { pointset -> PointSets.get(source.level, pointset).points.points }
                 } catch (error: IllegalArgumentException) {
                     throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
                 }
+                // Even an empty selection validates its appearance and formulas, but
+                // it creates no emitter and does not claim another effect's name.
+                val recipeCount = maxOf(1, seeds.size)
                 val draft = Draft(
-                    anchor = anchor, count = batch.count, composition = name, rawBirth = batch.outputs,
+                    anchor = anchor, count = seeds.size, composition = name, rawBirth = batch.outputs,
+                    sampling = CommandParticleRecipes.Sampling.COMPOSE,
                     appearance = LinkedHashMap(appearance),
                     recipe = ParticleRecipe(
-                        seeds = seeds, strandSamples = batch.strand,
-                        lifetime = plan.lifetime, rate = batch.count, maxAlive = batch.count,
+                        seeds = seeds.ifEmpty { ParticleSampling.countSequence(1) }, strandSamples = batch.strand,
+                        lifetime = plan.lifetime, rate = recipeCount, maxAlive = recipeCount,
                         lets = batch.lets, motion = batch.outputs,
                     ),
                 )
                 draft.prepareRecipe()
+                if (seeds.isEmpty()) return@mapIndexedNotNull null
+                requireLocalized(key.length <= 64) { translation("error.compose.name_length") }
+                val old = CommandParticleRecipes.find(dimension, key)
+                requireLocalized(old == null || old.composition == name || index == 0 && old.composition == null) {
+                    translation("error.compose.name_collision", key)
+                }
                 key to draft
             }
             val replacing = (previous.values + intended.mapNotNull { (key, _) ->

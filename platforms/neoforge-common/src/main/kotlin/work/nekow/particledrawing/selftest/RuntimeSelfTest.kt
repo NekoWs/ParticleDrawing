@@ -280,9 +280,41 @@ object RuntimeSelfTest {
                                 Vec3(1.0 / 12, -7.0 / 12, 0.0))
                             actual.size == expected.size && actual.zip(expected).all { (a, b) -> a.distanceTo(b) < 1e-10 }
                         } &&
-                        candidates("$root { draw ") == candidates("pdraw particle draw ")
+                        candidates("$root { draw ") == candidates("pdraw particle draw ") + "grid"
                 } finally {
                     CommandParticleRecipes.remove(dimension, listOf(name, curveName, textName).filter {
+                        CommandParticleRecipes.find(dimension, it) != null
+                    })
+                }
+            }
+
+            check("组合网格条件采样保留原始序号且不再筛选动画") {
+                val name = "where_grid"
+                val second = "$name.2"
+                val root = "pdraw particle compose $name at 0 0 0"
+                val draw = "draw grid from 0 0 0 to 4 0 0 step 1 " +
+                    "offset local.y (time.s) where (sample.pos.x > 0 && sample.index % 2 == 0) " +
+                    "render points { look { alpha = sample.u; } }"
+                val empty = "draw dot where (false) render points samples 1"
+                try {
+                    if (run("$root { $empty; $draw } dryrun") != 1 ||
+                        CommandParticleRecipes.find(dimension, second) != null ||
+                        run("$root { $empty; $draw }") != 1 ||
+                        CommandParticleRecipes.find(dimension, name) != null) return@check false
+                    val definition = CommandParticleRecipes.get(dimension, second)
+                    val recipe = definition.recipe
+                    if (recipe.seeds.map { it.localIndex } != listOf(2, 4) ||
+                        recipe.rate != 2 || recipe.maxAlive != 2 || recipe.where != "true") return@check false
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(recipe, burst = true)
+                    runtime.tick()
+                    if (runtime.particles.map { it.x } != listOf(2.0, 4.0) ||
+                        runtime.particles.map { it.value("color.a") } != listOf(0.5, 1.0)) return@check false
+                    repeat(4) { runtime.tick() }
+                    if (runtime.particles.size != 2 || runtime.particles.any { it.y <= 0.0 }) return@check false
+                    if (run("pdraw particle burst $second") != 1 || definition.recipe.seeds !== recipe.seeds) return@check false
+                    run("$root { $empty; $empty }") == 0 && CommandParticleRecipes.find(dimension, second) == null
+                } finally {
+                    CommandParticleRecipes.remove(dimension, listOf(name, second).filter {
                         CommandParticleRecipes.find(dimension, it) != null
                     })
                 }

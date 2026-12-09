@@ -2,6 +2,7 @@ package work.nekow.particledrawing.animation.recipe
 
 import work.nekow.particledrawing.animation.script.*
 import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ParticleSeed
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.localizedError
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -619,22 +620,6 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         return value
     }
 
-    /** let 可以留向量/矩阵，给后面的公式按分量用；其它类型不能继续参与算术。 */
-    private fun finiteLet(name: String, value: Any?): Any {
-        val ok = when (value) {
-            is Double -> value.isFinite()
-            is ColorVal -> listOf(value.r, value.g, value.b, value.a).all(Double::isFinite)
-            is Vec2 -> value.x.isFinite() && value.y.isFinite()
-            is Vec3 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite()
-            is Vec4 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite() && value.w.isFinite()
-            is Mat3 -> value.m.all { row -> row.size == 3 && row.all(Double::isFinite) }
-            is Mat4 -> value.m.all { row -> row.size == 4 && row.all(Double::isFinite) }
-            is Boolean -> true
-            else -> false
-        }
-        requireLocalized(ok) { translation("error.expression.let_type", name) }
-        return value as Any
-    }
 
     private fun validate(
         root: Node,
@@ -698,7 +683,105 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         }
     }
 
+    /** Pure birth-time predicate evaluated over candidates, not installed in the particle runtime. */
+    internal class ComposePredicate(
+        definitions: Map<String, String>, predicate: String, private val position: String,
+    ) {
+        private val values = ExpressionValues()
+        private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
+        private val candidateInputs = COMPOSE_SEED.toSet() + COMPOSE_ORDINAL
+        private val condition: ScriptRuntime.ExpressionRunner
+        private val lets: List<StaticLet>
+        private val ordinal: Int
+        private val xyz: IntArray
+        private val readsSeed: Boolean
+
+        init {
+            // Gather only the transitive inputs of the predicate. Other lets can still
+            // animate appearance/position at runtime without entering this static pass.
+            val parsed = hashMapOf<String, Pair<Node, Set<String>>>()
+            fun parse(source: String): Pair<Node, Set<String>> {
+                val node = parseFormula(source, emptyList())
+                val references = linkedSetOf<String>()
+                require(visitFormula(node, { it in definitions || it in candidateInputs || it == "t" },
+                    references = references, bind = values::slot)) {
+                    "compose where: unseeded randomness cannot select points"
+                }
+                return node to references
+            }
+            val root = formulaAt("compose where") {
+                val (node, references) = parse(predicate)
+                val pending = ArrayDeque(references.map { it to false })
+                val checked = hashSetOf<Pair<String, Boolean>>()
+                while (pending.isNotEmpty()) {
+                    val (name, allowTime) = pending.removeLast()
+                    if (name == "t") {
+                        require(allowTime) {
+                            "compose where: predicate must be static; time is only available via first-frame sample.pos"
+                        }
+                    } else if (name in definitions) {
+                        val nextAllowTime = allowTime || name == position
+                        if (checked.add(name to nextAllowTime)) {
+                            val (_, needed) = parsed.getOrPut(name) { parse(definitions.getValue(name)) }
+                            for (reference in needed) pending.addLast(reference to nextAllowTime)
+                        }
+                    }
+                }
+                node
+            }
+            condition = ScriptRuntime.ExpressionRunner(root, ctx, values.items)
+            // Lowering emits definitions in dependency order; sample.pos is appended last.
+            lets = definitions.keys.mapNotNull { name ->
+                parsed[name]?.let { (node, _) -> StaticLet(name, values.slot(name), ScriptRuntime.ExpressionRunner(node, ctx, values.items)) }
+            }
+            ordinal = values.indexOf(COMPOSE_ORDINAL)
+            xyz = COMPOSE_SEED.map(values::indexOf).toIntArray()
+            readsSeed = xyz.any { it >= 0 }
+            values.setNumber(values.indexOf("t"), 0.0)
+        }
+
+        fun test(index: Int, source: List<ParticleSeed>): Boolean {
+            values.setNumber(ordinal, index.toDouble())
+            if (readsSeed) {
+                val p = source[index % source.size].position
+                values.setNumber(xyz[0], p.x)
+                values.setNumber(xyz[1], p.y)
+                values.setNumber(xyz[2], p.z)
+            }
+            for ((name, slot, runner) in lets) values.items[slot] = finiteLet(name, runner.evalAny(ctx))
+            return when (val result = condition.evalAny(ctx)) {
+                is Boolean -> result
+                is Double -> {
+                    require(result.isFinite()) { "compose where: candidate $index produced a non-finite condition" }
+                    result != 0.0
+                }
+                else -> throw IllegalArgumentException("compose where: candidate $index must produce a number or boolean")
+            }
+        }
+
+        private data class StaticLet(val name: String, val slot: Int, val runner: ScriptRuntime.ExpressionRunner)
+    }
+
     companion object {
+        internal const val COMPOSE_ORDINAL = "__pdCandidate"
+        internal val COMPOSE_SEED = listOf("__pdSeedX", "__pdSeedY", "__pdSeedZ")
+        /** let 可以留向量/矩阵，给后面的公式按分量用；其它类型不能继续参与算术。 */
+        private fun finiteLet(name: String, value: Any?): Any {
+            val ok = when (value) {
+                is Double -> value.isFinite()
+                is ColorVal -> listOf(value.r, value.g, value.b, value.a).all(Double::isFinite)
+                is Vec2 -> value.x.isFinite() && value.y.isFinite()
+                is Vec3 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite()
+                is Vec4 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite() && value.w.isFinite()
+                is Mat3 -> value.m.all { row -> row.size == 3 && row.all(Double::isFinite) }
+                is Mat4 -> value.m.all { row -> row.size == 4 && row.all(Double::isFinite) }
+                is Boolean -> true
+                else -> false
+            }
+            requireLocalized(ok) { translation("error.expression.let_type", name) }
+            return value as Any
+        }
+
         private const val LOCAL_PREFIX = "\$pd_local_"
         private val qualifiedProbe = Regex("""probe(?:[1-9][0-9]*)?\.(?:hit|matches|distance|(?:normal|pos)(?:\.[xyz])?)""")
 

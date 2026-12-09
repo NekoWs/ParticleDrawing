@@ -104,6 +104,65 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
         }
     }
 
+    /**
+     * A potentially tiled source with a baked ordered subset of its original candidates.
+     * Compact scheduling indices do not replace the metadata of the original candidates.
+     */
+    class Selection private constructor(
+        val source: ProceduralSamples,
+        val candidates: Int,
+        private val ordinals: IntArray?,
+        private val packed: ByteArray?,
+    ) : ProceduralSamples() {
+        constructor(source: ProceduralSamples, candidates: Int) : this(source, candidates, null, null)
+
+        init {
+            require(source is Count || source is Geometry || source is Grid)
+            require(candidates in 1..ParticleRecipe.MAX_RATE && candidates % source.size == 0)
+            if (ordinals != null) {
+                require(ordinals.isNotEmpty() && ordinals.size <= candidates)
+                var previous = -1
+                for (ordinal in ordinals) {
+                    require(ordinal > previous && ordinal < candidates)
+                    previous = ordinal
+                }
+            }
+        }
+
+        override val size: Int get() = ordinals?.size ?: candidates
+        override val descriptor = listOf("selection", source.descriptor, candidates, ordinals?.asList().orEmpty())
+
+        override fun get(index: Int): ParticleSeed {
+            checkIndex(index)
+            val ordinal = ordinals?.get(index) ?: index
+            val seed = source[ordinal % source.size]
+            return seed.copy(u = ordinal.toDouble() / maxOf(1, candidates - 1), localIndex = ordinal)
+        }
+
+        fun mask(): ByteArray? = packed?.copyOf()
+
+        companion object {
+            fun maskSize(candidates: Int): Int = (candidates + 7) ushr 3
+
+            fun fromMask(source: ProceduralSamples, candidates: Int, size: Int, mask: ByteArray): Selection {
+                require(candidates in 1..ParticleRecipe.MAX_RATE && size in 1..candidates)
+                require(mask.size == maskSize(candidates))
+                val selected = IntArray(size)
+                var cursor = 0
+                for ((byte, raw) in mask.withIndex()) {
+                    var bits = raw.toInt() and 0xFF
+                    while (bits != 0) {
+                        require(cursor < size)
+                        selected[cursor++] = byte * 8 + Integer.numberOfTrailingZeros(bits)
+                        bits = bits and (bits - 1)
+                    }
+                }
+                require(cursor == size)
+                return Selection(source, candidates, selected, mask.copyOf())
+            }
+        }
+    }
+
     class Range(val begin: Double, val end: Double, val step: Double) : ProceduralSamples() {
         override val size = axisSize(begin, end, step, "error.sampling.range")
         override val descriptor = listOf(begin, end, step)

@@ -32,9 +32,23 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
 }
 ```
 
+## 条件采样
+
+`draw grid` 按固定间距取样；`where (<条件>)` 只保留满足条件的候选点。下面填出内半径 2 格、外半径 4 格的平面圆环：
+
+```text
+/pdraw particle compose ring_floor at ~ ~0.1 ~ { draw grid from -4 0 -4 to 4 0 4 step 0.2 where (length(sample.pos) >= 2 && length(sample.pos) <= 4) render points }
+```
+
+- 网格各轴共享正步长，端点能踩到时包含，不足一步时不补点。上下界相同时保留该轴的一层。与发射器的 `sample grid` 一致，X 最先变化，其次 Y，最后 Z。网格自带样本数，不额外写 `samples`。
+- `where` 适用于任意点渲染图元，也可以省略；网格和条件采样都不支持光带，避免把不相邻的点连起来。
+- `sample.pos` 是条件里的局部候选位置，也可读 `sample.pos.x/y/z`。它取图元的初始几何，不含 `offset`、`transform`、`along path` 摆放和命令坐标。若图元本身按时间变形，按时间零点的位置筛；筛完以后剩下的点仍照常动画。
+- 逻辑结果为真或数值非零时保留该点。条件可以用外层和本条 `draw` 的静态 `let`，但不能直接或间接读取时钟、世界或粒子运行状态。条件只在生成时求一次；播放中需要显隐用 `look.alpha`，按每批出生状态重新筛选用发射器的 `filter`。
+- 保留点原来的 `sample.index`、`sample.ordinal`、`sample.count` 和 `sample.u`，也保持重复副本的原有索引。候选点计入组合上限，没通过的点不创建实例；`dryrun` 显示实际保留数量。允许没有任何点通过。联机传网格参数和预计算掩码，客户端不用重扫网格；对生成的批次执行 `burst` 时也复用已筛好的样本。
+
 ## 刻度、光带和公式
 
-组合块的 `draw` 与 [`particle draw`](command-v2-design.md#31-声明与几何) 共用形状列表。普通 `line` 和 `beam` 用 `from x y z to x y z` 指定局部端点。其他普通图元可用 `at x y z` 指定局部位置。`render` 的 `samples` 决定每个副本的采样数，`life` 和 `look` 写在组合块中。`curve` 和 `expr` 可直接写 `vec3(...)` 或保留外层括号。
+组合块的 `draw` 支持 [`particle draw`](command-v2-design.md#31-声明与几何) 中的常见图元以及组合块专用的网格。普通 `line` 和 `beam` 用 `from x y z to x y z` 指定局部端点。其他普通图元可用 `at x y z` 指定局部位置。`render` 的 `samples` 决定每个副本的采样数，`life` 和 `look` 写在组合块中。`curve` 和 `expr` 可直接写 `vec3(...)` 或保留外层括号。
 
 例如，`draw cuboid size 2 render points samples 8` 和 `draw sphere radius 2 render points samples 8` 各输出 8 颗粒子。组合图元省略独立绘制命令中的 `count`。块内写 `glow` 时需指定模式，如 `look { glow normal }`。
 

@@ -143,6 +143,36 @@ class ParticleRecipeCodecTest {
         } finally { buf.release() }
     }
 
+    @Test fun composeWhereSendsBakedIndicesWithTheProceduralGrid() {
+        val batch = ParticleComposition.parse(
+            "{ repeat 2 as row { draw grid from 0 0 0 to 100000 0 0 step 1 " +
+                "where (sample.index == 7 || sample.index == 8 || sample.index == 65536 || sample.index == 100000) render points } }",
+        ).batches.single()
+        val seeds = batch.resolveSeeds { error("Unexpected point set") }
+        val recipe = ParticleRecipe(seeds, rate = seeds.size, maxAlive = seeds.size,
+            lets = batch.lets, motion = batch.outputs)
+        val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe, RecipeAnchor(Vec3.ZERO), burst = true)
+        val buf = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            ParticleRecipePayload.STREAM_CODEC.encode(buf, payload)
+            assertTrue(buf.readableBytes() < 32 * 1024)
+            val decoded = assertNotNull(ParticleRecipePayload.STREAM_CODEC.decode(buf).recipe)
+            assertEquals(0, buf.readableBytes())
+            decoded.validate()
+            assertTrue(decoded.seeds is ProceduralSamples.Selection)
+            assertEquals(seeds, decoded.seeds)
+            assertEquals(listOf(7, 8, 65536, 100000, 100008, 100009, 165537, 200001),
+                decoded.seeds.map { it.localIndex })
+            assertEquals(1.0, decoded.seeds.last().u)
+        } finally { buf.release() }
+
+        val unfiltered = ParticleComposition.parse(
+            "{ repeat 2 as row { draw grid from 0 0 0 to 1 0 0 step 1 render points } }",
+        ).batches.single().resolveSeeds { error("Unexpected point set") }
+        val tiled = assertNotNull(roundTrip(payload.copy(recipe = recipe.copy(seeds = unfiltered, rate = 4, maxAlive = 4))).recipe)
+        assertEquals(unfiltered, tiled.seeds)
+    }
+
     @Test fun curveDescriptorAndElapsedTimeRoundTrip() {
         val curve = CurveSampling("vec3(u,t/100,0)", CurveSampling.Adaptive(0.08, 2048), live = true, duration = 200)
         val seeds = ProceduralSamples.Curve(curve)

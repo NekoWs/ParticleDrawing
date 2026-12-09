@@ -135,6 +135,16 @@ internal object RecipeCodec {
                 StreamCodecs.writeVec(buf, seeds.min); StreamCodecs.writeVec(buf, seeds.max); buf.writeDouble(seeds.step)
                 return
             }
+            is ProceduralSamples.Selection -> {
+                buf.writeVarInt(SELECTION_SEQUENCE)
+                writeSeeds(buf, seeds.source)
+                buf.writeVarInt(seeds.candidates)
+                buf.writeVarInt(seeds.size)
+                // An unfiltered/tiled source needs no mask. The bitset bounds even dense
+                // selections to one bit per candidate, leaving positions procedural.
+                if (seeds.size < seeds.candidates) buf.writeBytes(checkNotNull(seeds.mask()))
+                return
+            }
             is ProceduralSamples.Geometry -> {
                 buf.writeVarInt(GEOMETRY_SEQUENCE)
                 buf.writeVarInt(seeds.size)
@@ -229,8 +239,11 @@ internal object RecipeCodec {
 
     fun read(buf: FriendlyByteBuf): ParticleRecipe = readLevel(buf, allowChildren = true)
 
-    private fun readSeeds(buf: FriendlyByteBuf, allowChildren: Boolean): List<ParticleSeed> {
+    private fun readSeeds(buf: FriendlyByteBuf, allowChildren: Boolean, selectionSource: Boolean = false): List<ParticleSeed> {
         val kind = buf.readVarInt()
+        if (selectionSource) requireLocalized(
+            kind == COUNT_SEQUENCE || kind == GRID_SEQUENCE || kind == GEOMETRY_SEQUENCE,
+        ) { translation("error.packet.recipe_size") }
         val max = if (allowChildren) ParticleRecipe.MAX_SEEDS else RecipeEmission.MAX_CHILD_SEEDS
         val sequence = when (kind) {
             COUNT_SEQUENCE -> ParticleSampling.countSequence(buf.readVarInt())
@@ -245,6 +258,21 @@ internal object RecipeCodec {
                 val strategy = if (buf.readBoolean()) CurveSampling.Adaptive(buf.readDouble(), limit)
                     else CurveSampling.Fixed(limit)
                 ProceduralSamples.Curve(CurveSampling(expression, strategy, live, duration))
+            }
+            SELECTION_SEQUENCE -> {
+                requireLocalized(allowChildren) { translation("error.packet.recipe_size") }
+                val source = readSeeds(buf, allowChildren, selectionSource = true) as ProceduralSamples
+                val candidates = count(buf, ParticleRecipe.MAX_RATE)
+                val size = count(buf, candidates)
+                requireLocalized(size > 0 && candidates % source.size == 0) { translation("error.packet.recipe_size") }
+                if (size == candidates) ProceduralSamples.Selection(source, candidates)
+                else {
+                    val bytes = ProceduralSamples.Selection.maskSize(candidates)
+                    requireLocalized(bytes <= buf.readableBytes()) { translation("error.packet.recipe_size") }
+                    val mask = ByteArray(bytes)
+                    buf.readBytes(mask)
+                    ProceduralSamples.Selection.fromMask(source, candidates, size, mask)
+                }
             }
             GEOMETRY_SEQUENCE -> {
                 val size = count(buf, if (allowChildren) ParticleRecipe.MAX_RATE else max)
@@ -403,6 +431,7 @@ internal object RecipeCodec {
     private const val GRID_SEQUENCE = -3
     private const val CURVE_SEQUENCE = -4
     private const val GEOMETRY_SEQUENCE = -5
+    private const val SELECTION_SEQUENCE = -6
 
     private fun count(buf: FriendlyByteBuf, max: Int) = buf.readVarInt().also { requireLocalized(it in 0..max) { translation("error.packet.recipe_size") } }
 }

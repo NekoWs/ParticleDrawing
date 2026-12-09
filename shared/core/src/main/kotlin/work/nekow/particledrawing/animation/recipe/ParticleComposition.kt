@@ -5,6 +5,10 @@ import work.nekow.particledrawing.animation.script.CommandFormulaNames
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
 import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ParticleSeed
+import work.nekow.particledrawing.api.ProceduralSamples
+import work.nekow.particledrawing.math.Vec3
 
 /** Authoring layer for grouped draws. The runtime receives ordinary sampled particle recipes. */
 object ParticleComposition {
@@ -19,7 +23,39 @@ object ParticleComposition {
         val look: Map<String, String>,
         val figure: ComposeFigure? = null,
         val samples: Int = count,
-    )
+        val where: SamplePredicate? = null,
+    ) {
+        /** Materialize only the selection, never the entire candidate grid. */
+        fun resolveSeeds(resolvePointSet: (String) -> List<Vec3>): List<ParticleSeed> {
+            val candidates = figure?.seeds(samples, count, resolvePointSet) ?: ParticleSampling.countSequence(count)
+            val selection = where ?: return candidates
+            val definitions = LinkedHashMap(lets)
+            definitions[selection.ordinal] = RecipeExpressions.COMPOSE_ORDINAL
+            definitions[WHERE_POSITION] = selection.position
+            val matches = RecipeExpressions.ComposePredicate(definitions, selection.condition, WHERE_POSITION)
+            val source = if (candidates is ProceduralSamples.Selection) candidates.source else candidates as ProceduralSamples
+            val mask = ByteArray(ProceduralSamples.Selection.maskSize(count))
+            var kept = 0
+            for (i in 0 until count) {
+                val selected = try {
+                    matches.test(i, source)
+                } catch (error: RuntimeException) {
+                    // Some existing script builtins use direct argument indexing. Turn an
+                    // invalid call into a command diagnostic instead of letting it escape.
+                    if (error is IllegalArgumentException) throw error
+                    throw IllegalArgumentException("compose where: candidate $i: ${error.message}", error)
+                }
+                if (!selected) continue
+                mask[i ushr 3] = (mask[i ushr 3].toInt() or (1 shl (i and 7))).toByte()
+                kept++
+            }
+            if (kept == 0) return emptyList()
+            if (kept == count) return candidates
+            return ProceduralSamples.Selection.fromMask(source, count, kept, mask)
+        }
+    }
+
+    data class SamplePredicate(val condition: String, val position: String, val ordinal: String)
 
     data class Plan(val lifetime: Int, val dryRun: Boolean, val batches: List<Batch>)
 
@@ -56,7 +92,7 @@ object ParticleComposition {
     private data class Draw(
         val kind: String, val plane: String, val arguments: List<String>,
         val offsets: List<Pair<String, String>>, val samples: Int, val ribbon: Boolean, val body: List<Statement>,
-        val figure: ComposeFigure?,
+        val figure: ComposeFigure?, val where: String?,
     ) : Statement
     private data class Life(val ticks: Int) : Statement
     private data object Burst : Statement
@@ -128,9 +164,9 @@ object ParticleComposition {
         }
 
         private fun draw(depth: Int): Draw {
-            suggest?.invoke(nextOffset(), ComposeFigure.shapes)
+            suggest?.invoke(nextOffset(), drawKinds)
             val kind = word()
-            if (kind !in ComposeFigure.shapes) fail("unknown shape '$kind'")
+            if (kind !in drawKinds) fail("unknown shape '$kind'")
             var plane = "xz"
             var figure: ComposeFigure? = null
             val arguments = when (kind) {
@@ -173,14 +209,21 @@ object ParticleComposition {
                 }
             }
             if (figure != null && peek() == "count") failLocalized("error.compose.count", nextOffset())
+            val where = if (take("where")) parenthesized() else null
+            if (where != null) suggest?.invoke(nextOffset(), listOf("render"))
             expect("render")
             val ribbon = when (val mode = word(Token.VALUE)) {
                 "ribbon" -> true
                 "points" -> false
                 else -> fail("unknown render mode '$mode'")
             }
-            expect("samples")
-            val samples = integer(if (ribbon) 2 else 1, MAX_SAMPLES)
+            if (ribbon && (kind == "grid" || where != null)) fail("grid and 'where' require 'render points'")
+            val samples = figure?.gridSize?.also {
+                if (peek() == "samples") fail("'draw grid' determines samples from its bounds and step")
+            } ?: run {
+                expect("samples")
+                integer(if (ribbon) 2 else 1, MAX_SAMPLES)
+            }
             if (take("seam")) {
                 if (kind != "circle") fail("'seam' is only available for circles")
                 expect("duplicate")
@@ -192,7 +235,7 @@ object ParticleComposition {
             if (kind == "path" && arguments.size == 1 && (ribbon || samples != 1)) {
                 fail("'draw path at' requires 'render points samples 1'")
             }
-            return Draw(kind, plane, arguments, offsets, samples, ribbon, body, figure)
+            return Draw(kind, plane, arguments, offsets, samples, ribbon, body, figure, where)
         }
 
         private fun plane(): String {
@@ -302,7 +345,10 @@ object ParticleComposition {
         private lateinit var u: String
 
         fun lower(path: List<Scope>, count: Int): Batch {
-            val sample = temp("mod(i," + draw.samples + ")")
+            // A filtered draw schedules a compact list but its u metadata still encodes
+            // the original draw-wide ordinal. Keep the runtime on the same numeric path.
+            val ordinal = if (draw.where == null) "i" else temp("round(u*${maxOf(1, count - 1)})")
+            val sample = temp("mod($ordinal," + draw.samples + ")")
             u = temp("$sample/" + maxOf(1, draw.samples - 1))
             symbols["sample.index"] = sample
             symbols["sample.ordinal"] = sample
@@ -315,7 +361,7 @@ object ParticleComposition {
                 val copy = scope.repeat
                 val frame = if (copy != null) {
                     stride /= copy.count
-                    val idx = temp("mod(floor(i/$stride)," + copy.count + ")")
+                    val idx = temp("mod(floor($ordinal/$stride)," + copy.count + ")")
                     val progress = temp("$idx/" + if (copy.along) copy.count else maxOf(1, copy.count - 1))
                     symbols[copy.name + ".index"] = idx
                     symbols[copy.name + ".u"] = progress
@@ -360,6 +406,16 @@ object ParticleComposition {
                 pathFrame != null -> place("vec3(0,0,0)", pathFrame)
                 else -> basePosition()
             }
+            val where = draw.where?.let {
+                // A draw path has authored geometry on its guide even if a body rotation is
+                // applied in the path frame. The filter sees it before this rotation.
+                val candidate = when {
+                    draw.figure != null -> "vec3(" + RecipeExpressions.COMPOSE_SEED.joinToString(",") + ")"
+                    localPath != null -> place(position, localPath)
+                    else -> position
+                }
+                SamplePredicate(expr(it, symbols + ("sample.pos" to WHERE_POSITION)), candidate, ordinal)
+            }
             val shapeFrame = pathFrame?.takeUnless { it == localPath }
                 ?: if (draw.kind == "circle") Frame(Guide(draw.plane, "0"), u) else null
             val attached = localPath != null || scopes.any { it.frame != null }
@@ -383,7 +439,7 @@ object ParticleComposition {
             }
             outputs["pos"] = position
             outputs["color.a"]?.let { outputs["color.a"] = "clamp(${temp(it)},0,1)" }
-            return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, draw.figure, draw.samples)
+            return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, draw.figure, draw.samples, where)
         }
 
         private fun basePosition(): String = when {
@@ -457,7 +513,10 @@ object ParticleComposition {
     // Skip member names and exponent suffixes, but resolve the longest visible qualified alias.
     private val reference = Regex("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
     internal fun expressionAliases(source: String, symbols: Map<String, String>): String =
-        mixCalls(reference.replace(source) { match ->
+        expressionAliases(source, symbols, compose = false)
+
+    private fun expressionAliases(source: String, symbols: Map<String, String>, compose: Boolean): String =
+        helperCalls(reference.replace(source) { match ->
             val token = match.value
             if (token.startsWith("__pd")) bad("reserved formula identifier '$token'")
             var after = match.range.last + 1
@@ -465,7 +524,8 @@ object ParticleComposition {
             val call = source.getOrNull(after) == '('
             if (call && (token == "rgb" || token == "math.rgb")) return@replace "vec3"
             if (call && (token.removePrefix("math.") in RecipeExpressions.FUNCTIONS ||
-                token == "mix" || token == "math.mix" || token == "rand01")) return@replace token
+                token == "mix" || token == "math.mix" || token == "rand01" ||
+                compose && token.removePrefix("math.") == "length")) return@replace token
             if (token !in symbols && '.' in token &&
                 (CommandFormulaNames.isQualified(token) || token in RecipeExpressions.INPUTS)) return@replace token
             var root = token
@@ -479,18 +539,20 @@ object ParticleComposition {
                 replacement != null -> replacement + token.substring(root.length)
                 else -> token
             }
-        })
+        }, compose)
 
-    // Recipe formulas use the vector lerp method. The authoring form names its two endpoints.
-    private fun expr(source: String, symbols: Map<String, String>): String = expressionAliases(source, symbols)
+    // Author-facing compose helpers lower into the same vector methods used by recipe formulas.
+    private fun expr(source: String, symbols: Map<String, String>): String = expressionAliases(source, symbols, compose = true)
 
-    private val mixStart = Regex("(?<![A-Za-z0-9_.])(?:math\\.)?mix\\s*\\(")
-    private fun mixCalls(expression: String, depth: Int = 0): String {
-        if (depth > 24) bad("mix expression is too deeply nested")
+    private val mixStart = Regex("(?<![A-Za-z0-9_.])(?:math\\.)?(mix)\\s*\\(")
+    private val composeHelperStart = Regex("(?<![A-Za-z0-9_.])(?:math\\.)?(mix|length)\\s*\\(")
+    private fun helperCalls(expression: String, compose: Boolean, depth: Int = 0): String {
+        if (depth > 24) bad("helper expression is too deeply nested")
         val result = StringBuilder()
         var start = 0
         while (true) {
-            val mix = mixStart.find(expression, start) ?: break
+            val mix = (if (compose) composeHelperStart else mixStart).find(expression, start) ?: break
+            val helper = mix.groupValues[1]
             result.append(expression, start, mix.range.first)
             val args = mutableListOf<String>()
             var pos = mix.range.last + 1
@@ -505,16 +567,22 @@ object ParticleComposition {
                 } else if (char == '(' || char == '[') nested++ else if (char == ')' || char == ']') nested--
                 pos++
             }
-            if (pos == expression.length || args.size != 3 || args.any(String::isEmpty)) bad("mix expects three arguments")
-            val (a, b, t) = args.map { mixCalls(it, depth + 1) }
-            result.append("($a).lerp($b,$t)")
+            val arity = if (helper == "mix") 3 else 1
+            if (pos == expression.length || args.size != arity || args.any(String::isEmpty)) {
+                bad(if (arity == 3) "mix expects three arguments" else "length expects one vector argument")
+            }
+            val values = args.map { helperCalls(it, compose, depth + 1) }
+            if (arity == 3) result.append("(${values[0]}).lerp(${values[1]},${values[2]})")
+            else result.append("(${values[0]}).len()")
             start = pos + 1
         }
         return result.append(expression, start, expression.length).toString()
     }
 
     private val identifierPattern = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
-    private val curveTerminators = setOf("offset", "render")
+    private val drawKinds = ComposeFigure.shapes + "grid"
+    private val curveTerminators = setOf("offset", "where", "render")
+    private const val WHERE_POSITION = "__pdPoint"
 
     private fun bad(message: String): Nothing = throw IllegalArgumentException("compose: $message")
 }

@@ -11,7 +11,7 @@ import work.nekow.particledrawing.i18n.translation
 
 /** 维度内命名的配置草稿；运行句柄与草稿分开，复制配置不会复制正在播放的粒子。 */
 internal object CommandParticleRecipes {
-    enum class Sampling { PARAMETER, GRID, IMAGE, MESH, TEXT, POINTSET, CURVE }
+    enum class Sampling { PARAMETER, GRID, IMAGE, MESH, TEXT, POINTSET, CURVE, COMPOSE }
 
     data class Draft(
         var anchor: RecipeAnchor,
@@ -47,6 +47,7 @@ internal object CommandParticleRecipes {
         val previousBursts: MutableList<ParticleSourceHandle> = arrayListOf(),
     ) {
         fun samples(level: ServerLevel): List<ParticleSeed> = when (sampling) {
+            Sampling.COMPOSE -> recipe.seeds
             Sampling.PARAMETER -> range?.let { ParticleSampling.rangeSequence(it.first, it.second, it.third) } ?: ParticleSampling.countSequence(count)
             Sampling.GRID -> ParticleSampling.gridSequence(min, max, step)
             Sampling.CURVE -> ProceduralSamples.Curve(checkNotNull(curve))
