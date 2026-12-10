@@ -26,6 +26,7 @@ import work.nekow.particledrawing.command.CommandNamePattern
 import work.nekow.particledrawing.command.CommandSuggestionCatalog
 import work.nekow.particledrawing.command.CommandTooltips
 import work.nekow.particledrawing.command.ParticleCommandOptionParser
+import work.nekow.particledrawing.command.ParticleCommandOptions
 import work.nekow.particledrawing.i18n.LocalizedFailure
 import work.nekow.particledrawing.i18n.LocalizedText
 import work.nekow.particledrawing.light.LightFalloff
@@ -586,10 +587,10 @@ internal class CommandInput(
         }
     }
 
-    fun flag(): Boolean {
-        suggest(BOOLEANS, keyword = true)
-        return if (peek() in BOOLEANS) boolean() else true
-    }
+    fun takeFlag(suggestValues: Boolean = true): String? =
+        takeChoice(BOOLEANS, if (suggestValues) BOOLEANS else emptyList())
+
+    fun flag(): Boolean = takeFlag() != "false"
 
     fun boolean(): Boolean = choice(BOOLEANS) == "true"
 
@@ -707,7 +708,8 @@ internal class CommandInput(
 internal fun EntitySelector.resolve(source: CommandSourceStack) = findSingleEntity(source)
 
 internal object CommandLook {
-    private val toggles = setOf("glow", "additive", "through_blocks", "billboard", "light_only", "align_velocity", "trail_head")
+    private val toggles = setOf("additive", "through_blocks", "billboard", "light_only", "align_velocity", "trail_head")
+    private val glowModes = listOf("additive", "normal", "none")
     private val widths = mapOf("uv" to 4, "spin" to 3, "light_dir" to 2, "trail_width" to 2)
     private val aliases = mapOf("glowing" to "glow", "intensity" to "light_intensity")
     val fields = ParticleCommandOptionParser.appearanceKeys
@@ -735,6 +737,18 @@ internal object CommandLook {
             if (field !in allowed) input.invalid("look field", next)
             if (!seen.add(slot(field))) input.invalid("distinct look field", field)
             when {
+                field == "glow" -> {
+                    val mode = input.takeChoice(glowModes) ?: input.takeFlag(suggestValues = false) ?: "true"
+                    // `glow additive <bool>` used to be a bare glow followed by an explicit additive flag.
+                    val legacyAdditive = if (mode == "additive") input.takeFlag(suggestValues = false) else null
+                    if (legacyAdditive == null) {
+                        values[field] = mode
+                    } else {
+                        if (!seen.add("additive")) input.invalid("distinct look field", "additive")
+                        values[field] = "true"
+                        values["additive"] = legacyAdditive
+                    }
+                }
                 field in toggles -> values[field] = input.flag().toString()
                 field == "color" && input.take("expr") -> values[COLOR_EXPRESSION] = input.formula("color")
                 field == "gradient" -> values[field] = List(2) { color(input) }.joinToString(":")
@@ -770,8 +784,13 @@ internal object CommandLook {
         return values
     }
 
-    fun options(values: Map<String, String>, extras: Map<String, String> = emptyMap()) =
-        ParticleCommandOptionParser.parse((values - COLOR_EXPRESSION) + extras)
+    fun options(values: Map<String, String>, extras: Map<String, String> = emptyMap()): ParticleCommandOptions {
+        val options = (values - COLOR_EXPRESSION) + extras
+        val mode = options["glow"]
+        if (mode !in glowModes) return ParticleCommandOptionParser.parse(options)
+        val defaults = mapOf("additive" to (mode == "additive").toString())
+        return ParticleCommandOptionParser.parse(defaults + options + ("glow" to (mode != "none").toString()))
+    }
 
     private fun color(input: CommandInput): String =
         input.value("color", ParticleCommandOptionParser.colorNames).also {

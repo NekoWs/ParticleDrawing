@@ -722,6 +722,30 @@ class ParticleCommandV2InputTest {
         assertEquals(emptyList(), PointSetCommands.parseTransforms(CommandInput("as next")))
     }
 
+    @Test fun flatGlowModesAndLegacyFlagsResolveIndependentlyOfExplicitBlend() {
+        val cases = listOf(
+            Triple("glow additive", true, true),
+            Triple("glow normal", true, false),
+            Triple("glowing none", false, false),
+            Triple("glow additive additive false", true, false),
+            Triple("additive false glow additive", true, false),
+            Triple("glow none additive true", false, true),
+            Triple("additive true glow normal", true, true),
+            Triple("glow", true, false),
+            Triple("glowing true", true, false),
+            Triple("glow false additive", false, true),
+            Triple("glow additive false", true, false),
+            Triple("glow additive true", true, true),
+        )
+        for ((text, glowing, additive) in cases) {
+            val input = CommandInput(text)
+            val visual = CommandLook.options(CommandLook.parse(input)).visual
+            input.finish()
+            assertEquals(glowing, visual.glowing, text)
+            assertEquals(additive, visual.additive, text)
+        }
+    }
+
     @Test fun lookGlowDoesNotEmitLightButLightDoes() {
         val glow = CommandInput("glow additive")
         val glowOptions = CommandLook.options(CommandLook.parse(glow))

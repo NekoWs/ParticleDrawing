@@ -292,7 +292,7 @@ pdraw particle emitter motion group scene set velocity vec3(0,0.2,0) where "age 
 宽度和颜色。纹理沿宽度采样中心截面，`style soft_dot` 提供柔边。滤掉或删除中间样本时，
 光带在缺口处断开。
 
-可用普通 `burst` 绘制光带。需要高帧率时，给光带加上 `glow additive`，并使用 `burst instanced`。GPU 在渲染帧中插值端点、按相机方向展开带面。位置、颜色和状态公式仍每刻在 CPU 求值。`glow` 只让粒子保持全亮，默认不会照亮地形；要投光再显式写 `light`。
+可用普通 `burst` 绘制光带。需要高帧率时，给光带加上 `glow additive`，并使用 `burst instanced`。GPU 在渲染帧中插值端点、按相机方向展开带面。位置、颜色和状态公式仍每刻在 CPU 求值。`look` 中的 `glow additive`、`glow normal` 和 `glow none` 分别表示全亮加法混合、全亮普通混合和受光照影响的普通混合。要投光再显式写 `light`。
 
 ```mcfunction
 pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 8 life 60 burst
@@ -301,7 +301,7 @@ pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 
 `strand <每条样本数> edge_pairs` 让样本按左、右成对指定带面顶点。每条至少有两对。`strand all` 把全部样本组成一条带。贴图从第一对铺到最后一对，也可以给带面设置折射和泛光。下面用四个顶点创建一个折射面。
 
 ```mcfunction
-pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i/2),0) strand all edge_pairs look glow distortion 8 dispersion 0.4 life 80 burst
+pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i/2),0) strand all edge_pairs look glow normal distortion 8 dispersion 0.4 life 80 burst
 ```
 
 ### GPU 弹道
@@ -325,7 +325,7 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 `look through_blocks` 让方块后方的粒子透过遮挡显示。`look through_blocks false` 恢复深度遮挡。开启时跳过 `soft` 与 `depth_fade`，配方碰撞仍按 `collide` 计算。
 
 ```mcfunction
-pdraw particle draw dot at ~ ~2 ~ look through_blocks glow size 0.4 life 100
+pdraw particle draw dot at ~ ~2 ~ look through_blocks glow normal size 0.4 life 100
 ```
 
 ### 世界输入、碰撞和事件
@@ -387,8 +387,8 @@ pdraw particle emitter pd_demo:wind_dots at ~ ~1 ~ sample count 8 move set accel
 
 ```mcfunction
 scoreboard objectives add pd_arrow_fx dummy
-pdraw particle template arrow_trail sample count 1 look style soft_dot color aqua size 0.10 glow life 9 max 160 spacing 0.20
-pdraw particle template arrow_impact sample count 16 spawn set velocity vec3(0.14*cos(2*PI*u),0.09,0.14*sin(2*PI*u)) move set acceleration.y -0.016 look style soft_dot color gold size 0.15 glow life 12 rate 16
+pdraw particle template arrow_trail sample count 1 look style soft_dot color aqua size 0.10 glow normal life 9 max 160 spacing 0.20
+pdraw particle template arrow_impact sample count 16 spawn set velocity vec3(0.14*cos(2*PI*u),0.09,0.14*sin(2*PI*u)) move set acceleration.y -0.016 look style soft_dot color gold size 0.15 glow normal life 12 rate 16
 ```
 
 让重复方块的箭头指向连锁方块。两个方块都设为无条件、始终活动。

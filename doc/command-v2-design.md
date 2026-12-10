@@ -58,7 +58,7 @@
 | `sphere` / `cuboid` / `helix` / `text` | 上方 1.6 格 |
 | `line` / `beam` | 两端都在上方 1 格，起点向左 1.5 格，终点向右 1.5 格 |
 
-平面图元的 `axis` 按世界轴解释。每个图元默认全亮、寿命 100 刻，用 `look glow false` 或 `life <刻>` 可分别覆盖。全亮控制粒子自身的亮度。
+平面图元的 `axis` 按世界轴解释。每个图元默认全亮、寿命 100 刻，用 `look glow none` 或 `life <刻>` 可分别覆盖。全亮控制粒子自身的亮度。
 
 | 形状 | 省略几何参数时采用的值 |
 | --- | --- |
@@ -142,7 +142,8 @@
 | `size` / `size_world` / `size_relative` | `size <边长>` 为世界等宽等高。`size_world <宽> <高>` 为世界尺寸。`size_relative <宽> <高>` 为相对尺寸。三者互斥 |
 | `uv` | `<u> <v> <宽> <高>` |
 | `spin` / `spin_space` | `<x> <y> <z>` 角度与 `world/local`，默认 `local`。`spin_space` 需要 `spin` |
-| `glow` / `additive` / `billboard` / `light_only` / `align_velocity` | `[true/false]`，只写键表示 `true`。`glowing` 是 `glow` 的别名；`glow` 只让片元免光照，不会向外投光 |
+| `glow` | `additive` 全亮并使用加法混合，`normal` 全亮并使用普通混合，`none` 关闭全亮并使用普通混合。同一 `look` 里的显式 `additive` 可独立覆盖混合方式，顺序不限。`glowing` 仍是别名。旧写法 `glow true`、`glow false` 和裸 `glow` 已弃用，仍只切换全亮。`glow` 只控制粒子自身亮度 |
+| `additive` / `billboard` / `light_only` / `align_velocity` | `[true/false]`，只写键表示 `true` |
 | `through_blocks` | `[true/false]`，默认 `false`，只写键表示 `true`。开启时忽略场景深度、`soft` 和 `depth_fade`，方块碰撞规则照常 |
 | `light` / `light_intensity` | `<0..15>` 与 `<强度倍数>`。`light` 显式设置向外照明等级（默认 0 = 不投光）；`intensity` 是 `light_intensity` 的别名 |
 | `spot` / `light_dir` / `light_range` / `light_falloff` | `<外角[,内角[,边缘]]>`、`<偏航> <俯仰>`、`<距离>`、`<衰减曲线>` |
@@ -273,7 +274,7 @@ pdraw particle draw line as ex_branch from ~ ~1 ~ to ~1 ~1 ~ count 8 then if n >
 ### 3.6 绘制示例
 
 ```mcfunction
-pdraw particle draw circle at ~ ~1 ~ radius 3 count 96 look color aqua size 0.15 glow
+pdraw particle draw circle at ~ ~1 ~ radius 3 count 96 look color aqua size 0.15 glow normal
 pdraw particle draw sin at ~ ~2 ~ width 16 height 2 cycles 1 count 200 look color #7fe0ff life 200
 pdraw particle draw expr at ~ ~2 ~ count 16 "vec3(u*4, u*u, 0)"
 pdraw particle draw text at ~ ~2 ~ text "HELLO" size 2 count 512 look color gold life 200

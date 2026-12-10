@@ -777,6 +777,45 @@ object RuntimeSelfTest {
                     run("pdraw particle emitter edit v2_trail look trail_profile closed -1,0:1,0") == 0 &&
                     run("pdraw particle delete emitter v2_trail") == 1
             }
+            check("平面网格发射器关闭全亮后按年龄更新波形") {
+                val name = "sombrero_wave"
+                val command = "pdraw particle emitter $name at ~ ~ ~ sample grid from -8 0 -8 to 8 0 8 step 0.1 " +
+                    "let { r = sqrt(pos.x * pos.x + pos.z * pos.z); u = r - 0.06 * particle.ageTicks; } " +
+                    "filter \"(pos.x * pos.x + pos.z * pos.z) < 64\" both { pos.y = 0.5 * exp(-(u * u) / 3.24) * cos(5.236 * u); } " +
+                    "look texture particle:minecraft:end_rod color #FFF2E3 glow none life 200 rate all max all burst instanced"
+                try {
+                    if (run(command, source.withPosition(Vec3.ZERO)) != 1) return@check false
+                    val definition = CommandParticleRecipes.get(dimension, name)
+                    val recipe = definition.recipe
+                    if (recipe.visual.glowing || recipe.visual.additive || recipe.visual.texture != "particle:minecraft:end_rod" ||
+                        recipe.lifetime != 200 || recipe.seeds.size != 25_921 || definition.handle?.isActive() != true
+                    ) return@check false
+                    val expected = recipe.seeds.filter { it.position.x * it.position.x + it.position.z * it.position.z < 64.0 }
+                    if (expected.size != 20_069) return@check false
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(recipe, burst = true)
+                    fun checkSample(age: Int): Boolean = runtime.particles.size == expected.size &&
+                        runtime.particles.zip(expected).all { (particle, seed) ->
+                            val (x, _, z) = seed.position
+                            val u = kotlin.math.sqrt(x * x + z * z) - 0.06 * age
+                            val y = 0.5 * kotlin.math.exp(-(u * u) / 3.24) * kotlin.math.cos(5.236 * u)
+                            particle.seed.localIndex == seed.localIndex && particle.age == age && particle.lifetime == 200 &&
+                                particle.x == x && kotlin.math.abs(particle.y - y) < 1e-10 && particle.z == z &&
+                                kotlin.math.abs(particle.value("color.g") - 242.0 / 255.0) < 1e-7 &&
+                                kotlin.math.abs(particle.value("color.b") - 227.0 / 255.0) < 1e-7 &&
+                                particle.value("color.r") == 1.0 && particle.value("color.a") == 1.0
+                        }
+                    runtime.tick()
+                    if (!checkSample(0)) return@check false
+                    repeat(80) { runtime.tick() }
+                    if (!checkSample(80)) return@check false
+                    repeat(119) { runtime.tick() }
+                    if (!checkSample(199)) return@check false
+                    runtime.tick()
+                    runtime.particles.isEmpty()
+                } finally {
+                    run("pdraw particle delete emitter $name")
+                }
+            }
             check("大网格和多组发射器支持运行时运动覆盖") {
                 val first = "v2_grid_groups"
                 val second = "v2_small_groups"
@@ -1183,7 +1222,11 @@ object RuntimeSelfTest {
                     suggest("pdraw particle draw dot at 0 60 0 enter ").containsAll(listOf("fade", "grow", "fade_grow")) &&
                     suggest("pdraw particle draw dot at 0 60 0 enter grow 8 ease ").contains("ease_out_quad") &&
                     suggest("pdraw particle emitter $name ").containsAll(listOf("at", "sample", "look", "start")) &&
-                    suggest("pdraw particle emitter $name look glow ").contains("start") &&
+                    suggest("pdraw particle emitter $name look glow ").let {
+                        it.containsAll(listOf("additive", "normal", "none", "start")) && "true" !in it && "false" !in it
+                    } &&
+                    suggest("pdraw particle emitter $name look glowing n").contains("none") &&
+                    "none" !in suggest("pdraw particle emitter $name look billboard ") &&
                     suggest("pdraw particle start ").contains(name) &&
                     suggest("pdraw particle delete template ").contains(name)
             }
