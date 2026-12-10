@@ -1,14 +1,6 @@
 name: Publish to Modrinth
 
 on:
-  workflow_call:
-    inputs:
-      tag:
-        required: true
-        type: string
-    secrets:
-      MODRINTH_TOKEN:
-        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -27,133 +19,41 @@ permissions:
 concurrency:
   group: modrinth-${{ inputs.tag }}
   cancel-in-progress: false
-
-env:
-  RELEASE_TAG: ${{ inputs.tag }}
-  MODRINTH_PROJECT: particledrawing
+  queue: max
 
 jobs:
-  targets:
-    uses: ./.github/workflows/targets.yml
-    with:
-      ref: refs/tags/${{ inputs.tag }}
-      release_loader: ${{ inputs.loader || 'all' }}
-
   modrinth:
-    name: Publish ${{ matrix.loader }} for Minecraft ${{ matrix.minecraft }}
-    needs: targets
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include: ${{ fromJSON(needs.targets.outputs.release) }}
-    steps:
-      - name: Checkout tagged source
-        uses: actions/checkout@v4
-        with:
-          ref: refs/tags/${{ inputs.tag }}
-
-      - name: Check Modrinth version
-        id: meta
-        shell: bash
-        env:
-          LOADER: ${{ matrix.loader }}
-          MINECRAFT: ${{ matrix.minecraft }}
-        run: |
-          set -euo pipefail
-          VERSION="${RELEASE_TAG#v}"
-          PROP_VERSION="$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '[:space:]')"
-          MOD_ID="$(sed -n 's/^mod_id=//p' gradle.properties | tr -d '[:space:]')"
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9][0-9A-Za-z.+-]*$ || "$VERSION" != "$PROP_VERSION" ]]; then
-            echo "ERROR: tag=$RELEASE_TAG does not match mod_version=$PROP_VERSION" >&2
-            exit 1
-          fi
-          case "$LOADER" in
-            fabric) LOADER_NAME=Fabric ;;
-            neoforge) LOADER_NAME=NeoForge ;;
-            *) echo "ERROR: unsupported Modrinth loader: $LOADER" >&2; exit 1 ;;
-          esac
-          case "${VERSION^^}" in
-            *ALPHA*) TYPE=alpha ;;
-            *BETA*|*RC*) TYPE=beta ;;
-            *) TYPE=release ;;
-          esac
-          NUMBER="$VERSION+mc$MINECRAFT-$LOADER"
-          EXISTING="$(curl -fsS --retry 3 -H 'User-Agent: NekoWs/ParticleDrawing (GitHub Actions)' \
-            -H 'Cache-Control: no-cache' "https://api.modrinth.com/v2/project/$MODRINTH_PROJECT/version" |
-            jq -r --arg number "$NUMBER" --arg loader "$LOADER" --arg minecraft "$MINECRAFT" \
-              '.[] | select(.version_number == $number and .loaders == [$loader] and .game_versions == [$minecraft]) | .id')"
-          if [[ -n "$EXISTING" ]]; then
-            echo "Already published: $NUMBER"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          {
-            echo "publish=true"
-            echo "name=ParticleDrawing $VERSION ($LOADER_NAME, Minecraft $MINECRAFT)"
-            echo "number=$NUMBER"
-            echo "type=$TYPE"
-            echo "artifact=$MOD_ID-$MINECRAFT-$LOADER-$VERSION.jar"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Download and verify GitHub Release asset
-        if: steps.meta.outputs.publish == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT: ${{ steps.meta.outputs.artifact }}
-        run: |
-          set -euo pipefail
-          gh release download "$RELEASE_TAG" --pattern "$ARTIFACT" --pattern SHA256SUMS --dir release-assets
-          (
-            cd release-assets
-            awk -v file="$ARTIFACT" '$2 == file { print; found = 1 } END { if (!found) exit 1 }' SHA256SUMS |
-              sha256sum -c -
-          )
-          gh release view "$RELEASE_TAG" --json body --jq '.body' > changelog.md
-
-      - name: Publish to Modrinth
-        id: publish
-        if: steps.meta.outputs.publish == 'true'
-        uses: Kira-NT/mc-publish@v3
-        with:
-          files: release-assets/${{ steps.meta.outputs.artifact }}
-          name: ${{ steps.meta.outputs.name }}
-          version: ${{ steps.meta.outputs.number }}
-          version-type: ${{ steps.meta.outputs.type }}
-          changelog-file: changelog.md
-          loaders: ${{ matrix.loader }}
-          game-versions: ${{ matrix.minecraft }}
-          modrinth-id: ${{ env.MODRINTH_PROJECT }}
-          modrinth-token: ${{ secrets.MODRINTH_TOKEN }}
-          modrinth-dependencies: ${{ matrix.loader == 'fabric' && 'P7dR8mSH(required)' || '' }}
-          modrinth-unfeature-mode: none
-          retry-attempts: 1
-          fail-mode: fail
-
-      - name: Record published version
-        if: steps.publish.outcome == 'success'
-        env:
-          URL: ${{ steps.publish.outputs.modrinth-url }}
-        run: echo "$URL" >> "$GITHUB_STEP_SUMMARY"
-
-  readme:
-    if: github.event_name == 'push'
-    needs: modrinth
-    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency:
+      group: particledrawing-publish
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: refs/tags/${{ inputs.tag }}
-      - name: Sync README to project body
-        run: |
-          set -euo pipefail
-          jq -Rs '{body: .}' README.md > body.json
-          curl -fsS -X PATCH "https://api.modrinth.com/v2/project/$MODRINTH_PROJECT" \
-            -H "Authorization: $MODRINTH_TOKEN" \
-            -H "Content-Type: application/json" \
-            -H 'User-Agent: NekoWs/ParticleDrawing (GitHub Actions)' \
-            --data-binary @body.json > /dev/null
+          path: source
+          persist-credentials: false
+      - name: Download existing release
         env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          dir="$RUNNER_TEMP/pdraw-release"
+          mkdir -p "$dir"
+          gh release download "$RELEASE_TAG" --pattern '*.jar' --pattern SHA256SUMS --dir "$dir"
+          gh release view "$RELEASE_TAG" --json body --jq '.body' > "$dir/changelog.md"
+      - name: Publish missing Modrinth versions
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          LOADER: ${{ inputs.loader }}
           MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        working-directory: source
+        run: |
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/publish_modrinth.py" \
+            "$RELEASE_TAG" "$RUNNER_TEMP/pdraw-release" --loader "$LOADER"

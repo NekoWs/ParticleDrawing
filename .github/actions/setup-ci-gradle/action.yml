@@ -1,0 +1,83 @@
+name: Set up ParticleDrawing Gradle CI
+description: Install both toolchains and configure Gradle and loader caches.
+inputs:
+  cache-read-only:
+    description: Disable writes to the shared Gradle cache.
+    default: 'true'
+  loader:
+    description: Loader whose remapping caches should be restored.
+    default: ''
+  cache-scope:
+    description: Keep baseline and full-loader cache entries separate.
+    default: quick
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: |
+          21
+          25
+    - uses: gradle/actions/setup-gradle@v4
+      with:
+        cache-read-only: ${{ inputs.cache-read-only }}
+        gradle-home-cache-excludes: |
+          caches/fabric-loom
+          caches/minecraft
+          caches/ng_execute
+    - name: Configure Gradle network resilience
+      shell: bash
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        mkdir -p "$home"
+        cat >> "$home/gradle.properties" <<'EOF'
+
+        systemProp.org.gradle.internal.http.retry.max.attempts=5
+        systemProp.org.gradle.internal.http.retry.initial.backoff=2500
+        # Gradle 9.8 dependency repositories read these retry keys.
+        systemProp.org.gradle.internal.repository.max.tentatives=5
+        systemProp.org.gradle.internal.repository.initial.backoff=2500
+        systemProp.org.gradle.internal.http.connectionTimeout=120000
+        systemProp.org.gradle.internal.http.socketTimeout=120000
+        EOF
+    - name: Resolve loader cache paths
+      if: inputs.loader != ''
+      id: loader-paths
+      shell: bash
+      env:
+        LOADER: ${{ inputs.loader }}
+      run: |
+        home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+        {
+          echo 'paths<<EOF'
+          case "$LOADER" in
+            fabric) echo "$home/caches/fabric-loom" ;;
+            neoforge) printf '%s\n' "$home/caches/minecraft" "$home/caches/ng_execute" ;;
+            *) exit 1 ;;
+          esac
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore loader cache
+      if: inputs.loader != ''
+      id: loader-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.loader-paths.outputs.paths }}
+        key: >-
+          pd-loader-v1-${{ runner.os }}-${{ inputs.loader }}-${{ inputs.cache-scope }}-${{
+          hashFiles('gradle/wrapper/gradle-wrapper.properties', 'platforms/**/settings.gradle',
+          'platforms/**/build.gradle', 'platforms/**/target.properties') }}
+        restore-keys: |
+          ${{ inputs.cache-scope == 'full' && format('pd-loader-v1-{0}-{1}-full-', runner.os, inputs.loader) || '' }}
+          pd-loader-v1-${{ runner.os }}-${{ inputs.loader }}-quick-
+outputs:
+  loader-cache-paths:
+    description: Paths used by both the restore and save actions.
+    value: ${{ steps.loader-paths.outputs.paths }}
+  loader-cache-key:
+    description: Save a loader cache under the key provided by the restore action.
+    value: ${{ steps.loader-cache.outputs.cache-primary-key }}
+  loader-cache-hit:
+    description: Whether the loader restored an exact cache match.
+    value: ${{ steps.loader-cache.outputs.cache-hit }}

@@ -50,6 +50,13 @@ class CiGradleTest(unittest.TestCase):
             self.assertEqual(build(command), 8)
             pause.assert_not_called()
 
+    def test_test_assertion_wins_over_an_earlier_network_diagnostic(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python("import sys; print('Received status code 503 from server'); "
+                             "print('There were failing tests'); sys.exit(8)")
+            self.assertEqual(build(command), 8)
+            pause.assert_not_called()
+
     def test_refreshes_dependencies_when_gradle_only_reports_the_missing_foojay_marker(self):
         with patch("ci_gradle.sleep") as pause:
             command = python(

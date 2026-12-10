@@ -14,9 +14,10 @@ from time import monotonic, sleep
 
 
 TRANSIENT_DOWNLOAD = re.compile(
-    r"(?:Received status code|HTTP response code:) (?:429|500|502|503|504)\b"
-    r"|(?:Could not (?:GET|HEAD)|Caused by:).*"
-    r"(?:Read timed out|Connection reset|Temporary failure in name resolution)",
+    r"(?:Received status code|HTTP response code:|HTTP status code[: ]*) (?:408|429|5\d\d)\b"
+    r"|(?:Could not (?:GET|HEAD)|Caused by:|java\.(?:net|io)\.).*"
+    r"(?:timed out|Connection reset|Connection refused|UnknownHostException|Temporary failure in name resolution"
+    r"|Remote host terminated the handshake|Unexpected end of file from server|No route to host)",
     re.IGNORECASE,
 )
 FOOJAY_MARKER_UNRESOLVED = re.compile(
@@ -25,31 +26,29 @@ FOOJAY_MARKER_UNRESOLVED = re.compile(
     r"org\.gradle\.toolchains\.foojay-resolver-convention\.gradle\.plugin:[^']+'\)"
 )
 GAME_TEST_PASSED = re.compile(r"\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed")
+DETERMINISTIC_FAILURE = re.compile(
+    r"Compilation (?:error|failed)|There were failing tests"
+    r"|\[PD-SELFTEST\] FAIL|[1-9][0-9]* tests? (?:completed, .* failed|failed)|AssertionError",
+    re.IGNORECASE,
+)
 
 
-def build(command):
+def build(command, run=None):
     refresh_dependencies = False
     for attempt in range(3):
         retryable = False
         marker_unresolved = False
+        deterministic = False
 
-        def read_output(stream):
-            nonlocal retryable, marker_unresolved
-            for line in stream:
-                print(line, end="", flush=True)
-                retryable |= bool(TRANSIENT_DOWNLOAD.search(line))
-                marker_unresolved |= bool(FOOJAY_MARKER_UNRESOLVED.match(line))
+        def record(line):
+            nonlocal retryable, marker_unresolved, deterministic
+            retryable |= bool(TRANSIENT_DOWNLOAD.search(line))
+            marker_unresolved |= bool(FOOJAY_MARKER_UNRESOLVED.match(line))
+            deterministic |= bool(DETERMINISTIC_FAILURE.search(line))
 
         attempt_command = [*command, "--refresh-dependencies"] if refresh_dependencies else command
-        with start_process(attempt_command) as process:
-            output = Thread(target=read_output, args=(process.stdout,), daemon=True)
-            output.start()
-            try:
-                result = process.wait()
-            finally:
-                stop_process_tree(process)
-                output.join()
-        if not result or not (retryable or marker_unresolved) or attempt == 2:
+        result = (run or run_build)(attempt_command, record)
+        if not result or deterministic or not (retryable or marker_unresolved) or attempt == 2:
             return result
         # Gradle can report a missing plugin marker without the underlying HTTP error.
         # Recheck repository metadata instead of reusing a cached missing result.
@@ -60,9 +59,26 @@ def build(command):
         sleep(delay)
 
 
-def server_output(stream, events):
+def run_build(command, record):
+    def read_output(stream):
+        for line in stream:
+            print(line, end="", flush=True)
+            record(line)
+
+    with start_process(command) as process:
+        output = Thread(target=read_output, args=(process.stdout,), daemon=True)
+        output.start()
+        try:
+            return process.wait()
+        finally:
+            stop_process_tree(process)
+            output.join()
+
+
+def server_output(stream, events, record):
     for line in stream:
         print(line, end="", flush=True)
+        record(line)
         if "[PD-SELFTEST] FAIL" in line:
             events.put("failed")
         elif "[PD-SELFTEST] PASS" in line:
@@ -99,14 +115,14 @@ def stop_process_tree(process):
     process.wait()
 
 
-def check_server(command, game_test, timeout=720, shutdown_grace=30):
+def check_server(command, game_test, timeout=720, shutdown_grace=30, record=lambda line: None):
     required = {"self-test", "game-test"} if game_test else {"self-test"}
     observed = set()
     deadline = monotonic() + timeout
     exit_deadline = None
     events = Queue()
     with start_process(command) as process:
-        output = Thread(target=server_output, args=(process.stdout, events), daemon=True)
+        output = Thread(target=server_output, args=(process.stdout, events, record), daemon=True)
         output.start()
         try:
             while True:
@@ -142,6 +158,31 @@ def check_server(command, game_test, timeout=720, shutdown_grace=30):
             output.join()
 
 
+def gradle(project, loader, minecraft=None):
+    command = ["bash", "./gradlew", "-p", str(project), "--console=plain", "--max-workers=2",
+               "-Dorg.gradle.jvmargs=-Xmx2G", "-Pkotlin.compiler.execution.strategy=in-process"]
+    if loader == "fabric":
+        command.append(f"-PminecraftVersion={minecraft}")
+    return command
+
+
+def server(project, loader, minecraft):
+    game_test = loader == "neoforge" and (
+        (project / "src/gameTest").is_dir() or Path("platforms/neoforge-common/src/gameTest").is_dir()
+    )
+    if not game_test:
+        target = project.name if loader == "neoforge" else f"fabric-{minecraft}"
+        run_dir = Path("run") / target / "server"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "eula.txt").write_text("eula=true\n", encoding="utf-8")
+        (run_dir / "server.properties").write_text("level-type=minecraft:flat\n", encoding="utf-8")
+    # The run owns its JVM so the watchdog can stop all of its child processes.
+    task = "runGameTestServer" if game_test else "runServer"
+    command = gradle(project, loader, minecraft)
+    return build([*command, "--no-daemon", task, "-PpdSelfTest"],
+                 lambda cmd, record: check_server(cmd, game_test, record=record))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     if os.name != "posix":
@@ -151,29 +192,13 @@ def main():
     parser.add_argument("project", type=Path)
     parser.add_argument("minecraft", nargs="?")
     args = parser.parse_args()
-    if args.loader == "core" and args.task != "build":
-        parser.error("The core has no Minecraft server entry point")
-    command = ["bash", "./gradlew", "-p", str(args.project), "--console=plain",
-               "--no-daemon", "-Pkotlin.compiler.execution.strategy=in-process"]
-    if args.loader == "fabric":
-        if not args.minecraft:
-            parser.error("Fabric builds require a Minecraft version")
-        command.append(f"-PminecraftVersion={args.minecraft}")
-    if args.task == "build":
-        return build([*command, "build"])
-
-    game_test = args.loader == "neoforge" and (
-        (args.project / "src/gameTest").is_dir() or Path("platforms/neoforge-common/src/gameTest").is_dir()
-    )
-    if not game_test:
-        target = args.project.name if args.loader == "neoforge" else f"fabric-{args.minecraft}"
-        run_dir = Path("run") / target / "server"
-        run_dir.mkdir(parents=True, exist_ok=True)
-        (run_dir / "eula.txt").write_text("eula=true\n", encoding="utf-8")
-        (run_dir / "server.properties").write_text("level-type=minecraft:flat\n", encoding="utf-8")
-    # The run owns its JVM so the watchdog can stop all of its child processes.
-    task = "runGameTestServer" if game_test else "runServer"
-    return check_server([*command, task, "-PpdSelfTest"], game_test)
+    if args.loader == "fabric" and not args.minecraft:
+        parser.error("Fabric builds require a Minecraft version")
+    if args.task == "server":
+        if args.loader == "core":
+            parser.error("The core has no Minecraft server entry point")
+        return server(args.project, args.loader, args.minecraft)
+    return build([*gradle(args.project, args.loader, args.minecraft), "--daemon", "build"])
 
 
 def exit_on_signal(signum, _frame):

@@ -1,0 +1,9 @@
+// Stage the existing Gradle publication with no network access or signing credentials.
+gradle.rootProject { project ->
+    project.pluginManager.withPlugin('maven-publish') {
+        project.publishing.repositories.maven {
+            name = 'ciStaging'
+            url = project.uri(project.providers.gradleProperty('pdCiMavenRepository').get())
+        }
+    }
+}

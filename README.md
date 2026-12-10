@@ -187,14 +187,18 @@ to build a specific 26.x target. The Minecraft 1.21.1 target
 
 ## Releasing
 
-Set `mod_version` in `gradle.properties` and tag the same commit `v<mod_version>`. Pushing the tag
-triggers Maven Central publication (`publish.yml`) and the GitHub Release (`release.yml`).
-The GitHub Release jobs build and run server self-tests for each target. After GitHub publishes the artifacts, `modrinth.yml` verifies their checksums and uploads the
-NeoForge and Fabric mod JARs to Modrinth. Each release workflow checks that the tag matches `mod_version`.
+Pull requests and pushes to `master` normally test the shared core and compile NeoForge 1.21.1,
+NeoForge 26.4 and Fabric 26.4. A push containing only the version bump leaves the build to its release tag.
 
-To publish a GitHub Release for an existing tag, open **Actions → Publish GitHub Release → Run workflow**
-and enter `v<version>`. The workflow uses the built-in `GITHUB_TOKEN` with `contents: write`.
-Rerunning it replaces same-named attachments and preserves the release notes.
+Set `mod_version` in `gradle.properties` and push the matching `v<mod_version>` tag on that commit.
+**Full build and release** tests the shared core, builds and runs server self-tests for every loader target,
+then publishes to GitHub Releases, Maven Central and Modrinth in one job. All NeoForge Maven coordinates
+use a single signed bundle, and Modrinth receives the mod JARs after SHA-256 verification.
+
+Use **Actions → Full build and release → Run workflow** with an empty tag to verify every target
+on the selected ref. Enter an existing `v<version>` tag to publish or repair its GitHub Release only.
+Reruns preserve release notes and matching assets and fill in missing files. A checksum mismatch on a
+published asset stops the run.
 
 To backfill Modrinth from an existing GitHub Release, open **Actions → Publish to Modrinth → Run workflow**.
 Enter `v<version>` and select the loader. The workflow skips versions already listed on Modrinth.

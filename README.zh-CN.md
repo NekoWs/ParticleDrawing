@@ -180,14 +180,18 @@ cd ParticleDrawing
 
 ## 发布
 
-更新 `gradle.properties` 中的 `mod_version`，并在同一个提交上打标签 `v<mod_version>`。
-推送标签会触发 Maven Central 发布（`publish.yml`）和 GitHub Release（`release.yml`）。
-GitHub Release 按目标构建并运行服务端自检。附件发布后，Modrinth 工作流（`modrinth.yml`）校验附件并上传。
-三个发布工作流都会校验标签与 `mod_version` 是否一致。
+PR 和 `master` 的普通推送会运行共享核心测试，并编译 NeoForge 1.21.1、NeoForge 26.4 和 Fabric 26.4。
+只改版本号的分支推送由对应发版标签运行构建。
 
-为已有标签补发 GitHub Release 时，打开 **Actions → Publish GitHub Release → Run workflow**，
-输入 `v<version>`。工作流使用内置 `GITHUB_TOKEN` 的 `contents: write` 权限。
-重跑会替换同名附件并保留发布说明。
+更新 `gradle.properties` 中的 `mod_version`，并推送指向同一提交的 `v<mod_version>` 标签。
+**Full build and release** 先测试共享核心，再按加载器构建所有目标并运行服务端自检，最后由一个任务依次发布到
+GitHub Releases、Maven Central 和 Modrinth。所有 NeoForge Maven 坐标打入一次签名部署，Modrinth 上传前校验 JAR 的 SHA-256。
+
+打开 **Actions → Full build and release → Run workflow**，留空标签可对选定 ref 运行全量验证，
+输入已有 `v<version>` 标签可单独补发 GitHub Release。重跑保留发布说明与校验一致的附件，补传缺失文件，遇到已发布附件的校验冲突时停止。
+
+从现有 GitHub Release 补发 Modrinth 时，打开 **Actions → Publish to Modrinth → Run workflow**，
+填写标签并选择 loader。工作流会跳过已经发布的版本。
 
 新增或改动能力时，同步更新文档和示例。参见[文档维护](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md#文档维护)。
 
