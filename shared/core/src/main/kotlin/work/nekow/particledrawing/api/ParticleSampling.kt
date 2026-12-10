@@ -186,11 +186,17 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
             size = (plane * nz).toInt()
         }
 
-        override fun get(index: Int): ParticleSeed {
+        override fun get(index: Int): ParticleSeed = coordinates(index) { x, y, z, u ->
+            ParticleSeed(Vec3(x, y, z), u = u, localIndex = index)
+        }
+
+        internal inline fun <T> coordinates(index: Int, sample: (Double, Double, Double, Double) -> T): T {
             checkIndex(index)
-            return ParticleSeed(
-                Vec3(min.x + (index % nx) * step, min.y + ((index / nx) % ny) * step, min.z + (index / plane) * step),
-                u = fraction(index), localIndex = index,
+            return sample(
+                min.x + (index % nx) * step,
+                min.y + ((index / nx) % ny) * step,
+                min.z + (index / plane) * step,
+                fraction(index),
             )
         }
     }

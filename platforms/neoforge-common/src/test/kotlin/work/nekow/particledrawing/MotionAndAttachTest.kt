@@ -5,6 +5,7 @@ import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.core.client.RenderParticle
+import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ParticleAttachPayload
 import work.nekow.particledrawing.core.network.ParticleForceBatchPayload
 import work.nekow.particledrawing.core.network.ParticleForcePayload
@@ -35,6 +36,35 @@ class MotionAndAttachTest {
         val particle = RenderParticle(id, pos, Color.WHITE, 1f, false, 15, 0)
         particle.setVelocity(vel)
         return particle
+    }
+
+    @Test
+    fun recipeScalarPositionKeepsInterpolationAndMotionHandoff() {
+        val expected = clientParticle(UUID.randomUUID(), Vec3(-9.0, 4.0, 2.0))
+        val actual = clientParticle(expected.id(), expected.currentPosition())
+        for ((position, snap) in listOf(Vec3(-0.0, 0.5, -2.0) to false, Vec3(6.0, -0.0, 2.0) to true)) {
+            expected.setPositionDirect(position, snap)
+            actual.setRecipePositionDirect(position.x, position.y, position.z, snap)
+            for (fraction in listOf(0f, 0.125f, 0.5f, 1f)) {
+                assertEquals(expected.interpolatedX(fraction).toRawBits(), actual.interpolatedX(fraction).toRawBits())
+                assertEquals(expected.interpolatedY(fraction).toRawBits(), actual.interpolatedY(fraction).toRawBits())
+                assertEquals(expected.interpolatedZ(fraction).toRawBits(), actual.interpolatedZ(fraction).toRawBits())
+            }
+        }
+        for (particle in listOf(expected, actual)) particle.setVelocity(Vec3(1.0, 0.25, -1.5))
+        repeat(3) {
+            expected.tick()
+            actual.tick()
+            assertEquals(expected.currentPosition(), actual.currentPosition())
+        }
+        for (particle in listOf(expected, actual)) {
+            particle.setPositionTarget(3.0, 1.0, -4.0, EasingType.LINEAR, 150)
+        }
+        repeat(4) {
+            expected.tick()
+            actual.tick()
+            assertEquals(expected.currentPosition(), actual.currentPosition())
+        }
     }
 
     @Test

@@ -12,6 +12,7 @@ import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.RenderFrameEvent
 import work.nekow.particledrawing.core.client.ShaderCompat
+import work.nekow.particledrawing.perf.ParticlePerf
 import java.io.BufferedWriter
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -204,6 +205,7 @@ object RecordingCapture {
 
     private class Take(private val dir: Path) : AutoCloseable {
         private val index: BufferedWriter = Files.newBufferedWriter(dir.resolve("frames.index"))
+        private val stages = if (timingOnly && ParticlePerf.enabled) StageIndex(dir) else null
         private val raw: FileChannel = try {
             FileChannel.open(dir.resolve("frames.raw"), StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 StandardOpenOption.TRUNCATE_EXISTING)
@@ -238,6 +240,7 @@ object RecordingCapture {
         fun markFrame(stamp: Long) {
             if (frames == 0) first = stamp
             last = stamp
+            stages?.frame(stamp - first)
             index.write("${++frames} ${stamp - first} $width $height\n")
             if (frames == 1 && automation) Files.createFile(dir.resolve("capture.active"))
         }
@@ -255,9 +258,35 @@ object RecordingCapture {
             try {
                 index.close()
             } finally {
-                raw.close()
+                try { raw.close() } finally { stages?.close() }
             }
         }
+    }
+
+    private class StageIndex(dir: Path) : AutoCloseable {
+        private val stream = java.io.DataOutputStream(Files.newOutputStream(dir.resolve("stages.bin")).buffered(65536))
+        private val stages = LongArray(ParticlePerf.names.size)
+        private val allocation = java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
+        private val threadId = Thread.currentThread().id
+        private var lastBytes = bytes()
+
+        init {
+            Files.writeString(dir.resolve("stages.names"), (listOf("stamp", "allocated") + ParticlePerf.names).joinToString(" "))
+            ParticlePerf.attach()
+        }
+
+        private fun bytes() = allocation?.getThreadAllocatedBytes(threadId) ?: -1L
+
+        fun frame(stamp: Long) {
+            val current = bytes()
+            ParticlePerf.drain(stages)
+            stream.writeLong(stamp)
+            stream.writeLong(if (current >= 0L && lastBytes >= 0L) current - lastBytes else -1L)
+            for (stage in stages) stream.writeLong(stage)
+            lastBytes = current
+        }
+
+        override fun close() = stream.close()
     }
 
     private object Framebuffer {

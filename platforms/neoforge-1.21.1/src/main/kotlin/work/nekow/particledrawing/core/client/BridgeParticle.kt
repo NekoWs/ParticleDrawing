@@ -262,6 +262,12 @@ class BridgeParticle(
         applyScale(snap)
     }
 
+    internal fun syncRecipeAppearance(color: Color, size: FloatArray, glow: Boolean) {
+        syncColor(color.r, color.g, color.b, color.a)
+        syncScaleArray(size)
+        setGlowing(glow)
+    }
+
     /** 同步非均匀缩放 [sx, sy, sz]：sx → 长边，sy → 短边，sz 不参与渲染。 */
     fun syncScaleArray(scaleArray: FloatArray, snap: Boolean = false) {
         baseScaleW = scaleArray[0]

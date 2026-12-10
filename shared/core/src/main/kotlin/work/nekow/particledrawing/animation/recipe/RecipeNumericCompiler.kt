@@ -6,6 +6,7 @@ import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
 import org.objectweb.asm.Type
 import work.nekow.particledrawing.animation.script.*
+import work.nekow.particledrawing.perf.ParticlePerf
 import java.lang.invoke.MethodHandles
 
 /**
@@ -47,7 +48,7 @@ internal class RecipeNumericCompiler(
         update.finish()
     }
 
-    fun compile(): RecipeNumericProgram? = compiling {
+    fun compile(): RecipeNumericKernel? = compiling {
         RecipeNumericProgram.INPUTS.forEachIndexed { slot, name ->
             bindings[name] = Value(Shape.NUMBER, listOf(Operand {
                 inputMask = inputMask or (1 shl slot)
@@ -89,7 +90,7 @@ internal class RecipeNumericCompiler(
         // Commit only once the last output has passed its checks, so interpreter replay
         // always sees the original particle state if a generated formula fails.
         for ((register, part) in pending) update.store(OUTPUTS, register, part)
-        RecipeNumericProgram(
+        RecipeNumericKernel(
             shared.finish(), group.finish(), sample.finish(), update.finish(),
             sharedSlots, groupSlots, groupStride, sampleSlots, inputMask,
         )
@@ -157,12 +158,23 @@ internal class RecipeNumericCompiler(
 
         fun finish(): RecipeNumericStage {
             if (empty) return NO_STAGE
-            code.visitInsn(RETURN)
-            code.visitMaxs(0, 0)
-            code.visitEnd()
-            writer.visitEnd()
-            val lookup = MethodHandles.lookup().defineHiddenClass(writer.toByteArray(), true)
-            return lookup.lookupClass().getDeclaredConstructor().newInstance() as RecipeNumericStage
+            val emissionStart = ParticlePerf.start()
+            val bytecode = try {
+                code.visitInsn(RETURN)
+                code.visitMaxs(0, 0)
+                code.visitEnd()
+                writer.visitEnd()
+                writer.toByteArray()
+            } finally {
+                ParticlePerf.end(ParticlePerf.BYTECODE_EMIT, emissionStart)
+            }
+            val classLoadStart = ParticlePerf.start()
+            return try {
+                val lookup = MethodHandles.lookup().defineHiddenClass(bytecode, true)
+                lookup.lookupClass().getDeclaredConstructor().newInstance() as RecipeNumericStage
+            } finally {
+                ParticlePerf.end(ParticlePerf.CLASS_LOAD, classLoadStart)
+            }
         }
 
         fun requireFinite(value: Value, color: Boolean = false) {

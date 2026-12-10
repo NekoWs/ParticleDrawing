@@ -15,6 +15,7 @@ import java.util.UUID
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.perf.ParticlePerf
 
 /** 命令生成器的声明、锚点更新和现存成员操作。操作码只追加。 */
 enum class RecipeOperation { START, UPDATE, ANCHOR, STOP, REMOVE, EDIT, VARIABLE, MOTION, RESET_MOTION, START_REPLACING }
@@ -57,7 +58,7 @@ data class ParticleRecipePayload(
                             buf.writeUtf(p.predicate, ParticleRecipe.MAX_EXPRESSION)
                         }
                     }
-                    RecipeOperation.UPDATE -> RecipeCodec.write(buf, requireNotNull(p.recipe))
+                    RecipeOperation.UPDATE -> ParticlePerf.measure(ParticlePerf.DECLARATION_WRITE) { RecipeCodec.write(buf, requireNotNull(p.recipe)) }
                     RecipeOperation.ANCHOR -> RecipeCodec.writeAnchor(buf, requireNotNull(p.anchor))
                     RecipeOperation.EDIT -> { buf.writeUtf(p.predicate, ParticleRecipe.MAX_EXPRESSION); RecipeCodec.writeStrings(buf, p.changes); buf.writeBoolean(p.deleteSelected) }
                     RecipeOperation.MOTION, RecipeOperation.RESET_MOTION -> {
@@ -74,7 +75,7 @@ data class ParticleRecipePayload(
                 val operation = RecipeOperation.entries.getOrNull(buf.readVarInt()) ?: throw LocalizedArgumentException(translation("error.packet.recipe_operation"))
                 return when (operation) {
                     RecipeOperation.START, RecipeOperation.START_REPLACING -> {
-                        val recipe = RecipeCodec.read(buf)
+                        val recipe = ParticlePerf.measure(ParticlePerf.DECLARATION_READ) { RecipeCodec.read(buf) }
                         val anchor = RecipeCodec.readAnchor(buf)
                         val burst = buf.readBoolean()
                         val mode = ParticleRecipeMode.entries.getOrNull(buf.readVarInt())

@@ -13,7 +13,8 @@ internal class InstanceFrameCache<T> {
         this.tick = tick
         this.textureVersion = textureVersion
         previous.clear()
-        previous.addAll(visible)
+        previous.ensureCapacity(visible.size)
+        for (index in visible.indices) previous.add(visible[index])
         return true
     }
 

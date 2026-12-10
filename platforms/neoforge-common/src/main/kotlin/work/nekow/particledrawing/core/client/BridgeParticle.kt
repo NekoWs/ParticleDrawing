@@ -307,6 +307,17 @@ class BridgeParticle(
         quadSize = w  // 兼容原版字段
     }
 
+    internal fun syncRecipeAppearance(color: Color, size: FloatArray, glow: Boolean) {
+        baseScaleW = size[0]
+        baseScaleH = size[1]
+        val w = baseScaleW * EDITOR_TO_MC_SCALE * texScale
+        val h = baseScaleH * EDITOR_TO_MC_SCALE * texScale
+        blend.setRecipeAppearance(color.r, color.g, color.b, color.a, w, h)
+        rCol = color.r; gCol = color.g; bCol = color.b; alpha = color.a
+        scaleW = w; scaleH = h; quadSize = w
+        setGlowing(glow)
+    }
+
     /** 贴图尺寸系数：取景框已知按取景框，整图且贴图未到货按已到货贴图的尺寸，都没有按 16 计。 */
     private fun texScaleFor(): Float {
         val entry = uv?.texture?.let { TextureCache.get(it) }
@@ -365,7 +376,11 @@ class BridgeParticle(
         out.height0 = frameHeight(0f)
         out.width1 = frameWidth(1f)
         out.height1 = frameHeight(1f)
-        out.light = if (isGlowing) -1 else getLightCoords(partialTick)
+        out.light = when {
+            isGlowing -> -1
+            out.lights.enabled -> lightCoords(partialTick, out.lights)
+            else -> getLightCoords(partialTick)
+        }
         out.orientation = effect?.orientation() ?: if (billboard) null else orientationQuaternion()
         out.uv.set(getU0(), getV0(), getU1(), getV1())
     }
@@ -594,6 +609,10 @@ class BridgeParticle(
         if (isGlowing) {
             return 0x00F000F0
         }
+        return lightCoords(partialTick, null)
+    }
+
+    private fun lightCoords(partialTick: Float, lights: InstanceBlockLights?): Int {
         val bx = Mth.floor(this.x)
         val by = Mth.floor(this.y)
         val bz = Mth.floor(this.z)
@@ -607,7 +626,11 @@ class BridgeParticle(
             nowNanos = now,
         )
         if (query) {
-            cachedLight = super.getLightCoords(partialTick)
+            val current = lights?.takeIf { it.version == lightVersion }
+            val shared = current?.get(level, bx, by, bz) ?: -1
+            cachedLight = if (shared >= 0) shared else super.getLightCoords(partialTick).also {
+                current?.put(level, bx, by, bz, it)
+            }
             cacheBX = bx
             cacheBY = by
             cacheBZ = bz
@@ -634,11 +657,13 @@ class BridgeParticle(
         /**
          * 无贴图粒子使用的默认精灵（原版粒子图集 generic_0），渲染时由颜色染色为纯色方块。
          */
+        private val DEFAULT_SPRITE_ID = Identifier.withDefaultNamespace("generic_0")
+
         private fun defaultSprite(): TextureAtlasSprite {
             val atlas = Minecraft.getInstance()
                 .atlasManager
                 .getAtlasOrThrow(AtlasIds.PARTICLES)
-            return atlas.getSprite(Identifier.withDefaultNamespace("generic_0"))
+            return atlas.getSprite(DEFAULT_SPRITE_ID)
         }
     }
 }

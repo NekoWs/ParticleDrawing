@@ -6,6 +6,7 @@ import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.resources.Identifier
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.platform.PlatformCompat
+import work.nekow.particledrawing.perf.ParticlePerf
 import java.util.Optional
 import java.util.OptionalDouble
 
@@ -103,14 +104,16 @@ internal object ParticleInstancePass {
                     val arena = arenas.getOrPut(pages, ::Arena)
                     if (arena.revision != pages.revision) {
                         arena.cursor = (arena.cursor + 1) % arena.buffers.size
-                        val input = pages.bytes(stride)
+                        val input = ParticlePerf.measure(ParticlePerf.STAGING_COPY) { pages.bytes(stride) }
                         val bytes = input.remaining().toLong()
                         val buffer = arena.buffers[arena.cursor]
+                        val uploadStart = ParticlePerf.start()
                         if (buffer == null || buffer.size() < bytes) {
                             buffer?.close()
                             arena.buffers[arena.cursor] = device.createBuffer({ "CPU particle pages" },
                                 SceneGpuBuffer.USAGE_UNIFORM or SceneGpuBuffer.USAGE_COPY_DST, input)
                         } else encoder.writeToBuffer(buffer.slice(0L, bytes), input)
+                        ParticlePerf.end(ParticlePerf.BUFFER_UPLOAD, uploadStart)
                         arena.revision = pages.revision
                     }
                     checkNotNull(arena.buffers[arena.cursor]).slice(block.pageIndex.toLong() * stride, blockSize)
@@ -128,6 +131,7 @@ internal object ParticleInstancePass {
             }
         }
         if (draws.isEmpty()) return
+        val submitStart = ParticlePerf.start()
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(view)
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
         encoder.createRenderPass({ "Particle instances" }, color, Optional.empty(),
@@ -165,6 +169,7 @@ internal object ParticleInstancePass {
                 pass.draw(ParticleInstanceGeometry.count(draw.material.model), draw.count, 0, 0)
             }
         }
+        ParticlePerf.end(ParticlePerf.DRAW_SUBMIT, submitStart)
     }
 
     fun endFrame() {

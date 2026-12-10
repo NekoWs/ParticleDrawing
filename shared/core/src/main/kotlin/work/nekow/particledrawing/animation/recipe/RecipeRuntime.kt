@@ -2,12 +2,14 @@ package work.nekow.particledrawing.animation.recipe
 
 import work.nekow.particledrawing.animation.emitter.DistanceAdvance
 import work.nekow.particledrawing.animation.script.Reg
+import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleEvent
 import work.nekow.particledrawing.api.RecipeEmission
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSeed
 import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.math.Vec3
+import work.nekow.particledrawing.perf.ParticlePerf
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 
@@ -70,6 +72,7 @@ class RecipeRuntime(
     private val emitterOutput = linkedMapOf<String, Double>()
     private var variableSlots = variableSlots()
     private var inputs = RecipeInputReader(expressions, world, recipe.entityQuery, recipe.probes)
+    private var candidateRegs: DoubleArray? = null
     private var checksKill = recipe.kill.trim() != "false"
     private var neighbors = if (inputs.readsNeighbors) ParticleNeighbors(recipe.neighborRadius) else null
     private var neighborOverrides = 0
@@ -130,6 +133,7 @@ class RecipeRuntime(
         }
         recipe = ordered
         expressions = compiled
+        candidateRegs = null
         variableSlots = variableSlots()
         inputs = RecipeInputReader(compiled, world, ordered.entityQuery, ordered.probes)
         checksKill = ordered.kill.trim() != "false"
@@ -160,7 +164,10 @@ class RecipeRuntime(
     private fun variableSlots() = recipe.emitterUpdate.keys.map { it to expressions.variableSlot(it) }
 
     private fun writeVariables(regs: DoubleArray) {
-        for ((name, slot) in variableSlots) regs[slot] = variables.getValue(name)
+        for (index in variableSlots.indices) {
+            val (name, slot) = variableSlots[index]
+            regs[slot] = variables.getValue(name)
+        }
     }
 
     /** 有没有锚点偏移公式。 */
@@ -220,7 +227,7 @@ class RecipeRuntime(
         expressions.updateEmitter(ticks * 50.0, variables, emitterOutput)
         val frame = if (orbitOut != null) orbitFrame(anchor, orbitOut) else anchor
         this.frame = frame
-        if (emitting && ticks > 0 && liveCurve != null) updateCurve()
+        if (emitting && ticks > 0 && liveCurve != null) ParticlePerf.measure(ParticlePerf.CURVE_RESAMPLE) { updateCurve() }
         neighbors?.let(::snapshotNeighbors)
         val fast = expressions.fast
         val hasDead = if (fast != null) advanceFast(fast) else advanceSlow()
@@ -298,12 +305,24 @@ class RecipeRuntime(
     }
 
     private fun emitBatch(frame: RecipeFrame, attempts: Int, followerFrame: RecipeFrame = frame) {
-        repeat(attempts) {
-            if (!emitting || particles.size >= recipe.maxAlive) return
-            val seed = recipe.seeds[(cursor % recipe.seeds.size).toInt()]
-            spawn(seed, frame, followerFrame = followerFrame)
-            cursor++
-            if (burst && cursor >= recipe.seeds.size) emitting = false
+        val seeds = recipe.seeds
+        val start = if (seeds is ProceduralSamples.Grid) ParticlePerf.start() else 0L
+        try {
+            val fast = expressions.fast
+            val grid = (seeds as? ProceduralSamples.Grid)?.takeIf {
+                fast != null && !expressions.acceptsBirthWithoutCheck &&
+                    expressions.externalInputs.isEmpty() && recipe.probes.isEmpty()
+            }
+            repeat(attempts) {
+                if (!emitting || particles.size >= recipe.maxAlive) return
+                val index = (cursor % seeds.size).toInt()
+                if (grid != null && fast != null) spawnGridCandidate(grid, index, fast, frame, followerFrame)
+                else spawn(seeds[index], frame, followerFrame = followerFrame)
+                cursor++
+                if (burst && cursor >= seeds.size) emitting = false
+            }
+        } finally {
+            if (seeds is ProceduralSamples.Grid) ParticlePerf.end(ParticlePerf.GRID_BIRTH, start)
         }
     }
 
@@ -343,7 +362,30 @@ class RecipeRuntime(
         particle.birthFrame = frame
         particle.event = event
         val accepted = if (fast != null) spawnFast(fast, particle) else spawnSlow(particle)
-        if (!accepted) return
+        if (accepted) addBornParticle(particle, frame, followerFrame)
+    }
+
+    private fun spawnGridCandidate(
+        grid: ProceduralSamples.Grid, index: Int, fast: RecipeFast, frame: RecipeFrame, followerFrame: RecipeFrame,
+    ) {
+        grid.coordinates(index) { x, y, z, u ->
+            // Transfer the registers to a particle only after birth validation and filtering.
+            val regs = candidateRegs?.apply { fill(0.0) } ?: fast.newRegs().also { candidateRegs = it }
+            initRegs(regs, x, y, z, Color.WHITE, u, cursor)
+            runFastBirth(fast, regs)
+            if (checkFastBirth(fast, regs)) {
+                candidateRegs = null
+                val seed = ParticleSeed(Vec3(x, y, z), u = u, localIndex = index)
+                val particle = Particle(cursor, seed, recipe.lifetime, regs, expressions.slots)
+                particle.birthFrame = frame
+                particle.initialPosition = particle.position
+                addBornParticle(particle, frame, followerFrame)
+            }
+        }
+    }
+
+    private fun addBornParticle(particle: Particle, frame: RecipeFrame, followerFrame: RecipeFrame) {
+        val regs = particle.regs
         if (world != null && recipe.follow && recipe.collision != RecipeCollision.NONE) {
             particle.previousWorldPosition = frame.position(particle.x, particle.y, particle.z)
         }
@@ -449,22 +491,31 @@ class RecipeRuntime(
     private fun spawnFast(fast: RecipeFast, p: Particle): Boolean {
         val regs = p.regs
         inputs.prepare(p, p.birthFrame, neighbors)
+        runFastBirth(fast, regs)
+        p.initialPosition = p.position
+        if (expressions.acceptsBirthWithoutCheck) return true
+        inputs.prepare(p, p.birthFrame, neighbors)
+        return checkFastBirth(fast, regs)
+    }
+
+    private fun runFastBirth(fast: RecipeFast, regs: DoubleArray) {
         writeVariables(regs)
         fast.birth.program.exec(regs, fast.birthStack, null)
-        validateParticle(p)
-        p.initialPosition = p.position
-        regs[RecipeExpressions.DX] = p.initialPosition.x
-        regs[RecipeExpressions.DY] = p.initialPosition.y
-        regs[RecipeExpressions.DZ] = p.initialPosition.z
-        if (expressions.acceptsBirthWithoutCheck) return true
-        // 出生后的筛选与销毁：where 在 base，kill 在 base+1
-        inputs.prepare(p, p.birthFrame, neighbors)
+        validateRegisters(regs)
+        regs[RecipeExpressions.DX] = regs[Reg.X]
+        regs[RecipeExpressions.DY] = regs[Reg.Y]
+        regs[RecipeExpressions.DZ] = regs[Reg.Z]
+    }
+
+    private fun checkFastBirth(fast: RecipeFast, regs: DoubleArray): Boolean {
+        // where 在 base，kill 在 base+1
         fast.check.program.exec(regs, fast.checkStack, null)
         return regs[fast.base] != 0.0 && regs[fast.base + 1] == 0.0
     }
 
-    private fun validateParticle(p: Particle) {
-        val r = p.regs
+    private fun validateParticle(p: Particle) = validateRegisters(p.regs)
+
+    private fun validateRegisters(r: DoubleArray) {
         val slots = checkSlots
         for (i in slots.indices) requireLocalized(r[slots[i]].isFinite()) { translation("error.expression.nonfinite_output", checkNames[i]) }
         requireLocalized(r[Reg.SC] >= 0.0) { translation("error.expression.scale") }
@@ -646,29 +697,32 @@ class RecipeRuntime(
     }
 
     /** 写一颗粒子的初值：属性、本刻输入与 state（寄存器数组本身已清零）。 */
-    private fun initRegs(regs: DoubleArray, seed: ParticleSeed, index: Long) {
-        regs[Reg.X] = seed.position.x
-        regs[Reg.Y] = seed.position.y
-        regs[Reg.Z] = seed.position.z
-        regs[Reg.R] = seed.color.r.toDouble()
-        regs[Reg.G] = seed.color.g.toDouble()
-        regs[Reg.B] = seed.color.b.toDouble()
-        regs[Reg.A] = seed.color.a.toDouble()
+    private fun initRegs(regs: DoubleArray, seed: ParticleSeed, index: Long) =
+        initRegs(regs, seed.position.x, seed.position.y, seed.position.z, seed.color, seed.u, index)
+
+    private fun initRegs(regs: DoubleArray, x: Double, y: Double, z: Double, color: Color, u: Double, index: Long) {
+        regs[Reg.X] = x
+        regs[Reg.Y] = y
+        regs[Reg.Z] = z
+        regs[Reg.R] = color.r.toDouble()
+        regs[Reg.G] = color.g.toDouble()
+        regs[Reg.B] = color.b.toDouble()
+        regs[Reg.A] = color.a.toDouble()
         regs[Reg.SC] = 1.0
         regs[Reg.GLOW] = if (recipe.visual.glowing) 1.0 else 0.0
         regs[Reg.LIGHT] = recipe.visual.lightLevel.toDouble()
         regs[Reg.I] = index.toDouble()
         regs[Reg.N] = sampleCount.toDouble()
         regs[Reg.T] = ticks * 50.0
-        regs[RecipeExpressions.U] = seed.u
+        regs[RecipeExpressions.U] = u
         regs[RecipeExpressions.DT] = 1.0
         regs[RecipeExpressions.LIFE] = recipe.lifetime.toDouble()
-        regs[RecipeExpressions.DX] = seed.position.x
-        regs[RecipeExpressions.DY] = seed.position.y
-        regs[RecipeExpressions.DZ] = seed.position.z
-        regs[RecipeExpressions.SX] = seed.position.x
-        regs[RecipeExpressions.SY] = seed.position.y
-        regs[RecipeExpressions.SZ] = seed.position.z
+        regs[RecipeExpressions.DX] = x
+        regs[RecipeExpressions.DY] = y
+        regs[RecipeExpressions.DZ] = z
+        regs[RecipeExpressions.SX] = x
+        regs[RecipeExpressions.SY] = y
+        regs[RecipeExpressions.SZ] = z
         for ((name, value) in recipe.state) regs[expressions.stateSlot(name)] = value
     }
 

@@ -111,7 +111,40 @@ class RenderParticle(
 ) {
 
     // 位置 / 颜色 / 缩放（直接缓动）
-    private val pos = EaseVar(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
+    private val pos = Position()
+    private class Position {
+        private var cached: Vec3? = Vec3.ZERO
+        private var target: Vec3? = Vec3.ZERO
+        var start: Vec3 = Vec3.ZERO
+        var x = 0.0
+            private set
+        var y = 0.0
+            private set
+        var z = 0.0
+            private set
+
+        var cur: Vec3
+            get() = cached ?: Vec3(x, y, z).also { cached = it }
+            set(value) {
+                if (target == null) target = cur
+                x = value.x
+                y = value.y
+                z = value.z
+                cached = value
+            }
+
+        var tgt: Vec3
+            get() = target ?: cur
+            set(value) { target = value }
+
+        fun settle(x: Double, y: Double, z: Double) {
+            this.x = x
+            this.y = y
+            this.z = z
+            cached = null
+            target = null
+        }
+    }
     private val col = EaseVar(Color.BLACK, Color.BLACK, Color.BLACK)
     private var scaleX = scale
 
@@ -127,22 +160,69 @@ class RenderParticle(
     /** 光照包络采样尺寸的复用缓冲，避免每颗每帧分配。 */
     private var lightScaleBuf: FloatArray? = null
 
-    // 旋转 / 平移 / 偏移（绕轴心独立缓动后叠加）
-    private val rot = EaseVar(DoubleArray(3), DoubleArray(3), DoubleArray(3))
-    private val trans = EaseVar(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
-    private val off = EaseVar(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
-
     private val posEase = EaseState()
     private val colEase = EaseState()
     private val scaleEase = EaseState()
 
     /** 最近一次尺寸缓动的名义终点（引擎毫秒）；Long.MIN_VALUE = 从未有尺寸过渡。 */
     private var lastScaleCompletionMs: Long = Long.MIN_VALUE
-    private val rotEase = EaseState()
-    private val transEase = EaseState()
-    private val offEase = EaseState()
+    // Only rotation, move and set commands use these independent transform channels.
+    private var transforms: Transforms? = null
 
-    private var rotPivot = Vec3.ZERO
+    private class Transforms {
+        val rot = EaseVar(DoubleArray(3), DoubleArray(3), DoubleArray(3))
+        val trans = EaseVar(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
+        val off = EaseVar(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
+        val rotEase = EaseState()
+        val transEase = EaseState()
+        val offEase = EaseState()
+        var pivot = Vec3.ZERO
+
+        fun cancel() {
+            rotEase.active = false
+            transEase.active = false
+            offEase.active = false
+        }
+
+        fun advance(now: Long): Vec3? {
+            var changed = false
+            if (rotEase.active) {
+                val elapsed = now - rotEase.startMs
+                if (elapsed >= rotEase.durationMs) {
+                    rot.cur = rot.tgt.copyOf()
+                    rotEase.active = false
+                } else {
+                    val e = rotEase.easing.evaluate(elapsed.toFloat() / rotEase.durationMs)
+                    for (i in 0..2) rot.cur[i] = lerp(rot.start[i], rot.tgt[i], e)
+                }
+                changed = true
+            }
+            if (transEase.active) {
+                val elapsed = now - transEase.startMs
+                if (elapsed >= transEase.durationMs) {
+                    trans.cur = trans.tgt
+                    transEase.active = false
+                } else {
+                    trans.cur = lerpVec(trans.start, trans.tgt, transEase.easing.evaluate(elapsed.toFloat() / transEase.durationMs))
+                }
+                changed = true
+            }
+            if (offEase.active) {
+                val elapsed = now - offEase.startMs
+                if (elapsed >= offEase.durationMs) {
+                    off.cur = off.tgt
+                    offEase.active = false
+                } else {
+                    off.cur = lerpVec(off.start, off.tgt, offEase.easing.evaluate(elapsed.toFloat() / offEase.durationMs))
+                }
+                changed = true
+            }
+            if (!changed) return null
+            return pivot.add(trans.cur).add(rotateEuler(off.cur, rot.cur[0], rot.cur[1], rot.cur[2]))
+        }
+    }
+
+    private fun transforms(): Transforms = transforms ?: Transforms().also { transforms = it }
     private var velocity = Vec3.ZERO
 
     // 加速度（服务端权威力）：>0 = 还有这么多 tick；<0 = 无限；0 = 无
@@ -536,9 +616,9 @@ class RenderParticle(
         mulR = r; mulG = g; mulB = b; mulA = a; mulScale = s; mulLight = l
     }
 
-    fun x(): Double = pos.cur.x
-    fun y(): Double = pos.cur.y
-    fun z(): Double = pos.cur.z
+    fun x(): Double = pos.x
+    fun y(): Double = pos.y
+    fun z(): Double = pos.z
     fun lightColor(partialTick: Float): Int {
         if (lightShape == null) return 0xffffff
         if (lifeCurve != null) refreshCurve(partialTick)
@@ -555,9 +635,9 @@ class RenderParticle(
     fun scaleArray(): FloatArray = sclArray
 
     // 每帧 partialTick 插值后的位置（动态光照用）
-    fun interpolatedX(partialTick: Float): Double = prevX + (pos.cur.x - prevX) * partialTick
-    fun interpolatedY(partialTick: Float): Double = prevY + (pos.cur.y - prevY) * partialTick
-    fun interpolatedZ(partialTick: Float): Double = prevZ + (pos.cur.z - prevZ) * partialTick
+    fun interpolatedX(partialTick: Float): Double = prevX + (pos.x - prevX) * partialTick
+    fun interpolatedY(partialTick: Float): Double = prevY + (pos.y - prevY) * partialTick
+    fun interpolatedZ(partialTick: Float): Double = prevZ + (pos.z - prevZ) * partialTick
 
     fun isAlive(): Boolean = syncedAge >= 0 || lifetimeTicks <= 0 || ticksAlive < lifetimeTicks
     internal fun syncRecipeAge(age: Int, snap: Boolean) {
@@ -602,9 +682,7 @@ class RenderParticle(
     /** 设置位置/颜色/缩放的缓动目标（标量缩放）。 */
     fun setTarget(position: Vec3, color: Color, scale: Float, easingType: EasingType, durationMs: Long) {
         velocity = Vec3.ZERO
-        rotEase.active = false
-        transEase.active = false
-        offEase.active = false
+        transforms?.cancel()
         pos.start = pos.cur
         pos.tgt = position
         col.start = col.cur
@@ -678,9 +756,7 @@ class RenderParticle(
     /** 设置速度向量。 */
     fun setVelocity(velocity: Vec3) {
         this.velocity = velocity
-        rotEase.active = false
-        transEase.active = false
-        offEase.active = false
+        transforms?.cancel()
         if (velocity.x != 0.0 || velocity.y != 0.0 || velocity.z != 0.0) {
             posEase.startMs = -1L
         }
@@ -688,45 +764,48 @@ class RenderParticle(
 
     /** 设置旋转缓动：绕 [pivot] 将 [offset] 旋转到 [targetRot]。 */
     fun setRotation(pivot: Vec3, offset: Vec3, targetRot: DoubleArray, easingType: EasingType, durationMs: Long) {
-        rotPivot = pivot
-        off.cur = offset
-        rot.start = rot.cur.copyOf()
-        rot.tgt = targetRot.copyOf()
-        rotEase.easing = easingType.curve
-        rotEase.startMs = engineMs
-        rotEase.durationMs = durationMs
-        rotEase.active = true
+        val state = transforms()
+        state.pivot = pivot
+        state.off.cur = offset
+        state.rot.start = state.rot.cur.copyOf()
+        state.rot.tgt = targetRot.copyOf()
+        state.rotEase.easing = easingType.curve
+        state.rotEase.startMs = engineMs
+        state.rotEase.durationMs = durationMs
+        state.rotEase.active = true
         velocity = Vec3.ZERO
         posEase.startMs = -1L
     }
 
     /** 设置平移缓动：绕 [pivot] 在 [offset] 基础上叠加 [delta]。 */
     fun setTranslation(pivot: Vec3, offset: Vec3, delta: Vec3, easingType: EasingType, durationMs: Long) {
-        rotPivot = pivot
-        off.cur = offset
-        trans.start = trans.cur
-        trans.tgt = delta
-        transEase.easing = easingType.curve
-        transEase.startMs = engineMs
-        transEase.durationMs = durationMs
-        transEase.active = true
+        val state = transforms()
+        state.pivot = pivot
+        state.off.cur = offset
+        state.trans.start = state.trans.cur
+        state.trans.tgt = delta
+        state.transEase.easing = easingType.curve
+        state.transEase.startMs = engineMs
+        state.transEase.durationMs = durationMs
+        state.transEase.active = true
         velocity = Vec3.ZERO
         posEase.startMs = -1L
     }
 
     /** 设置偏移缓动：把未旋转偏移缓动到 [offset]，清零平移。 */
     fun setPositionSet(pivot: Vec3, offset: Vec3, easingType: EasingType, durationMs: Long) {
-        rotPivot = pivot
-        off.start = off.cur
-        off.tgt = offset
-        offEase.easing = easingType.curve
-        offEase.startMs = engineMs
-        offEase.durationMs = durationMs
-        offEase.active = true
-        trans.cur = Vec3.ZERO
-        trans.start = Vec3.ZERO
-        trans.tgt = Vec3.ZERO
-        transEase.active = false
+        val state = transforms()
+        state.pivot = pivot
+        state.off.start = state.off.cur
+        state.off.tgt = offset
+        state.offEase.easing = easingType.curve
+        state.offEase.startMs = engineMs
+        state.offEase.durationMs = durationMs
+        state.offEase.active = true
+        state.trans.cur = Vec3.ZERO
+        state.trans.start = Vec3.ZERO
+        state.trans.tgt = Vec3.ZERO
+        state.transEase.active = false
         velocity = Vec3.ZERO
         posEase.startMs = -1L
     }
@@ -743,9 +822,7 @@ class RenderParticle(
     fun setAcceleration(acceleration: Vec3, ticks: Int) {
         this.acceleration = acceleration
         this.accelTicks = ticks
-        rotEase.active = false
-        transEase.active = false
-        offEase.active = false
+        transforms?.cancel()
         if (accelTicks != 0) posEase.startMs = -1L
     }
 
@@ -755,9 +832,7 @@ class RenderParticle(
     /** 设置位置的缓动目标。 */
     fun setPositionTarget(x: Double, y: Double, z: Double, easingType: EasingType, durationMs: Long) {
         velocity = Vec3.ZERO
-        rotEase.active = false
-        transEase.active = false
-        offEase.active = false
+        transforms?.cancel()
         pos.start = pos.cur
         pos.tgt = Vec3(x, y, z)
         posEase.easing = easingType.curve
@@ -768,9 +843,7 @@ class RenderParticle(
 
     /** 立即跳变到目标位置。 */
     fun snapPosition(x: Double, y: Double, z: Double) {
-        rotEase.active = false
-        transEase.active = false
-        offEase.active = false
+        transforms?.cancel()
         pos.cur = Vec3(x, y, z)
         pos.tgt = Vec3(x, y, z)
         posEase.startMs = -1L
@@ -782,15 +855,21 @@ class RenderParticle(
 
     /** 逐帧位置已在脚本里采样，snap 时光照和粒子都使用该位置。 */
     fun setPositionDirect(position: Vec3, snap: Boolean = false) {
-        rotEase.active = false
-        transEase.active = false
-        offEase.active = false
-        val previous = if (snap) position else pos.cur
-        prevX = previous.x
-        prevY = previous.y
-        prevZ = previous.z
+        prepareDirectPosition(position.x, position.y, position.z, snap)
         pos.cur = position
         pos.tgt = position
+    }
+
+    internal fun setRecipePositionDirect(x: Double, y: Double, z: Double, snap: Boolean) {
+        prepareDirectPosition(x, y, z, snap)
+        pos.settle(x, y, z)
+    }
+
+    private fun prepareDirectPosition(x: Double, y: Double, z: Double, snap: Boolean) {
+        transforms?.cancel()
+        prevX = if (snap) x else pos.x
+        prevY = if (snap) y else pos.y
+        prevZ = if (snap) z else pos.z
         posEase.startMs = -1L
     }
 
@@ -884,51 +963,17 @@ class RenderParticle(
     /** 每个引擎 tick 推进速度积分与缓动插值（[advanceEngine] 负责推进时钟，这里只用它算值）。 */
     fun tick() {
         val now = engineMs
-        var posChanged = false
-
         // 施力：先改速度，再按速度位移
         if (accelTicks != 0) {
             velocity = velocity.add(acceleration)
             if (accelTicks > 0) accelTicks--
         }
 
-        if (rotEase.active) {
-            val elapsed = now - rotEase.startMs
-            if (elapsed >= rotEase.durationMs) {
-                rot.cur = rot.tgt.copyOf()
-                rotEase.active = false
-            } else {
-                val e = rotEase.easing.evaluate(elapsed.toFloat() / rotEase.durationMs)
-                for (i in 0..2) rot.cur[i] = lerp(rot.start[i], rot.tgt[i], e)
-            }
-            posChanged = true
-        }
-        if (transEase.active) {
-            val elapsed = now - transEase.startMs
-            if (elapsed >= transEase.durationMs) {
-                trans.cur = trans.tgt
-                transEase.active = false
-            } else {
-                trans.cur = lerpVec(trans.start, trans.tgt, transEase.easing.evaluate(elapsed.toFloat() / transEase.durationMs))
-            }
-            posChanged = true
-        }
-        if (offEase.active) {
-            val elapsed = now - offEase.startMs
-            if (elapsed >= offEase.durationMs) {
-                off.cur = off.tgt
-                offEase.active = false
-            } else {
-                off.cur = lerpVec(off.start, off.tgt, offEase.easing.evaluate(elapsed.toFloat() / offEase.durationMs))
-            }
-            posChanged = true
-        }
-
         var posUpdated = false
-        if (posChanged) {
-            val p = rotPivot.add(trans.cur).add(rotateEuler(off.cur, rot.cur[0], rot.cur[1], rot.cur[2]))
-            pos.cur = p
-            pos.tgt = p
+        val transformed = transforms?.advance(now)
+        if (transformed != null) {
+            pos.cur = transformed
+            pos.tgt = transformed
             posUpdated = true
         } else if (velocity.x != 0.0 || velocity.y != 0.0 || velocity.z != 0.0) {
             pos.cur = pos.cur.add(velocity)
@@ -945,9 +990,9 @@ class RenderParticle(
             posUpdated = true
         }
         if (posUpdated) {
-            prevX = pos.cur.x
-            prevY = pos.cur.y
-            prevZ = pos.cur.z
+            prevX = pos.x
+            prevY = pos.y
+            prevZ = pos.z
         }
 
         if (colEase.startMs >= 0L) {
@@ -982,16 +1027,16 @@ class RenderParticle(
         scaleX = scaleToX
     }
 
-    /** 按 X→Y→Z 顺序旋转偏移向量。 */
-    private fun rotateEuler(v: Vec3, rx: Double, ry: Double, rz: Double): Vec3 {
-        var r = v
-        if (rx != 0.0) r = r.rotateAround(Vec3(1.0, 0.0, 0.0), rx)
-        if (ry != 0.0) r = r.rotateAround(Vec3(0.0, 1.0, 0.0), ry)
-        if (rz != 0.0) r = r.rotateAround(Vec3(0.0, 0.0, 1.0), rz)
-        return r
-    }
-
     companion object {
+        /** 按 X→Y→Z 顺序旋转偏移向量。 */
+        private fun rotateEuler(v: Vec3, rx: Double, ry: Double, rz: Double): Vec3 {
+            var r = v
+            if (rx != 0.0) r = r.rotateAround(Vec3(1.0, 0.0, 0.0), rx)
+            if (ry != 0.0) r = r.rotateAround(Vec3(0.0, 1.0, 0.0), ry)
+            if (rz != 0.0) r = r.rotateAround(Vec3(0.0, 0.0, 1.0), rz)
+            return r
+        }
+
         private fun lerp(a: Double, b: Double, t: Float): Double = a + (b - a) * t
 
         private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t

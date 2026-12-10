@@ -66,6 +66,16 @@ internal class AppearanceBlend(
         curW = w; curH = h
     }
 
+    fun setRecipeAppearance(r: Float, g: Float, b: Float, a: Float, w: Float, h: Float) {
+        if (!colorSettled || !scaleSettled) {
+            setColor(r, g, b, a)
+            setScale(w, h)
+            return
+        }
+        capturePrev()
+        curR = r; curG = g; curB = b; curA = a; curW = w; curH = h
+    }
+
     fun redAt(f: Float): Float = lerp(prevR, curR, f)
 
     fun greenAt(f: Float): Float = lerp(prevG, curG, f)

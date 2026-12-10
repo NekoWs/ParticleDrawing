@@ -4,6 +4,7 @@ import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.math.Vec3
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,6 +33,56 @@ class RecipeFastPathEquivalenceTest {
             runtime.tick()
             assertEquals(1, runtime.particles.size)
         }
+    }
+
+    @Test
+    fun filteredProceduralGridMatchesExplicitSamplesAfterBirthAndMotion() {
+        val grid = ParticleSampling.gridSequence(Vec3(-2.0, 0.0, -2.0), Vec3(2.0, 0.0, 2.0), 0.25)
+        val recipe = ParticleRecipe(
+            seeds = grid, rate = 23, maxAlive = 250, lifetime = 5,
+            lets = linkedMapOf("rad" to "sqrt(pos.x * pos.x + pos.z * pos.z)", "phase" to "rad - 0.06 * age"),
+            birth = mapOf("pos.y" to "cos(phase)", "pos.x" to "pos.x + 0.25", "color.b" to "u"),
+            where = "pos.x * pos.x + pos.z * pos.z < 4 && initial.pos.y > 0",
+            kill = "i % 5 == 0",
+            motion = mapOf("pos.y" to "cos(phase)", "color.b" to "seed.pos.z * 0.25 + 0.5"),
+        )
+        assertNotNull(RecipeExpressions(recipe).fast)
+        val procedural = RecipeRuntime(recipe, burst = true)
+        val explicit = RecipeRuntime(recipe.copy(seeds = grid.toList()), burst = true)
+        var births = 0
+        repeat(18) {
+            procedural.tick()
+            explicit.tick()
+            assertEquals(explicit.cursor, procedural.cursor)
+            assertEquals(explicit.emitting, procedural.emitting)
+            assertEquals(explicit.particles.map { it.index }, procedural.particles.map { it.index })
+            for ((expected, actual) in explicit.particles.zip(procedural.particles)) {
+                if (actual.age == 0) births++
+                assertEquals(expected.seed, actual.seed)
+                assertEquals(expected.initialPosition, actual.initialPosition)
+                assertEquals(expected.age, actual.age)
+                assertEquals(expected.regs.asList(), actual.regs.asList())
+            }
+        }
+        assertTrue(births in 1 until grid.size)
+        assertTrue(procedural.finished)
+    }
+
+    @Test
+    fun filteredProceduralGridValidatesBirthEvenForRejectedSamples() {
+        val grid = ParticleSampling.gridSequence(Vec3.ZERO, Vec3(2.0, 0.0, 0.0), 1.0)
+        val recipe = ParticleRecipe(
+            seeds = grid, rate = grid.size,
+            birth = mapOf("scale" to "1 - pos.x"),
+            where = "pos.x < 1",
+        )
+        val procedural = RecipeRuntime(recipe, burst = true)
+        val explicit = RecipeRuntime(recipe.copy(seeds = grid.toList()), burst = true)
+        val expected = assertFailsWith<IllegalArgumentException> { explicit.tick() }
+        val actual = assertFailsWith<IllegalArgumentException> { procedural.tick() }
+        assertEquals(expected.message, actual.message)
+        assertEquals(2L, procedural.cursor)
+        assertEquals(listOf(0L), procedural.particles.map { it.index })
     }
 
     private val hole: ParticleRecipe

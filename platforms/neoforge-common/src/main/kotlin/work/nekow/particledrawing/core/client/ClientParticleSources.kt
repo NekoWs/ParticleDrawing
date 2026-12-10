@@ -19,6 +19,9 @@ import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.platform.toCore
+import work.nekow.particledrawing.perf.ParticlePerf
+import java.nio.ByteBuffer
+import java.security.SecureRandom
 import java.util.UUID
 
 /** 声明式采样器的客户端桥接；所有积分按游戏刻推进，暂停时不推进。 */
@@ -26,7 +29,8 @@ internal object ClientParticleSources {
     private enum class Suspension { ACTIVE, RESET, PRESERVED }
 
     private class Member(
-        val binding: ClientParticleEngine.RecipeBinding, var position: Vec3, var color: Color, var scale: Float,
+        val binding: ClientParticleEngine.RecipeBinding, var x: Double, var y: Double, var z: Double,
+        var color: Color, var scale: Float,
         var glow: Boolean, var light: Int,
     ) {
         val id: UUID get() = binding.particle.id()
@@ -36,6 +40,7 @@ internal object ClientParticleSources {
     }
     private class Entry(val id: UUID, var runtime: RecipeRuntime, var anchor: RecipeAnchor, val instanced: Boolean) {
         val members = linkedMapOf<RecipeRuntime.Particle, Member>()
+        val memberOrder = arrayListOf<Member>()
         val strandMembers = hashMapOf<Long, BridgeParticle>()
         val children = RecipeChildren(ClientParticleWorld)
         val childViews = linkedMapOf<RecipeRuntime, Entry>()
@@ -70,7 +75,7 @@ internal object ClientParticleSources {
                     val legacy = ShaderCompat.legacyPipelines()
                     if (p.mode == ParticleRecipeMode.GPU && !legacy) ClientGpuParticles.start(p.id, recipe, anchor)
                     else {
-                        val runtime = RecipeRuntime(recipe, p.burst, world = ClientParticleWorld)
+                        val runtime = ParticlePerf.measure(ParticlePerf.RECIPE_INIT) { RecipeRuntime(recipe, p.burst, world = ClientParticleWorld) }
                         runtime.startCurveAt(p.curveElapsed)
                         sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED).also {
                             if (replacing) it.replacement = Replacement(p.replacementTargets, p.predicate)
@@ -149,7 +154,7 @@ internal object ClientParticleSources {
                     setPresentationSuspended(e, false)
                 }
                 e.suspension = Suspension.ACTIVE
-                e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
+                ParticlePerf.measure(ParticlePerf.CORE_TICK) { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
                 impulses?.forEach { it.apply(e.runtime.particles) }
                 if (e.runtime.curveLimited && !e.warnedCurveLimit) {
                     logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
@@ -159,7 +164,7 @@ internal object ClientParticleSources {
                 if (replacement != null && e.runtime.particles.size != e.runtime.recipe.seeds.size) {
                     localizedError(translation("error.command.v2.replace_births"))
                 }
-                sync(e)
+                ParticlePerf.measure(ParticlePerf.BRIDGE_SYNC) { sync(e) }
                 if (replacement != null) {
                     val engine = requireReplacementEngine()
                     if (spawnEpoch == null) replacement.spawnEpoch = engine.bridgeAdmissionEpoch
@@ -231,12 +236,29 @@ internal object ClientParticleSources {
                 (output["color.a"] ?: regs[Reg.A]).toFloat(),
             )
             val scale = (output["scale"] ?: regs[Reg.SC]).toFloat()
-            engine.applyRecipeFrame(member.binding, Vec3(posOut[0], posOut[1], posOut[2]), color, scale,
+            engine.applyRecipeFrame(member.binding, posOut[0], posOut[1], posOut[2], color, scale,
                 member.glow, member.light, direct = true)
         }
     }
 
     private val posOut = DoubleArray(3)
+    private val birthIds by lazy(LazyThreadSafetyMode.NONE) { RecipeParticleIds() }
+
+    /** Client-side IDs use the same UUID version and variant as UUID.randomUUID(). */
+    private class RecipeParticleIds {
+        private val random = SecureRandom()
+        private val bytes = ByteBuffer.allocate(8192).apply { limit(0) }
+
+        fun next(): UUID {
+            if (!bytes.hasRemaining()) {
+                random.nextBytes(bytes.array())
+                bytes.clear()
+            }
+            val high = (bytes.long and -0xf001L) or 0x4000L
+            val low = (bytes.long and 0x3fffffffffffffffL) or Long.MIN_VALUE
+            return UUID(high, low)
+        }
+    }
 
     private fun sync(e: Entry, emitChildren: Boolean = true, allowCapacityDrop: Boolean = false) {
         val engine = ClientParticleEngine.instance() ?: return
@@ -245,16 +267,27 @@ internal object ClientParticleSources {
         val subEmit = e.runtime.recipe.subEmit
         val dead = removeDead(engine, e, keepTrails = emitChildren)
         var birthVisual: ResolvedVisual? = null
+        var birthColor: Color? = null
+        val particles = e.runtime.particles
+        val order = e.memberOrder
+        val reuseOrder = dead.isEmpty() && order.size == particles.size
+        if (!reuseOrder) {
+            order.clear()
+            order.ensureCapacity(particles.size)
+        }
 
-        for (p in e.runtime.particles) {
-            var member = e.members[p]
+        for (index in particles.indices) {
+            val p = particles[index]
+            var member = if (reuseOrder) order[index] else e.members[p]
             if (member == null && frame == null) continue
-            val position = if (hidden && member != null) member.position else {
-                e.runtime.frameOf(p).positionInto(p.x, p.y, p.z, posOut)
-                val previous = member?.position
-                if (previous != null && previous.x == posOut[0] && previous.y == posOut[1] && previous.z == posOut[2]) previous
-                else Vec3(posOut[0], posOut[1], posOut[2])
-            }
+            if (hidden && member != null) {
+                posOut[0] = member.x
+                posOut[1] = member.y
+                posOut[2] = member.z
+            } else e.runtime.frameOf(p).positionInto(p.x, p.y, p.z, posOut)
+            val x = posOut[0]
+            val y = posOut[1]
+            val z = posOut[2]
             val regs = p.regs
             val r = regs[Reg.R].toFloat()
             val g = regs[Reg.G].toFloat()
@@ -264,12 +297,21 @@ internal object ClientParticleSources {
             val glow = regs[Reg.GLOW] != 0.0
             val light = regs[Reg.LIGHT].toInt()
             val previousColor = member?.color
-            val color = if (previousColor != null && previousColor.r == r && previousColor.g == g &&
-                previousColor.b == b && previousColor.a == alpha) previousColor else Color.of(r, g, b, alpha)
+            val cachedBirth = birthColor
+            val color = when {
+                previousColor != null && previousColor.r == r && previousColor.g == g &&
+                    previousColor.b == b && previousColor.a == alpha -> previousColor
+                member == null && cachedBirth != null &&
+                    cachedBirth.r.toRawBits() == r.toRawBits() && cachedBirth.g.toRawBits() == g.toRawBits() &&
+                    cachedBirth.b.toRawBits() == b.toRawBits() && cachedBirth.a.toRawBits() == alpha.toRawBits() -> cachedBirth
+                else -> Color.of(r, g, b, alpha)
+            }
             if (member == null) {
-                val id = UUID.randomUUID()
+                val id = birthIds.next()
+                birthColor = color
                 val look = birthVisual ?: ResolvedVisual.of(e.runtime.recipe.visual, 1f).also { birthVisual = it }
                 val event = p.event
+                val position = Vec3(x, y, z)
                 val decal = if (event != null && event.decalRadius > 0.0) {
                     ParticleModelRenderer.decal(position.toCore(), event.position, event.normal, event.decalRadius, event.wrapDecal)
                 } else null
@@ -277,8 +319,8 @@ internal object ClientParticleSources {
                     p.alive = false
                     continue
                 }
-                engine.spawnParticle(id, position.x, position.y, position.z, r, g, b, alpha,
-                    scale, p.lifetime, null, glow, light, look, e.runtime.recipe.lifeCurve, decal = decal)
+                engine.spawnParticle(id, position, color, scale, p.lifetime, null, glow, light,
+                    look, e.runtime.recipe.lifeCurve, decal = decal)
                 val binding = engine.bindRecipeParticle(id, look)
                 if (binding == null) {
                     if (allowCapacityDrop) {
@@ -296,17 +338,24 @@ internal object ClientParticleSources {
                     }
                     if (look.trailStyle.lingerTicks > 0) it.trailOwner = e.id
                 }
-                member = Member(binding, position, color, scale, glow, light)
+                member = Member(binding, x, y, z, color, scale, glow, light)
                 e.members[p] = member
+                order.add(member)
                 engine.applyRecipeFrame(binding, position, color, scale, glow, light)
                 continue
             }
-            val same = member.position === position && member.color === color &&
+            if (!reuseOrder) order.add(member)
+            val samePosition = member.x == x && member.y == y && member.z == z
+            val same = samePosition && member.color === color &&
                 member.scale.toRawBits() == scale.toRawBits() && member.glow == glow && member.light == light
             if (same) {
                 if (member.settled && emitChildren && !member.needsAppearanceSync && member.binding.particle.exitFade == null) continue
             } else {
-                member.position = position
+                if (!samePosition) {
+                    member.x = x
+                    member.y = y
+                    member.z = z
+                }
                 member.color = color
                 member.scale = scale
                 member.glow = glow
@@ -314,7 +363,7 @@ internal object ClientParticleSources {
             }
             // 同值仍同步一次，合拢上一刻和这一刻的插值端点。帧内编辑由下一个游戏刻合拢。
             member.settled = same && emitChildren
-            engine.applyRecipeFrame(member.binding, position, color, scale, glow, light)
+            engine.applyRecipeFrame(member.binding, member.x, member.y, member.z, color, scale, glow, light)
         }
 
         linkStrands(e)
@@ -347,6 +396,7 @@ internal object ClientParticleSources {
     private fun removeDead(engine: ClientParticleEngine, entry: Entry,
                            keepTrails: Boolean): List<Pair<RecipeRuntime.Particle, Member>> {
         if (entry.runtime.removedParticles.isEmpty()) return emptyList()
+        entry.memberOrder.clear()
         val dead = entry.runtime.removedParticles.mapNotNull { particle ->
             entry.members.remove(particle)?.let { particle to it }
         }
@@ -376,6 +426,7 @@ internal object ClientParticleSources {
             it.clearDetachedTrails(e.id)
         }
         e.members.clear()
+        e.memberOrder.clear()
         e.strandMembers.clear()
         e.children.clear()
         e.childViews.clear()
@@ -402,7 +453,7 @@ internal object ClientParticleSources {
     private const val CHILD_ATTEMPTS_PER_TICK = 65_536
 
     private fun burst(engine: ClientParticleEngine, e: Entry, p: RecipeRuntime.Particle, member: Member, sub: SubEmit) {
-        val pos = member.position.toCore()
+        val pos = CoreVec3(member.x, member.y, member.z)
         val scale = (member.scale * sub.scale).toFloat()
         sub.forEachVelocity(p.index, e.runtime.ticks) { velocity ->
             engine.spawnLocalEmitterParticle(

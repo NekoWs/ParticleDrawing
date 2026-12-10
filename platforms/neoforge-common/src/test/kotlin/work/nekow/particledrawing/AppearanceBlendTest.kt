@@ -26,6 +26,29 @@ class AppearanceBlendTest {
     private fun alphasAt(blend: AppearanceBlend): List<Float> = subFrames.map { blend.alphaAt(it) }
 
     @Test
+    fun groupedRecipeAppearancePreservesBothInterpolationEndpoints() {
+        val reference = Harness()
+        val combined = Harness()
+        for (h in listOf(reference, combined)) {
+            h.blend.initialize(1f, 1f, 1f, 1f, 3f, 4f)
+            h.blend.setScale(2f, 3f)
+        }
+        for (time in 0..4) {
+            for (update in 0..1) {
+                val a = 0.5f + 0.0625f * (time - update)
+                val w = 0.5f * time + update
+                reference.blend.setColor(1f, 1f, 1f, a)
+                reference.blend.setScale(w, w * 2)
+                combined.blend.setRecipeAppearance(1f, 1f, 1f, a, w, w * 2)
+                assertEquals(alphasAt(reference.blend), alphasAt(combined.blend))
+                assertEquals(widthsAt(reference.blend), widthsAt(combined.blend))
+            }
+            reference.nextTick()
+            combined.nextTick()
+        }
+    }
+
+    @Test
     fun `出生透明加首帧零尺寸：所有子帧都没有面积`() {
         val h = Harness()
         // 出生包：透明、完整基础尺寸（调用方不需要用 scale=0 出生，表达式 sc 是乘在 baseScale 上的）

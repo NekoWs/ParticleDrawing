@@ -96,18 +96,27 @@ class ClientParticleEngine {
                       lifeCurve: ParticleLifeCurve? = null, prev: Vec3? = null,
                       lightIntensity: Float = 1f, emitsLight: Boolean = false,
                       lightOnly: Boolean = false, lightShape: LightShape? = null) {
-        if (activeCount() >= ParticleDrawingConfig.CLIENT.maxRenderParticles.get()) {
-            noteRenderCapDrop()
-            return
-        }
+        if (!canSpawn()) return
+        addParticle(id, Vec3(x, y, z), Color.of(r, g, b, a), scale, lifetimeTicks, groupId, glowing, lightLevel,
+            uv, billboard, spin, spinLocal, additive, scaleArray, lifeCurve, prev, lightIntensity, emitsLight, lightOnly, lightShape)
+    }
 
+    private fun canSpawn(): Boolean {
+        if (activeCount() < ParticleDrawingConfig.CLIENT.maxRenderParticles.get()) return true
+        noteRenderCapDrop()
+        return false
+    }
+
+    private fun addParticle(id: UUID, position: Vec3, color: Color, scale: Float,
+                            lifetimeTicks: Int, groupId: UUID?, glowing: Boolean, lightLevel: Int,
+                            uv: UvData?, billboard: Boolean, spin: DoubleArray, spinLocal: Boolean,
+                            additive: Boolean, scaleArray: FloatArray?, lifeCurve: ParticleLifeCurve?, prev: Vec3?,
+                            lightIntensity: Float, emitsLight: Boolean, lightOnly: Boolean, lightShape: LightShape?) {
         // 同一个 id 重新 spawn（服务端重发、迟到同步）：先把旧的整条状态摘掉
         if (particles.containsKey(id)) removeOne(id)
 
         // lightOnly 的粒子一定是光源，免得调用方漏设 emitsLight 就完全没光
         val emits = emitsLight || lightOnly
-        val position = Vec3(x, y, z)
-        val color = Color.of(r, g, b, a)
         val rp = RenderParticle(id, position,
             color, scale, glowing, lightLevel, lifetimeTicks, uv, lifeCurve, prev, lightIntensity,
             emits, lightOnly, lightShape)
@@ -129,7 +138,7 @@ class ClientParticleEngine {
                 color, scale, glowing, uv, additive, rp, lightOnly)
             if (scaleArray != null) bp.syncScaleArray(scaleArray)
             bp.syncOrientation(billboard, spin, spinLocal)
-            if (prev != null) bp.syncPosition(x, y, z, snap = false)
+            if (prev != null) bp.syncPosition(position.x, position.y, position.z, snap = false)
             if (deferBridgeAdmission) pendingBridges.addLast(bp) else client.particleEngine.add(bp)
             bridges[id] = bp
         }
@@ -160,16 +169,24 @@ class ClientParticleEngine {
                       r: Float, g: Float, b: Float, a: Float, scale: Float,
                       lifetimeTicks: Int, groupId: UUID?, glowing: Boolean, lightLevel: Int,
                       visual: ResolvedVisual, lifeCurve: ParticleLifeCurve? = null, prev: Vec3? = null, decal: ParticleModelRenderer.Model? = null) {
-        val previousBridge = bridges[id]
+        spawnParticle(id, Vec3(x, y, z), Color.of(r, g, b, a), scale,
+            lifetimeTicks, groupId, glowing, lightLevel, visual, lifeCurve, prev, decal)
+    }
+
+    internal fun spawnParticle(id: UUID, position: Vec3, color: Color, scale: Float,
+                               lifetimeTicks: Int, groupId: UUID?, glowing: Boolean, lightLevel: Int,
+                               visual: ResolvedVisual, lifeCurve: ParticleLifeCurve? = null, prev: Vec3? = null,
+                               decal: ParticleModelRenderer.Model? = null) {
         val model = if (visual.lightOnly) null else decal ?: visual.model?.let(ParticleModelRenderer::model)
-        spawnParticle(
-            id, x, y, z, r, g, b, a, scale, lifetimeTicks, groupId, glowing, lightLevel,
+        if (!canSpawn()) return
+        addParticle(
+            id, position, color, scale, lifetimeTicks, groupId, glowing, lightLevel,
             visual.uv, visual.billboard, visual.spin, visual.spinLocal, visual.additive,
             visual.scaleArray, lifeCurve, prev, visual.lightIntensity, visual.emitsLight,
             visual.lightOnly, visual.lightShape,
         )
         val bridge = bridges[id]
-        if (bridge != null && bridge !== previousBridge) {
+        if (bridge != null) {
             if (model != null) bridge.model = model
             configureSceneAppearance(id, visual.sceneMaterial, visual.throughBlocks, visual.lightOnly)
             if (visual.renderOptions.active) configureRenderEffects(id, visual.renderOptions, prev)
@@ -316,20 +333,27 @@ class ClientParticleEngine {
     private fun writeDirectState(rp: RenderParticle, bridge: BridgeParticle?, pos: Vec3, color: Color,
                                  glowing: Boolean, lightLevel: Int, snap: Boolean,
                                  scale: Float, scaleArray: FloatArray?, resetEffects: Boolean) {
-        val wasLight = lightsUp(rp)
         rp.setPositionDirect(pos, snap)
-        rp.setColorDirect(color)
-        if (scaleArray != null) rp.setScaleArrayDirect(scaleArray) else rp.setScaleDirect(scale)
-        rp.setGlowing(glowing)
-        rp.setLightLevel(lightLevel)
-        // 动画/编辑器语义：glow + 光照等级 > 0 即向外投光；等级曲线后起亮时补开标记
-        if (lightLevel > 0 && glowing) rp.enableEmitsLight()
-        lightIndex.refresh(rp.id(), wasLight, lightsUp(rp))
+        writeDirectAppearance(rp, color, glowing, lightLevel, scale, scaleArray)
         bridge?.let {
             it.syncPosition(pos.x, pos.y, pos.z, snap, resetEffects)
             it.syncColor(color.r, color.g, color.b, color.a)
             if (scaleArray != null) it.syncScaleArray(scaleArray) else it.syncScale(scale)
             it.setGlowing(glowing)
+        }
+    }
+
+    private fun writeDirectAppearance(rp: RenderParticle, color: Color, glowing: Boolean, lightLevel: Int,
+                                      scale: Float, scaleArray: FloatArray?) {
+        rp.setColorDirect(color)
+        if (scaleArray != null) rp.setScaleArrayDirect(scaleArray) else rp.setScaleDirect(scale)
+        rp.setGlowing(glowing)
+        if (lightLevel != 0 || rp.lightLevel() != 0) {
+            val wasLight = lightsUp(rp)
+            rp.setLightLevel(lightLevel)
+            // 动画/编辑器语义：glow + 光照等级 > 0 即向外投光；等级曲线后起亮时补开标记
+            if (lightLevel > 0 && glowing) rp.enableEmitsLight()
+            lightIndex.refresh(rp.id(), wasLight, lightsUp(rp))
         }
     }
 
@@ -877,6 +901,11 @@ class ClientParticleEngine {
 
     internal fun applyRecipeFrame(
         binding: RecipeBinding, pos: Vec3, color: Color, scale: Float, glow: Boolean, light: Int, direct: Boolean = false,
+    ) = applyRecipeFrame(binding, pos.x, pos.y, pos.z, color, scale, glow, light, direct)
+
+    internal fun applyRecipeFrame(
+        binding: RecipeBinding, x: Double, y: Double, z: Double, color: Color, scale: Float,
+        glow: Boolean, light: Int, direct: Boolean = false,
     ) {
         val bridge = binding.bridge
         // 已注销的桥接粒子不会再更新位置、外观或光照索引。
@@ -890,9 +919,14 @@ class ClientParticleEngine {
             sizes[0] = base[0] * scale; sizes[1] = base[1] * scale
         }
         sizes[2] = 1f
-        writeDirectState(rp, bridge, pos, color, glow, light, snap = direct, scale = 0f, scaleArray = sizes, resetEffects = false)
-        if (bridge != null && rp.hasAppearanceCurve()) syncAppearanceToBridge(rp, bridge)
-        if (direct) bridge?.holdRecipeFrame()
+        rp.setRecipePositionDirect(x, y, z, direct)
+        writeDirectAppearance(rp, color, glow, light, scale = 0f, scaleArray = sizes)
+        if (bridge != null) {
+            bridge.syncPosition(x, y, z, direct, resetEffects = false)
+            bridge.syncRecipeAppearance(color, sizes, glow)
+            if (rp.hasAppearanceCurve()) syncAppearanceToBridge(rp, bridge)
+            if (direct) bridge.holdRecipeFrame()
+        }
     }
 
     /** 逐粒子同步复用的尺寸缓冲：setScaleArrayDirect / syncScaleArray 都只读不存。 */
