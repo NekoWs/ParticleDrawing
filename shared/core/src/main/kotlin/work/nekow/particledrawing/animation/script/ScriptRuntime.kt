@@ -186,17 +186,19 @@ object ScriptRuntime {
     }
 
     /** 可复用的裸表达式执行器：同一表达式跨粒子复用 Runtime 与作用域，结果必须是标量。 */
-    class ExpressionRunner internal constructor(val node: Node, groupFormula: Boolean) {
+    class ExpressionRunner private constructor(val node: Node, groupFormula: Boolean, recipeFormula: Boolean) {
+        internal constructor(node: Node, groupFormula: Boolean) : this(node, groupFormula, recipeFormula = false)
         constructor(node: Node) : this(node, false)
         constructor(expr: String) : this(parseExpression(expr))
-        internal constructor(node: Node, context: ProcessCtx, variables: List<Any?>) : this(node, false) {
+        internal constructor(node: Node, context: ProcessCtx, variables: List<Any?>) :
+            this(node, groupFormula = false, recipeFormula = true) {
             boundContext = context
             boundVariables = variables
         }
 
         private val program = ScriptProgram(emptyList(), emptyList(), emptyList(), emptyMap())
         private val obj = createObjectState(0)
-        private val rt = Runtime("expr", program, obj, null, null, groupFormula)
+        private val rt = Runtime("expr", program, obj, null, null, groupFormula, recipeFormula)
         private val topScope = HashMap<String, Any?>()
         private var boundContext: ProcessCtx? = null
         private var boundVariables: List<Any?>? = null
@@ -240,6 +242,7 @@ object ScriptRuntime {
         private var ctx: ScriptCtx?,
         private var pctx: ProcessCtx?,
         private val groupFormula: Boolean = false,
+        private val recipeFormula: Boolean = false,
     ) {
         private val scopes = ArrayList<MutableMap<String, Any?>>()
         private val constSets = ArrayList<MutableSet<String>?>()
@@ -1138,12 +1141,21 @@ object ScriptRuntime {
             val a = evalExpr(n.left)
             val b = evalExpr(n.right)
             return when (n.op) {
-                "==" -> eqExact(a, b)
-                "!=" -> !eqExact(a, b)
+                "==" -> eqOperands(a, b)
+                "!=" -> !eqOperands(a, b)
                 "<", "<=", ">", ">=" -> cmp(a, b, n.op, n)
                 "+", "-", "*", "/", "%", "^" -> arith(n.op, a, b, n)
                 else -> err("unknown binary operator '${n.op}'", n)
             }
+        }
+
+        private fun eqOperands(a: Any?, b: Any?): Boolean {
+            // Recipe formulas use the same numeric boolean values as their scalar evaluator.
+            if (recipeFormula) {
+                if (a is Boolean && b is Double) return (if (a) 1.0 else 0.0) == b
+                if (a is Double && b is Boolean) return a == (if (b) 1.0 else 0.0)
+            }
+            return eqExact(a, b)
         }
 
         private fun cmp(a: Any?, b: Any?, op: String, n: Node): Boolean {

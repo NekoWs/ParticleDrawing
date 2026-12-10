@@ -209,6 +209,8 @@ pdraw particle emitter twist at ~ ~1 ~ sample count 1 move vec3(0,0.4,0) life 24
 
 `spawn` 默认写出生位置，`move` 默认写逐刻速度。用 `spawn set velocity …` 写出生速度，或用 `move set pos …` 直接控制逐刻位置。`let` 按声明顺序求值，公式中的 `u` 是采样参数，`t` 是运行毫秒，`age` 和 `life` 是刻数。带空格的公式用双引号括起。
 
+配方公式用 `==` 或 `!=` 比较布尔值和数字时，`false` 按 `0` 比较，`true` 按 `1` 比较。例如 `filter "(pos.y > 0) != 0"` 只保留 Y 坐标大于零的候选点。
+
 `both` 把同一公式用于出生和后续每刻。`both <公式>` 写位置，可继续接 `set <属性> <公式>`。静态 `look color` 可与 `both set color.a` 一起使用，给固定色的粒子做淡出。
 
 ```mcfunction

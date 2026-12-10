@@ -3,6 +3,7 @@ package work.nekow.particledrawing
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.script.ScriptRuntime
 import work.nekow.particledrawing.api.CurveSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
@@ -14,6 +15,26 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 class EmitterFormulaNamespaceTest {
+    @Test
+    fun recipeEqualityComparesBooleansWithNumericValues() {
+        val samples = ParticleSampling.gridSequence(Vec3(-1.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), 1.0)
+        val scalar = ParticleRecipe(samples, rate = 3, where = "(1 == true) && (false == 0) && (true != 2)")
+        val nested = scalar.copy(where = "((pos.x > 0) && (pos.x < 2)) != 0")
+        assertNotNull(RecipeExpressions(scalar).fast)
+        for (preferFast in listOf(true, false)) {
+            val all = RecipeRuntime(scalar, burst = true, preferFast = preferFast)
+            all.tick()
+            assertEquals(3, all.particles.size, "preferFast=$preferFast")
+            val filtered = RecipeRuntime(nested, burst = true, preferFast = preferFast)
+            filtered.tick()
+            assertEquals(listOf(Vec3(1.0, 0.0, 0.0)), filtered.particles.map { it.position })
+        }
+
+        val script = ScriptRuntime.ExpressionRunner("(false == 0) ? 1 : 0")
+        val context = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, emptyMap())
+        assertEquals(0.0, script.eval(context))
+    }
+
     @Test
     fun legacyRecipeReadsLocalNamesAndDottedFieldsInBothEvaluators() {
         val recipe = ParticleRecipe(
