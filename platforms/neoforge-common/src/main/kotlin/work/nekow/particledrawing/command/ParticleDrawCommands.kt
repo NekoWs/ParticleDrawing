@@ -8,26 +8,20 @@ import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
-import net.minecraft.resources.Identifier
-import work.nekow.particledrawing.core.network.ParticleKeyframesPayload
 import net.minecraft.commands.arguments.coordinates.Vec3Argument
-import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.platform.PlatformCompat
-import work.nekow.particledrawing.lighting.DynamicLightManager
 import net.minecraft.world.phys.Vec3
-import work.nekow.particledrawing.animation.AnimationLoader
-import work.nekow.particledrawing.animation.ServerAnimationManager
-import work.nekow.particledrawing.animation.ServerEffectManager
-import work.nekow.particledrawing.core.client.CameraController
-import work.nekow.particledrawing.core.network.CameraPosePayload
-import work.nekow.particledrawing.core.client.ClientAnimationManager
-import work.nekow.particledrawing.core.client.ClientParticleEngine
+import work.nekow.particledrawing.api.Animation
+import work.nekow.particledrawing.api.ClientAnimations
+import work.nekow.particledrawing.api.ParticleCameras
+import work.nekow.particledrawing.api.ParticleKeyframes
+import work.nekow.particledrawing.api.ParticleLights
 import work.nekow.particledrawing.command.help.HelpBook
 import work.nekow.particledrawing.command.runtime.RuntimeCommands
 import work.nekow.particledrawing.command.v2.ParticleCommandsV2
 import work.nekow.particledrawing.command.help.HelpCommands
-import work.nekow.particledrawing.util.ParticleUtils
 import java.util.Locale
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
@@ -62,30 +56,14 @@ object ParticleDrawCommands {
                             .suggestsOnServer { _, builder -> localSuggestions(builder, CommandSuggestionCatalog.KEYFRAMES) }
                             .safeExecutes("animation keyframes play") { ctx ->
                                 val name = StringArgumentType.getString(ctx, "asset")
-                                val asset = Identifier.tryParse(name)
-                                if (asset == null || name.length > 240 || asset.path.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
-                                    localizedError(translation("error.resource.invalid", "particle_keyframes", name))
-                                } else {
-                                    val pos = ctx.source.position
-                                    val payload = ParticleKeyframesPayload(
-                                        asset, pos.x, pos.y, pos.z, ctx.source.rotation.y,
-                                    )
-                                    var sent = 0
-                                    for (player in ctx.source.level.players()) {
-                                        LoaderPlatform.sendToPlayer(player, payload)
-                                        sent++
-                                    }
-                                    ctx.source.reply({ translation("command.animation.keyframes.play", sent).component() })
-                                    1
-                                }
+                                val sent = ParticleKeyframes.play(
+                                    ctx.source.level.players(), name, ctx.source.position, ctx.source.rotation.y,
+                                )
+                                ctx.source.reply({ translation("command.animation.keyframes.play", sent).component() })
+                                1
                             }))
                     .then(Commands.literal("stop").safeExecutes("animation keyframes stop") { ctx ->
-                        val payload = ParticleKeyframesPayload(null)
-                        var sent = 0
-                        for (player in ctx.source.level.players()) {
-                            LoaderPlatform.sendToPlayer(player, payload)
-                            sent++
-                        }
+                        val sent = ParticleKeyframes.stop(ctx.source.level.players())
                         ctx.source.reply({ translation("command.animation.keyframes.stop", sent).component() })
                         1
                     }))
@@ -99,8 +77,7 @@ object ParticleDrawCommands {
                 .then(Commands.literal("var")
                     .then(Commands.argument("name", CommandPlatform.string())
                         .suggestsOnServer { ctx, builder ->
-                            val dimension = ParticleUtils.dimensionUUID(ctx.source.level)
-                            CommandSuggestionCatalog.suggestBrigadierStrings(builder, ServerAnimationManager.variableNames(dimension))
+                            CommandSuggestionCatalog.suggestBrigadierStrings(builder, Animation.variableNames(ctx.source.level))
                                 .buildFuture()
                         }
                         .then(Commands.argument("value", CommandPlatform.greedyString()).safeExecutes("animation var") { ctx -> updateVariable(ctx) })))
@@ -197,27 +174,21 @@ object ParticleDrawCommands {
         if (ctx.source.server.isDedicatedServer) {
             localizedError(translation("error.light.singleplayer"))
         }
-        // 定时函数是以服务端身份跑的，这里不能用 playerOrException；按命令源坐标取样即可。
-        val enabled = DynamicLightManager.isEnabled()
-        val count = DynamicLightManager.sourceCount()
-        val version = DynamicLightManager.version()
+        val status = ParticleLights.status()
         val pos = ctx.source.position
-        val x = pos.x
-        val y = pos.y
-        val z = pos.z
-        val here = DynamicLightManager.getDynamicLightLevel(x, y, z)
-        val below = DynamicLightManager.getDynamicLightLevel(x, y - 1.0, z)
-        val above = DynamicLightManager.getDynamicLightLevel(x, y + 2.0, z)
-        val first = DynamicLightManager.lightSnapshot().firstOrNull()
+        val here = ParticleLights.sampleLevel(pos)
+        val below = ParticleLights.sampleLevel(pos.add(0.0, -1.0, 0.0))
+        val above = ParticleLights.sampleLevel(pos.add(0.0, 2.0, 0.0))
+        val first = ParticleLights.snapshot().firstOrNull()
         val source = if (first == null) translation("diagnostic.light.no_source") else translation(
             "diagnostic.light.source",
             "%.1f, %.1f, %.1f".format(Locale.ROOT, first.x, first.y, first.z),
             "%.2f".format(Locale.ROOT, first.intensity), "%.1f".format(Locale.ROOT, first.range),
         )
         val line = translation(
-            "command.light.status", enabled, count, version, "%.2f".format(Locale.ROOT, here),
+            "command.light.status", status.enabled, status.sourceCount, status.version, "%.2f".format(Locale.ROOT, here),
             "%.2f".format(Locale.ROOT, below), "%.2f".format(Locale.ROOT, above),
-            DynamicLightManager.diagnosticsText(), source,
+            translation("diagnostic.light.terrain", status.terrainOverrides, status.sectionsMarked), source,
         )
         ctx.source.reply({ line.component() })
         return 1
@@ -231,17 +202,15 @@ object ParticleDrawCommands {
     /**
      * /pdraw animation list：列出可用的动画。
      */
-    private fun listAnimations(ctx: CommandContext<CommandSourceStack>): Int = try {
-        val names = AnimationLoader.list()
+    private fun listAnimations(ctx: CommandContext<CommandSourceStack>): Int {
+        val names = Animation.fileNames()
         val msg = if (names.isEmpty()) {
             translation("command.animation.empty")
         } else {
             translation("command.animation.list", names.joinToString(", "))
         }
         ctx.source.reply({ msg.component() })
-        names.size
-    } catch (error: RuntimeException) {
-        CommandFailureReporter.report(ctx.source, "animation list", ctx.input, error)
+        return names.size
     }
 
     /** /pdraw animation play <name> 的参数补全：animations/ 下可播放的 .pdrawc 名称。 */
@@ -249,7 +218,7 @@ object ParticleDrawCommands {
         ctx: CommandContext<CommandSourceStack>,
         builder: SuggestionsBuilder,
     ): CompletableFuture<Suggestions> =
-        CommandSuggestionCatalog.suggestBrigadierStrings(builder, AnimationLoader.list()).buildFuture()
+        CommandSuggestionCatalog.suggestBrigadierStrings(builder, Animation.fileNames()).buildFuture()
 
     /**
      * /pdraw animation play <name> [pos]：播放动画（客户端本地播放）。
@@ -258,18 +227,11 @@ object ParticleDrawCommands {
      */
     private fun playAnimation(ctx: CommandContext<CommandSourceStack>): Int {
         val name = StringArgumentType.getString(ctx, "name")
-        val data = try {
-            AnimationLoader.load(name)
-        } catch (error: Exception) {
+        val animation = try {
+            Animation.loadFile(name)
+        } catch (error: IOException) {
             return CommandFailureReporter.report(ctx.source, "animation play", ctx.input, error)
-        } ?: run {
-            val reason = if (AnimationLoader.has(name)) translation("error.animation.signature", name)
-                else translation("error.animation.not_found", name)
-            localizedError(reason)
         }
-
-        val level = ctx.source.level
-        val dim = ParticleUtils.dimensionUUID(level)
         val origin: Vec3 = try {
             Vec3Argument.getVec3(ctx, "pos")
         } catch (_: IllegalArgumentException) {
@@ -281,11 +243,7 @@ object ParticleDrawCommands {
             player.position().add(player.lookAngle.scale(3.0))
         }
 
-        try {
-            ServerAnimationManager.play(dim, level.players(), data, origin)
-        } catch (error: RuntimeException) {
-            return CommandFailureReporter.report(ctx.source, "animation play", ctx.input, error)
-        }
+        animation.play(ctx.source.level, origin)
         ctx.source.reply({ translation("command.animation.play", name).component() })
         return 1
     }
@@ -294,11 +252,7 @@ object ParticleDrawCommands {
      * /pdraw animation stop：停止当前维度的全部动画与特效播放。
      */
     private fun stopAnimations(ctx: CommandContext<CommandSourceStack>): Int {
-        val level = ctx.source.level
-        val dim = ParticleUtils.dimensionUUID(level)
-        ServerAnimationManager.stopAll(dim, level.players())
-        // 特效与文件动画共用客户端的播放表：只停动画会留下服务端还在、客户端已消失的特效记录
-        ServerEffectManager.stopAll(dim, level.players())
+        Animation.stopAll(ctx.source.level)
         ctx.source.reply({ translation("command.animation.stop").component() })
         return 1
     }
@@ -311,7 +265,7 @@ object ParticleDrawCommands {
         if (!PlatformCompat.isClientDist) {
             localizedError(translation("error.texture.client_only"))
         }
-        ClientAnimationManager.reloadTextures()
+        ClientAnimations.reloadTextures()
         ctx.source.reply({ translation("command.texture.reload").component() })
         return 1
     }
@@ -332,17 +286,9 @@ object ParticleDrawCommands {
         if (!PlatformCompat.isClientDist) {
             localizedError(translation("error.camera.client_only"))
         }
-        if (!PlatformCompat.supportsCameraOverride) {
-            localizedError(translation("error.camera.unsupported"))
-        }
         val name = StringArgumentType.getString(ctx, "name")
-        val target = ClientAnimationManager.findCamera(name)
-        if (target == null) {
-            localizedError(translation("error.camera.not_found", name))
-        }
-        CameraController.attach(target.animationId, target.cameraId, target.origin)
-        CameraController.updatePose(target.pose)
-        ctx.source.reply({ translation("command.camera.switch", target.cameraId).component() })
+        val cameraId = ClientAnimations.previewCamera(name)
+        ctx.source.reply({ translation("command.camera.switch", cameraId).component() })
         return 1
     }
 
@@ -353,7 +299,7 @@ object ParticleDrawCommands {
         if (!PlatformCompat.isClientDist) {
             localizedError(translation("error.camera.client_only"))
         }
-        CameraController.detach()
+        ClientAnimations.stopCameraPreview()
         ctx.source.reply({ translation("command.camera.stop").component() })
         return 1
     }
@@ -368,9 +314,8 @@ object ParticleDrawCommands {
         if (!PlatformCompat.isClientDist) {
             localizedError(translation("command.animation.client_only"))
         }
-        val infos = ClientAnimationManager.debugInfo()
-        val engine = ClientParticleEngine.instance()
-        val engineParticles = engine?.activeCount() ?: 0
+        val infos = ClientAnimations.playbacks()
+        val engineParticles = ClientAnimations.activeParticleCount()
         replyDiagnostics(ctx)
 
         if (infos.isEmpty()) {
@@ -411,20 +356,7 @@ object ParticleDrawCommands {
     private fun updateVariable(ctx: CommandContext<CommandSourceStack>): Int {
         val name = StringArgumentType.getString(ctx, "name")
         val value = StringArgumentType.getString(ctx, "value")
-        val level = ctx.source.level
-        val dim = ParticleUtils.dimensionUUID(level)
-        val numeric = value.toDoubleOrNull()
-        if (numeric == null || !numeric.isFinite()) {
-            localizedError(translation("error.animation.variable_value", value))
-        }
-        val playbacks = ServerAnimationManager.activePlaybacks(dim)
-        if (playbacks.isEmpty()) {
-            localizedError(translation("error.animation.variable_no_playback"))
-        }
-        if (name !in ServerAnimationManager.variableNames(dim)) {
-            localizedError(translation("error.animation.variable_missing", name))
-        }
-        ServerAnimationManager.updateVariableForDimension(dim, name, value, level.players())
+        Animation.updateVariableInLevel(ctx.source.level, name, value)
         ctx.source.reply({ translation("command.animation.variable", name, value).component() })
         return 1
     }
@@ -438,7 +370,7 @@ object ParticleDrawCommands {
     /** /pdraw camera stop：恢复玩家视角。 */
     private fun stopFreeCamera(ctx: CommandContext<CommandSourceStack>): Int {
         val player = ctx.source.player ?: freeCameraFailure()
-        LoaderPlatform.sendToPlayer(player, CameraPosePayload.stop())
+        ParticleCameras.stop(player)
         ctx.source.reply({ translation("command.free_camera.stop").component() })
         return 1
     }
@@ -449,7 +381,8 @@ object ParticleDrawCommands {
         val pos = Vec3Argument.getVec3(ctx, "pos")
         val yaw = FloatArgumentType.getFloat(ctx, "yaw")
         val pitch = FloatArgumentType.getFloat(ctx, "pitch")
-        sendFreeCamera(ctx, player, pos.x, pos.y, pos.z, yaw, pitch, fov, smooth)
+        ParticleCameras.set(player, pos, yaw, pitch, fov, smooth)
+        ctx.source.reply({ translation("command.free_camera.set").component() })
         return 1
     }
 
@@ -458,27 +391,9 @@ object ParticleDrawCommands {
         val player = ctx.source.player ?: freeCameraFailure()
         val pos = Vec3Argument.getVec3(ctx, "pos")
         val target = Vec3Argument.getVec3(ctx, "target")
-        val dx = target.x - pos.x
-        val dy = target.y - pos.y
-        val dz = target.z - pos.z
-        val length = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
-        if (length < 1.0E-4) {
-            localizedError(translation("error.free_camera.direction"))
-        }
-        val yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz)).toFloat()
-        val pitch = Math.toDegrees(-kotlin.math.asin((dy / length).coerceIn(-1.0, 1.0))).toFloat()
-        sendFreeCamera(ctx, player, pos.x, pos.y, pos.z, yaw, pitch, fov, smooth)
-        return 1
-    }
-
-    private fun sendFreeCamera(
-        ctx: CommandContext<CommandSourceStack>,
-        player: net.minecraft.server.level.ServerPlayer,
-        x: Double, y: Double, z: Double,
-        yaw: Float, pitch: Float, fov: Float, smooth: Float,
-    ) {
-        LoaderPlatform.sendToPlayer(player, CameraPosePayload(true, x, y, z, yaw, pitch, fov, smooth))
+        ParticleCameras.lookAt(player, pos, target, fov, smooth)
         ctx.source.reply({ translation("command.free_camera.set").component() })
+        return 1
     }
 
     private fun freeCameraFailure(): Nothing = localizedError(translation("error.free_camera.player"))

@@ -407,6 +407,10 @@ internal object ServerParticleSources {
     internal fun freeze(r: ParticleRecipe): ParticleRecipe = r.copy(seeds = if (r.seeds is ProceduralSamples) r.seeds else r.seeds.toList(), visual = r.visual.copy(),
         variables = LinkedHashMap(r.variables), state = LinkedHashMap(r.state), lets = LinkedHashMap(r.lets),
         birth = LinkedHashMap(r.birth), motion = LinkedHashMap(r.motion), emitterUpdate = LinkedHashMap(r.emitterUpdate),
-        probes = r.probes.toList(), emissions = r.emissions.map { it.copy(child = freeze(it.child)) })
+        probes = r.probes.toList(), emissions = r.emissions.map { it.copy(child = freeze(it.child)) },
+        phases = r.phases?.let {
+            it.copy(initLets = LinkedHashMap(it.initLets), tickLets = LinkedHashMap(it.tickLets),
+                frameLets = LinkedHashMap(it.frameLets), frame = LinkedHashMap(it.frame))
+        })
 
 }

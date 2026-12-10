@@ -58,9 +58,13 @@ object AnimationScheduler {
             try {
                 top.action()
             } catch (e: Exception) {
-                LOGGER.error(translation("log.scheduler.task_failed").resolve(), e)
+                reportFailure(e)
             }
         }
+    }
+
+    internal fun reportFailure(error: Throwable) {
+        LOGGER.error(translation("log.scheduler.task_failed").resolve(), error)
     }
 
     /** 清掉 [dimensionId] 维度的待执行任务（关卡卸载时调用，别的维度不受影响）。 */

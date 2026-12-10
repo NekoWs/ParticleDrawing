@@ -2,7 +2,9 @@ package work.nekow.particledrawing.animation.recipe
 
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.api.ParticleSceneMaterialField
+import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleStyle
+import work.nekow.particledrawing.api.ParticleVisual
 
 internal object ParticleBlockLook {
     private val sceneMaterialFields = ParticleSceneMaterialField.entries.associateBy { it.key }
@@ -10,6 +12,25 @@ internal object ParticleBlockLook {
     val dynamicFields = setOf("color", "alpha", "scale")
     private val styles = ParticleStyle.entries.mapTo(hashSetOf()) { it.name.lowercase() }
     private val decimal = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+    fun visual(fields: Map<String, String>): ParticleVisual = ParticleVisual().apply {
+        fields["style"]?.let { value -> style(ParticleStyle.entries.first { it.name.equals(value, ignoreCase = true) }) }
+        fields["texture"]?.let(::texture)
+        fields["size"]?.toFloat()?.let { anisoWorld(it, it) }
+        fields["glow"]?.let {
+            if (it == "additive") additive(true)
+            glowing(it != "none")
+        }
+        if (fields.keys.any(sceneMaterialFields::containsKey)) {
+            sceneMaterial = ParticleSceneMaterial(
+                fields["depth_fade"]?.toFloat() ?: 0f,
+                fields["distortion"]?.toFloat() ?: 0f,
+                fields["dispersion"]?.toFloat() ?: 0f,
+                fields["refraction_tint"]?.toFloat() ?: 0f,
+                fields["emission"]?.toFloat() ?: 0f,
+            )
+        }
+    }
 
     fun read(input: ParticleBlockReader, field: String): String = with(input) {
         val material = sceneMaterialFields[field]

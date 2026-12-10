@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.SectionPos
 import work.nekow.particledrawing.api.LightSample
+import work.nekow.particledrawing.api.ParticleLights
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.client.ShaderCompat
 import work.nekow.particledrawing.light.LightFalloff
@@ -159,6 +160,9 @@ object DynamicLightManager {
 
     internal fun diagnosticsText(): LocalizedText =
         translation("diagnostic.light.terrain", terrainOverrides.sum(), sectionsMarked)
+
+    internal fun status(): ParticleLights.Status =
+        ParticleLights.Status(isEnabled(), sourceCount(), version(), terrainOverrides.sum(), sectionsMarked)
 
     /**
      * 动态光照版本号：光源集合、位置、亮度或开关有任何变化就自增。

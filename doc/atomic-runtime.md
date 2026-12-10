@@ -29,20 +29,20 @@
 
 | 能力 | 实现 | 命令/API |
 | --- | --- | --- |
-| CP-01 实例注册表 | `runtime/InstanceRegistry`、`core/runtime/RuntimeInstances` | `instance list/inspect/rename/stop/remove`、`ParticleRuntime.instances/instance` |
+| CP-01 实例注册表 | `runtime/InstanceRegistry`、`core/runtime/RuntimeInstances` | `instance list/inspect/rename/stop/remove`、`ParticleRuntime.instances/instance、RuntimeInstanceHandle.details` |
 | CP-02 所有者绑定 | `runtime/OwnerRef`、`BlockMatcher`、`OwnerPolicy` | `owner entity/block/region/custom`、`guard`/`policy` |
 | CP-03 锚点提供者 | `runtime/AnchorSpec`、`Frame`、`RuntimeWorlds.resolveAnchor` | `at <坐标>`、`owner`、`instance.inspect` |
 | CP-04 keyed 成员集 | `runtime/KeyedMemberSet`、`MemberRecord` | `instance members/member add/member remove` |
 | CP-05 定义绑定器 | `runtime/InstantiateSpec`、`MemberSource`、`RuntimeSourceSets` | `instantiate ... from ...` |
 | CP-06 世界查询 | `runtime/WorldQueryBackend`、`WorldQueryCache`、`RuntimeWorlds` | `world point/region`、`ParticleRuntime.queryPoint/queryRegion` |
-| CP-07 事件通道 | `runtime/EventChannel`、`RuntimeEvents`、`RuntimeEventHooks` | `event subscribe/unsubscribe/list/emit`、`ParticleRuntime.onEvent/emit` |
+| CP-07 事件通道 | `runtime/EventChannel`、`RuntimeEvents`、`RuntimeEventHooks` | `event subscribe/unsubscribe/list/emit`、`ParticleRuntime.subscribe/unsubscribe/subscriptions/emitWithReport` |
 | CP-08 条件守卫 | `runtime/GuardSpec`、`GuardEvaluator`、`GuardBook` | `guard add/list/remove`、`ParticleRuntime`/`RuntimeGuards` |
-| CP-09 定义仓库 | `runtime/DefinitionStore`、`RuntimeDefinitions` | `definition save/list/inspect/delete/reload`、`ParticleRuntime.define*` |
-| CP-10 快照与重放 | `runtime/InstanceSnapshot`、`RuntimeJson`、`RuntimeInstances` | `snapshot save/list/restore`、`ParticleRuntime.snapshots/restoreSnapshots` |
+| CP-09 定义仓库 | `runtime/DefinitionStore`、`RuntimeDefinitions` | `definition save/list/inspect/delete/reload`、`ParticleRuntime.saveDefinition/executeAndSaveDefinition/removeDefinition/reloadDefinitions` |
+| CP-10 快照与重放 | `runtime/InstanceSnapshot`、`RuntimeJson`、`RuntimeInstances` | `snapshot save/list/restore`、`ParticleRuntime.saveSnapshot/snapshotNames/restoreSnapshot` |
 | CP-11 对账器 | `runtime/Reconciler`、`RuntimeInstances.reconcile` | 自动：服务器启动、关卡/区块加载卸载、`definition reload` |
 | CP-12 每维度调度 | `runtime/DimensionScheduler`、`RuntimeServer.tick` | 自动；不依赖主世界 |
 | CP-13 事务与结果 | `runtime/TransactionBuilder`、`TransactionResult`、`RuntimeError` | 所有写命令返回结构化结果/错误码 |
-| CP-14 预算与优先级 | `runtime/BudgetLedger` | `budget set/list/remove`、`ParticleRuntime.configureBudget` |
+| CP-14 预算与优先级 | `runtime/BudgetLedger` | `budget set/list/remove`、`ParticleRuntime.configureBudget/budgetStatus/removeBudget` |
 | CP-15 LOD 策略 | `runtime/LodPolicy`、`LodTracker` | `lod <实例> full/reduced/frozen`、`lod off` |
 | CP-16 指标 | `runtime/MetricsRegistry` | `metrics [global/dimension/instance]`、`ParticleRuntime.metrics` |
 | CP-17 采样元数据 | `runtime/SampleMetadata`、`ParticleSeed.localIndex/face/boundary/area/member` | 公式输入 `sample_*`；`instance members` 显示样本数 |
@@ -271,7 +271,7 @@ event.pos.x event.pos.y event.pos.z event.normal.x event.normal.y event.normal.z
 ## 8. API
 
 在服务端主线程调用。`ParticleRuntime`、`RuntimeInstanceHandle`、`RuntimeGuards` 和
-`runtimeInstantiateSpec` 位于 `work.nekow.particledrawing.api`。位置参数用 Minecraft `Vec3`，
+`runtimeInstantiateSpec` 位于 `work.nekow.particledrawing.api`。位置参数用 `work.nekow.particledrawing.math.Vec3`，
 查询规格、维度与方块标识则使用核心类型。下面为指定区域的石头表面建立来源。
 先在同一维度用 `pdraw particle emitter pd_docs_surface …` 保存一个配方，见下节完整命令。
 
@@ -303,10 +303,21 @@ fun wrapStone(level: ServerLevel, dimension: ResourceId): RuntimeInstanceHandle 
 
 | 操作 | 调用 |
 | --- | --- |
-| 添加、查询或删除成员 | `handle.addMember(key, nativeVec, params)` 返回是否成功，`handle.members()` 返回成员记录，`handle.removeMembers(pattern)` 返回匹配数量 |
+| 添加、查询或删除成员 | `handle.addMember(key, position, params)` 返回是否成功，`handle.members()` 返回成员记录，`handle.removeMembers(pattern)` 返回匹配数量 |
 | 查询实例和世界 | `ParticleRuntime.instance(level, name)`、`ParticleRuntime.queryPoint(level, position)`、`ParticleRuntime.instanceMetrics(handle.id)` |
 | 订阅事件 | `val sub = ParticleRuntime.onEvent(level, setOf(WorldEventType.BLOCK_BREAK)) { event -> … }`，用 `sub.unsubscribe()` 解除，`WorldEventType` 在 `work.nekow.particledrawing.runtime` |
 | 停发或移除 | `handle.stop()` 停发，`handle.stop(remove = true)` 立即移除。需要立即写存档时调用 `ParticleRuntime.save()` |
+| 预检或创建实例 | `ParticleRuntime.tryInstantiate(level, spec, name, dryRun = true)` 返回校验结果和成员计数。实际创建时用 `dryRun = false`，成功结果包含实例句柄 |
+| 查看实例或守卫 | `handle.details()` 返回绑定方式、来源数、可见性、LOD 档位和参数。用 `handle.guards()` 列出已有守卫，用 `handle.compileGuardCondition(text, scope)` 编译含实例参数的条件 |
+| 管理定义 | `saveDefinition(definition)` 登记带参数、依赖和标签的定义。`executeAndSaveDefinition(source, definition)` 先以给定命令源执行，成功后保存。`reloadDefinitions(server)` 重读定义并返回重放失败数 |
+| 订阅自定义事件 | `subscribe(EventFilter(customKeys = setOf(key)), handler = …)`。需要读取失败原因时用 `emitWithReport(level, key, position, payload)` |
+| 保存与恢复命名快照 | `saveSnapshot(server, name)`、`snapshotNames()`、`restoreSnapshot(level, name)` |
+| 查看或移除预算档案 | `budgetStatus()`、`removeBudget(scope, id)` |
+| 构造方块来源或采样覆盖 | `blockSource(level, position)`、`sampleCoverage(request)` |
+
+模组可在初始化时用 `ParticleRuntime.registerRecipe(recipeId, recipe)` 注册类型化 `ParticleRecipe`。注册表在进程内按资源 ID 保存校验后的配方快照，同一个 ID 只能注册一次。服务器启动前须注册存档恢复需要的配方，每次启动进程都要重新注册。
+
+在服务端主线程用 `ParticleRuntime.defineRecipe(definitionId, recipeId)` 保存已注册配方的定义。存档只记录配方的资源 ID，命令可直接用 `pdraw runtime instantiate <definitionId> as <name> ...` 绑定该定义。需要参数或依赖时，可以将返回的定义补充字段后传给 `saveDefinition`。
 
 Java 直接调用 `ParticleRuntime` 和 `RuntimeGuards` 的静态方法。用
 `ParticleRuntimeKt.runtimeInstantiateSpec(definition.getId(), source)` 调用顶层工厂。给

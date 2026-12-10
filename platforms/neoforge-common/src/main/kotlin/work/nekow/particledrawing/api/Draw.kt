@@ -2,13 +2,19 @@ package work.nekow.particledrawing.api
 
 import net.minecraft.world.phys.Vec3
 import java.awt.Font
+import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions
+import work.nekow.particledrawing.config.ParticleDrawingConfig
+import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.server.AnimationScheduler
+import work.nekow.particledrawing.core.server.ServerParticleEngine
 import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 
 // 颜色来源：按形状参数 t ∈ [0,1] 返回颜色（线段起点→终点、圆周一周、球面顶→底等）。可用 lambda 直接构造。
@@ -522,10 +528,200 @@ object Draw {
         }
     }
 
-    internal data class Placement(
-        val position: Vec3, val color: Color, val scale: Float, val visual: ParticleVisual,
-        val lifeCurve: ParticleLifeCurve?, val lifetime: Int, val delay: Int,
+    /** One draw member, including its spawn delay and optional initial motion. */
+    data class Placement @JvmOverloads constructor(
+        val position: Vec3,
+        val color: Color = Color.WHITE,
+        val scale: Float = 1f,
+        val visual: ParticleVisual = ParticleVisual(),
+        val lifeCurve: ParticleLifeCurve? = null,
+        val lifetime: Int = -1,
+        val delay: Int = 0,
+        val velocity: Vec3? = null,
+        val force: Vec3? = null,
+        val forceTicks: Int = -1,
     )
+
+    /** Compile a draw formula with sample index, count, and normalized progress as inputs. */
+    @JvmStatic
+    @JvmOverloads
+    fun vectorFormula(formula: String, curve: Boolean = false): (Int, Int, Double) -> Vec3 {
+        val evaluate = RecipeExpressions(ParticleRecipe(ParticleSampling.count(1))).drawVector(formula, curve)
+        return { index, count, progress ->
+            val point = evaluate(index, count, progress)
+            Vec3(point.x, point.y, point.z)
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun formulaPoints(origin: Vec3, count: Int, formula: String, curve: Boolean = false): List<Vec3> {
+        val evaluate = vectorFormula(formula, curve)
+        return List(count) { index -> origin.add(evaluate(index, count, sampleProgress(index, count))) }
+    }
+
+    /** Sample an arc, with angles measured in turns and both endpoints included. */
+    @JvmStatic
+    @JvmOverloads
+    fun arcPoints(
+        origin: Vec3, radius: Double, count: Int, fromTurns: Double = 0.0, toTurns: Double = 1.0,
+        axis: Axis = Axis.XZ,
+    ): List<Vec3> = List(count) { index ->
+        val angle = 2 * PI * (fromTurns + (toTurns - fromTurns) * sampleProgress(index, count))
+        axisPoint(origin, axis, radius * cos(angle), radius * sin(angle))
+    }
+
+    /** Translate relative points by the origin and preserve world-space points. */
+    @JvmStatic
+    fun sourcePoints(context: PointSourceContext, source: PointSource, origin: Vec3, fallbackCount: Int): List<Vec3> =
+        source.prepare(context, fallbackCount).worldPoints(context, origin)
+
+    /** 按点序叠加错峰和分段间隔，颜色公式只替换 RGB。 */
+    @JvmStatic
+    @JvmOverloads
+    fun stylePlacements(
+        particles: List<Placement>, stagger: Int = 0, colorFormula: String? = null,
+        sectionSizes: List<Int> = emptyList(), sectionGap: Int = 0,
+    ): List<Placement> {
+        require(stagger >= 0 && sectionGap >= 0)
+        require(sectionSizes.isEmpty() || sectionSizes.all { it > 0 } && sectionSizes.sumOf { it.toLong() } == particles.size.toLong())
+        if (stagger == 0 && sectionGap == 0 && colorFormula == null) return particles
+        val color = colorFormula?.let { vectorFormula(it) }
+        var section = 0
+        var sectionEnd = sectionSizes.firstOrNull() ?: particles.size
+        return particles.mapIndexed { index, particle ->
+            if (index == sectionEnd) {
+                section++
+                sectionEnd += sectionSizes[section]
+            }
+            val delay = particle.delay.toLong() + index.toLong() * stagger + section.toLong() * sectionGap
+            requireLocalized(delay in 0 until Int.MAX_VALUE.toLong()) { translation("error.command.v2.draw_range") }
+            val resolved = color?.invoke(index, particles.size, sampleProgress(index, particles.size))?.let {
+                requireLocalized(it.x in 0.0..1.0 && it.y in 0.0..1.0 && it.z in 0.0..1.0) {
+                    translation("error.command.v2.color_range")
+                }
+                Color.of(it.x.toFloat(), it.y.toFloat(), it.z.toFloat(), particle.color.a)
+            } ?: particle.color
+            particle.copy(color = resolved, delay = delay.toInt())
+        }
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun availableCapacity(manager: ParticleManager, replacing: ParticleGroup? = null): Int {
+        require(replacing == null || replacing.manager.dimensionId == manager.dimensionId)
+        return ServerParticleEngine.get(manager.dimensionId)?.availableDrawCapacity(replacing?.id)
+            ?: ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
+    }
+
+    @JvmStatic
+    fun pendingCount(group: ParticleGroup): Int =
+        ServerParticleEngine.get(group.manager.dimensionId)?.pendingDrawCount(group.id) ?: 0
+
+    /** 校验粒子的容量、范围，以及它们是否能存活到组程序开始。 */
+    @JvmStatic
+    @JvmOverloads
+    fun validate(
+        manager: ParticleManager, particles: List<Placement>, replacing: ParticleGroup? = null, withProgram: Boolean = false,
+    ) = validate(manager, particles, replacing, withProgram, 0L)
+
+    private fun validate(
+        manager: ParticleManager, particles: List<Placement>, replacing: ParticleGroup?,
+        withProgram: Boolean, pendingTicks: Long, existingMembers: Long = 0,
+    ) {
+        val capacity = availableCapacity(manager, replacing)
+        requireLocalized(particles.size <= capacity) { translation("error.command.v2.draw_capacity", particles.size, capacity) }
+        validatePlacements(particles, withProgram, pendingTicks, existingMembers)
+    }
+
+    internal fun validatePlacements(
+        particles: List<Placement>, withProgram: Boolean = false, pendingTicks: Long = 0, existingMembers: Long = 0,
+    ) {
+        if (withProgram) {
+            val limit = ParticleGroup.MAX_MEMBERS_PER_PROGRAM
+            requireLocalized(existingMembers + particles.size <= limit) { translation("error.group.capacity_unnamed", limit) }
+        }
+        val maxDelay = particles.maxOfOrNull { it.delay } ?: 0
+        val readyDelay = maxOf(pendingTicks, if (maxDelay == 0) 0L else maxDelay + 1L)
+        for (particle in particles) {
+            requireLocalized(
+                particle.delay in 0 until Int.MAX_VALUE && particle.lifetime >= -1 && particle.forceTicks >= -1 &&
+                    particle.position.hasFiniteCoordinates() && particle.scale.isFinite() &&
+                    particle.velocity?.hasFiniteCoordinates() != false && particle.force?.hasFiniteCoordinates() != false,
+            ) { translation("error.command.v2.draw_range") }
+            if (withProgram) {
+                requireLocalized(particle.lifetime == -1 || particle.lifetime > readyDelay - particle.delay) {
+                    translation("error.command.v2.draw_life")
+                }
+            }
+        }
+    }
+
+    private fun Vec3.hasFiniteCoordinates() = x.isFinite() && y.isFinite() && z.isFinite()
+
+    /** Reserve capacity for the whole draw. Removing the group cancels its scheduled members. */
+    @JvmStatic
+    fun place(group: ParticleGroup, particles: List<Placement>) {
+        place(group, particles, onError = AnimationScheduler::reportFailure)
+    }
+
+    /** 生成粒子并在全部成员进入时间线后开始组程序。 */
+    @JvmStatic
+    fun place(group: ParticleGroup, particles: List<Placement>, program: java.util.function.Consumer<ParticleGroup>) {
+        place(group, particles, AnimationScheduler::reportFailure, withProgram = true)
+        group.program(actions = program)
+    }
+
+    internal fun place(
+        group: ParticleGroup, particles: List<Placement>, onError: (Throwable) -> Unit, withProgram: Boolean = false,
+    ) {
+        if (particles.isEmpty()) return
+        requireLocalized(!group.hasDeliveredProgram()) { translation("error.group.members_after_delivery") }
+        val manager = group.manager
+        val existingMembers = if (withProgram) group.size().toLong() + pendingCount(group) else 0L
+        validate(manager, particles, null, withProgram, group.ticksUntilDrawReady(), existingMembers)
+        val engine = manager.getEngine()
+        if (engine.getGroup(group.id) == null) engine.createGroup(group.id, group.pivot).handle = group
+        engine.reserveDraw(group.id, particles.size)
+        group.markDrawDelay(particles.maxOf { it.delay })
+        fun spawn(particle: Placement) {
+            if (!engine.claimDraw(group.id)) {
+                RuntimeServer.metrics.increment("global", "draw_claims_missing")
+                return
+            }
+            val handle = requireNotNullLocalized(spawnPlacement(manager, group, particle)) {
+                translation("error.command.v2.spawn_capacity")
+            }
+            particle.velocity?.let(handle::setVelocity)
+            particle.force?.let { handle.applyForce(it, particle.forceTicks) }
+        }
+        for (particle in particles) {
+            if (particle.delay == 0) spawn(particle)
+            else {
+                val scheduled = particle.copy(visual = particle.visual.copy())
+                AnimationScheduler.scheduleOwned(manager.dimensionId, scheduled.delay, group.id) {
+                    try {
+                        spawn(scheduled)
+                    } catch (error: Throwable) {
+                        onError(error)
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun collect(
+        manager: ParticleManager, pivot: Vec3, limit: Int, limitError: Int, draw: (ParticleGroup) -> Unit,
+    ): List<Placement> = buildList {
+        val scratch = ParticleGroup(UUID(0, 0), pivot, manager)
+        scratch.drawCollector = {
+            requireLocalized(size < limit) { translation("error.group.capacity_unnamed", limitError) }
+            add(it)
+        }
+        draw(scratch)
+    }
+
+    internal fun sampleProgress(index: Int, count: Int) = if (count <= 1) 0.0 else index.toDouble() / (count - 1)
 
     // 内部工具
 
@@ -577,7 +773,8 @@ object Draw {
         if (placement.delay <= 0) {
             spawnPlacement(manager, group, placement)
         } else {
-            AnimationScheduler.schedule(manager.dimensionId, placement.delay) {
+            group.markDrawDelay(placement.delay)
+            AnimationScheduler.scheduleOwned(manager.dimensionId, placement.delay, group.id) {
                 spawnPlacement(manager, group, placement)
             }
         }

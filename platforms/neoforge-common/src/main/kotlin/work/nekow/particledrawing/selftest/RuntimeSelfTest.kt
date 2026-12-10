@@ -22,7 +22,11 @@ import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.api.CurveChannel
 import work.nekow.particledrawing.api.Draw
 import work.nekow.particledrawing.api.ParticleGroup
+import work.nekow.particledrawing.api.ParticleForceFields
 import work.nekow.particledrawing.api.ParticleManager
+import work.nekow.particledrawing.api.ParticleRuntime
+import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.command.CommandParticleGroups
@@ -36,12 +40,14 @@ import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
+import work.nekow.particledrawing.core.server.ServerRecipeWorld
 import work.nekow.particledrawing.api.EntityParticleEffects
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.light.LightFalloff
 import work.nekow.particledrawing.light.LightMath
 import work.nekow.particledrawing.light.LightShape
+import work.nekow.particledrawing.runtime.EventFilter
 import java.util.Locale
 
 /**
@@ -1275,6 +1281,46 @@ object RuntimeSelfTest {
                     run("pdraw particle group list") == 1
             }
             check("自由镜头需要玩家") { run("pdraw camera pos 0 60 0 0 0 70 0") == 0 }
+            check("绘制 API 从同一粒子组句柄等待延迟成员") {
+                val group = manager.createGroup(Vec3.ZERO)
+                try {
+                    Draw.place(group, listOf(Draw.Placement(Vec3.ZERO, delay = 3)))
+                    val retrieved = manager.getGroup(group.id) ?: return@check false
+                    var applied = false
+                    retrieved.program { applied = true }
+                    retrieved === group && retrieved.ticksUntilDrawReady() == 4L && !applied
+                } finally {
+                    group.remove()
+                }
+            }
+            check("力场命令与 API 共用衰减和种子") {
+                val wind = ResourceId.parse("studio:breeze")
+                val turbulence = ResourceId.parse("studio:eddy")
+                val origin = source.withPosition(Vec3.ZERO)
+                try {
+                    if (run("pdraw particle field wind \"studio:breeze\" 10 0.02 1,0,0 falloff 2", origin) != 1 ||
+                        run("pdraw particle emitter field_check at 5.0 0.0 0.0 move set acceleration field.acceleration life 4 burst", origin) != 1
+                    ) return@check false
+                    val draft = CommandParticleRecipes.get(dimension, "field_check")
+                    val world = ServerRecipeWorld(level)
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(draft.recipe, burst = true, world = world)
+                    val anchor = world.anchorFrame(draft.anchor)
+                    runtime.tickInFrame(anchor)
+                    world.beginTick()
+                    runtime.tickInFrame(anchor)
+                    val particle = runtime.particles.single()
+                    kotlin.math.abs(particle.x - 0.005) < 1e-10 &&
+                        run("pdraw particle field wind \"studio:breeze\" 10 0.02 1,0,0 falloff 9", origin) == 0 &&
+                        run("pdraw particle field turbulence \"studio:eddy\" 10 1 seed -29", origin) == 1 &&
+                        ParticleForceFields.spec(level, wind)?.falloff == 2.0 &&
+                        ParticleForceFields.spec(level, turbulence)?.seed == -29
+                } finally {
+                    CommandParticleRecipes.find(dimension, "field_check")?.let {
+                        CommandParticleRecipes.remove(dimension, "field_check")
+                    }
+                    ParticleForceFields.removeAll(level, listOf(wind, turbulence))
+                }
+            }
             check("匿名组可按名称删除、取消错峰并在过期后回收") {
                 val old = CommandParticleGroups.names(dimension).toSet()
                 val engine = manager.getEngine()
@@ -1499,6 +1545,48 @@ object RuntimeSelfTest {
                 run("pdraw runtime event subscribe custom selftest:signal label st_custom") == 1 &&
                     run("pdraw runtime event emit selftest:signal at 0 64 0") == 1 &&
                     run("pdraw runtime event unsubscribe st_custom") == 1
+            }
+            check("原子运行时：命令绑定已注册配方") {
+                val id = ResourceId("selftest", "registered_runtime")
+                val missing = ResourceId("selftest", "missing_runtime")
+                val recipeId = ResourceId("selftest", java.util.UUID.randomUUID().toString())
+                if (runCatching { ParticleRuntime.defineRecipe(id, missing) }.exceptionOrNull() !is IllegalArgumentException ||
+                    ParticleRuntime.definition(id) != null
+                ) return@check false
+                val motion = linkedMapOf("pos.x" to "0")
+                ParticleRuntime.registerRecipe(
+                    recipeId, ParticleRecipe(seeds = ParticleSampling.count(1), rate = 1, lifetime = 20, motion = motion),
+                )
+                motion["pos.x"] = "("
+                val definition = ParticleRuntime.defineRecipe(id, recipeId)
+                val encoded = work.nekow.particledrawing.runtime.RuntimeJson.encodeDefinitions(listOf(definition))
+                try {
+                    if (work.nekow.particledrawing.runtime.RuntimeJson.decodeDefinitions(encoded).single().source != definition.source ||
+                        run("pdraw runtime instantiate selftest:registered_runtime as rt_registered at 0 64 0 bind per_member sample point") != 1
+                    ) return@check false
+                    ParticleRuntime.instance(level, "rt_registered")?.details()?.boundSources == 1
+                } finally {
+                    ParticleRuntime.instance(level, "rt_registered")?.stop(remove = true)
+                    ParticleRuntime.removeDefinition(id)
+                }
+            }
+            check("原子运行时：API 与命令共享事件通道") {
+                val key = ResourceId("selftest", "api_bridge")
+                var power: Double? = null
+                val subscription = ParticleRuntime.subscribe(EventFilter(customKeys = setOf(key)), once = true) { event ->
+                    power = event.payload["power"]
+                }
+                try {
+                    if (run("pdraw runtime event emit selftest:api_bridge payload power 2") != 1 || power != 2.0 ||
+                        ParticleRuntime.subscriptions().any { it.id == subscription.id }
+                    ) return@check false
+                    if (run("pdraw runtime event subscribe custom selftest:api_bridge label st_api_bridge") != 1) return@check false
+                    val report = ParticleRuntime.emitWithReport(level, key)
+                    report.delivered == 1 && report.errors.isEmpty()
+                } finally {
+                    subscription.unsubscribe()
+                    ParticleRuntime.unsubscribe("st_api_bridge")
+                }
             }
             CommandParticleGroups.clearPrepared(dimension)
             CommandParticleRecipes.discard(dimension)

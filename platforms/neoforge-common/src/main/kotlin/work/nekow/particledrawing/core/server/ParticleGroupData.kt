@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ParticleGroup
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -18,6 +19,7 @@ class ParticleGroupData(
 ) {
 
     private val memberIds: MutableList<UUID> = CopyOnWriteArrayList()
+    internal var handle: ParticleGroup? = null
 
     fun memberIds(): List<UUID> = Collections.unmodifiableList(memberIds)
     fun size(): Int = memberIds.size

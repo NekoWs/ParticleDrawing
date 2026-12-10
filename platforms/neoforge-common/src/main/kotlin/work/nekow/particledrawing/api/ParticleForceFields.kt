@@ -36,7 +36,9 @@ object ParticleForceFields {
     @JvmStatic
     fun remove(level: ServerLevel, id: ResourceId): Boolean = removeAll(level, listOf(id)) != 0
 
-    internal fun removeAll(level: ServerLevel, ids: Collection<ResourceId>): Int {
+    /** 一次移除多个力场，返回实际删除的数量。 */
+    @JvmStatic
+    fun removeAll(level: ServerLevel, ids: Collection<ResourceId>): Int {
         val dimension = ParticleUtils.dimensionUUID(level)
         val fields = dimensions[dimension] ?: return 0
         val removed = ids.count { fields.remove(it) != null }
@@ -49,6 +51,10 @@ object ParticleForceFields {
     @JvmStatic
     fun ids(level: ServerLevel): List<ResourceId> =
         dimensions[ParticleUtils.dimensionUUID(level)]?.keys?.toList() ?: emptyList()
+
+    @JvmStatic
+    fun spec(level: ServerLevel, id: ResourceId): ParticleForceField? =
+        dimensions[ParticleUtils.dimensionUUID(level)]?.get(id)?.spec
 
     internal fun sync(player: ServerPlayer) {
         val fields = dimensions[ParticleUtils.dimensionUUID(player.level())] ?: return

@@ -8,15 +8,10 @@ import com.mojang.brigadier.suggestion.Suggestions
 import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
-import net.minecraft.server.level.ServerLevel
-import net.minecraft.world.level.storage.LevelResource
+import work.nekow.particledrawing.api.ParticleRuntime
+import work.nekow.particledrawing.api.RuntimeInstanceHandle
 import work.nekow.particledrawing.command.CommandFailureReporter
 import work.nekow.particledrawing.command.v2.CommandInput
-import work.nekow.particledrawing.core.runtime.RuntimeDefinitions
-import work.nekow.particledrawing.core.runtime.RuntimeEvents
-import work.nekow.particledrawing.core.runtime.RuntimeInstances
-import work.nekow.particledrawing.core.runtime.RuntimeServer
-import work.nekow.particledrawing.core.runtime.RuntimeWorlds
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.localizedError
@@ -25,13 +20,11 @@ import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.platform.toCore
-import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.runtime.AnchorSpec
 import work.nekow.particledrawing.runtime.BindMode
 import work.nekow.particledrawing.runtime.BlockMatcher
 import work.nekow.particledrawing.runtime.CompiledCondition
 import work.nekow.particledrawing.runtime.CoverageRequest
-import work.nekow.particledrawing.runtime.CoverageSampler
 import work.nekow.particledrawing.runtime.CoverageShape
 import work.nekow.particledrawing.runtime.CoverageBoundary
 import work.nekow.particledrawing.runtime.Definition
@@ -54,25 +47,21 @@ import work.nekow.particledrawing.runtime.MemberUnit
 import work.nekow.particledrawing.runtime.NameGlob
 import work.nekow.particledrawing.runtime.OwnerPolicy
 import work.nekow.particledrawing.runtime.OwnerRef
-import work.nekow.particledrawing.runtime.OwnerStatus
 import work.nekow.particledrawing.runtime.ParamType
 import work.nekow.particledrawing.runtime.ParamValue
-import work.nekow.particledrawing.runtime.ParamValues
 import work.nekow.particledrawing.runtime.Pos3i
 import work.nekow.particledrawing.runtime.QueryField
 import work.nekow.particledrawing.runtime.RuntimeError
 import work.nekow.particledrawing.runtime.RuntimeInputs
-import work.nekow.particledrawing.runtime.RuntimeJson
 import work.nekow.particledrawing.runtime.SampleFaces
 import work.nekow.particledrawing.runtime.SampleMode
 import work.nekow.particledrawing.runtime.SampleSpec
+import work.nekow.particledrawing.runtime.SourceElement
 import work.nekow.particledrawing.runtime.VisibilityPolicy
 import work.nekow.particledrawing.runtime.WorldEventType
-import java.nio.file.Files
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
-import kotlin.io.path.exists
-import kotlin.io.path.readText
 
 /** 运行时原子能力的命令入口：`/pdraw runtime ...`。 */
 internal object RuntimeCommands {
@@ -149,13 +138,12 @@ internal object RuntimeCommands {
                 input.finish()
                 return {
                     val query = InstanceQuery(
-                        dimension = RuntimeWorlds.dimension(source.level),
                         owner = ownerFilter,
                         states = state?.let { setOf(it) } ?: emptySet(),
                         tags = tag?.let { setOf(it) } ?: emptySet(),
                         limit = limit,
                     )
-                    val records = RuntimeInstances.query(query)
+                    val records = ParticleRuntime.instances(source.level, query)
                     if (records.isEmpty()) {
                         source.reply({ translation("command.runtime.instance.empty").component() })
                         0
@@ -179,31 +167,32 @@ internal object RuntimeCommands {
                 }
             }
             "inspect" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 input.finish()
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
                         localizedError(translation("command.runtime.instance.missing", name))
                     } else {
-                        val record = requireNotNull(RuntimeInstances.recordOf(instance.id))
-                        val tier = instance.lodTracker?.tier?.name ?: "off"
+                        val details = requireNotNull(instance.details())
+                        val record = details.record
+                        val tier = details.lodTier?.name ?: "off"
                         source.reply({
                             translation(
                                 "command.runtime.instance.inspect",
                                 record.id.toString(),
                                 record.name ?: "-",
                                 record.state.name.lowercase(),
-                                instance.mode.name.lowercase(),
-                                instance.bindMode.name.lowercase(),
+                                record.mode.name.lowercase(),
+                                details.bindMode.name.lowercase(),
                                 record.members,
-                                instance.memberSources.size,
+                                details.boundSources,
                                 record.definition?.toString() ?: "-",
                                 record.owner?.let(::describeOwner) ?: "-",
                                 record.priority,
-                                describeVisibility(instance.visibility),
+                                describeVisibility(details.visibility),
                                 tier,
-                                instance.lastError?.let(::describeError) ?: "-",
+                                record.lastError?.let(::describeError) ?: "-",
                             ).component()
                         })
                         1
@@ -211,7 +200,7 @@ internal object RuntimeCommands {
                 }
             }
             "rename" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 val next = input.name()
                 input.finish()
                 return {
@@ -219,38 +208,30 @@ internal object RuntimeCommands {
                     if (instance == null) {
                         localizedError(translation("command.runtime.instance.missing", name))
                     } else {
-                        val error = RuntimeInstances.rename(instance.id, next)
-                        if (error != null) {
-                            localizedError(error.message())
-                        } else {
-                            source.reply({ translation("command.runtime.instance.renamed", next).component() })
-                            1
-                        }
+                        instance.rename(next)
+                        source.reply({ translation("command.runtime.instance.renamed", next).component() })
+                        1
                     }
                 }
             }
             "stop", "remove", "delete" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 input.finish()
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
                         localizedError(translation("command.runtime.instance.missing", name))
                     } else {
-                        val error = RuntimeInstances.stop(instance.id, remove = op != "stop")
-                        if (error != null) {
-                            localizedError(error.message())
-                        } else {
-                            source.reply({ translation("command.runtime.instance.stopped", name, op).component() })
-                            1
-                        }
+                        instance.stop(remove = op != "stop")
+                        source.reply({ translation("command.runtime.instance.stopped", name, op).component() })
+                        1
                     }
                 }
             }
             "members" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 val pattern = if (input.hasNext()) {
-                    input.namePattern(instancesId(source, name)?.let { RuntimeInstances.memberRecords(it) }?.map { it.key } ?: emptyList())
+                    input.namePattern(lookup(source, name)?.members()?.map { it.key } ?: emptyList())
                 } else null
                 input.finish()
                 return {
@@ -258,7 +239,7 @@ internal object RuntimeCommands {
                     if (instance == null) {
                         localizedError(translation("command.runtime.instance.missing", name))
                     } else {
-                        val members = RuntimeInstances.memberRecords(instance.id)
+                        val members = instance.members()
                             .filter { pattern == null || NameGlob.matches(pattern.text, it.key) }
                         for (member in members.take(64)) {
                             source.reply({
@@ -280,7 +261,7 @@ internal object RuntimeCommands {
             }
             "member" -> {
                 val action = input.choice(listOf("add", "remove"))
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 if (action == "add") {
                     val key = input.value("key")
                     if (!work.nekow.particledrawing.runtime.KeyedMemberSet.validKey(key)) input.invalid("valid member key", key)
@@ -297,12 +278,7 @@ internal object RuntimeCommands {
                         if (instance == null) {
                             localizedError(translation("command.runtime.instance.missing", name))
                         } else {
-                            val result = RuntimeInstances.addMember(
-                                source.level,
-                                instance.id,
-                                work.nekow.particledrawing.runtime.SourceElement(key, position, params = params),
-                            )
-                            val error = result.error
+                            val error = instance.tryAddMember(SourceElement(key, position, params = params))
                             if (error != null) {
                                 localizedError(error.message())
                             } else {
@@ -312,14 +288,14 @@ internal object RuntimeCommands {
                         }
                     }
                 } else {
-                    val pattern = input.namePattern(instancesId(source, name)?.let { RuntimeInstances.memberRecords(it) }?.map { it.key } ?: emptyList())
+                    val pattern = input.namePattern(lookup(source, name)?.members()?.map { it.key } ?: emptyList())
                     input.finish()
                     return {
                         val instance = lookup(source, name)
                         if (instance == null) {
                             localizedError(translation("command.runtime.instance.missing", name))
                         } else {
-                            val (removed, errors) = RuntimeInstances.removeMembers(instance.id, pattern.text)
+                            val (removed, errors) = instance.removeMembersWithErrors(pattern.text)
                             if (errors.isNotEmpty()) {
                                 localizedError(errors.first().message())
                             } else {
@@ -333,8 +309,6 @@ internal object RuntimeCommands {
             else -> error("unreachable")
         }
     }
-
-    private fun instancesId(source: CommandSourceStack, name: String): UUID? = lookup(source, name)?.id
 
     // ── definition ──────────────────────────────────────────────────────────
 
@@ -373,13 +347,11 @@ internal object RuntimeCommands {
                             params = schema, dependencies = dependencies, tags = setOf("command"),
                         )
                     }
-                    if (command != null) {
-                        RuntimeDefinitions.validateSave(definition)?.let { localizedError(it.message()) }
-                    }
-                    if (command != null && !RuntimeDefinitions.executeCommand(name, source, command)) {
+                    val saved = if (command != null) ParticleRuntime.executeAndSaveDefinition(source, definition)
+                    else ParticleRuntime.saveDefinition(definition)
+                    if (saved == null) {
                         0
                     } else {
-                        RuntimeDefinitions.save(definition)?.let { localizedError(it.message()) }
                         source.reply({ translation("command.runtime.definition.saved", name.toString()).component() })
                         1
                     }
@@ -388,32 +360,31 @@ internal object RuntimeCommands {
             "list" -> {
                 input.finish()
                 return {
-                    val names = RuntimeDefinitions.names()
-                    if (names.isEmpty()) {
+                    val definitions = ParticleRuntime.definitions()
+                    if (definitions.isEmpty()) {
                         source.reply({ translation("command.runtime.definition.empty").component() })
                         0
                     } else {
-                        names.forEach { definition ->
-                            val record = RuntimeDefinitions.get(definition)
+                        definitions.forEach { record ->
                             source.reply({
                                 translation(
                                     "command.runtime.definition.row",
-                                    definition.toString(),
-                                    record?.type?.label ?: "-",
-                                    record?.revision ?: 0,
-                                    record?.source?.display()?.take(80) ?: "-",
+                                    record.id.toString(),
+                                    record.type.label,
+                                    record.revision,
+                                    record.source.display().take(80),
                                 ).component()
                             })
                         }
-                        names.size
+                        definitions.size
                     }
                 }
             }
             "inspect" -> {
-                val name = definitionId(input.value("name", RuntimeDefinitions.names().map { it.toString() }))
+                val name = definitionId(input.value("name", ParticleRuntime.definitions().map { it.id.toString() }))
                 input.finish()
                 return {
-                    val record = RuntimeDefinitions.get(name)
+                    val record = ParticleRuntime.definition(name)
                     if (record == null) {
                         localizedError(translation("command.runtime.definition.missing", name.toString()))
                     } else {
@@ -431,37 +402,23 @@ internal object RuntimeCommands {
                 }
             }
             "delete" -> {
-                val name = definitionId(input.value("name", RuntimeDefinitions.names().map { it.toString() }))
+                val name = definitionId(input.value("name", ParticleRuntime.definitions().map { it.id.toString() }))
                 input.finish()
                 return {
-                    val error = RuntimeDefinitions.remove(name)
-                    if (error != null) {
-                        localizedError(error.message())
-                    } else {
-                        source.reply({ translation("command.runtime.definition.deleted", name.toString()).component() })
-                        1
-                    }
+                    ParticleRuntime.removeDefinition(name)
+                    source.reply({ translation("command.runtime.definition.deleted", name.toString()).component() })
+                    1
                 }
             }
             "reload" -> {
                 input.finish()
                 return {
-                    val error = RuntimeDefinitions.reload(source.server)
-                    if (error != null) {
-                        localizedError(error.message())
+                    val replayFailures = ParticleRuntime.reloadDefinitions(source.server)
+                    if (replayFailures > 0) {
+                        localizedError(translation("command.runtime.definition.replay_failed", replayFailures))
                     } else {
-                        for (level in source.server.allLevels) {
-                            RuntimeInstances.reconcile(level, work.nekow.particledrawing.runtime.ReconcileTrigger.RELOAD)
-                        }
-                        val replayFailures = RuntimeDefinitions.replayFailureCount()
-                        if (replayFailures > 0) {
-                            localizedError(
-                                translation("command.runtime.definition.replay_failed", replayFailures),
-                            )
-                        } else {
-                            source.reply({ translation("command.runtime.definition.reloaded").component() })
-                            1
-                        }
+                        source.reply({ translation("command.runtime.definition.reloaded").component() })
+                        1
                     }
                 }
             }
@@ -472,7 +429,7 @@ internal object RuntimeCommands {
     // ── instantiate ─────────────────────────────────────────────────────────
 
     private fun instantiate(input: CommandInput, source: CommandSourceStack): () -> Int {
-        val definitionName = definitionId(input.value("definition", RuntimeDefinitions.names().map { it.toString() }))
+        val definitionName = definitionId(input.value("definition", ParticleRuntime.definitions().map { it.id.toString() }))
         input.expect("as")
         val name = input.name()
         var owner: OwnerRef? = null
@@ -529,8 +486,8 @@ internal object RuntimeCommands {
                 input.take("sample_limit") -> sampling = sampling.copy(perMemberLimit = input.integer("sample_limit", 1, 65536))
                 input.take("bind_limit") -> sampling = sampling.copy(bindLimit = input.integer("bind_limit", 1, 65536))
                 input.take("param") -> {
-                    val field = input.name(RuntimeDefinitions.get(definitionName)?.params?.params?.map { it.name } ?: emptyList())
-                    val paramSpec = RuntimeDefinitions.get(definitionName)?.params?.params?.firstOrNull { it.name == field }
+                    val field = input.name(ParticleRuntime.definition(definitionName)?.params?.params?.map { it.name } ?: emptyList())
+                    val paramSpec = ParticleRuntime.definition(definitionName)?.params?.params?.firstOrNull { it.name == field }
                     params[field] = when (paramSpec?.type ?: ParamType.NUMBER) {
                         ParamType.NUMBER -> ParamValue.Number(input.number(field))
                         ParamType.BOOL -> ParamValue.Flag(input.boolean())
@@ -575,13 +532,13 @@ internal object RuntimeCommands {
             owner = owner,
             anchor = anchor,
             ownerPolicy = policy,
-            scope = work.nekow.particledrawing.runtime.RuntimeScope(dimension = RuntimeWorlds.dimension(source.level)),
+            scope = work.nekow.particledrawing.runtime.RuntimeScope(dimension = ParticleRuntime.dimension(source.level)),
             sampling = sampling,
             visibility = visibility,
             lodPolicy = lod,
         )
         return {
-            val outcome = RuntimeInstances.instantiate(source.level, spec, name, dryRun)
+            val outcome = ParticleRuntime.tryInstantiate(source.level, spec, name, dryRun)
             if (!outcome.result.ok) {
                 for (error in outcome.result.errors.take(4)) {
                     CommandFailureReporter.report(source, "runtime instantiate", "pdraw runtime " + input.raw,
@@ -595,7 +552,7 @@ internal object RuntimeCommands {
                 source.reply({
                     translation(
                         "command.runtime.instantiate.done",
-                        outcome.id?.toString() ?: "-",
+                        outcome.instance?.id?.toString() ?: "-",
                         outcome.members,
                         outcome.bound,
                         outcome.samples,
@@ -614,7 +571,7 @@ internal object RuntimeCommands {
                 val position = input.coordinates().getPosition(source).toCore()
                 input.finish()
                 return {
-                    val result = RuntimeWorlds.pointAt(
+                    val result = ParticleRuntime.queryPoint(
                         source.level, position,
                         setOf(QueryField.LOADED, QueryField.BLOCK_ID, QueryField.BLOCK_LIGHT, QueryField.SKY_LIGHT, QueryField.SOLID, QueryField.IN_FLUID),
                     )
@@ -643,11 +600,11 @@ internal object RuntimeCommands {
                 input.finish()
                 return {
                     val spec = work.nekow.particledrawing.runtime.RegionQuerySpec(
-                        RuntimeWorlds.dimension(source.level),
+                        ParticleRuntime.dimension(source.level),
                         work.nekow.particledrawing.runtime.RuntimeBox.between(Pos3i.containing(from), Pos3i.containing(to)),
                         matcher, limit, order, from,
                     )
-                    val result = RuntimeWorlds.regionAt(source.level, spec)
+                    val result = ParticleRuntime.queryRegion(source.level, spec)
                     source.reply({
                         translation(
                             "command.runtime.world.region",
@@ -698,7 +655,7 @@ internal object RuntimeCommands {
                 if (label.isEmpty()) label = "cmd:${source.textName}"
                 input.finish()
                 return {
-                    val id = RuntimeEvents.subscribe(
+                    val subscription = ParticleRuntime.subscribe(
                         EventFilter(types = types, condition = condition, customKeys = customKey?.let(::setOf) ?: emptySet()),
                         once, priority, label,
                     ) { event ->
@@ -710,26 +667,15 @@ internal object RuntimeCommands {
                             ).component()
                         })
                     }
-                    if (id == null) {
-                        localizedError(translation("command.runtime.event.limit"))
-                    } else {
-                        source.reply({ translation("command.runtime.event.subscribed", id.toString(), label).component() })
-                        1
-                    }
+                    source.reply({ translation("command.runtime.event.subscribed", subscription.id.toString(), label).component() })
+                    1
                 }
             }
             "unsubscribe" -> {
-                val pattern = input.namePattern(RuntimeEvents.subscriptions().map { it.label })
+                val pattern = input.namePattern(ParticleRuntime.subscriptions().map { it.label })
                 input.finish()
                 return {
-                    var removed = 0
-                    for (subscription in RuntimeEvents.subscriptions()) {
-                        if (NameGlob.matches(pattern.text, subscription.label) ||
-                            NameGlob.matches(pattern.text, subscription.id.toString())
-                        ) {
-                            if (RuntimeEvents.unsubscribe(subscription.id)) removed++
-                        }
-                    }
+                    val removed = ParticleRuntime.unsubscribe(pattern.text)
                     if (removed == 0) {
                         localizedError(translation("command.runtime.event.missing", pattern.text))
                     } else {
@@ -741,7 +687,7 @@ internal object RuntimeCommands {
             "list" -> {
                 input.finish()
                 return {
-                    val subscriptions = RuntimeEvents.subscriptions()
+                    val subscriptions = ParticleRuntime.subscriptions()
                     if (subscriptions.isEmpty()) {
                         source.reply({ translation("command.runtime.event.empty").component() })
                         0
@@ -778,7 +724,7 @@ internal object RuntimeCommands {
                 }
                 input.finish()
                 return {
-                    val report = RuntimeEvents.emitCustom(key, RuntimeWorlds.dimension(source.level), position, payload = payload)
+                    val report = ParticleRuntime.emitWithReport(source.level, key, position, payload)
                     if (report.errors.isNotEmpty()) {
                         val first = report.errors.first()
                         localizedError(
@@ -803,9 +749,9 @@ internal object RuntimeCommands {
     private fun guard(input: CommandInput, source: CommandSourceStack): () -> Int {
         return when (val op = input.choice(listOf("add", "list", "remove"))) {
             "add" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 val memberPattern = if (input.take("member")) {
-                    input.namePattern(instancesId(source, name)?.let { RuntimeInstances.memberRecords(it) }?.map { it.key } ?: emptyList())
+                    input.namePattern(lookup(source, name)?.members()?.map { it.key } ?: emptyList())
                 } else null
                 val kind = input.choice(listOf("keep", "retire"))
                 if (kind == "keep") input.expect("while") else input.expect("when")
@@ -847,53 +793,38 @@ internal object RuntimeCommands {
                         localizedError(translation("command.runtime.guard.fade_scope"))
                     } else {
                         // 条件里可以直接引用实例参数，编译时把参数名加入闭合输入。
-                        val compiled = runCatching { CompiledCondition.compile(conditionText, instance.params.keys) }
-                        if (compiled.isFailure) {
-                            localizedError(
-                                translation("command.runtime.guard.condition", compiled.exceptionOrNull()?.message ?: ""),
-                            )
-                        } else {
-                            val condition = compiled.getOrThrow()
-                            if (memberPattern == null && condition.usedInputs.any { it in RuntimeInputs.MEMBER_INPUTS }) {
-                                throw work.nekow.particledrawing.i18n.LocalizedArgumentException(
-                                    translation("command.runtime.guard.member_scope"),
-                                )
-                            }
-                            val spec = GuardSpec(
-                                id = UUID.randomUUID(),
-                                scope = if (memberPattern == null) GuardScope.INSTANCE else GuardScope.MEMBER,
-                                target = memberPattern?.let { GuardTarget.Member(instance.id, it.text) } ?: GuardTarget.Instance(instance.id),
-                                keepWhile = if (kind == "keep") condition else null,
-                                retireWhen = if (kind == "retire") condition else null,
-                                cadenceTicks = cadence,
-                                onEvents = events,
-                                graceTicks = grace,
-                                fadeTicks = fade,
-                                once = once,
-                                policy = policy,
-                                onError = onError,
-                                label = "${instance.id}:$name",
-                            )
-                            val error = RuntimeInstances.addGuard(spec)
-                            if (error != null) {
-                                localizedError(error.message())
-                            } else {
-                                source.reply({ translation("command.runtime.guard.added", spec.id.toString().take(8)).component() })
-                                1
-                            }
-                        }
+                        val scope = if (memberPattern == null) GuardScope.INSTANCE else GuardScope.MEMBER
+                        val condition = instance.compileGuardCondition(conditionText, scope)
+                        val spec = GuardSpec(
+                            id = UUID.randomUUID(),
+                            scope = scope,
+                            target = memberPattern?.let { GuardTarget.Member(instance.id, it.text) } ?: GuardTarget.Instance(instance.id),
+                            keepWhile = if (kind == "keep") condition else null,
+                            retireWhen = if (kind == "retire") condition else null,
+                            cadenceTicks = cadence,
+                            onEvents = events,
+                            graceTicks = grace,
+                            fadeTicks = fade,
+                            once = once,
+                            policy = policy,
+                            onError = onError,
+                            label = "${instance.id}:$name",
+                        )
+                        val id = instance.guard(spec)
+                        source.reply({ translation("command.runtime.guard.added", id.toString().take(8)).component() })
+                        1
                     }
                 }
             }
             "list" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
                 input.finish()
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
                         localizedError(translation("command.runtime.instance.missing", name))
                     } else {
-                        val specs = RuntimeInstances.guardSpecs(instance.id)
+                        val specs = instance.guards()
                         if (specs.isEmpty()) {
                             source.reply({ translation("command.runtime.guard.empty").component() })
                             0
@@ -917,15 +848,15 @@ internal object RuntimeCommands {
                 }
             }
             "remove" -> {
-                val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
-                val pattern = input.namePattern(instancesId(source, name)?.let { RuntimeInstances.guardSpecs(it) }?.map { it.id.toString() } ?: emptyList())
+                val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
+                val pattern = input.namePattern(lookup(source, name)?.guards()?.map { it.id.toString() } ?: emptyList())
                 input.finish()
                 return {
                     val instance = lookup(source, name)
                     if (instance == null) {
                         localizedError(translation("command.runtime.instance.missing", name))
                     } else {
-                        val removed = RuntimeInstances.removeGuard(instance.id, pattern.text)
+                        val removed = instance.removeGuards(pattern.text)
                         if (removed == 0) {
                             localizedError(translation("command.runtime.guard.missing", pattern.text))
                         } else {
@@ -945,7 +876,7 @@ internal object RuntimeCommands {
     // ── visibility / lod / budget / metrics ────────────────────────────────
 
     private fun visibility(input: CommandInput, source: CommandSourceStack): () -> Int {
-        val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+        val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
         val policy = parseVisibility(input)
         input.finish()
         return {
@@ -953,19 +884,15 @@ internal object RuntimeCommands {
             if (instance == null) {
                 localizedError(translation("command.runtime.instance.missing", name))
             } else {
-                val error = RuntimeInstances.setVisibility(instance.id, policy)
-                if (error != null) {
-                    localizedError(error.message())
-                } else {
-                    source.reply({ translation("command.runtime.visibility.set", describeVisibility(policy)).component() })
-                    1
-                }
+                instance.visibility(policy)
+                source.reply({ translation("command.runtime.visibility.set", describeVisibility(policy)).component() })
+                1
             }
         }
     }
 
     private fun lod(input: CommandInput, source: CommandSourceStack): () -> Int {
-        val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+        val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
         if (input.take("off")) {
             input.finish()
             return {
@@ -973,7 +900,7 @@ internal object RuntimeCommands {
                 if (instance == null) {
                     localizedError(translation("command.runtime.instance.missing", name))
                 } else {
-                    RuntimeInstances.setLodPolicy(instance.id, null)
+                    instance.lod(null)
                     source.reply({ translation("command.runtime.lod.off").component() })
                     1
                 }
@@ -992,7 +919,7 @@ internal object RuntimeCommands {
             if (instance == null) {
                 localizedError(translation("command.runtime.instance.missing", name))
             } else {
-                RuntimeInstances.setLodPolicy(instance.id, LodPolicy(full, reduced, frozen, hysteresis = hysteresis))
+                instance.lod(LodPolicy(full, reduced, frozen, hysteresis = hysteresis))
                 source.reply({ translation("command.runtime.lod.set", full, reduced, frozen).component() })
                 1
             }
@@ -1016,7 +943,7 @@ internal object RuntimeCommands {
                 val weight = if (input.take("weight")) input.number("weight") else 1.0
                 input.finish()
                 return {
-                    RuntimeServer.budget.configure(scope, id, resource, amount.toLong(), priority, weight)
+                    ParticleRuntime.configureBudget(scope, id, resource, amount.toLong(), priority, weight)
                     source.reply({ translation("command.runtime.budget.set", scope.name.lowercase(), id, resource.name.lowercase(), amount).component() })
                     1
                 }
@@ -1024,7 +951,7 @@ internal object RuntimeCommands {
             "list" -> {
                 input.finish()
                 return {
-                    val status = RuntimeServer.budget.status()
+                    val status = ParticleRuntime.budgetStatus()
                     if (status.isEmpty()) {
                         source.reply({ translation("command.runtime.budget.empty").component() })
                         0
@@ -1050,7 +977,7 @@ internal object RuntimeCommands {
                 val id = input.value("id")
                 input.finish()
                 return {
-                    val removed = RuntimeServer.budget.removeScope(scope, id)
+                    val removed = ParticleRuntime.removeBudget(scope, id)
                     source.reply({ translation("command.runtime.budget.removed", removed).component() })
                     removed
                 }
@@ -1063,7 +990,7 @@ internal object RuntimeCommands {
         val scope = if (input.take("global")) {
             "global"
         } else if (input.take("instance")) {
-            val name = input.name(RuntimeInstances.records().mapNotNull { it.name })
+            val name = input.name(ParticleRuntime.allInstances().mapNotNull { it.name })
             val instance = lookup(source, name)
             if (instance == null) return {
                 localizedError(translation("command.runtime.instance.missing", name))
@@ -1071,11 +998,11 @@ internal object RuntimeCommands {
             "instance:${instance.id}"
         } else {
             input.take("dimension")
-            "dimension:${RuntimeWorlds.dimension(source.level)}"
+            "dimension:${ParticleRuntime.dimension(source.level)}"
         }
         input.finish()
         return {
-            val snapshot = RuntimeServer.metrics.snapshot(scope)
+            val snapshot = ParticleRuntime.metrics(scope)
             if (snapshot.counters.isEmpty() && snapshot.gauges.isEmpty() && snapshot.timings.isEmpty()) {
                 source.reply({ translation("command.runtime.metrics.empty").component() })
                 0
@@ -1102,38 +1029,19 @@ internal object RuntimeCommands {
                 val name = if (input.hasNext()) input.name() else "manual_${System.currentTimeMillis() / 1000}"
                 input.finish()
                 return {
-                    val path = RuntimeServer.snapshotFile(name)
-                    if (path == null) {
-                        localizedError(translation("command.runtime.snapshot.disabled"))
-                    } else {
-                        val fileError = runCatching {
-                            Files.createDirectories(path.parent)
-                            Files.writeString(path, RuntimeJson.encodeSnapshots(RuntimeInstances.snapshots()))
-                        }.exceptionOrNull()
-                        if (fileError != null) {
-                            CommandFailureReporter.report(source, "runtime snapshot save", "pdraw runtime " + input.raw, fileError)
-                        } else {
-                            val definitionError = RuntimeDefinitions.saveToDisk(source.server)
-                            if (definitionError != null) {
-                                localizedError(
-                                    translation(
-                                        "command.runtime.snapshot.definitions_failed",
-                                        path.toString(),
-                                        definitionError.detail ?: definitionError.code.name,
-                                    ),
-                                )
-                            } else {
-                                source.reply({ translation("command.runtime.snapshot.saved", path.toString()).component() })
-                                1
-                            }
-                        }
+                    try {
+                        val path = ParticleRuntime.saveSnapshot(source.server, name)
+                        source.reply({ translation("command.runtime.snapshot.saved", path.toString()).component() })
+                        1
+                    } catch (error: IOException) {
+                        CommandFailureReporter.report(source, "runtime snapshot save", "pdraw runtime " + input.raw, error)
                     }
                 }
             }
             "list" -> {
                 input.finish()
                 return {
-                    val names = RuntimeServer.listSnapshotFiles()
+                    val names = ParticleRuntime.snapshotNames()
                     if (names.isEmpty()) {
                         source.reply({ translation("command.runtime.snapshot.empty").component() })
                         0
@@ -1144,27 +1052,12 @@ internal object RuntimeCommands {
                 }
             }
             "restore" -> {
-                val name = input.name(RuntimeServer.listSnapshotFiles())
+                val name = input.name(ParticleRuntime.snapshotNames())
                 input.finish()
                 return {
-                    val path = RuntimeServer.snapshotFile(name)
-                    if (path == null || !path.exists()) {
-                        localizedError(translation("command.runtime.snapshot.missing", name))
-                    } else {
-                        val restored = runCatching {
-                            RuntimeInstances.restoreFromSnapshots(RuntimeJson.decodeSnapshots(path.readText()))
-                        }
-                        restored.fold(
-                            onSuccess = { count ->
-                                RuntimeInstances.onLevelLoad(source.level)
-                                source.reply({ translation("command.runtime.snapshot.restored", count).component() })
-                                count
-                            },
-                            onFailure = { error ->
-                                localizedError(translation("command.runtime.snapshot.failed", error.message ?: ""))
-                            },
-                        )
-                    }
+                    val count = ParticleRuntime.restoreSnapshot(source.level, name)
+                    source.reply({ translation("command.runtime.snapshot.restored", count).component() })
+                    count
                 }
             }
             else -> error("unreachable")
@@ -1216,7 +1109,7 @@ internal object RuntimeCommands {
         }
         input.finish()
         return {
-            val result = CoverageSampler.sample(CoverageRequest(shape, footprint, maxGap, boundary, seed = 0, limit = limit))
+            val result = ParticleRuntime.sampleCoverage(CoverageRequest(shape, footprint, maxGap, boundary, seed = 0, limit = limit))
             source.reply({
                 translation(
                     "command.runtime.sample.coverage",
@@ -1229,17 +1122,10 @@ internal object RuntimeCommands {
 
     // ── 解析辅助 ────────────────────────────────────────────────────────────
 
-    private fun lookup(source: CommandSourceStack, token: String): RuntimeInstances.ServerInstance? {
+    private fun lookup(source: CommandSourceStack, token: String): RuntimeInstanceHandle? {
         val id = runCatching { UUID.fromString(token) }.getOrNull()
-        if (id != null) RuntimeInstances.find(id)?.let { return it }
-        return RuntimeInstances.find(source.level, token)
+        return id?.let(ParticleRuntime::instance) ?: ParticleRuntime.instance(source.level, token)
     }
-
-    private fun memberRecordsIfAny(name: String): List<work.nekow.particledrawing.runtime.MemberRecord> =
-        lookupAny(name)?.let { RuntimeInstances.memberRecords(it.id) } ?: emptyList()
-
-    private fun lookupAny(name: String): RuntimeInstances.ServerInstance? =
-        RuntimeInstances.records().firstOrNull { it.name == name }?.let { RuntimeInstances.find(it.id) }
 
     private fun definitionId(token: String): ResourceId =
         if (token.contains(':')) ResourceId.parse(token) else ResourceId("particledrawing", token)
@@ -1248,16 +1134,7 @@ internal object RuntimeCommands {
         return when (val kind = input.choice(listOf("block", "region", "pointset", "entities", "entity"))) {
             "block" -> {
                 val position = input.coordinates().getPosition(source).toCore()
-                val blockPos = net.minecraft.core.BlockPos.containing(position.toMinecraft())
-                val blockId = RuntimeWorlds.blockId(source.level.getBlockState(blockPos))
-                MemberSource.One(
-                    work.nekow.particledrawing.runtime.SourceElement(
-                        Pos3i.containing(position).packed(), position,
-                        tags = blockId?.let { setOf(it.toString()) } ?: emptySet(),
-                        type = blockId,
-                        blockId = blockId,
-                    ),
-                )
+                ParticleRuntime.blockSource(source.level, position)
             }
             "region" -> {
                 val from = input.coordinates().getPosition(source).toCore()
@@ -1275,7 +1152,7 @@ internal object RuntimeCommands {
                     }
                 }
                 MemberSource.Region(
-                    RuntimeWorlds.dimension(source.level),
+                    ParticleRuntime.dimension(source.level),
                     Pos3i.containing(from), Pos3i.containing(to),
                     matcher, keyPattern, limit,
                 )
@@ -1283,7 +1160,7 @@ internal object RuntimeCommands {
             "pointset" -> {
                 val name = input.name(work.nekow.particledrawing.api.PointSets.names(source.level))
                 val keyPattern = if (input.take("key")) input.value("key") else "{index}"
-                MemberSource.NamedSet(RuntimeWorlds.dimension(source.level), name, keyPattern)
+                MemberSource.NamedSet(ParticleRuntime.dimension(source.level), name, keyPattern)
             }
             "entities", "entity" -> {
                 var radius = 64.0
@@ -1300,7 +1177,7 @@ internal object RuntimeCommands {
                     }
                 }
                 MemberSource.Entities(
-                    RuntimeWorlds.dimension(source.level), source.position.toCore(), radius, type,
+                    ParticleRuntime.dimension(source.level), source.position.toCore(), radius, type,
                     keyPattern = keyPattern, limit = limit,
                 )
             }
@@ -1352,7 +1229,7 @@ internal object RuntimeCommands {
             "block" -> {
                 val position = Pos3i.containing(input.coordinates().getPosition(source).toCore())
                 val matcher = if (input.take("where")) parseMatcher(input) else BlockMatcher.ANY
-                OwnerRef.Block(RuntimeWorlds.dimension(source.level), position, matcher)
+                OwnerRef.Block(ParticleRuntime.dimension(source.level), position, matcher)
             }
             "region" -> {
                 val from = Pos3i.containing(input.coordinates().getPosition(source).toCore())
@@ -1360,7 +1237,7 @@ internal object RuntimeCommands {
                 val to = Pos3i.containing(input.coordinates().getPosition(source).toCore())
                 val matcher = if (input.take("where")) parseMatcher(input) else BlockMatcher.ANY
                 val limit = if (input.take("limit")) input.integer("limit", 1, 65536) else 4096
-                OwnerRef.Region(RuntimeWorlds.dimension(source.level), from, to, matcher, limit)
+                OwnerRef.Region(ParticleRuntime.dimension(source.level), from, to, matcher, limit)
             }
             "custom" -> OwnerRef.Custom(ResourceId.parse(input.value("id")), input.name())
             else -> error("unreachable")

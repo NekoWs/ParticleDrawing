@@ -32,3 +32,7 @@ pdraw particle emitter orbit_core at ~ ~7 ~ { \
 - **已废弃（将在 Release 移除）**：公式里用于读取内置输入的裸名（如 `age`、`t`、`i`）只为兼容保留。使用 `particle.ageTicks`、`time.ms`、`sample.index` 等显式字段。局部声明的同名变量不受影响。
 - `dryrun` 校验语法和配方而不真正发射。逐帧阶段在客户端求值，不能切换为 GPU 或 synced 模式；服务器和客户端都要使用支持新配方协议的版本。
 - `emit burst count` 一次可发射最多 1,048,576 个样本。
+
+## 在模组中使用
+
+把包含大括号的区块内容传给 `ParticleEmitterBlock.parse(body)`。用 `plan.toRecipe()` 取得经过验证的配方，包含静态外观和各阶段公式。服务端可以调用 `ParticleSources.startBlock(level, plan, anchor)`，沿用命令的渲染模式选择。包含 `dryrun` 的区块验证后返回空值，其他区块返回 `ParticleSourceHandle`。

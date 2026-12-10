@@ -53,7 +53,14 @@ class ParticleCompositionTest {
         assertEquals(1458, batch.count)
         assertEquals(81, batch.strand)
         assertEquals("particledrawing:builtin/keyframe_glow", batch.look["texture"])
-        val recipe = expressions(batch)
+        val seeds = batch.resolveSeeds { error("Armillary does not use point sets") }
+        val compiled = checkNotNull(batch.toRecipe(plan.lifetime, seeds))
+        assertEquals(seeds.size, compiled.rate)
+        assertEquals(81, compiled.strandSamples)
+        assertEquals("particledrawing:builtin/keyframe_glow", compiled.visual.texture)
+        assertTrue(compiled.visual.glowing)
+        assertTrue(compiled.visual.additive)
+        val recipe = RecipeExpressions(compiled)
         for (ms in listOf(0.0, 310.0, 1430.0, 6180.0)) {
             val t = ms / 1000
             for (i in 0 until batch.count) {

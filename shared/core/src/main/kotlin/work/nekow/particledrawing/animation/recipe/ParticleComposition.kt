@@ -25,6 +25,21 @@ object ParticleComposition {
         val samples: Int = count,
         val where: SamplePredicate? = null,
     ) {
+        internal val resolvedLook: Map<String, String>
+            get() = if (strand != 0 && "glow" !in look) look + ("glow" to "additive") else look
+
+        /** Builds one burst recipe in sample order. An empty selection produces no recipe. */
+        fun toRecipe(lifetime: Int, seeds: List<ParticleSeed>): ParticleRecipe? {
+            // Validate appearance and formulas even when the selection emits nothing.
+            val count = maxOf(1, seeds.size)
+            val recipe = ParticleRecipe(
+                seeds = seeds.ifEmpty { ParticleSampling.countSequence(1) }, strandSamples = strand,
+                lifetime = lifetime, rate = count, maxAlive = count, birth = outputs, lets = lets, motion = outputs,
+                visual = ParticleBlockLook.visual(resolvedLook),
+            ).also { it.validate() }
+            return recipe.takeUnless { seeds.isEmpty() }
+        }
+
         /** Materialize only the selection, never the entire candidate grid. */
         fun resolveSeeds(resolvePointSet: (String) -> List<Vec3>): List<ParticleSeed> {
             val candidates = figure?.seeds(samples, count, resolvePointSet) ?: ParticleSampling.countSequence(count)

@@ -1,7 +1,12 @@
 package work.nekow.particledrawing.api
 
 import net.minecraft.server.level.ServerLevel
+import work.nekow.particledrawing.animation.recipe.ParticleComposition
+import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
+import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.core.server.ServerParticleSources
+import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.translation
 import java.util.UUID
 
 /** 采样声明的服务端入口；与命令共用同一套出生、运动和筛选行为。 */
@@ -31,9 +36,72 @@ object ParticleSources {
     @JvmStatic
     fun burstGpu(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor): ParticleSourceHandle =
         ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst = true, mode = ParticleRecipeMode.GPU), level)
+
+    /** Validates and starts a parsed block. Dry-run plans validate and return null. */
+    @JvmStatic
+    fun startBlock(level: ServerLevel, plan: ParticleEmitterBlock.Plan, anchor: RecipeAnchor): ParticleSourceHandle? {
+        val recipe = plan.toRecipe()
+        val start = prepareValidatedStart(level, recipe, anchor, plan.burst, false, automaticMode(recipe))
+        return if (plan.dryRun) null else start()
+    }
+
+    /** Resolves point sets and validates all batches before starting any of them. Dry runs return an empty list. */
+    @JvmStatic
+    fun startComposition(
+        level: ServerLevel, plan: ParticleComposition.Plan, anchor: RecipeAnchor,
+    ): List<ParticleSourceHandle> {
+        val recipes = plan.batches.mapNotNull { batch ->
+            batch.toRecipe(plan.lifetime, batch.resolveSeeds { name -> PointSets.get(level, name).points.points })
+        }
+        val starts = recipes.map { recipe ->
+            prepareValidatedStart(
+                level, recipe, anchor, true, false, automaticMode(recipe), batchSize = recipes.size,
+            )
+        }
+        return if (plan.dryRun) emptyList() else starts.map { it() }
+    }
+
+    /** Starts a one-tick instanced source, replacing particles selected from the given sources. */
+    @JvmStatic
+    fun startReplacing(
+        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor,
+        targets: Collection<ParticleSourceHandle>, predicate: String,
+    ): ParticleSourceHandle {
+        recipe.validate()
+        return prepareValidatedStart(level, recipe, anchor, false, false, ParticleRecipeMode.INSTANCED,
+            replacement = Replacement(targets, predicate))()
+    }
+
+    /** Applies one segment impulse to the existing particles of multiple sources in the same level. */
+    @JvmStatic
+    fun impulse(level: ServerLevel, targets: Collection<ParticleSourceHandle>, impulse: RecipeSegmentImpulse) {
+        ServerParticleSources.impulse(level, idsInLevel(level, targets), impulse)
+    }
+
+    internal data class Replacement(val targets: Collection<ParticleSourceHandle>, val predicate: String)
+
+    internal fun automaticMode(recipe: ParticleRecipe): ParticleRecipeMode =
+        if (recipe.visual.sceneMaterial.active) ParticleRecipeMode.STANDARD else ParticleRecipeMode.INSTANCED
+
+    internal fun prepareValidatedStart(
+        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,
+        synced: Boolean, mode: ParticleRecipeMode, replacing: Set<UUID> = emptySet(), batchSize: Int = 1,
+        replacement: Replacement? = null,
+    ): () -> ParticleSourceHandle {
+        val removal = replacement?.let { ServerParticleSources.Replacement(idsInLevel(level, it.targets), it.predicate) }
+        val start = ServerParticleSources.prepareValidatedStart(
+            level, recipe, anchor, burst, synced, mode, replacing, batchSize = batchSize, replacement = removal,
+        )
+        return { ParticleSourceHandle(start(), level) }
+    }
+
+    private fun idsInLevel(level: ServerLevel, targets: Collection<ParticleSourceHandle>): List<UUID> {
+        requireLocalized(targets.all { it.level === level }) { translation("error.recipe.source_level") }
+        return targets.map { it.id }.distinct()
+    }
 }
 
-class ParticleSourceHandle internal constructor(val id: UUID, private val level: ServerLevel) {
+class ParticleSourceHandle internal constructor(val id: UUID, internal val level: ServerLevel) {
     fun update(recipe: ParticleRecipe) = apply { ServerParticleSources.update(id, recipe, level) }
     fun anchor(anchor: RecipeAnchor) = apply { ServerParticleSources.anchor(id, anchor, level) }
     /** 修改一个变量，保留采样布局和现存粒子。 */
@@ -46,7 +114,25 @@ class ParticleSourceHandle internal constructor(val id: UUID, private val level:
     fun changeWhere(predicate: String, changes: Map<String, String>) = apply { ServerParticleSources.edit(id, predicate, changes, false, level) }
     /** 用新的逐刻输出替换选中存活粒子的运动。空映射保留物理积分，null 恢复来源运动。 */
     fun motionWhere(predicate: String, motion: Map<String, String>?) = apply {
-        ServerParticleSources.prepareMotion(id, predicate, motion, level)()
+        prepareMotion(predicate, motion)()
     }
+    /** Applies the impulse once in the source's local coordinates. */
+    fun impulse(impulse: RecipeSegmentImpulse) = apply { ParticleSources.impulse(level, listOf(this), impulse) }
+
+    /** Whether this continuous source is still emitting. Bursts always return false. */
+    fun isContinuouslyEmitting(): Boolean = ServerParticleSources.isContinuouslyEmitting(id)
+
+    /** A stopped source can remain active while its existing particles can still be manipulated. */
     fun isActive() = ServerParticleSources.active(id)
+
+    internal fun checkUpdate(recipe: ParticleRecipe, anchor: RecipeAnchor) =
+        ServerParticleSources.checkUpdate(id, recipe, anchor)
+
+    internal fun checkAnchor(anchor: RecipeAnchor) = ServerParticleSources.checkAnchor(id, anchor)
+
+    internal fun checkEdit(predicate: String, changes: Map<String, String>) =
+        ServerParticleSources.checkEdit(id, predicate, changes)
+
+    internal fun prepareMotion(predicate: String, motion: Map<String, String>?): () -> Unit =
+        ServerParticleSources.prepareMotion(id, predicate, motion, level)
 }

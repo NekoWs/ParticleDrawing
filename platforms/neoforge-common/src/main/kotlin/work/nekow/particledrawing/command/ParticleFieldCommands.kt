@@ -18,7 +18,6 @@ import work.nekow.particledrawing.command.v2.CommandInput
 import java.util.concurrent.CompletableFuture
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
-import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.ResourceId
@@ -26,17 +25,17 @@ import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.platform.toCore
 
 internal object ParticleFieldCommands {
+    private val optionBoundary = Regex("""\s+(?=(?:falloff|seed)(?:\s|$))""")
+
     fun tree(): LiteralArgumentBuilder<CommandSourceStack> {
         val root = Commands.literal("field").requires(CommandPlatform.gamemastersOnly())
         for (kind in ForceFieldKind.entries) {
             val strength = Commands.argument("strength", CommandPlatform.double(-4.0, 4.0))
-            if (kind == ForceFieldKind.WIND || kind == ForceFieldKind.VORTEX) {
-                strength.then(Commands.argument("direction", ParticleCommandArguments.textType()).executes { ctx ->
-                    configure(ctx, kind)
-                })
-            } else {
-                strength.executes { ctx -> configure(ctx, kind) }
-            }
+            val directional = kind == ForceFieldKind.WIND || kind == ForceFieldKind.VORTEX
+            if (!directional) strength.executes { ctx -> configure(ctx, kind, "") }
+            strength.then(Commands.argument("options", ParticleCommandArguments.textType()).executes { ctx ->
+                configure(ctx, kind, word(ctx, "options"))
+            })
             root.then(Commands.literal(kind.name.lowercase()).then(Commands.argument("id", CommandPlatform.string()).suggestsOnServer(::suggestIds)
                 .then(Commands.argument("radius", CommandPlatform.double(0.05, 128.0)).then(strength))))
         }
@@ -66,14 +65,18 @@ internal object ParticleFieldCommands {
         CommandSuggestionCatalog.suggestBrigadierStrings(builder, ParticleForceFields.ids(ctx.source.level).map { it.toString() })
             .buildFuture()
 
-    private fun configure(ctx: CommandContext<CommandSourceStack>, kind: ForceFieldKind) = safe(ctx) {
+    private fun configure(ctx: CommandContext<CommandSourceStack>, kind: ForceFieldKind, raw: String) = safe(ctx) {
         val id = id(ctx)
-        val direction = if (kind == ForceFieldKind.WIND || kind == ForceFieldKind.VORTEX) {
-            ParticleCommandArguments.vector(word(ctx, "direction")).toCore()
-        } else Vec3.ZERO
+        val directional = kind == ForceFieldKind.WIND || kind == ForceFieldKind.VORTEX
+        val parts = if (directional) raw.split(optionBoundary, limit = 2) else listOf(raw)
+        val direction = if (directional) ParticleCommandArguments.vector(parts.first()).toCore() else Vec3.ZERO
+        val input = CommandInput(parts.getOrElse(if (directional) 1 else 0) { "" })
+        val falloff = if (input.take("falloff")) input.number("falloff") else 1.0
+        val seed = if (input.take("seed")) input.integer("seed") else id.toString().hashCode()
+        input.finish()
         val spec = ParticleForceField(
             kind, DoubleArgumentType.getDouble(ctx, "radius"), DoubleArgumentType.getDouble(ctx, "strength"), direction,
-            seed = id.toString().hashCode(),
+            falloff = falloff, seed = seed,
         )
         ParticleForceFields.set(ctx.source.level, id, spec, RecipeAnchor(ctx.source.position))
     }

@@ -128,8 +128,9 @@ class ParticleManager private constructor(val level: ServerLevel) {
     fun createGroup(pivot: Vec3): ParticleGroup {
         val groupId = UUID.randomUUID()
         val engine = getEngine()
-        engine.createGroup(groupId, pivot)
-        return ParticleGroup(groupId, pivot, this)
+        val group = ParticleGroup(groupId, pivot, this)
+        engine.createGroup(groupId, pivot).handle = group
+        return group
     }
 
     /** [createGroup] 的分量重载。 */
@@ -138,13 +139,13 @@ class ParticleManager private constructor(val level: ServerLevel) {
     }
 
     /**
-     * 获取一个已存在的粒子组；不存在返回 null。
+     * 获取一个已存在的粒子组，保留其当前轴心、待生成成员和组程序；不存在返回 null。
      * @param groupId 粒子组 UUID
      */
     fun getGroup(groupId: UUID): ParticleGroup? {
         val engine = getEngine()
         val groupData = engine.getGroup(groupId) ?: return null
-        return ParticleGroup(groupId, groupData.pivot(), this)
+        return groupData.handle ?: ParticleGroup(groupId, groupData.pivot(), this).also { groupData.handle = it }
     }
 
     fun getEngine() = ServerParticleEngine.getOrCreate(dimensionId)

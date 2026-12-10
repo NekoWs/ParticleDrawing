@@ -27,6 +27,7 @@
 | 逐刻增删的粒子流 | `ParticleBatch(manager)` | `batch.clear()` |
 | 沿移动物体等距生成尾迹 | `manager.emitter(Anchor.Fixed(origin)).spacing(0.25).life(12).spawn()` | `handle.stop()`，已生粒子按寿命结束 |
 | 公式、采样、碰撞或同步 | `ParticleSources.start(level, recipe, anchor, burst = true)` | `source.stop()` 停发，`source.remove()` 立即移除 |
+| 播放已签名的时间轴文件 | `Animation.loadFile(name).play(level, origin)` | `animation.stop()` 或 `Animation.stopAll(level)` |
 | 播放已注册的时间轴效果 | `Effects.play(key, level, Anchor.Fixed(origin))` | `effect.stop()` |
 | 跨重启恢复、成员增删和世界条件 | `ParticleRuntime.instantiate(level, spec, name)` | `handle.stop(remove = true)` |
 
@@ -58,6 +59,9 @@
 | `Draw.sineWave(manager, center, width, amplitude, cycles, count, axis = Draw.Axis.XY)` | `width` 沿平面的第一坐标轴，`amplitude` 沿第二坐标轴。`count > 1` 时包含两端，单点取起点。返回粒子组，支持通用绘制参数 |
 | `Draw.cuboidEdgePoints(center, width, height, depth, particlesPerEdge)` | 按底面、竖棱、顶面的顺序返回各棱上新增的世界坐标。三轴尺寸须为正，`particlesPerEdge` 至少为 2。角点只出现一次，跳过已经没有新点的棱 |
 | `Draw.textPoints(text, center, right, count, height)` | 生成可传给 `Draw.points` 或 `group.morph` 的世界坐标。`right` 是读者右方的非零水平向量，按单位长度使用。省略方向的重载默认 `+X`，两个重载都支持指定 `Font` |
+| `Draw.formulaPoints`、`Draw.arcPoints`、`Draw.sourcePoints` | 采用绘图命令使用的公式变量、弧线和点源采样规则，返回世界坐标 |
+| `Draw.Placement`、`Draw.stylePlacements`、`Draw.validate`、`Draw.place` | 声明位置、外观、寿命、延迟和初始运动。可设置逐点错峰、分段延迟和颜色公式。用 `Draw.place(group, placements, actions)` 在成员就绪后开始编排 |
+| `group.program(replace, actions)` / `group.ticksUntilDrawReady()` | 等待延迟绘制成员后执行录制。替换要求已有程序尚未下发。用 `GroupProgramCondition` 求值分支公式 |
 | `group.move(delta: Vec3, durationTicks: Int, easing: Ease)` | 按相对偏移移动整组。整刻时长的 `move`、`moveAlongOffset`、`movePath`、`rotate`、`recolor`、`scale`、`scaleBy`、`scaleTo` 都可直接传 `Ease` |
 | `group.fadeIn(durationTicks: Int, easing: Ease)` / `group.fadeOut(durationTicks: Int, easing: Ease)` | 淡入或淡出。淡出后默认移除成员，可用 `group.fadeOut(ticks, false, Ease.IN)` 保留成员。`group.delay(ticks)` 推进组编排游标 |
 | `group.setVariableInterpolated(name: String, value: String, ticks: Int, easing: Ease)` | 在指定刻数内将组变量缓动到目标公式的值 |
@@ -83,7 +87,8 @@
 | `ParticleCurve`、`CurveKey`、`CurveChannel`、`ParticleLifeCurve` | 逐粒子的外观和光强寿命曲线 |
 | `lifeCurve`、`LifeCurves` | 用 DSL 或 Java 入口创建关键帧和淡出包络 |
 | `LightShape`、`LightFalloff` | `work.nekow.particledrawing.light` 中的点光、射灯和衰减配置 |
-| `ParticleLights`、`LightSample` | 在客户端读取光源位置、亮度、形状和 RGB |
+| `ParticleLights`、`LightSample` | 在客户端读取光源位置、亮度、形状和 RGB。用 `sampleLevel(pos)` 采样指定坐标，用 `status()` 获取光场版本和地形更新计数 |
+| `ParticleForceFields`、`ParticleForceField` | 在维度内设置、改锚、读取或移除力场。配方通过 `field.acceleration` 读取合成加速度 |
 
 [光照用法](lighting.md) · [贴图用法](guide.md#贴图登记与下发)
 
@@ -98,10 +103,13 @@
 | `ParticleRecipe`、`RecipeAnchor` | 用样本、公式、筛选、发射窗口（`emitFromTick` / `emitUntilTick`）和锚点声明出生与运动，配置方块或液体碰撞 |
 | `SubEmit` | 在配方粒子自然到期或满足 `kill` 时沿球面方向发射一层子粒子 |
 | `ParticleSources`、`ParticleSourceHandle` | 启动单轮或持续生成，修改现有实例并停止或移除 |
+| `ParticleSources.startBlock(level, plan, anchor)` / `startComposition(level, plan, anchor)` | 从区块发射计划或组合批次计划启动配方，返回运行句柄。区块 `dryRun` 时返回空值 |
+| `ParticleSources.startReplacing(level, recipe, anchor, targets, predicate)` | 启动实例化发射器，并按同一谓词替换目标实例中已出生的粒子 |
+| `ParticleSources.impulse(level, targets, spec)` / `handle.impulse(spec)` | 向存活粒子施加 `RecipeSegmentImpulse`。用 `handle.isContinuouslyEmitting()` 检查是否仍在持续发射 |
 | `EntityParticleEffects.bind(entity, name, emission, events, emissionMode)` | 在服务端为实体登记命名绑定。持续发射和事件爆发可独立使用。重复登记同名绑定返回 `false` |
 | `EntityParticleBurst(recipe, each, stopEmission, mode)` | 按事件位置爆发，选择执行模式、重复触发，以及是否停止同一绑定的持续发射 |
 | `EntityParticleEffects.trigger(entity, event, position)` | 在服务端发出自定义事件，返回实际启动的爆发数。内置碰撞和死亡事件由模组派发 |
-| `EntityParticleEffects.isBound(entity, name)` / `unbind(entity, name)` | 查询或解除绑定。解除后现有粒子继续走完寿命 |
+| `EntityParticleEffects.names(entity)` / `isBound(entity, name)` / `unbind(entity, name)` | 列出、查询或解除绑定。解除后现有粒子继续走完寿命 |
 | `ParticleSources.startSynced(level, recipe, anchor, burst)` | 由服务端推进配方。进入视距的玩家收到现存粒子、子粒子和尾迹。返回同一种运行句柄 |
 | `ParticleVisual.texture("sheet:namespace:name")` | 引用客户端资源包中按行预排的动画图集，用描述文件指定帧尺寸、帧数和帧率 |
 | `ParticleRecipe.strandSamples` | 普通爆发每条光带的样本数。相邻样本共享柔边截面，颜色和尺寸沿段插值 |
@@ -171,12 +179,16 @@
 
 | 类型 | 用途 |
 | --- | --- |
-| `Animation` | 用 Kotlin DSL 或 Java Builder 构建并播放带轨道的动画 |
+| `Animation` | 用 Kotlin DSL 或 Java Builder 构建动画，也可用 `fileNames()` / `loadFile(name)` 列出和读取签名文件。调用 `play(level, origin)` 向当前维度的玩家下发 |
+| `Animation.variableNames(level)` / `updateVariableInLevel(level, name, value)` | 查询播放中动画的函数对象变量并下发有限数值。用 `Animation.stopAll(level)` 停止该维度的动画与锚定特效 |
 | `Effects`、`EffectHandle`、`EffectOptions` | 服务端注册、播放、锚定、控制时间轴和修改参数 |
 | `ClientEffects`、`ClientEffectHandle` | 客户端本地播放与控制 |
-| `AnimationLoader`、`ServerAnimationManager` | 在 `animation` 包中按文件名加载、验签和播放 |
+| `ParticleKeyframes` | `play(players, asset, pos, yaw)` 与 `stop(players)` 向指定玩家发送关键帧控制，资产从各客户端资源包读取 |
+| `ParticleCameras` | 在服务端为指定玩家设置镜头坐标和方向（`set`）、朝向目标点（`lookAt`）或恢复视角（`stop`） |
+| `ClientAnimations` | 在客户端预览动画摄像机、读取播放状态和重载动画及程序化贴图 |
 | `ParticleAnimation`、`TrackPr`、`UvData` | `animation` 包中的动画模型、轨道分量和贴图取景规格 |
 | `MorphOptions`、`MorphSpace` | `animation.morph` 包中的组形变配置。默认 `WORLD`，局部模式使用 `LOCAL` |
 | `ParticleRuntime`、`RuntimeInstanceHandle`、`RuntimeGuards` | 运行时实例、定义、事件、守卫、持久化和预算，详见[原子运行时](atomic-runtime.md#8-api) |
+| `ParticleRuntime.registerRecipe(id, recipe)` / `defineRecipe(definitionId, recipeId, tags)` | 把代码配方注册为模组资源，并用资源 ID 创建可供 API 和 `runtime instantiate` 共用的定义 |
 
 [播放与构建动画](animation.md) · [核心与平台类型转换](multiversion.md#类型与原生服务)

@@ -31,6 +31,9 @@ object EntityParticleEffects {
 
     @JvmStatic fun isBound(entity: Entity, name: String): Boolean = ServerEntityParticleEffects.isBound(entity, name)
 
+    /** Returns a snapshot of the current binding names. */
+    @JvmStatic fun names(entity: Entity): List<String> = ServerEntityParticleEffects.names(entity)
+
     @JvmStatic fun unbind(entity: Entity, name: String): Boolean = ServerEntityParticleEffects.unbind(entity, name)
 
     /** Dispatch a built-in or mod-defined event. Returns the number of bursts started. */

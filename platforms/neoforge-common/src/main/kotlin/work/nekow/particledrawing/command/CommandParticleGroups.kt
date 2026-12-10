@@ -4,7 +4,6 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.ParticleGroup
 import work.nekow.particledrawing.command.v2.GroupActions
 import work.nekow.particledrawing.command.v2.ProgramCommands
-import work.nekow.particledrawing.core.server.AnimationScheduler
 import java.util.UUID
 import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.component
@@ -19,12 +18,9 @@ internal object CommandParticleGroups {
         val initialPivot: Vec3 = group.pivot,
         var programmed: Boolean = false,
         var activated: Boolean = false,
-        var membersReadyTick: Long = 0,
-        var flushScheduled: Boolean = false,
         var programState: ProgramCommands.State? = null,
         var morphDraft: GroupActions.MorphConfig? = null,
         var morphDraftPointCount: Int? = null,
-        val pendingPrograms: MutableList<() -> Unit> = arrayListOf(),
         /** 最近一次延迟或异步动作失败原因，可通过 group <name> status 查看。 */
         var lastError: String? = null,
         var lastErrorTick: Long = 0L,
@@ -32,7 +28,9 @@ internal object CommandParticleGroups {
         var lastErrorLoggedTick: Long = Long.MIN_VALUE,
         /** 最近操作该组的玩家；延迟失败时若仍在线就主动回显一次。 */
         var lastPlayerUuid: java.util.UUID? = null,
-    )
+    ) {
+        fun errorAgeTicks(): Long = group.manager.level.server.tickCount.toLong() - lastErrorTick
+    }
 
     private val dimensions = HashMap<UUID, LinkedHashMap<String, Entry>>()
 
@@ -47,7 +45,7 @@ internal object CommandParticleGroups {
     fun pruneAnonymous(dimension: UUID) {
         val groups = dimensions[dimension] ?: return
         groups.values.removeIf { entry ->
-            entry.anonymous && entry.group.manager.getEngine().getGroup(entry.group.id) == null
+            entry.anonymous && entry.group.manager.getGroup(entry.group.id) == null
         }
         if (groups.isEmpty()) dimensions.remove(dimension)
     }
@@ -55,9 +53,6 @@ internal object CommandParticleGroups {
     fun delete(dimension: UUID, name: String): Boolean {
         val groups = dimensions[dimension] ?: return false
         val entry = groups.remove(name) ?: return false
-        entry.pendingPrograms.clear()
-        // 延迟出生任务与程序 flush 都以组 id 为 owner；删组必须一并撤销，否则到点仍会生成孤儿粒子/程序。
-        AnimationScheduler.cancelOwned(entry.group.id)
         entry.group.remove()
         if (groups.isEmpty()) dimensions.remove(dimension)
         return true
@@ -71,52 +66,10 @@ internal object CommandParticleGroups {
 
     fun names(dimension: UUID): List<String> = dimensions[dimension]?.keys?.toList() ?: emptyList()
 
-    fun hasPendingMembers(entry: Entry): Boolean =
-        entry.membersReadyTick > AnimationScheduler.currentTick()
-
-    /** 成员仍在错峰生成时合并排队，保持多条命令的录制顺序。 */
-    fun runWhenMembersReady(dimension: UUID, entry: Entry, action: () -> Unit): Boolean {
-        val remaining = entry.membersReadyTick - AnimationScheduler.currentTick()
-        if (remaining <= 0L) {
-            action()
-            return false
-        }
-        entry.pendingPrograms += action
-        schedulePrograms(dimension, entry)
-        return true
-    }
-
-    private fun schedulePrograms(dimension: UUID, entry: Entry) {
-        if (!entry.flushScheduled) {
-            val remaining = entry.membersReadyTick - AnimationScheduler.currentTick()
-            entry.flushScheduled = true
-            AnimationScheduler.scheduleOwned(dimension, remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), entry.group.id) {
-                entry.flushScheduled = false
-                if (get(dimension, entry.name) !== entry) {
-                    entry.pendingPrograms.clear()
-                    return@scheduleOwned
-                }
-                if (hasPendingMembers(entry)) {
-                    schedulePrograms(dimension, entry)
-                    return@scheduleOwned
-                }
-                val queued = entry.pendingPrograms.toList()
-                entry.pendingPrograms.clear()
-                for (action in queued) {
-                    try {
-                        action()
-                    } catch (error: Throwable) {
-                        reportError(entry, error)
-                    }
-                }
-            }
-        }
-    }
-
     /** 记录延迟或异步动作失败。 */
     fun reportError(entry: Entry, error: Throwable) {
         entry.lastError = error.diagnosticSummary()
-        entry.lastErrorTick = AnimationScheduler.currentTick()
+        entry.lastErrorTick = entry.group.manager.level.server.tickCount.toLong()
         entry.lastErrorCount++
         val logFull = entry.lastErrorCount == 1 || entry.lastErrorTick - entry.lastErrorLoggedTick >= 100L
         if (logFull) {
@@ -126,7 +79,7 @@ internal object CommandParticleGroups {
             )
         }
         if (logFull && entry.lastPlayerUuid != null) {
-            val player = entry.group.manager.level.server?.playerList?.getPlayer(entry.lastPlayerUuid!!)
+            val player = entry.group.manager.level.server.playerList.getPlayer(entry.lastPlayerUuid!!)
             player?.sendSystemMessage(translation("command.v2.group.deferred_failed", entry.name, entry.lastError).component())
         }
     }

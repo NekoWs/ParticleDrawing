@@ -10,6 +10,7 @@ import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.animation.morph.MorphWobble
 import work.nekow.particledrawing.animation.recipe.GroupExpressionOutputs
 import work.nekow.particledrawing.animation.script.ScriptRuntime
+import work.nekow.particledrawing.api.GroupProgramCondition
 import work.nekow.particledrawing.api.ParticleGroup
 import work.nekow.particledrawing.api.PointSourceContext
 import work.nekow.particledrawing.command.CommandParticleGroups
@@ -17,7 +18,6 @@ import work.nekow.particledrawing.command.ParticleCommandOptionParser
 import work.nekow.particledrawing.command.v2.GroupActions.Action
 import work.nekow.particledrawing.command.v2.GroupActions.MorphConfig
 import work.nekow.particledrawing.core.easing.EasingType
-import work.nekow.particledrawing.core.network.AnimationProgramCodecs
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import java.util.UUID
@@ -202,7 +202,7 @@ internal object ProgramCommands {
         return step.copy(
             morph = morph.copy(
                 autoSlots = false,
-                slotCount = members.coerceIn(1, AnimationProgramCodecs.MAX_PROGRAM_MEMBERS),
+                slotCount = members.coerceIn(1, ParticleGroup.MAX_MEMBERS_PER_PROGRAM),
                 preparedTarget = null,
             ),
         )
@@ -212,24 +212,13 @@ internal object ProgramCommands {
     private fun resolveCondition(
         expression: String, members: Int, parameters: Map<String, String>,
     ): Boolean {
-        val variables = LinkedHashMap<String, Any>()
+        val variables = LinkedHashMap<String, Double>()
         for ((key, value) in parameters) {
             val number = value.toDoubleOrNull()
             requireLocalized(number != null || key == "r") { translation("error.program.parameter_number", key, value) }
             if (number != null) variables[key] = number
         }
-        variables["n"] = members.toDouble()
-        val context = ScriptRuntime.ProcessCtx(
-            i = 0.0, n = members.toDouble(), t = 0.0, dt = 1.0, life = 1.0, uv_x = 0.0, uv_y = 0.0, vars = variables,
-        )
-        val value = ScriptRuntime.ExpressionRunner(expression).evalAny(context)
-        return when (value) {
-            is Boolean -> value
-            is Double -> value.isFinite() && value != 0.0
-            else -> throw work.nekow.particledrawing.i18n.LocalizedArgumentException(
-                translation("error.program.condition", expression),
-            )
-        }
+        return GroupProgramCondition(expression).matches(members, variables)
     }
 
     /** 把已有线性指令包成节点，供 `morph start` 等复用同一套展开与校验。 */
@@ -365,7 +354,7 @@ internal object ProgramCommands {
         } else {
             input.expect("slots")
             if (input.take("all")) config.autoSlots = true
-            else config.slotCount = input.integer("slots", 1, AnimationProgramCodecs.MAX_PROGRAM_MEMBERS)
+            else config.slotCount = input.integer("slots", 1, ParticleGroup.MAX_MEMBERS_PER_PROGRAM)
             config.position = input.formula("position")
         }
         val seen = hashSetOf<String>()
@@ -425,7 +414,7 @@ internal object ProgramCommands {
     /** 只处理 `slots all`：按成员数落成具体槽位数，其它字段原样保留。 */
     fun resolveAutoSlots(steps: List<Step>, members: Int): List<Step> {
         if (steps.none { it.morph?.autoSlots == true }) return steps
-        val slots = members.coerceIn(1, AnimationProgramCodecs.MAX_PROGRAM_MEMBERS)
+        val slots = members.coerceIn(1, ParticleGroup.MAX_MEMBERS_PER_PROGRAM)
         return steps.map { step ->
             val morph = step.morph
             if (morph == null || !morph.autoSlots) step
@@ -449,8 +438,8 @@ internal object ProgramCommands {
             val context = PointSourceContext(source.level)
             val prepared = target.toSource(source).prepare(context, members)
             requireLocalized(prepared.count > 0) { translation("error.morph.target_empty") }
-            requireLocalized(prepared.count <= AnimationProgramCodecs.MAX_PROGRAM_MEMBERS) {
-                translation("error.morph.slot_count", AnimationProgramCodecs.MAX_PROGRAM_MEMBERS)
+            requireLocalized(prepared.count <= ParticleGroup.MAX_MEMBERS_PER_PROGRAM) {
+                translation("error.morph.slot_count", ParticleGroup.MAX_MEMBERS_PER_PROGRAM)
             }
             step.copy(
                 morph = morph.copy(
@@ -534,7 +523,7 @@ internal object ProgramCommands {
             requireLocalized(duration in 0..(Int.MAX_VALUE - elapsed - cursor)) { translation("error.command.v2.timeline_limit") }
             if (action.activates && (action !is Action.Delay || action.ticks != 0)) active = true
         }
-        AnimationProgramCodecs.checkDeclarations(entities.size, variables.size)
+        ParticleGroup.validateProgramDeclarations(entities.size, variables.size)
         return State(active, cursor, expression, entities, variables)
     }
 
@@ -545,26 +534,12 @@ internal object ProgramCommands {
         return if (group.hasDeliveredProgram()) state.copy(cursor = 0L, elapsed = group.programElapsedMs) else state
     }
 
-    fun apply(dimension: UUID, entry: CommandParticleGroups.Entry, steps: List<Step>, state: State, replace: Boolean) {
-        if (replace) entry.pendingPrograms.clear()
+    fun apply(entry: CommandParticleGroups.Entry, steps: List<Step>, state: State, replace: Boolean) {
         entry.programmed = true
         entry.activated = state.active
         entry.programState = state
-        CommandParticleGroups.runWhenMembersReady(dimension, entry) {
-            if (replace) {
-                work.nekow.particledrawing.i18n.checkLocalized(entry.group.resetRecordedProgram()) {
-                    translation("error.command.v2.reset_delivered")
-                }
-            } else {
-                entry.group.beginCommandAppend()
-            }
-            apply(entry.group, steps)
-        }
-    }
-
-    private fun apply(group: ParticleGroup, steps: List<Step>) {
-        group.recordCommand {
-            for (step in steps) GroupActions.applyAction(group, step.action, step.morph)
+        entry.group.program(replace, { error -> CommandParticleGroups.reportError(entry, error) }) {
+            for (step in steps) GroupActions.applyAction(entry.group, step.action, step.morph)
         }
     }
 }

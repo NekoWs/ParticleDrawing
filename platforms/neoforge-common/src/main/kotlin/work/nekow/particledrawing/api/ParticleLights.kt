@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.api
 
+import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.lighting.DynamicLightManager
 
 /**
@@ -16,6 +17,13 @@ import work.nekow.particledrawing.lighting.DynamicLightManager
  * 手持照明的包（例如部分 iterationRP 版本）通常需要显式消费这份快照才会照到地形。
  */
 object ParticleLights {
+    data class Status(
+        val enabled: Boolean,
+        val sourceCount: Int,
+        val version: Int,
+        val terrainOverrides: Long,
+        val sectionsMarked: Long,
+    )
 
     /** 动态光照开关（客户端配置 `enableDynamicLights`）。 */
     @JvmStatic
@@ -36,4 +44,11 @@ object ParticleLights {
      */
     @JvmStatic
     fun snapshotInto(out: MutableList<LightSample>): Int = DynamicLightManager.snapshotInto(out)
+
+    /** 取样世界坐标处的动态光照等级。 */
+    @JvmStatic
+    fun sampleLevel(pos: Vec3): Double = DynamicLightManager.getDynamicLightLevel(pos.x, pos.y, pos.z)
+
+    @JvmStatic
+    fun status(): Status = DynamicLightManager.status()
 }

@@ -615,6 +615,7 @@
   "particledrawing.error.visual.spin": "自转角必须是有限值。",
   "particledrawing.error.recipe.impulse_range": "线段冲量参数超出范围。",
   "particledrawing.error.recipe.impulse_mode": "线段冲量需要由客户端模拟的发射器。",
+  "particledrawing.error.recipe.source_level": "所有粒子来源都必须属于同一个关卡。",
   "particledrawing.error.recipe.impulse_targets": "线段冲量的发射器数量无效。",
   "particledrawing.command.v2.op.impulse": "已对 %1$s 施加冲量。",
   "particledrawing.error.recipe.uv_grid_size": "UV 网格各轴须为 1 到 16 的整数。",

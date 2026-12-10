@@ -123,6 +123,17 @@ Draw.circle(m, center, 3.0, 60, visual = ParticleVisual().texture("mymod:glass")
 Draw.sphere(m, center, 5.0, count = 200, stagger = 2)
 ```
 
+每颗粒子的入场参数不同时，可用 `Draw.Placement` 指定位置、寿命与初始运动。下面的组在第二颗粒子入组后开始淡入。
+
+```kotlin
+val group = m.createGroup(center)
+val members = listOf(
+    Draw.Placement(center, lifetime = 40),
+    Draw.Placement(center.add(0.5, 0.0, 0.0), lifetime = 40, delay = 3),
+)
+Draw.place(group, members) { it.fadeIn(8, Ease.OUT) }
+```
+
 ### 片元自己入场
 
 形状末尾可以接一条逐粒子寿命曲线，让每颗粒子自己淡入或收放。直接缩组会把形状的间距与半径一起缩掉，

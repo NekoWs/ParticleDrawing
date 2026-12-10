@@ -18,6 +18,7 @@
 | `particle emitter edit` | 原地更新配方及世界输入 |
 | `particle group` | 管理已有组，以及追加图元、编排和形变 |
 | `particle pointset` | 把采样结果存成命名点集，供形变等消费者复用 |
+| `particle field` | 在维度内管理配方可查询的力场，支持可选的衰减指数和噪声种子。见[力场示例](#力场参数) |
 
 命令均位于 `/pdraw` 下。单独执行 `/pdraw` 打开第一次绘图教程，`/pdraw help` 打开帮助目录。`particle field`、`camera`、`animation`、`texture`、`light` 继续使用原有入口。
 
@@ -606,6 +607,17 @@ with on clear
 - `create` 仅创建空组，同名时报错。`reset` 覆盖成指定轴心的空组。`append` 仅允许尚未录制程序的组，保留轴心、已有成员及形变草稿。已有组可通过第 6 节清理。`clear_all` 删除当前维度由命令创建的组及其状态。
 - `program` 默认 `append`，要求已有成员或正在等待已登记的成员。首个下发前，连续编排共用预备游标。已有程序下发后，追加链从当前播放时刻开始，`delay` 为相对此次追加的偏移。`replace` 只允许替换尚未下发的编排，重置游标和未下发绑定。已下发的组要重做整段表演，使用同名 `draw` 重建。
 - `morph configure` 保存完整形变草稿，`start` 以 `program append` 的时钟开始形变。`inspect` 查询草稿，`reset` 删除草稿。草稿和已经下发的形变各自独立。`then morph slots` 直接携带定义，可在同一条时间线中写多次。`target` 草稿里的文字、图片与模型在 `start` 时重新采样，`group` 与 `pointset` 也在这时才取快照；`inspect` 显示目标类型、点数与坐标系。
+
+### 力场参数
+
+`particle field` 的四种力场均支持在现有参数后依次追加 `falloff <指数>` 和 `seed <整数>`。指数范围为 0 至 8，默认 1。设为 0 时影响半径内保持相同强度，设为 2 时边缘衰减更快。噪声种子是有符号 32 位整数，省略时根据力场 ID 确定，只影响 `turbulence`。
+
+```mcfunction
+pdraw particle field wind "studio:breeze" 10 0.02 1,0,0 falloff 2
+pdraw particle field turbulence "studio:eddy" 10 1 seed -29
+```
+
+这两个参数对应 `ParticleForceField.falloff` 和 `ParticleForceField.seed`。可通过 `ParticleForceFields.spec(level, id)` 读取当前配置。[力场与配方示例](particle-commands.md#力场)
 
 ## 8. 校验、提交与可观测结果
 

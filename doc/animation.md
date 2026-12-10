@@ -23,11 +23,13 @@ v21 支持给独立粒子和函数对象的派生粒子设置拖尾两端的宽�
 | `/pdraw animation list` | 列出动画名称 |
 | `/pdraw animation play <名称> [位置]` | 播放动画。命令方块需给出位置 |
 | `/pdraw animation var <名称> <值>` | 更新当前维度播放中动画的同名函数对象变量 |
-| `/pdraw animation stop` | 停止当前维度的动画 |
+| `/pdraw animation stop` | 停止当前维度的动画与锚定特效 |
 | `/pdraw animation camera <名称>` / `/pdraw animation camera stop` | 预览动画摄像机或退出预览。在单人游戏中使用 |
 | `/pdraw animation debug` | 查看播放状态 |
 
 ### Kotlin 与 Java 入口
+
+直接播放服务器动画目录中的文件可调用 `Animation.loadFile("magic_circle").play(level, origin)`。保留返回的 `Animation` 可单独停止或更新变量。文件名可通过 `Animation.fileNames()` 查询。
 
 服务端按文件名取得已签名的字节，注册到特效 key 后可在指定锚点播放。以下用 26.x 的
 `Identifier`。在 1.21.1 将导入和类型名改为 `net.minecraft.resources.ResourceLocation`。
@@ -61,7 +63,7 @@ fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
 
 Java 可直接调用 `AnimationLoader.load`、`Effects.register` 与 `Effects.play`。固定锚点用
 `new Anchor.Fixed(origin)`，播放选项用 `new EffectOptions().authority(Authority.SERVER)`。
-按文件名直接播放可用 `ServerAnimationManager.playByName`。使用环境和参数签名见 [API 参考](api-reference.md)。
+使用环境和参数签名见 [API 参考](api-reference.md)。
 
 ### 客户端预烘焙关键帧
 
@@ -75,6 +77,8 @@ pdraw animation keyframes stop
 
 播放 ID 省略目录前缀与文件扩展名。命令将同一个资源 ID 发给当前维度的玩家，文件从各客户端的资源包读取，
 缺失时查看客户端日志。
+
+模组可调用 `ParticleKeyframes.play(level.players(), "my_mod:example/glyph", origin, yaw)` 和 `ParticleKeyframes.stop(level.players())`。自由镜头使用 `ParticleCameras.set` 或 `lookAt`，两者默认视野角为 70 度、平滑系数为 12。客户端代码可用 `ClientAnimations.previewCamera(name)` 预览当前动画的摄像机。
 
 ### 入场编排
 

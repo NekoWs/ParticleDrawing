@@ -8,7 +8,7 @@ import work.nekow.particledrawing.math.Vec3
 import kotlin.math.sqrt
 
 /** One-shot velocity change along a finite segment in the recipe's local coordinates. */
-internal data class RecipeSegmentImpulse(
+data class RecipeSegmentImpulse(
     val start: Vec3, val end: Vec3,
     val outer: Double, val inner: Double, val speed: Double, val jitter: Double, val radial: Double,
 ) {
@@ -25,7 +25,7 @@ internal data class RecipeSegmentImpulse(
     private val heading = if (length > 0.0) segment.scale(1.0 / length) else Vec3.ZERO
     private val radius2 = outer * outer
 
-    fun apply(particles: List<RecipeRuntime.Particle>) {
+    internal fun apply(particles: List<RecipeRuntime.Particle>) {
         if (length == 0.0) return
         val random = RandState(0)
         for (particle in particles) {

@@ -2,8 +2,7 @@ package work.nekow.particledrawing
 
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
-import work.nekow.particledrawing.api.ParticleRecipe
-import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ParticleSceneMaterial
 import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.test.Test
@@ -82,6 +81,25 @@ class ParticleEmitterBlockTest {
     }
 
     @Test
+    fun parsedAppearanceSurvivesRecipeCompilation() {
+        val plan = ParticleEmitterBlock.parse("""{
+          emit burst count 2;
+          look { texture particledrawing:builtin/keyframe_glow;
+                 size 0.784; glow additive; depth_fade 2; emission 1.5; }
+        } dryrun""")
+        val recipe = plan.toRecipe()
+        assertTrue(plan.dryRun)
+        assertEquals(2, recipe.seeds.size)
+        assertEquals("particledrawing:builtin/keyframe_glow", recipe.visual.texture)
+        assertEquals(0.784f, recipe.visual.scaleW)
+        assertEquals(0.784f, recipe.visual.scaleH)
+        assertTrue(recipe.visual.worldUnits)
+        assertTrue(recipe.visual.glowing)
+        assertTrue(recipe.visual.additive)
+        assertEquals(ParticleSceneMaterial(depthFade = 2f, emission = 1.5f), recipe.visual.sceneMaterial)
+    }
+
+    @Test
     fun rejectsCrossPhaseWritesAndInvalidStableRandomChannels() {
         for (body in listOf(
             "{ emit burst count 0 }",
@@ -97,10 +115,6 @@ class ParticleEmitterBlockTest {
 
     private fun runtime(body: String): RecipeRuntime {
         val plan = ParticleEmitterBlock.parse(body)
-        val recipe = ParticleRecipe(ParticleSampling.countSequence(plan.seedCount), rate = plan.rate,
-            lifetime = plan.life, maxAlive = plan.maxAlive, state = plan.state, birth = plan.birth,
-            motion = plan.motion, phases = plan.phases)
-        recipe.validate()
-        return RecipeRuntime(recipe, plan.burst)
+        return RecipeRuntime(plan.toRecipe(), plan.burst)
     }
 }

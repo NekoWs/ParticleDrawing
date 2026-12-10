@@ -615,6 +615,7 @@
   "particledrawing.error.visual.spin": "Spin angle must be finite.",
   "particledrawing.error.recipe.impulse_range": "Segment impulse values are out of range.",
   "particledrawing.error.recipe.impulse_mode": "Segment impulses require client-simulated emitters.",
+  "particledrawing.error.recipe.source_level": "All particle sources must belong to the same level.",
   "particledrawing.error.recipe.impulse_targets": "Invalid segment impulse target count.",
   "particledrawing.command.v2.op.impulse": "Applied an impulse to %1$s.",
   "particledrawing.error.recipe.uv_grid_size": "UV grid dimensions must be integers from 1 to 16.",

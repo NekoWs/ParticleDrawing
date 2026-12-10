@@ -9,6 +9,7 @@ import work.nekow.particledrawing.animation.AnimCamera
 import work.nekow.particledrawing.animation.AnimKeyframe
 import work.nekow.particledrawing.animation.AnimParticle
 import work.nekow.particledrawing.animation.AnimTrack
+import work.nekow.particledrawing.animation.AnimationLoader
 import work.nekow.particledrawing.animation.Entrance
 import work.nekow.particledrawing.animation.FunctionObject
 import work.nekow.particledrawing.animation.FunctionVar
@@ -16,20 +17,26 @@ import work.nekow.particledrawing.animation.ParticleAnimation
 import work.nekow.particledrawing.animation.TrackPr
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.animation.ServerAnimationManager
+import work.nekow.particledrawing.animation.ServerEffectManager
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 import java.util.function.Consumer
 import work.nekow.particledrawing.i18n.LocalizedStateException
+import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 
 // 代码构建的粒子动画，可播放或链式操作，Kotlin DSL 与 Java Builder 双入口。
 @Suppress("unused")
-class Animation internal constructor(
-    private val model: ParticleAnimation,
+class Animation private constructor(
+    private val model: ParticleAnimation?,
+    private val fileData: ByteArray?,
 ) {
+    internal constructor(model: ParticleAnimation) : this(model, null)
+
     private var playbackId: UUID? = null
     private var level: ServerLevel? = null
 
@@ -41,10 +48,18 @@ class Animation internal constructor(
      * @return 自身，支持链式调用
      */
     fun play(level: ServerLevel, players: Collection<ServerPlayer>, origin: Vec3): Animation {
+        val dimension = ParticleUtils.dimensionUUID(level)
+        playbackId = if (fileData != null) {
+            ServerAnimationManager.play(dimension, players, fileData, origin)
+        } else {
+            ServerAnimationManager.play(checkNotNull(model), dimension, players, origin)
+        }
         this.level = level
-        playbackId = ServerAnimationManager.play(model, ParticleUtils.dimensionUUID(level), players, origin)
         return this
     }
+
+    /** 向指定维度的所有当前玩家播放。 */
+    fun play(level: ServerLevel, origin: Vec3): Animation = play(level, level.players(), origin)
 
     /**
      * [play] 的便捷重载：从首个玩家所在的维度推导 [ServerLevel]。
@@ -81,7 +96,7 @@ class Animation internal constructor(
     fun isActive(): Boolean = playbackId?.let { ServerAnimationManager.isActive(it) } ?: false
 
     /** 给测试/内部用：底层动画模型。 */
-    internal val animationModel: ParticleAnimation get() = model
+    internal val animationModel: ParticleAnimation get() = model ?: AnimationLoader.parse(checkNotNull(fileData))
 
     companion object {
         /**
@@ -94,6 +109,47 @@ class Animation internal constructor(
         /** Java Builder 入口：`Animation.builder()...build()`。 */
         @JvmStatic
         fun builder(): Builder = Builder()
+
+        /** 列出游戏目录 animations/ 下的 .pdrawc 文件名（省略扩展名）。 */
+        @JvmStatic
+        fun fileNames(): List<String> = AnimationLoader.list()
+
+        /** 按名称读取并验签。文件缺失或签名无效时抛出异常。 */
+        @JvmStatic
+        fun loadFile(name: String): Animation {
+            val data = requireNotNullLocalized(AnimationLoader.load(name)) {
+                if (AnimationLoader.has(name)) translation("error.animation.signature", name)
+                else translation("error.animation.not_found", name)
+            }
+            return Animation(null, data)
+        }
+
+        /** 停止在该维度登记的动画与锚定特效。 */
+        @JvmStatic
+        fun stopAll(level: ServerLevel) {
+            val dimension = ParticleUtils.dimensionUUID(level)
+            ServerAnimationManager.stopAll(dimension, level.players())
+            ServerEffectManager.stopAll(dimension, level.players())
+        }
+
+        /** 该维度播放中的文件动画和代码动画声明的函数对象变量。 */
+        @JvmStatic
+        fun variableNames(level: ServerLevel): Set<String> =
+            ServerAnimationManager.variableNames(ParticleUtils.dimensionUUID(level))
+
+        /** 将有限数值更新下发到该维度播放中的动画。 */
+        @JvmStatic
+        fun updateVariableInLevel(level: ServerLevel, name: String, value: String) {
+            requireLocalized(value.toDoubleOrNull()?.isFinite() == true) {
+                translation("error.animation.variable_value", value)
+            }
+            val dimension = ParticleUtils.dimensionUUID(level)
+            checkLocalized(ServerAnimationManager.activePlaybacks(dimension).isNotEmpty()) {
+                translation("error.animation.variable_no_playback")
+            }
+            requireLocalized(name in variableNames(level)) { translation("error.animation.variable_missing", name) }
+            ServerAnimationManager.updateVariableForDimension(dimension, name, value, level.players())
+        }
     }
 }
 

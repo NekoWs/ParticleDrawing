@@ -174,7 +174,7 @@ internal object HelpCommands {
         ),
         command(
             "field", "field",
-            "/pdraw particle field ...",
+            "/pdraw particle field <wind|attract|vortex|turbulence> <id> <radius> <strength> [direction] [falloff <exponent>] [seed <int>]",
         ),
     )
 

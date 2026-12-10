@@ -6,6 +6,7 @@ import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
 import work.nekow.particledrawing.api.ParticleEmitterPhases
 import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ParticleSampling
 
 /** Authoring grammar for birth, fixed-tick simulation, and read-only frame presentation. */
 object ParticleEmitterBlock {
@@ -21,7 +22,13 @@ object ParticleEmitterBlock {
         val phases: ParticleEmitterPhases,
         val appearance: Map<String, String>,
         val dryRun: Boolean,
-    )
+    ) {
+        /** Compiles the parsed declaration into the same validated recipe used by the command. */
+        fun toRecipe(): ParticleRecipe = ParticleRecipe(
+            seeds = ParticleSampling.countSequence(seedCount), lifetime = life, rate = rate, maxAlive = maxAlive,
+            state = state, birth = birth, motion = motion, phases = phases, visual = ParticleBlockLook.visual(appearance),
+        ).also { it.validate() }
+    }
 
     fun parse(body: String): Plan = parse(body, null)
 

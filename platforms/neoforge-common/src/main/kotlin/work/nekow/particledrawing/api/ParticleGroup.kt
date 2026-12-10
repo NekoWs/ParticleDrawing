@@ -58,7 +58,67 @@ class ParticleGroup(
     internal val hasProgramExpression: Boolean get() = expressionMode
     internal val programElapsedMs: Long get() = clock.elapsedMs(manager.level.gameTime)
 
-    internal fun beginCommandAppend() {
+    private var membersReadyTick = 0L
+    private var programFlushScheduled = false
+    private val pendingPrograms = ArrayList<() -> Unit>()
+
+    /** 游戏刻数，表示距离最后一批延迟绘制成员进入组时间线还有多久。 */
+    fun ticksUntilDrawReady(): Long = (membersReadyTick - AnimationScheduler.currentTick()).coerceAtLeast(0L)
+
+    internal fun markDrawDelay(ticks: Int) {
+        if (ticks > 0) membersReadyTick = maxOf(membersReadyTick, AnimationScheduler.currentTick() + ticks + 1L)
+    }
+
+    /** 录制多条组指令，等延迟绘制成员就绪后，按调用顺序开始。 */
+    @JvmOverloads
+    fun program(replace: Boolean = false, actions: java.util.function.Consumer<ParticleGroup>) {
+        program(replace, { error ->
+            AnimationScheduler.reportFailure(error)
+        }) { actions.accept(this) }
+    }
+
+    internal fun program(replace: Boolean, onError: (Throwable) -> Unit, actions: () -> Unit) {
+        if (replace) {
+            requireLocalized(!hasDeliveredProgram()) { translation("error.command.v2.reset_delivered") }
+            pendingPrograms.clear()
+        }
+        val apply = {
+            if (replace) {
+                work.nekow.particledrawing.i18n.checkLocalized(resetRecordedProgram()) {
+                    translation("error.command.v2.reset_delivered")
+                }
+            } else beginProgramAppend()
+            recordProgram(actions)
+        }
+        if (ticksUntilDrawReady() == 0L) apply()
+        else {
+            pendingPrograms += {
+                try {
+                    apply()
+                } catch (error: Throwable) {
+                    onError(error)
+                }
+            }
+            scheduleProgramFlush()
+        }
+    }
+
+    private fun scheduleProgramFlush() {
+        if (programFlushScheduled) return
+        programFlushScheduled = true
+        val wait = ticksUntilDrawReady().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        AnimationScheduler.scheduleOwned(manager.dimensionId, wait, id) {
+            programFlushScheduled = false
+            if (ticksUntilDrawReady() != 0L) scheduleProgramFlush()
+            else {
+                val queued = pendingPrograms.toList()
+                pendingPrograms.clear()
+                for (apply in queued) apply()
+            }
+        }
+    }
+
+    private fun beginProgramAppend() {
         if (!hasDeliveredProgram()) return
         cursorMs = 0
         clock.beginAppend(manager.level.gameTime)
@@ -74,7 +134,7 @@ class ParticleGroup(
     // immediate and combine subsequent appends until the next variable update or command end.
     private var commandAppends: MutableList<AnimInstruction>? = null
 
-    internal fun recordCommand(actions: () -> Unit) {
+    private fun recordProgram(actions: () -> Unit) {
         check(commandAppends == null)
         commandAppends = ArrayList()
         try {
@@ -628,6 +688,9 @@ class ParticleGroup(
      * 销毁整个粒子组及其所有粒子。
      */
     fun remove() {
+        pendingPrograms.clear()
+        programFlushScheduled = false
+        membersReadyTick = 0L
         ServerExitCompletion.cancel(exitToken)
         manager.getEngine().clearPendingGroup(id)
         manager.getEngine().destroyGroup(id, manager.getPlayers())
@@ -903,7 +966,7 @@ class ParticleGroup(
         // 实体注册表只随首次全量程序下发；已下发后重建会重置时间轴与变换基准，属于 API 误用，
         // 必须显式失败而不是静默只影响新玩家。
         requireLocalized(!armed) { translation("error.group.define_entity_delivered") }
-        AnimationProgramCodecs.checkDeclarations(entityBindings.size + 1, vars.size)
+        validateProgramDeclarations(entityBindings.size + 1, vars.size)
         entityBindings[handle] = EntityBinding(handle, uuid)
         return this
     }
@@ -911,7 +974,7 @@ class ParticleGroup(
     /** 设置程序静态变量（编译进公式环境的常量）。 */
     fun setVariable(name: String, value: Double): ParticleGroup {
         requireLocalized(name !in entityBindings) { translation("error.group.variable_handle_conflict", name) }
-        if (name !in vars) AnimationProgramCodecs.checkDeclarations(entityBindings.size, vars.size + 1)
+        if (name !in vars) validateProgramDeclarations(entityBindings.size, vars.size + 1)
         vars[name] = value
         if (armed) {
             // 已下发：走增量变量通道；全量重发会把程序时间轴重置成 0 并二次叠加变换。
@@ -1036,7 +1099,13 @@ class ParticleGroup(
 
     companion object {
         /** 一个组的成员上限：受控清单要一次发完，超出会被拒绝。 */
-        private const val MAX_MEMBERS_PER_PROGRAM = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
+        const val MAX_MEMBERS_PER_PROGRAM = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
+
+        /** 校验程序可声明的实体与变量总数。 */
+        @JvmStatic
+        fun validateProgramDeclarations(entities: Int, variables: Int) {
+            AnimationProgramCodecs.checkDeclarations(entities, variables)
+        }
 
         /** 没有成员时最多缓存多少条待发指令（之后丢弃并告警，避免无限增长）。 */
         private const val MAX_PENDING_INSTRUCTIONS = 65_536

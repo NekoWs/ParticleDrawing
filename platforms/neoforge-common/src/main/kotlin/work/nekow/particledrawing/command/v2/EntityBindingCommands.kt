@@ -4,7 +4,6 @@ import net.minecraft.commands.CommandSourceStack
 import work.nekow.particledrawing.api.EntityParticleBurst
 import work.nekow.particledrawing.api.EntityParticleEffects
 import work.nekow.particledrawing.api.ParticleRecipeMode
-import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.localizedError
@@ -19,12 +18,12 @@ internal object EntityBindingCommands {
 
     fun parse(verb: String, input: CommandInput, source: CommandSourceStack): () -> Int {
         if (verb == "unbind") {
-            val choices = source.entity?.let(ServerEntityParticleEffects::names).orEmpty()
+            val choices = source.entity?.let(EntityParticleEffects::names).orEmpty()
             val pattern = input.namePattern(choices)
             input.finish()
             return {
                 val entity = entity(source)
-                val names = pattern.select(ServerEntityParticleEffects.names(entity))
+                val names = pattern.select(EntityParticleEffects.names(entity))
                 val removed = names.filter { EntityParticleEffects.unbind(entity, it) }
                 if (pattern.isWildcard) {
                     pattern.report(source, removed.size)

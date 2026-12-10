@@ -6,10 +6,10 @@ import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
-import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ParticleSourceHandle
+import work.nekow.particledrawing.api.ParticleSources
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
@@ -17,7 +17,6 @@ import work.nekow.particledrawing.command.CommandNamePattern
 import work.nekow.particledrawing.command.CommandParticleRecipes
 import work.nekow.particledrawing.command.CommandParticleRecipes.Draft
 import work.nekow.particledrawing.command.v2.EmitterDeclaration.Companion.prepareRecipe
-import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.diagnostic
 import work.nekow.particledrawing.i18n.component
@@ -43,19 +42,18 @@ internal object EmitterCommands {
     private data class Replacement(val group: String, val predicate: String)
 
     private data class Launch(val burst: Boolean, val mode: String? = null, val replacement: Replacement? = null) {
-        fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> UUID {
+        fun prepare(source: CommandSourceStack, draft: Draft, replacing: Set<UUID> = emptySet(), batchSize: Int = 1): () -> ParticleSourceHandle {
             val removal = replacement?.let { (group, predicate) ->
                 val targets = CommandParticleRecipes.group(ParticleUtils.dimensionUUID(source.level), group)
                 val selector = RecipeExpressions.SelectorCheck(predicate)
                 for (target in targets) selector.validateFor(target.recipe)
-                val handles = targets.flatMap { it.activeHandles() }.map { it.id }.distinct()
-                requireLocalized(handles.none { it in replacing }) { translation("error.command.v2.replace_target") }
-                ServerParticleSources.Replacement(handles, predicate)
+                val handles = targets.flatMap { it.activeHandles() }
+                requireLocalized(handles.none { it.id in replacing }) { translation("error.command.v2.replace_target") }
+                ParticleSources.Replacement(handles, predicate)
             }
-            return ServerParticleSources.prepareValidatedStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
+            return ParticleSources.prepareValidatedStart(source.level, draft.recipe, draft.anchor, burst, mode == "synced",
                 when (mode) {
-                    null -> if (draft.recipe.visual.sceneMaterial.active) ParticleRecipeMode.STANDARD
-                        else ParticleRecipeMode.INSTANCED
+                    null -> ParticleSources.automaticMode(draft.recipe)
                     "instanced" -> ParticleRecipeMode.INSTANCED
                     "gpu" -> ParticleRecipeMode.GPU
                     else -> ParticleRecipeMode.STANDARD
@@ -135,7 +133,7 @@ internal object EmitterCommands {
                 val dryrun = input.end()
                 command {
                     val draft = CommandParticleRecipes.get(dimension, name)
-                    requireLocalized(launch.burst || draft.activeHandles().none { ServerParticleSources.isContinuouslyEmitting(it.id) }) {
+                    requireLocalized(launch.burst || draft.activeHandles().none { it.isContinuouslyEmitting() }) {
                         translation("error.recipe.running")
                     }
                     val prepared = draft.copyDraft()
@@ -143,7 +141,7 @@ internal object EmitterCommands {
                     prepared.prepareRecipe()
                     val start = launch.prepare(source, prepared)
                     if (!dryrun) {
-                        draft.record(ParticleSourceHandle(start(), source.level))
+                        draft.record(start())
                         draft.recipe = prepared.recipe
                     }
                     result(source, name, prepared, launch, dryrun)
@@ -186,12 +184,9 @@ internal object EmitterCommands {
             val draft = Draft(
                 anchor = RecipeAnchor(location.getPosition(source)), count = plan.seedCount, rawBirth = plan.birth,
                 appearance = LinkedHashMap(blockAppearance(plan.appearance)),
-                recipe = ParticleRecipe(
-                    seeds = ParticleSampling.countSequence(plan.seedCount), lifetime = plan.life, rate = plan.rate,
-                    maxAlive = plan.maxAlive, state = plan.state, motion = plan.motion, phases = plan.phases,
-                ),
+                recipe = plan.toRecipe(),
             )
-            install(source, dimension, name, draft, Launch(plan.burst), plan.dryRun)
+            install(source, dimension, name, draft, Launch(plan.burst), plan.dryRun, recipePrepared = true)
         }
     }
 
@@ -226,30 +221,19 @@ internal object EmitterCommands {
             val previous = CommandParticleRecipes.snapshot(dimension).filterValues { it.composition == name }
             val intended = plan.batches.mapIndexedNotNull { index, batch ->
                 val key = if (index == 0) name else "$name." + (index + 1)
-                val look = if (batch.strand != 0 && "glow" !in batch.look) {
-                    batch.look + ("glow" to "additive")
-                } else batch.look
-                val appearance = blockAppearance(look)
+                val appearance = blockAppearance(batch.resolvedLook)
                 val seeds = try {
                     batch.resolveSeeds { pointset -> PointSets.get(source.level, pointset).points.points }
                 } catch (error: IllegalArgumentException) {
                     throw LocalizedArgumentException(translation("error.compose.syntax", error.message.orEmpty()), error)
                 }
-                // Even an empty selection validates its appearance and formulas, but
-                // it creates no emitter and does not claim another effect's name.
-                val recipeCount = maxOf(1, seeds.size)
+                val recipe = batch.toRecipe(plan.lifetime, seeds) ?: return@mapIndexedNotNull null
                 val draft = Draft(
-                    anchor = anchor, count = seeds.size, composition = name, rawBirth = batch.outputs,
+                    anchor = anchor, count = recipe.seeds.size, composition = name, rawBirth = batch.outputs,
                     sampling = CommandParticleRecipes.Sampling.COMPOSE,
                     appearance = LinkedHashMap(appearance),
-                    recipe = ParticleRecipe(
-                        seeds = seeds.ifEmpty { ParticleSampling.countSequence(1) }, strandSamples = batch.strand,
-                        lifetime = plan.lifetime, rate = recipeCount, maxAlive = recipeCount,
-                        lets = batch.lets, motion = batch.outputs,
-                    ),
+                    recipe = recipe,
                 )
-                draft.prepareRecipe()
-                if (seeds.isEmpty()) return@mapIndexedNotNull null
                 requireLocalized(key.length <= 64) { translation("error.compose.name_length") }
                 val old = CommandParticleRecipes.find(dimension, key)
                 requireLocalized(old == null || old.composition == name || index == 0 && old.composition == null) {
@@ -272,7 +256,7 @@ internal object EmitterCommands {
                 for ((key, draft, start) in prepared) {
                     CommandParticleRecipes.find(dimension, key)?.removeParticles()
                     CommandParticleRecipes.install(dimension, key, draft)
-                    draft.record(ParticleSourceHandle(start(), source.level))
+                    draft.record(start())
                 }
             }
             source.reply({
@@ -378,7 +362,7 @@ internal object EmitterCommands {
         return current.mapNotNull { (key, existing) ->
             val anchor = values.getValue(key)
             if (key in candidates || key in removed || existing.anchor == anchor) null else {
-                existing.activeHandles().forEach { ServerParticleSources.checkAnchor(it.id, anchor) }
+                existing.activeHandles().forEach { it.checkAnchor(anchor) }
                 existing to anchor
             }
         }
@@ -394,17 +378,20 @@ internal object EmitterCommands {
     private fun install(
         source: CommandSourceStack, dimension: UUID, name: String, draft: Draft,
         launch: Launch?, dryrun: Boolean,
+        recipePrepared: Boolean = false,
     ): Int {
         val existing = CommandParticleRecipes.find(dimension, name)
         val updates = anchorUpdates(dimension, name, draft)
-        draft.recipe = draft.recipe.copy(seeds = draft.samples(source.level))
-        draft.prepareRecipe()
+        if (!recipePrepared) {
+            draft.recipe = draft.recipe.copy(seeds = draft.samples(source.level))
+            draft.prepareRecipe()
+        }
         val start = launch?.prepare(source, draft, existing?.activeHandles().orEmpty().map { it.id }.toSet())
         if (!dryrun) {
             existing?.removeParticles()
             CommandParticleRecipes.install(dimension, name, draft)
             updateAnchors(updates)
-            if (start != null) draft.record(ParticleSourceHandle(start(), source.level))
+            if (start != null) draft.record(start())
         }
         return result(source, name, draft, launch, dryrun)
     }
@@ -456,8 +443,8 @@ internal object EmitterCommands {
                     val handles = existing.activeHandles()
                     val recipeChanged = !ProceduralSamples.same(draft.recipe.seeds, existing.recipe.seeds) ||
                         draft.recipe.copy(seeds = existing.recipe.seeds) != existing.recipe
-                    if (recipeChanged) handles.forEach { ServerParticleSources.checkUpdate(it.id, draft.recipe, draft.anchor) }
-                    if (draft.anchor != existing.anchor) handles.forEach { ServerParticleSources.checkAnchor(it.id, draft.anchor) }
+                    if (recipeChanged) handles.forEach { it.checkUpdate(draft.recipe, draft.anchor) }
+                    if (draft.anchor != existing.anchor) handles.forEach { it.checkAnchor(draft.anchor) }
                     if (!dryrun) {
                         for (handle in handles) {
                             if (recipeChanged) handle.update(draft.recipe)
@@ -495,7 +482,7 @@ internal object EmitterCommands {
         return command {
             val drafts = if (grouped) CommandParticleRecipes.group(dimension, name) else listOf(CommandParticleRecipes.get(dimension, name))
             val handles = drafts.flatMap { it.activeHandles() }
-            ServerParticleSources.impulse(source.level, handles.map { it.id }, impulse)
+            ParticleSources.impulse(source.level, handles, impulse)
             success(source, name, "impulse")
         }
     }
@@ -515,13 +502,13 @@ internal object EmitterCommands {
                 val handles = draft.activeHandles()
                 if (op == "motion") {
                     RecipeRuntime.motionSelection(draft.recipe, predicate, motion).validate()
-                    handles.map { ServerParticleSources.prepareMotion(it.id, predicate, motion, source.level) }
+                    handles.map { it.prepareMotion(predicate, motion) }
                 } else {
                     val remove = op == "remove_selected"
                     val edits = if (remove) emptyMap() else draft.changes
                     draft.recipe.copy(birth = edits, where = predicate).validate()
                     handles.map { handle ->
-                        ServerParticleSources.checkEdit(handle.id, predicate, edits)
+                        handle.checkEdit(predicate, edits)
                         val apply: () -> Unit = {
                             if (remove) handle.removeWhere(predicate) else handle.changeWhere(predicate, edits)
                         }

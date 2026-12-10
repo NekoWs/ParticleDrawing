@@ -187,8 +187,19 @@ class PreparedPointSource(
      * 引用型源没有缓存点时 [context] 必需。
      */
     fun morphPoints(context: PointSourceContext?, anchor: Vec3, local: Boolean): List<Vec3> {
-        val set = points ?: requireNotNull(context) { "point source reference needs a context" }.let { source.reference(it) }
+        val set = resolve(context)
         requireLocalized(!set.isEmpty) { translation("error.morph.target_empty") }
+        return coordinates(set, anchor, local)
+    }
+
+    /** 将点源解析为用于绘制的世界坐标。 */
+    fun worldPoints(context: PointSourceContext?, origin: Vec3): List<Vec3> =
+        coordinates(resolve(context), origin, local = false)
+
+    private fun resolve(context: PointSourceContext?): PointSet =
+        points ?: source.reference(requireNotNull(context) { "point source reference needs a context" })
+
+    private fun coordinates(set: PointSet, anchor: Vec3, local: Boolean): List<Vec3> {
         val offset = anchor.toCore()
         val result = when {
             source.frame == PointFrame.WORLD -> if (local) set.points.map { it.subtract(offset) } else set.points

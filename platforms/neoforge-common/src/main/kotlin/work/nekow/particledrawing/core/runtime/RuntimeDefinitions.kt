@@ -11,6 +11,7 @@ import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.command.CommandFailureReporter
 import work.nekow.particledrawing.command.CommandParticleRecipes
+import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.diagnosticSummary
 import work.nekow.particledrawing.i18n.translation
@@ -26,6 +27,7 @@ import work.nekow.particledrawing.util.ParticleUtils
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 
@@ -39,7 +41,17 @@ import kotlin.io.path.readText
 internal object RuntimeDefinitions {
     private val logger = LogManager.getLogger("ParticleDrawing")
     private val store = DefinitionStore()
+    private val registeredRecipes = ConcurrentHashMap<ResourceId, ParticleRecipe>()
     private var dirty = false
+
+    fun registerRecipe(id: ResourceId, recipe: ParticleRecipe): RuntimeError? {
+        val snapshot = ServerParticleSources.freeze(recipe)
+        snapshot.validate()
+        return if (registeredRecipes.putIfAbsent(id, snapshot) == null) null else RuntimeError.exists(id.toString())
+    }
+
+    fun registeredRecipeReference(id: ResourceId): DefinitionSource.Reference? =
+        if (registeredRecipes.containsKey(id)) DefinitionSource.Reference(REGISTERED_RECIPE, id.toString()) else null
 
     fun revision(): Int = store.revision()
 
@@ -84,8 +96,8 @@ internal object RuntimeDefinitions {
     /**
      * 解析定义对应的粒子配方：
      * - RECIPE/BINDING 引用 `emitter` 命名草稿时取该草稿的配方副本；
-     * - RECIPE 引用 `template` 暂不支持（模板需要命令源解析锚点）；
-     * - 其它类型返回 null，交由调用方报告依赖缺失。
+     * - `registered_recipe` 引用从模组注册表按资源 ID 查找；
+     * - 其它来源返回 null，交由调用方报告依赖缺失。
      */
     fun recipeFor(level: ServerLevel, id: ResourceId): ParticleRecipe? {
         val definition = store.get(id) ?: return null
@@ -93,6 +105,7 @@ internal object RuntimeDefinitions {
         if (source !is DefinitionSource.Reference) return null
         return when (source.kind.lowercase()) {
             "emitter" -> CommandParticleRecipes.find(ParticleUtils.dimensionUUID(level), source.key)?.copyDraft()?.recipe
+            REGISTERED_RECIPE -> ResourceId.tryParse(source.key)?.let(registeredRecipes::get)
             else -> null
         }
     }
@@ -182,6 +195,7 @@ internal object RuntimeDefinitions {
     private fun file(server: MinecraftServer): Path =
         server.getWorldPath(LevelResource.ROOT).resolve("data").resolve("particledrawing").resolve("definitions.json")
 
+    private const val REGISTERED_RECIPE = "registered_recipe"
     private const val SAVE_INTERVAL = 200
     private var lastReplayFailures = 0
 }

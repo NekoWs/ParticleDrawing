@@ -7,8 +7,6 @@ import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.recipe.ComposeFigure
-import work.nekow.particledrawing.animation.recipe.RecipeExpressions
-import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.CurveKey
 import work.nekow.particledrawing.api.Draw
 import work.nekow.particledrawing.api.ParticleManager
@@ -16,17 +14,14 @@ import work.nekow.particledrawing.api.ParticleGroup
 import work.nekow.particledrawing.api.ParticleCurve
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleRecipe
-import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.PointSource
+import work.nekow.particledrawing.api.PointSourceContext
 import work.nekow.particledrawing.api.PointSets
 import work.nekow.particledrawing.command.CommandParticleGroups
 import work.nekow.particledrawing.command.ParticleCommandOptionParser
 import work.nekow.particledrawing.command.help.HelpChat
 import work.nekow.particledrawing.command.help.HelpClick
-import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.easing.EasingType
-import work.nekow.particledrawing.core.network.AnimationProgramCodecs
-import work.nekow.particledrawing.core.server.AnimationScheduler
-import work.nekow.particledrawing.core.server.ServerParticleEngine
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -43,8 +38,6 @@ internal object DrawCommands {
         val life: Int, val stagger: Int, val velocity: Vec3?, val force: Vec3?, val forceTicks: Int,
         val edgeGap: Int?, val entrance: ParticleLifeCurve?, val pointSet: String?, val textFacing: String,
     )
-
-    private data class Particle(val placement: Draw.Placement, val velocity: Vec3?, val force: Vec3?, val forceTicks: Int)
 
     /** 省略坐标时沿水平朝向绘图，使用命令源的 feet / eyes 锚点。 */
     private class HorizontalOffset(private val local: LocalCoordinates) : Coordinates by local {
@@ -65,7 +58,7 @@ internal object DrawCommands {
     private val beamLook = setOf("color", "gradient", CommandLook.COLOR_EXPRESSION, "texture", "additive", "glow", "through_blocks",
         "alpha_curve", "red_curve", "green_curve", "blue_curve", "size_curve", "light_curve") + ParticleCommandOptionParser.sceneMaterialKeys
     private const val MAX_DRAW_MEMBERS = 1_000_000
-    private const val MAX_PROGRAM_MEMBERS = AnimationProgramCodecs.MAX_PROGRAM_MEMBERS
+    private const val MAX_PROGRAM_MEMBERS = ParticleGroup.MAX_MEMBERS_PER_PROGRAM
 
     fun parse(input: CommandInput, source: CommandSourceStack, quick: Boolean = false): () -> Int {
         val shape = input.choice(shapes)
@@ -79,27 +72,18 @@ internal object DrawCommands {
             val pivot = anchor?.getPosition(source) ?: figures.first().start?.getPosition(source) ?: source.position
             val memberLimit = if (program.isEmpty()) MAX_DRAW_MEMBERS else MAX_PROGRAM_MEMBERS
             val particles = prepare(figures, source, pivot, memberLimit)
-            val maxDelay = particles.maxOf { it.placement.delay }
-            val readyDelay = if (maxDelay == 0) 0 else maxDelay + 1
             val steps = ProgramCommands.prepareMorphs(
                 ProgramCommands.expand(program, source, dimension, particles.size), particles.size, source,
             )
             val state = ProgramCommands.validate(steps)
-            if (steps.isNotEmpty()) {
-                requireLocalized(particles.all { particle ->
-                    val life = particle.placement.lifetime
-                    life == -1 || life > readyDelay - particle.placement.delay
-                }) { translation("error.command.v2.draw_life") }
-            }
             val manager = ParticleManager.of(source.level)
-            val replacing = name?.let { CommandParticleGroups.get(dimension, it)?.group?.id }
-            checkCapacity(manager, particles.size, replacing)
+            val replacing = name?.let { CommandParticleGroups.get(dimension, it)?.group }
+            Draw.validate(manager, particles, replacing, withProgram = steps.isNotEmpty())
             val feedbackName = if (!dryrun) {
                 val group = manager.createGroup(pivot)
                 val entry = CommandParticleGroups.install(dimension, name, group)
-                spawn(entry, particles)
-                record(entry, readyDelay)
-                if (steps.isNotEmpty()) ProgramCommands.apply(dimension, entry, steps, state, false)
+                Draw.place(entry.group, particles, onError = { CommandParticleGroups.reportError(entry, it) })
+                if (steps.isNotEmpty()) ProgramCommands.apply(entry, steps, state, false)
                 entry.name
             } else name
             feedback(source, feedbackName, "draw", particles.size, dryrun)
@@ -203,12 +187,12 @@ internal object DrawCommands {
             "expr" -> {
                 integer("count", 48)
                 formula = input.formula("position", variables = setOf("i", "n", "u"))
-                if (input.suggesting) vectorExpression(formula)
+                if (input.suggesting) Draw.vectorFormula(formula)
             }
             "curve" -> {
                 integer("count", 48)
                 formula = input.drawFormula("position", curveVariables, curveTerminators)
-                if (input.suggesting) vectorExpression(formula, curve = true)
+                if (input.suggesting) Draw.vectorFormula(formula, curve = true)
             }
             "path" -> {
                 number("radius", 1.5)
@@ -270,10 +254,9 @@ internal object DrawCommands {
 
     private fun prepare(
         figures: List<Figure>, source: CommandSourceStack, pivot: Vec3, memberLimit: Int,
-    ): List<Particle> {
+    ): List<Draw.Placement> {
         val manager = ParticleManager.of(source.level)
-        val result = ArrayList<Particle>()
-        val scratch = ParticleGroup(UUID(0, 0), pivot, manager)
+        val result = ArrayList<Draw.Placement>()
         for (figure in figures) {
             val start = figure.start?.getPosition(source) ?: pivot
             val end = figure.end?.getPosition(source)
@@ -284,141 +267,48 @@ internal object DrawCommands {
             requireLocalized((figure.numbers["count"] ?: 0.0) <= remaining) {
                 translation("error.group.capacity_unnamed", memberLimit)
             }
-            val raw = ArrayList<Draw.Placement>()
-            scratch.drawCollector = {
-                requireLocalized(raw.size < remaining) {
-                    translation("error.group.capacity_unnamed", memberLimit)
-                }
-                raw.add(it)
-            }
             val edges = figure.edgeGap?.let {
                 val n = figure.numbers
                 Draw.cuboidEdgePoints(start, n.getValue("width"), n.getValue("height"), n.getValue("depth"),
                     n.getValue("density").toInt())
             }
             val custom = when (figure.shape) {
-                "expr", "curve" -> expressionPoints(figure, start)
-                "path" -> pathPoints(figure, start)
+                "expr", "curve" -> Draw.formulaPoints(
+                    start, figure.numbers.getValue("count").toInt(), checkNotNull(figure.expression), curve = figure.shape == "curve",
+                )
+                "path" -> Draw.arcPoints(
+                    start, figure.numbers.getValue("radius"), figure.numbers.getValue("count").toInt(),
+                    figure.numbers.getValue("from"), figure.numbers.getValue("to"), options.axis,
+                )
                 "text" -> Draw.textPoints(figure.text.orEmpty(), start,
                     FigureDrawing.textRight(figure.textFacing, start, source.position, source.rotation.y),
                     figure.numbers["count"]?.toInt() ?: 1024, figure.numbers["height"] ?: 2.0)
                 "field" -> List(figure.numbers.getValue("count").toInt()) { start }
-                "pointset" -> pointSetPoints(figure, start, source.level)
+                "pointset" -> {
+                    val context = PointSourceContext(source.level)
+                    val name = requireNotNullLocalized(figure.pointSet) { translation("error.pointset.not_found", "pointset") }
+                    Draw.sourcePoints(context, PointSource.NamedSet(context.dimensionId, name), start, remaining)
+                }
                 else -> edges?.flatten()
             }
-            if (custom != null) {
-                Draw.points(manager, start, custom, options.color, options.scale, group = scratch,
-                    visual = options.visual, lifeCurve = options.lifeCurve, lifetime = figure.life)
-            } else {
-                FigureDrawing.render(FigureDrawing.Plan(figure.shape, options, figure.life,
-                    start, end, figure.numbers), manager, scratch)
+            val raw = Draw.collect(manager, pivot, remaining, memberLimit) { group ->
+                if (custom != null) {
+                    Draw.points(manager, start, custom, options.color, options.scale, group = group,
+                        visual = options.visual, lifeCurve = options.lifeCurve, lifetime = figure.life)
+                } else {
+                    FigureDrawing.render(FigureDrawing.Plan(figure.shape, options, figure.life,
+                        start, end, figure.numbers), manager, group)
+                }
             }
             requireLocalized(raw.isNotEmpty()) { translation("error.text.points") }
-            val color = figure.look[CommandLook.COLOR_EXPRESSION]?.let { vectorExpression(it) }
-            var edgeIndex = 0
-            var edgeEnd = edges?.firstOrNull()?.size ?: 0
-            for ((i, point) in raw.withIndex()) {
-                if (edges != null && i == edgeEnd) {
-                    edgeIndex++
-                    edgeEnd += edges[edgeIndex].size
-                }
-                val edgeDelay = (figure.edgeGap ?: 0).toLong() * edgeIndex
-                val delay = i.toLong() * figure.stagger + edgeDelay
-                requireLocalized(delay < Int.MAX_VALUE && point.position.hasFiniteCoordinates() && point.scale.isFinite()) {
-                    translation("error.command.v2.draw_range")
-                }
-                val resolved = color?.invoke(i, raw.size, progress(i, raw.size))?.let {
-                    requireLocalized(listOf(it.x, it.y, it.z).all { channel -> channel in 0.0..1.0 }) {
-                        translation("error.command.v2.color_range")
-                    }
-                    Color.of(it.x.toFloat(), it.y.toFloat(), it.z.toFloat(), point.color.a)
-                } ?: point.color
-                result += Particle(point.copy(color = resolved, delay = delay.toInt()), figure.velocity, figure.force, figure.forceTicks)
-            }
+            val styled = Draw.stylePlacements(
+                raw, figure.stagger, figure.look[CommandLook.COLOR_EXPRESSION], edges?.map { it.size }.orEmpty(),
+                figure.edgeGap ?: 0,
+            )
+            if (figure.velocity == null && figure.force == null) result.addAll(styled)
+            else styled.mapTo(result) { it.copy(velocity = figure.velocity, force = figure.force, forceTicks = figure.forceTicks) }
         }
         return result
-    }
-
-    /** 命名点集图元：相对坐标整体平移到 `at`。 */
-    private fun pointSetPoints(figure: Figure, origin: Vec3, level: net.minecraft.server.level.ServerLevel): List<Vec3> {
-        val name = requireNotNullLocalized(figure.pointSet) { translation("error.pointset.not_found", "pointset") }
-        val entry = PointSets.get(level, name)
-        return entry.points.points.map { origin.add(it.x, it.y, it.z) }
-    }
-
-    private fun expressionPoints(figure: Figure, origin: Vec3): List<Vec3> {
-        val count = figure.numbers.getValue("count").toInt()
-        val vector = vectorExpression(checkNotNull(figure.expression), curve = figure.shape == "curve")
-        return List(count) { index ->
-            val point = vector(index, count, progress(index, count))
-            origin.add(point.x, point.y, point.z)
-        }
-    }
-
-    private fun pathPoints(figure: Figure, origin: Vec3): List<Vec3> {
-        val values = figure.numbers
-        val count = values.getValue("count").toInt()
-        val radius = values.getValue("radius")
-        val from = values.getValue("from")
-        val to = values.getValue("to")
-        return List(count) { index ->
-            val angle = 2 * Math.PI * (from + (to - from) * progress(index, count))
-            val x = radius * kotlin.math.cos(angle)
-            val y = radius * kotlin.math.sin(angle)
-            when (figure.options["axis"]) {
-                "xy" -> origin.add(x, y, 0.0)
-                "yz" -> origin.add(0.0, x, y)
-                else -> origin.add(x, 0.0, y)
-            }
-        }
-    }
-
-    private fun vectorExpression(formula: String, curve: Boolean = false) =
-        RecipeExpressions(ParticleRecipe(ParticleSampling.count(1))).drawVector(formula, curve)
-
-    private fun progress(index: Int, count: Int) = if (count <= 1) 0.0 else index.toDouble() / (count - 1)
-
-    private fun Vec3.hasFiniteCoordinates() = x.isFinite() && y.isFinite() && z.isFinite()
-
-    private fun checkCapacity(manager: ParticleManager, count: Int, replacing: UUID? = null) {
-        val capacity = ServerParticleEngine.get(manager.dimensionId)?.availableDrawCapacity(replacing)
-            ?: ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
-        requireLocalized(count <= capacity) { translation("error.command.v2.draw_capacity", count, capacity) }
-    }
-
-    private fun spawn(entry: CommandParticleGroups.Entry, particles: List<Particle>) {
-        val group = entry.group
-        val manager = group.manager
-        val engine = manager.getEngine()
-        if (engine.getGroup(group.id) == null) engine.createGroup(group.id, group.pivot)
-        engine.reserveDraw(group.id, particles.size)
-        fun place(particle: Particle) {
-            if (!engine.claimDraw(group.id)) {
-                work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "draw_claims_missing")
-                return
-            }
-            val handle = requireNotNullLocalized(Draw.spawnPlacement(manager, group, particle.placement)) {
-                translation("error.command.v2.spawn_capacity")
-            }
-            particle.velocity?.let(handle::setVelocity)
-            particle.force?.let { handle.applyForce(it, particle.forceTicks) }
-        }
-        for (particle in particles) {
-            val delay = particle.placement.delay
-            if (delay == 0) place(particle)
-            else AnimationScheduler.scheduleOwned(manager.dimensionId, delay, group.id) {
-                try {
-                    place(particle)
-                } catch (error: Throwable) {
-                    CommandParticleGroups.reportError(entry, error)
-                }
-            }
-        }
-    }
-
-    private fun record(entry: CommandParticleGroups.Entry, readyDelay: Int) {
-        if (readyDelay > 0) entry.membersReadyTick =
-            maxOf(entry.membersReadyTick, AnimationScheduler.currentTick() + readyDelay)
     }
 
     fun group(input: CommandInput, source: CommandSourceStack): () -> Int {
@@ -440,13 +330,13 @@ internal object DrawCommands {
                 input.finish()
                 command {
                     val entry = entry(dimension, name, source)
-                    val readyIn = (entry.membersReadyTick - AnimationScheduler.currentTick()).coerceAtLeast(0L)
+                    val readyIn = entry.group.ticksUntilDrawReady()
                     source.reply({
                         translation(
                             "command.v2.group.status", name, entry.group.size(), entry.programmed, readyIn,
                             entry.lastError ?: translation("command.v2.group.status_ok"),
                             if (entry.lastError == null) "" else translation(
-                                "command.v2.group.status_error_age", AnimationScheduler.currentTick() - entry.lastErrorTick,
+                                "command.v2.group.status_error_age", entry.errorAgeTicks(),
                             ),
                             entry.lastErrorCount,
                         ).component()
@@ -477,11 +367,9 @@ internal object DrawCommands {
                     val remaining = MAX_DRAW_MEMBERS - readyMembers(entry)
                     requireLocalized(remaining > 0) { translation("error.group.capacity", name, MAX_DRAW_MEMBERS) }
                     val particles = prepare(figures, source, entry.group.pivot, remaining)
-                    checkCapacity(manager, particles.size)
+                    Draw.validate(manager, particles)
                     if (!dryrun) {
-                        spawn(entry, particles)
-                        val delay = particles.maxOf { it.placement.delay }
-                        record(entry, if (delay == 0) 0 else delay + 1)
+                        Draw.place(entry.group, particles, onError = { CommandParticleGroups.reportError(entry, it) })
                     }
                     feedback(source, name, op, particles.size, dryrun)
                 }
@@ -559,7 +447,7 @@ internal object DrawCommands {
         replace: Boolean, dryrun: Boolean,
     ): Int {
         val entry = entry(dimension, name, source)
-        requireLocalized(entry.group.size() > 0 || CommandParticleGroups.hasPendingMembers(entry)) {
+        requireLocalized(entry.group.size() > 0 || entry.group.ticksUntilDrawReady() > 0L) {
             translation("error.group.no_members", name)
         }
         requireLocalized(!replace || !entry.group.hasDeliveredProgram()) { translation("error.command.v2.program_delivered", name) }
@@ -569,15 +457,13 @@ internal object DrawCommands {
             ProgramCommands.expand(nodes, source, dimension, members), members, source,
         )
         val state = ProgramCommands.validate(steps, if (replace) null else ProgramCommands.state(entry))
-        if (!dryrun) ProgramCommands.apply(dimension, entry, steps, state, replace)
+        if (!dryrun) ProgramCommands.apply(entry, steps, state, replace)
         return feedback(source, name, "program", steps.size, dryrun)
     }
 
     /** 组成员最终数量：已经出生的加上还在等待出生的。 */
-    private fun readyMembers(entry: CommandParticleGroups.Entry): Int {
-        val pending = ServerParticleEngine.get(entry.group.manager.dimensionId)?.pendingDrawCount(entry.group.id) ?: 0
-        return entry.group.size() + pending
-    }
+    private fun readyMembers(entry: CommandParticleGroups.Entry): Int =
+        entry.group.size() + Draw.pendingCount(entry.group)
 
     fun control(source: CommandSourceStack, op: String, input: CommandInput): () -> Int {
         val dimension = ParticleUtils.dimensionUUID(source.level)

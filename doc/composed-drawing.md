@@ -2,6 +2,10 @@
 
 `/pdraw particle compose <名称> at <坐标> { ... } [dryrun]` 把重复排布、形状和外观分开。每条 `draw` 仍是一批粒子，不会为每个环或每根刻度创建单独的发射器。
 
+模组可用 `ParticleComposition.parse` 读取同一种声明，对每个批次调用 `resolveSeeds` 和 `toRecipe`，再通过 `ParticleSources` 播放生成的配方。筛选没有留下样本时，`toRecipe` 返回空值。
+
+`Draw.formulaPoints`、`Draw.arcPoints` 和 `Draw.sourcePoints` 提供普通绘图命令使用的点坐标。需要给每个点单独设置颜色、出生延迟或初始运动时，构造 `Draw.Placement` 并用 `Draw.place` 一次提交。可以同时给 `Draw.place` 传入组程序。它会先校验粒子的寿命，再等延迟生成的成员就绪后运行程序。已有绘制也可以通过 `ParticleGroup.program` 排入组程序。
+
 ## 同一个环的光带、刻度和游星
 
 下例的光带、刻度与游星共用外层旋转。`path` 声明导轨。换刻度数只改 `count 32`。删掉 `offset` 就变回直线。改成 `draw curve vec3(...)` 可以重新定义短线形状，排布和旋转不变。
@@ -68,3 +72,7 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
 - `life` 默认 80 刻，`burst instanced` 可省略。光带默认 `glow additive`；点也可选 `glow normal` 或 `glow none`。一次组合最多 1,048,576 个采样点，按所有 `draw` 的采样数乘各自的重复次数后求和。发射器按 `draw` 的书写顺序命名：组合名、组合名加 `.2`、`.3` 等，可用 `emitter inspect` 查看。
 - 在 `.mcfunction` 中使用上例的行尾反斜杠；`let` 和外观公式赋值保留分号，游戏合并换行后仍能区分下一句。聊天栏用单行版本并加前导 `/`。末尾加 `dryrun` 检查配方，不放置粒子。
 - `let` 和组合语句没有固定条数上限。大型组合可放入 `.mcfunction`。单条公式仍受表达式长度限制，联机配方受传输大小限制。`color` 与 `alpha` 的公式结果会限制到 0–1，与 ParticleViewer 预览一致。
+
+## 在模组中使用
+
+把包含大括号的区块传给 `ParticleComposition.parse(body)`，然后调用 `ParticleSources.startComposition(level, plan, anchor)`。它从关卡中读取引用的点集，在启动前校验所有批次，并按绘制顺序返回运行句柄。包含 `dryrun` 的区块只校验，返回空列表。需要单独处理某一绘制批次时，可以用 `batch.resolveSeeds(resolvePointSet)` 解析采样，再用 `batch.toRecipe(plan.lifetime, seeds)` 生成配方。空选择返回空值。
