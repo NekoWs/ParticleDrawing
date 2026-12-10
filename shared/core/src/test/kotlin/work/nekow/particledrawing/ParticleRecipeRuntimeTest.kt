@@ -8,12 +8,42 @@ import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeFrame
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.recipe.ParticleWorld
+import work.nekow.particledrawing.animation.recipe.SyncedRecipe
 import work.nekow.particledrawing.animation.script.BuiltinRegistry
 import work.nekow.particledrawing.api.*
 import kotlin.test.*
 
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
+
+    @Test fun syncedPositionsSkipInvalidMembersAndRecoverInSubsequentTicks() {
+        val spec = recipe(2, 2).copy(
+            maxAlive = 2,
+            birth = mapOf("pos.x" to "i"),
+            motion = mapOf("pos.x" to "i == 0 && age == 1 ? pow(-0.01, 2.2) : i"),
+        )
+        val source = SyncedRecipe(spec, burst = true, world = ParticleWorld { _, _, _ -> null })
+        source.tick(RecipeFrame.IDENTITY)
+        assertEquals(listOf(0L, 1L), source.snapshot(includeHistory = true).particles.map { it.id })
+        source.tick(RecipeFrame.IDENTITY)
+        assertEquals(listOf(1L), source.snapshot(includeHistory = true).particles.map { it.id })
+        source.tick(RecipeFrame.IDENTITY)
+        val recovered = source.snapshot(includeHistory = true).particles
+        assertEquals(listOf(0L, 1L), recovered.map { it.id })
+        assertEquals(listOf(0.0, 1.0), recovered.map { it.position.x })
+
+        val invalidBirth = SyncedRecipe(spec.copy(
+            birth = mapOf("pos.x" to "i == 0 ? pow(-0.01, 2.2) : i"),
+            motion = mapOf("pos.x" to "i"),
+        ), burst = true, world = ParticleWorld { _, _, _ -> null })
+        invalidBirth.tick(RecipeFrame.IDENTITY)
+        assertEquals(listOf(1L), invalidBirth.snapshot(includeHistory = true).particles.map { it.id })
+        invalidBirth.tick(RecipeFrame.IDENTITY)
+        val bornAgain = invalidBirth.snapshot(includeHistory = true).particles
+        assertEquals(listOf(0L, 1L), bornAgain.map { it.id })
+        assertEquals(listOf(0.0, 1.0), bornAgain.map { it.position.x })
+    }
 
     @Test fun `点采样按输入顺序重复并校验展开数量`() {
         val first = Vec3.ZERO
@@ -373,7 +403,7 @@ class ParticleRecipeRuntimeTest {
     }
 
     @Test fun `运行错误不转换为默认粒子`() {
-        val r = RecipeRuntime(recipe().copy(birth = mapOf("pos.x" to "sqrt(-1)")), true)
+        val r = RecipeRuntime(recipe().copy(birth = mapOf("scale" to "-1")), true)
         assertFailsWith<IllegalArgumentException> { r.tick() }
         assertTrue(r.particles.isEmpty())
     }

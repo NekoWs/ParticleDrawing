@@ -23,7 +23,7 @@ void main() {
 #endif
     vec4 color = mask * vertexColor * ColorModulator;
 #if PD_EMISSION
-        fragColor = particleEmission(mask, rawColor, material, emission, ProjMat, zeroToOne);
+        fragColor = particleEmission(mask, rawColor, material, emission, ProjMat, zeroToOne, PD_EMISSION == 2);
 #else
     color = sampleParticleScene(mask, color, material, rawColor.rgb, ProjMat, zeroToOne);
     fragColor = material.y > 0.0 ? color : apply_fog(color, distances.x, distances.y,

@@ -66,7 +66,6 @@ internal class RecipeNumericCompiler(
                 Scope.UPDATE -> update
             }
             val value = stage.expression(node)
-            stage.requireFinite(value)
             bindings[name] = when (scope) {
                 Scope.SHARED -> stage.save(value, SHARED, sharedSlots).also { sharedSlots += value.shape.width }
                 Scope.GROUP -> stage.save(value, GROUP, groupSlots).also { groupSlots += value.shape.width }
@@ -77,18 +76,15 @@ internal class RecipeNumericCompiler(
         val pending = ArrayList<Pair<Int, Operand>>()
         for (group in outputs) {
             val value = update.expression(group.runner.node)
-            val color = group.names.size > 1 && group.names.first() == "color.r"
             val expected = if (group.names.size == 1) Shape.NUMBER else Shape.VECTOR
             if (value.shape != expected || group.names.size < value.shape.width) unsupported()
-            update.requireFinite(value, color)
             for (i in value.parts.indices) {
                 val register = group.registers[i]
                 if (register < 0) unsupported()
                 pending += register to value.parts[i]
             }
         }
-        // Commit only once the last output has passed its checks, so interpreter replay
-        // always sees the original particle state if a generated formula fails.
+        // Evaluate all outputs before writing so replay after a formula error sees the original state.
         for ((register, part) in pending) update.store(OUTPUTS, register, part)
         RecipeNumericKernel(
             shared.finish(), group.finish(), sample.finish(), update.finish(),
@@ -174,16 +170,6 @@ internal class RecipeNumericCompiler(
                 lookup.lookupClass().getDeclaredConstructor().newInstance() as RecipeNumericStage
             } finally {
                 ParticlePerf.end(ParticlePerf.CLASS_LOAD, classLoadStart)
-            }
-        }
-
-        fun requireFinite(value: Value, color: Boolean = false) {
-            if (value.shape == Shape.BOOLEAN) return
-            empty = false
-            for (part in value.parts) {
-                part.load(code)
-                invokeMath(if (color) "color" else "finite", 1, MATH)
-                code.visitInsn(POP2)
             }
         }
 

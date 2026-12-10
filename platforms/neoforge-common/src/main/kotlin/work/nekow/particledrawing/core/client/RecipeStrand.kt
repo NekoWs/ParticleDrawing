@@ -6,8 +6,12 @@ import work.nekow.particledrawing.math.Vec3
 /** 一对相邻样本的柔边光带。节点的两侧使用同一个切向，段与段共享边。 */
 internal class RecipeStrand {
     private var previous: BridgeParticle? = null
-    var next: BridgeParticle? = null
-        private set
+    private var following: BridgeParticle? = null
+    val next: BridgeParticle?
+        get() = following?.takeUnless {
+            it.formulaPositionHidden() || rightEdge?.formulaPositionHidden() == true ||
+                it.recipeStrand?.rightEdge?.formulaPositionHidden() == true
+        }
     private var rightEdge: BridgeParticle? = null
     private var section = 0
     private var sectionCount = 0
@@ -16,7 +20,7 @@ internal class RecipeStrand {
         rightEdge = null
         sectionCount = 0
         previous = before
-        next = after
+        following = after
     }
 
     fun connect(members: Map<Long, BridgeParticle>, index: Long, samples: Int, paired: Boolean) {
@@ -33,7 +37,7 @@ internal class RecipeStrand {
         sectionCount = samples / 2
         val even = local % 2 == 0
         rightEdge = if (even) members[index + 1] else null
-        next = if (rightEdge != null && local < samples - 2 && members[index + 3] != null) members[index + 2] else null
+        following = if (rightEdge != null && local < samples - 2 && members[index + 3] != null) members[index + 2] else null
     }
 
     internal data class Endpoint(val position: Vec3, val width: Float, val color: Int, val direction: Float)
@@ -42,7 +46,7 @@ internal class RecipeStrand {
     internal fun endpoint(bridge: BridgeParticle, partialTick: Float): Endpoint {
         val center = bridge.strandPosition(partialTick)
         val link = checkNotNull(bridge.recipeStrand)
-        val before = link.previous?.strandPosition(partialTick) ?: center
+        val before = link.previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: center
         val after = link.next?.strandPosition(partialTick) ?: center
         val tangent = tangent(before, center, after).normalize()
         fun component(value: Double) = kotlin.math.round(value.coerceIn(-1.0, 1.0) * 127.0).toInt() + 127
@@ -100,7 +104,7 @@ internal class RecipeStrand {
         val bColor = end.strandTint(partialTick, b)
         if ((aColor ushr 24 == 0 && bColor ushr 24 == 0) || !ParticleGeometryBudget.reserve(1)) return
 
-        val before = previous?.strandPosition(partialTick) ?: a
+        val before = previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: a
         val after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
         val axisA = widthAxis(before, a, b, camera).scale(start.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
         val axisB = widthAxis(a, b, after, camera).scale(end.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())

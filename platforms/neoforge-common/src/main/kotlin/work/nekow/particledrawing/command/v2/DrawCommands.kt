@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.command.v2
 
+import work.nekow.particledrawing.render.ParticleOutput
+
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.arguments.coordinates.Coordinates
 import net.minecraft.commands.arguments.coordinates.LocalCoordinates
@@ -305,8 +307,11 @@ internal object DrawCommands {
                 raw, figure.stagger, figure.look[CommandLook.COLOR_EXPRESSION], edges?.map { it.size }.orEmpty(),
                 figure.edgeGap ?: 0,
             )
-            if (figure.velocity == null && figure.force == null) result.addAll(styled)
-            else styled.mapTo(result) { it.copy(velocity = figure.velocity, force = figure.force, forceTicks = figure.forceTicks) }
+            for (particle in styled) {
+                if (figure.expression != null && !ParticleOutput.position(particle.position.x, particle.position.y, particle.position.z)) continue
+                result += if (figure.velocity == null && figure.force == null) particle
+                    else particle.copy(velocity = figure.velocity, force = figure.force, forceTicks = figure.forceTicks)
+            }
         }
         return result
     }

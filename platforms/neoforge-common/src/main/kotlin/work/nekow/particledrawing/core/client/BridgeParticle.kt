@@ -225,6 +225,7 @@ class BridgeParticle(
     internal fun setDetachedTrailPaused(paused: Boolean) { effects?.setDetachedPaused(paused) }
 
     internal fun recordTrail() {
+        if (formulaPositionHidden()) return
         effects?.record(x, y, z)
     }
 
@@ -388,6 +389,8 @@ class BridgeParticle(
     /** 本帧实际渲染的透明度（含相邻 tick 插值与曲线乘数），只读观察用。 */
     internal var recipeStrand: RecipeStrand? = null
 
+    internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
+
     internal fun strandPosition(partialTick: Float) =
         CoreVec3(sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick))
 
@@ -419,7 +422,7 @@ class BridgeParticle(
     private fun frameHeight(partialTick: Float): Float = sampledHeight(partialTick)
 
     internal fun inFrustum(frustum: net.minecraft.client.renderer.culling.Frustum, partialTick: Float): Boolean {
-        if (textureClock?.recipeSuspended == true) return false
+        if (textureClock?.renderSuppressed == true) return false
         if (usesInstancePipeline()) return true
         recipeStrand?.let { return it.bounds(this, partialTick)?.let(frustum::isVisible) == true }
         val visual = effects
@@ -437,15 +440,20 @@ class BridgeParticle(
         state: QuadParticleRenderState,
         camera: net.minecraft.client.Camera,
         partialTick: Float
+    ) = extractGeometry(state, camera, partialTick, forceScene = false)
+
+    internal fun extractGeometry(
+        state: QuadParticleRenderState, camera: net.minecraft.client.Camera, partialTick: Float, forceScene: Boolean,
     ) {
-        if (!isAlive || lightOnly || textureClock?.recipeSuspended == true || effects?.trailPaused == true) return
+        if (!isAlive || lightOnly || textureClock?.renderSuppressed == true || effects?.trailPaused == true) return
         val f = frameFactor(partialTick)
         val cam = camera.position()
         if (!ParticleRenderEffects.visible(particleId, cam, x, y, z)) return
         refreshTextureIfStale()
         val link = recipeStrand
         if (link != null && link.next == null) return
-        if (link != null && !usesInstancePipeline()) {
+        val submitInstances = !forceScene && usesInstancePipeline()
+        if (link != null && !submitInstances) {
             texEntry?.let { updateTextureRegion(it, partialTick) }
             if (state is OrientedQuadRenderState) {
                 link.append(this, state.ribbonVertices(getLayer()), CoreVec3(cam.x, cam.y, cam.z), partialTick,
@@ -457,7 +465,6 @@ class BridgeParticle(
         val effect = effects
         val trail = effect?.trail
         val hideHead = effect?.hideHead == true
-        val submitInstances = usesInstancePipeline()
         if (submitInstances && !hideHead) {
             val animated = entry?.animatedUv(uv) == true
             val uvChanged = animated && updateTextureRegion(checkNotNull(entry), partialTick)
@@ -553,6 +560,9 @@ class BridgeParticle(
 
     internal fun opaqueWorld(partialTick: Float): Boolean =
         !weightedAlpha(partialTick) && !getLayer().translucent()
+
+    internal fun sortedAlpha(partialTick: Float): Boolean =
+        !usesInstancePipeline() && (additive || weightedAlpha(partialTick))
 
     override fun getLayer(): Layer {
         refreshTextureIfStale()

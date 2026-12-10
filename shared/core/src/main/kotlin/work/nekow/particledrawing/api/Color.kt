@@ -130,7 +130,7 @@ class Color private constructor(
             return Color(c.r, c.g, c.b, clamp(alpha))
         }
 
-        private fun clamp(v: Float) = v.coerceIn(0f, 1f)
+        private fun clamp(v: Float) = if (v.isNaN()) 0f else v.coerceIn(0f, 1f)
 
         private fun clampToInt(v: Float) = v.toInt().coerceIn(0, 255)
     }

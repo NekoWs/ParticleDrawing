@@ -324,6 +324,10 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 `look depth_fade <0..16>` 按深度距离淡出。`look distortion <0..32>` 在支持的平台使用场景折射。`look soft <0..4>` 按附近方块表面淡出。各平台限制见 [已知限制](known-issues.md)。
 
+普通排序路径按相机深度从后往前处理 `glow normal` 和 `glow none`。贴图、粒子 Alpha 与深度淡出共同决定片元覆盖率，低至 0.001 才剔除。全亮粒子的 `rgb()` 公式色与 `look color` 十六进制值使用相同的显示 RGB 数值，之后仍会受世界雾影响。
+
+`look emission <0..8>` 控制写入泛光的强度。不透明深度会挡住后方的发光源，半透明普通层按覆盖率衰减后方的发光。普通发光表面重叠时按 Over 混合，`glow additive` 则把可见发光量相加。
+
 `look through_blocks` 让方块后方的粒子透过遮挡显示。`look through_blocks false` 恢复深度遮挡。开启时跳过 `soft` 与 `depth_fade`，配方碰撞仍按 `collide` 计算。
 
 ```mcfunction

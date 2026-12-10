@@ -23,6 +23,7 @@ import work.nekow.particledrawing.util.AttachMath
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.render.ParticleOutput
 
 /**
  * 客户端粒子引擎，管理渲染粒子的生命周期、桥接与逐 tick 同步（缓动与寿命走引擎 tick，[frameSyncCurves] 例外）。
@@ -50,7 +51,7 @@ class ClientParticleEngine {
     // 带速度的运动粒子索引：每 client tick 确定性积分一次，不参与缓动轮转
     private val trailIds = HashSet<UUID>()
     private val detachedTrails = linkedMapOf<UUID, BridgeParticle>()
-    private val sceneIds = HashSet<UUID>()
+    private val bloomIds = HashSet<UUID>()
 
     private val motionIds: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 
@@ -197,7 +198,7 @@ class ClientParticleEngine {
         val bridge = bridges[id] ?: return
         bridge.sceneMaterial = material
         bridge.throughBlocks = throughBlocks
-        if ((material.active || throughBlocks) && !lightOnly) sceneIds.add(id)
+        if (material.emission > 0f && !lightOnly) bloomIds.add(id) else bloomIds.remove(id)
     }
 
     internal fun configureAnimationAppearance(id: UUID, options: ParticleRenderOptions) {
@@ -524,7 +525,7 @@ class ClientParticleEngine {
         lightIndex.remove(id)
         motionIds.remove(id)
         trailIds.remove(id)
-        sceneIds.remove(id)
+        bloomIds.remove(id)
         trackBuffers.remove(id)
         attachments.remove(id)
         curveIds.remove(id)
@@ -824,7 +825,7 @@ class ClientParticleEngine {
         trailIds.clear()
         for (bridge in detachedTrails.values) bridge.remove()
         detachedTrails.clear()
-        sceneIds.clear()
+        bloomIds.clear()
         trackBuffers.clear()
         attachments.clear()
         curveIds.clear()
@@ -847,16 +848,10 @@ class ClientParticleEngine {
         for (bridge in detachedTrails.values) if (bridge.isAlive) action(bridge)
     }
 
-    /** 旧版原版粒子通道无法延迟提交，按登记表直接读取使用场景材质的粒子。 */
-    internal fun forEachSceneParticle(action: (BridgeParticle) -> Unit) {
-        for (id in sceneIds) {
-            val bridge = bridges[id] ?: continue
-            if (bridge.isAlive) action(bridge)
-        }
-        for (bridge in detachedTrails.values) {
-            if (bridge.isAlive && (bridge.throughBlocks || bridge.sceneMaterial.active)) action(bridge)
-        }
-    }
+    /** 发光需要在同一排序阶段绘制半透明遮挡物。 */
+    internal fun hasBloomEmitter(): Boolean =
+        bloomIds.any { bridges[it]?.isAlive == true } ||
+            detachedTrails.values.any { it.isAlive && it.sceneMaterial.emission > 0f }
 
     internal fun bridgeForKeyframes(id: UUID): BridgeParticle? {
         takeover.markPosition(id)
@@ -911,21 +906,29 @@ class ClientParticleEngine {
         // 已注销的桥接粒子不会再更新位置、外观或光照索引。
         if (bridge != null && !bridge.isAlive) return
         val rp = binding.particle
+        if (!ParticleOutput.position(x, y, z)) {
+            rp.formulaPositionHidden = true
+            return
+        }
+        val recovered = rp.formulaPositionHidden
+        rp.formulaPositionHidden = false
+        val snap = direct || recovered
         val base = binding.visual.scaleArray
         val sizes = frameSizes
         if (base == null) {
             sizes[0] = scale; sizes[1] = scale
         } else {
-            sizes[0] = base[0] * scale; sizes[1] = base[1] * scale
+            sizes[0] = ParticleOutput.scale(base[0].toDouble() * scale)
+            sizes[1] = ParticleOutput.scale(base[1].toDouble() * scale)
         }
         sizes[2] = 1f
-        rp.setRecipePositionDirect(x, y, z, direct)
+        rp.setRecipePositionDirect(x, y, z, snap)
         writeDirectAppearance(rp, color, glow, light, scale = 0f, scaleArray = sizes)
         if (bridge != null) {
-            bridge.syncPosition(x, y, z, direct, resetEffects = false)
+            bridge.syncPosition(x, y, z, snap, resetEffects = recovered)
             bridge.syncRecipeAppearance(color, sizes, glow)
             if (rp.hasAppearanceCurve()) syncAppearanceToBridge(rp, bridge)
-            if (direct) bridge.holdRecipeFrame()
+            if (snap) bridge.holdRecipeFrame()
         }
     }
 
@@ -974,6 +977,7 @@ class ClientParticleEngine {
         val sample = ParticleSample()
         val scale = FloatArray(3)
         for (rp in particles.values) {
+            if (rp.formulaPositionHidden) continue
             val id = rp.id()
             val bridge = bridges[id]
             val curveApplies = !takeover.hasAppearance(id)
@@ -1010,11 +1014,19 @@ class ClientParticleEngine {
         takeover.markProgram(id)
         scaleEaseIds.remove(id) // 程序直写尺寸接管缓动
         trackBuffers.remove(id) // 程序接管位置，丢开 track 缓冲
+        if (!ParticleOutput.position(pos.x, pos.y, pos.z)) {
+            rp.formulaPositionHidden = true
+            return
+        }
+        val recovered = rp.formulaPositionHidden
+        rp.formulaPositionHidden = false
         val color = Color.of(r, g, b, a)
-        rp.setPositionDirect(pos)
+        val width = ParticleOutput.scale(scale.toDouble())
+        val outputHeight = ParticleOutput.scale(height.toDouble())
+        rp.setPositionDirect(pos, snap = recovered)
         rp.setColorDirect(color)
-        rp.setScaleDirect(scale, height)
-        val atomic = firstTakeover || snap
+        rp.setScaleDirect(width, outputHeight)
+        val atomic = firstTakeover || snap || recovered
         bridges[id]?.let {
             // 首次接管与显式瞬移必须原子：位置、宽高、颜色/透明度一起落地
             it.syncPosition(pos.x, pos.y, pos.z, atomic)
@@ -1022,7 +1034,7 @@ class ClientParticleEngine {
                 syncAppearanceToBridge(rp, it, snap = atomic)
             } else {
                 it.syncColor(color.r, color.g, color.b, color.a, atomic)
-                it.syncScale(scale, height, atomic)
+                it.syncScale(width, outputHeight, atomic)
             }
             it.syncMorphOrientation(yaw, pitch, atomic)
         }

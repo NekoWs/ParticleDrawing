@@ -9,6 +9,7 @@ import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.render.ParticleOutput
 import kotlin.math.abs
 
 /** 兼容性检查和 GPU 弹道所需的初始状态，复用普通配方的出生求值。 */
@@ -18,7 +19,7 @@ internal object ParticleRecipeExecution {
 
     data class Shot(
         val position: Vec3, val velocity: Vec3, val acceleration: Vec3,
-        val color: Color, val scale: Float, val birthTick: Long,
+        val color: Color, val scale: Float, val birthTick: Long, val birthOnly: Boolean = false,
     ) {
         fun positionAt(tick: Long): Vec3 {
             val age = (tick - birthTick).toDouble()
@@ -83,7 +84,7 @@ internal object ParticleRecipeExecution {
     fun bake(recipe: ParticleRecipe, anchor: RecipeAnchor): List<Shot> {
         validate(recipe, anchor, burst = true, mode = ParticleRecipeMode.GPU)
         val runtime = RecipeRuntime(recipe, burst = true)
-        return runtime.bakeBurstBirths(RecipeFrame(anchor.position.add(anchor.offset))).map { particle ->
+        return runtime.bakeBurstBirths(RecipeFrame(anchor.position.add(anchor.offset))).mapNotNull { particle ->
             val r = particle.regs
             val initial = particle.position
             val velocity = Vec3(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
@@ -92,12 +93,17 @@ internal object ParticleRecipeExecution {
                 recipe.motion["acceleration.y"]?.toDouble() ?: r[RecipeExpressions.AY],
                 recipe.motion["acceleration.z"]?.toDouble() ?: r[RecipeExpressions.AZ],
             )
-            val shot = Shot(initial, velocity, acceleration, Color.of(r[Reg.R].toFloat(), r[Reg.G].toFloat(),
-                r[Reg.B].toFloat(), r[Reg.A].toFloat()), r[Reg.SC].toFloat(), particle.index / recipe.rate * recipe.interval)
-            val duration = recipe.lifetime.toDouble()
+            if (!ParticleOutput.position(initial)) return@mapNotNull null
+            val color = Color.of(r[Reg.R].toFloat(), r[Reg.G].toFloat(), r[Reg.B].toFloat(), r[Reg.A].toFloat())
+            val scale = r[Reg.SC].toFloat()
+            val birth = particle.index / recipe.rate * recipe.interval
+            val birthOnly = !ParticleOutput.position(velocity) || !ParticleOutput.position(acceleration)
+            val shot = if (birthOnly) Shot(initial, Vec3.ZERO, Vec3.ZERO, color, scale, birth, birthOnly = true)
+                else Shot(initial, velocity, acceleration, color, scale, birth)
+            val duration = if (birthOnly) 0.0 else recipe.lifetime.toDouble()
             requireLocalized(
                 listOf(initial.x, initial.y, initial.z).zip(
-                    listOf(velocity.x to acceleration.x, velocity.y to acceleration.y, velocity.z to acceleration.z),
+                    listOf(shot.velocity.x to shot.acceleration.x, shot.velocity.y to shot.acceleration.y, shot.velocity.z to shot.acceleration.z),
                 ).all { (start, deltas) ->
                     abs(start) + abs(deltas.first) * duration +
                         abs(deltas.second) * duration * (duration + 1.0) / 2.0 <= MAX_TRAJECTORY_OFFSET

@@ -26,6 +26,14 @@ class AppearanceBlendTest {
     private fun alphasAt(blend: AppearanceBlend): List<Float> = subFrames.map { blend.alphaAt(it) }
 
     @Test
+    fun stretchedDimensionsStayFinite() {
+        val blend = Harness().blend
+        blend.initialize(1f, 1f, 1f, 1f, Float.POSITIVE_INFINITY, Float.NaN)
+        assertEquals(Float.MAX_VALUE, blend.widthAt(.5f, stretch = 2f))
+        assertEquals(0f, blend.heightAt(.5f))
+    }
+
+    @Test
     fun groupedRecipeAppearancePreservesBothInterpolationEndpoints() {
         val reference = Harness()
         val combined = Harness()

@@ -17,7 +17,7 @@ void main() {
     vec4 mask = texture(Sampler0, texCoord0);
     vec4 color = mask * vertexColor;
     if (PD_EmissionPass != 0) {
-        fragColor = particleEmission(mask, rawColor, material, emission, ProjMat, false);
+        fragColor = particleEmission(mask, rawColor, material, emission, ProjMat, false, PD_EmissionPass == 2);
         return;
     }
     color = sampleParticleScene(mask, color, material, rawColor.rgb, ProjMat, false);

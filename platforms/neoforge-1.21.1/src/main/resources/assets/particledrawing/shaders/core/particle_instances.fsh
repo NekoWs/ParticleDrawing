@@ -13,6 +13,6 @@ out vec4 fragColor;
 
 void main() {
     vec4 color = texture(Sampler0, texCoord) * vertexColor * ColorModulator;
-    if (color.a < 0.001) discard;
+    if (color.a <= 0.001) discard;
     fragColor = linear_fog(color, distances, FogStart, FogEnd, FogColor);
 }

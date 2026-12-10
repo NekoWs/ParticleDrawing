@@ -10,6 +10,7 @@ import work.nekow.particledrawing.animation.morph.MorphSample
 import work.nekow.particledrawing.animation.morph.MorphSlot
 import work.nekow.particledrawing.animation.morph.MorphSlotFormulas
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
+import work.nekow.particledrawing.render.ParticleOutput
 import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.animation.script.CompiledExpression
@@ -707,8 +708,8 @@ internal object ClientAnimationProgramManager {
             }
             val o = p.out
             readAttrs(p.regs, o)
-            val alpha = (o[3].toFloat() * fadeIn * (1f - fadeOut)).coerceIn(0f, 1f)
-            val scl = (o[4].toFloat() * st.baseScale).coerceAtLeast(0f)
+            val alpha = (ParticleOutput.finiteAppearance(o[3], 1.0).toFloat() * fadeIn * (1f - fadeOut)).coerceIn(0f, 1f)
+            val scl = ParticleOutput.scale(ParticleOutput.finiteAppearance(o[4], Float.MAX_VALUE.toDouble()) * st.baseScale)
             val outputPosition = Vec3(o[0], o[1], o[2])
             engine.applyProgramFrame(
                 uuid, pivot?.apply(outputPosition) ?: outputPosition,

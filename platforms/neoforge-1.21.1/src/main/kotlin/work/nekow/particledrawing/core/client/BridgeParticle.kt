@@ -219,6 +219,7 @@ class BridgeParticle(
     internal fun setDetachedTrailPaused(paused: Boolean) { effects?.setDetachedPaused(paused) }
 
     internal fun recordTrail() {
+        if (formulaPositionHidden()) return
         effects?.record(x, y, z)
     }
 
@@ -348,6 +349,8 @@ class BridgeParticle(
 
     internal var recipeStrand: RecipeStrand? = null
 
+    internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
+
     internal fun strandPosition(partialTick: Float) =
         CoreVec3(sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick))
 
@@ -397,7 +400,7 @@ class BridgeParticle(
      * 原版在 `renderRotatedQuad` 里直接读 `rCol/alpha`，没有 partialTick 口，只能临时替换、读完还原。
      */
     override fun render(consumer: VertexConsumer, camera: Camera, partialTick: Float) {
-        if (deferredSceneMaterial() || postShaderAdditive() || deferredDistantDepth() ||
+        if (deferredSceneMaterial() || postShaderAdditive() || deferredDistantDepth() || deferredSortedAlpha(partialTick) ||
             (ParticleOitPass.enabled() && weightedAlpha(partialTick))) return
         if (!deferredThroughBlocks() || usesInstancePipeline()) renderGeometry(consumer, camera, partialTick)
     }
@@ -414,22 +417,33 @@ class BridgeParticle(
 
     internal fun weightedAlpha(partialTick: Float): Boolean {
         if (additive || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
-        refreshTextureIfStale()
-        return sampledAlpha(partialTick) < 1f || effects?.translucent == true || textureSamplesAlpha(partialTick)
+        return !sceneOpaque(partialTick)
     }
+
+    internal fun sceneOpaque(partialTick: Float): Boolean {
+        refreshTextureIfStale()
+        return !additive && !throughBlocks && sampledAlpha(partialTick) >= 1f &&
+            effects?.translucent != true && !textureSamplesAlpha(partialTick)
+    }
+
+    internal fun deferredSortedAlpha(partialTick: Float): Boolean =
+        !ShaderCompat.legacyPipelines() &&
+            (ShaderCompat.bloomNeedsSortedGeometry() || !usesInstancePipeline() && !ParticleOitPass.enabled()) &&
+            !sceneOpaque(partialTick)
 
     private fun usesInstancePipeline(): Boolean =
         instanced && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
 
-    internal fun renderGeometry(consumer: VertexConsumer, camera: Camera, partialTick: Float, scenePass: Boolean = false) {
-        if (!isAlive || lightOnly || textureClock?.recipeSuspended == true || effects?.trailPaused == true) return
+    internal fun renderGeometry(consumer: VertexConsumer, camera: Camera, partialTick: Float, scenePass: Boolean = false, forceScene: Boolean = false) {
+        if (!isAlive || lightOnly || textureClock?.renderSuppressed == true || effects?.trailPaused == true) return
         val f = frameFactor(partialTick)
         val cam = camera.position
         if (!ParticleRenderEffects.visible(particleId, cam, x, y, z)) return
         refreshTextureIfStale()
         val link = recipeStrand
         if (link != null && link.next == null) return
-        if (link != null && !usesInstancePipeline()) {
+        val submitInstances = !forceScene && usesInstancePipeline()
+        if (link != null && !submitInstances) {
             texEntry?.let { updateTextureRegion(it, partialTick) }
             ribbonVertices.clear()
             link.append(this, ribbonVertices, CoreVec3(cam.x, cam.y, cam.z), partialTick,
@@ -441,7 +455,6 @@ class BridgeParticle(
         val effect = effects
         val trail = effect?.trail
         val hideHead = effect?.hideHead == true
-        val submitInstances = usesInstancePipeline()
         if (submitInstances && !hideHead && !scenePass) {
             val animated = entry?.animatedUv(uv) == true
             val uvChanged = animated && updateTextureRegion(checkNotNull(entry), partialTick)

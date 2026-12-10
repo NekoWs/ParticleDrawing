@@ -16,6 +16,6 @@ out vec4 fragColor;
 
 void main() {
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
-    if (color.a < 0.1) discard;
+    if (color.a <= 0.001) discard;
     fragColor = pd_accumulate_transparency(linear_fog(color, vertexDistance, FogStart, FogEnd, FogColor));
 }

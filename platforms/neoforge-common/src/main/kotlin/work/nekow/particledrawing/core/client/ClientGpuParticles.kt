@@ -13,6 +13,7 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.platform.toMinecraft
+import work.nekow.particledrawing.render.ParticleOutput
 import work.nekow.particledrawing.util.VisualMath
 import java.util.UUID
 
@@ -44,16 +45,16 @@ internal object ClientGpuParticles {
         requireLocalized(look.uv?.mode != UvData.Mode.ANIMATED && texture.animation == null) { translation("error.recipe.gpu_texture") }
         val uv = ParticleUvRegion().apply { update(look.uv, texture.width, texture.height, 0.0, null, 0.0, recipe.lifetime) }
         val size = ParticleVisual.texScaleOf(look.uv, texture.width, texture.height) * VisualMath.EDITOR_TO_MC_SCALE
-        val width = (look.scaleArray?.get(0) ?: 1f) * size
-        val height = (look.scaleArray?.get(1) ?: 1f) * size
+        val width = (look.scaleArray?.get(0) ?: 1f).toDouble() * size
+        val height = (look.scaleArray?.get(1) ?: 1f).toDouble() * size
         val blocks = shots.chunked(ParticleInstanceDraws.CAPACITY).map { batch ->
             ParticleInstanceDraws.Block().also { block ->
                 for (shot in batch) {
-                    val (p, v, a, color, scale, birth) = shot
-                    block.position(p.x.toFloat(), p.y.toFloat(), p.z.toFloat(), width * scale)
-                    block.motion(v.x.toFloat(), v.y.toFloat(), v.z.toFloat(), height * scale,
+                    val (p, v, a, color, scale, birth, birthOnly) = shot
+                    block.position(p.x.toFloat(), p.y.toFloat(), p.z.toFloat(), ParticleOutput.scale(width * scale))
+                    block.motion(v.x.toFloat(), v.y.toFloat(), v.z.toFloat(), ParticleOutput.scale(height * scale),
                         a.x.toFloat(), a.y.toFloat(), a.z.toFloat(), birth.toFloat())
-                    block.appearance(color, uv.u0, uv.v0, uv.u1, uv.v1)
+                    block.appearance(color, uv.u0, uv.v0, uv.u1, uv.v1, birthOnly)
                 }
             }
         }

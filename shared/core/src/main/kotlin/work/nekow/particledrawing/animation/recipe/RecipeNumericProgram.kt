@@ -124,16 +124,6 @@ internal class RecipeNumericProgram(internal val kernel: RecipeNumericKernel) {
 
 /** Small exact operations shared by all generated kernels. */
 internal object RecipeNumericMath {
-    @JvmStatic fun finite(value: Double): Double {
-        if (!value.isFinite()) throw ArithmeticException()
-        return value
-    }
-
-    @JvmStatic fun color(value: Double): Double {
-        if (value !in 0.0..1.0) throw ArithmeticException()
-        return value
-    }
-
     @JvmStatic fun divide(a: Double, b: Double): Double {
         if (b == 0.0) throw ArithmeticException()
         return a / b

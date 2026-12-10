@@ -4,6 +4,7 @@ import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.ParticleSeed
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.math.Vec3
+import work.nekow.particledrawing.render.ParticleOutput
 
 internal data class EventInput(
     val position: Vec3,
@@ -171,9 +172,10 @@ internal class RecipeInputReader(
     ) {
         if (!hasInputs) return
         val position = if (readsPosition && frame != null) frame.position(particle.x, particle.y, particle.z) else Vec3.ZERO
+        val availableFrame = frame?.takeIf { ParticleOutput.position(position) }
         if (inputs.isNotEmpty()) {
-            val sample = if (needsWorld && frame != null) world?.sample(position, fields, entities) ?: unavailable else unavailable
-            val nearby = if (readsNeighbors && frame != null) neighbors?.at(particle, position) ?: ParticleNeighbors.EMPTY
+            val sample = if (needsWorld && availableFrame != null) world?.sample(position, fields, entities) ?: unavailable else unavailable
+            val nearby = if (readsNeighbors && availableFrame != null) neighbors?.at(particle, position) ?: ParticleNeighbors.EMPTY
                 else ParticleNeighbors.EMPTY
             for ((input, slot) in inputs) {
                 store(input.key, slot, input.read(position, sample, particle.event, particle.seed, nearby))
@@ -182,7 +184,7 @@ internal class RecipeInputReader(
         if (probes.isNotEmpty()) {
             val velocity = Vec3(particle.regs[Reg.VX], particle.regs[Reg.VY], particle.regs[Reg.VZ])
             for (probe in probes) {
-                probe.readInto(world, frame, position, velocity, probeResult)
+                probe.readInto(world, availableFrame?.takeIf { ParticleOutput.position(velocity) }, position, velocity, probeResult)
                 for (i in 0 until PROBE_INPUTS) store(probe.keys[i], probe.slots[i], probeResult[i])
             }
         }

@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.core.client
 
+import work.nekow.particledrawing.render.ParticleOutput
+
 // 桥接粒子的外观插值端点：颜色/透明度与宽高各记「上一 tick → 本 tick」两端，渲染帧按 partialTick 取中间值。
 
 /**
@@ -39,8 +41,8 @@ internal class AppearanceBlend(
 
     /** 出生 / 重建：两端都落在给定状态，下一次同步仍原子落地。 */
     fun initialize(r: Float, g: Float, b: Float, a: Float, w: Float, h: Float) {
-        prevR = r; prevG = g; prevB = b; prevA = a; prevW = w; prevH = h
-        curR = r; curG = g; curB = b; curA = a; curW = w; curH = h
+        prevR = r; prevG = g; prevB = b; prevA = a; prevW = dimension(w); prevH = dimension(h)
+        curR = r; curG = g; curB = b; curA = a; curW = prevW; curH = prevH
         capturedTick = Long.MIN_VALUE
         colorSettled = false
         scaleSettled = false
@@ -57,13 +59,15 @@ internal class AppearanceBlend(
     }
 
     fun setScale(w: Float, h: Float, snap: Boolean = false) {
+        val width = dimension(w)
+        val height = dimension(h)
         if (snap || !scaleSettled) {
-            prevW = w; prevH = h
+            prevW = width; prevH = height
             scaleSettled = true
         } else {
             capturePrev()
         }
-        curW = w; curH = h
+        curW = width; curH = height
     }
 
     fun setRecipeAppearance(r: Float, g: Float, b: Float, a: Float, w: Float, h: Float) {
@@ -73,7 +77,7 @@ internal class AppearanceBlend(
             return
         }
         capturePrev()
-        curR = r; curG = g; curB = b; curA = a; curW = w; curH = h
+        curR = r; curG = g; curB = b; curA = a; curW = dimension(w); curH = dimension(h)
     }
 
     fun redAt(f: Float): Float = lerp(prevR, curR, f)
@@ -85,10 +89,10 @@ internal class AppearanceBlend(
     fun alphaAt(f: Float): Float = lerp(prevA, curA, f)
 
     fun widthAt(f: Float, stretch: Float = 1f, exit: ParticleExitFade? = null): Float =
-        if (exit == null) lerp(prevW, curW, f) * stretch else exit.halfWidth * exit.remaining(f)
+        dimension(if (exit == null) lerp(prevW, curW, f) * stretch else exit.halfWidth * exit.remaining(f))
 
     fun heightAt(f: Float, stretch: Float = 1f, exit: ParticleExitFade? = null): Float =
-        if (exit == null) lerp(prevH, curH, f) / stretch else exit.halfHeight * exit.remaining(f)
+        dimension(if (exit == null) lerp(prevH, curH, f) / stretch else exit.halfHeight * exit.remaining(f))
 
     fun hold() {
         prevR = curR; prevG = curG; prevB = curB; prevA = curA
@@ -104,4 +108,5 @@ internal class AppearanceBlend(
     }
 
     private fun lerp(from: Float, to: Float, f: Float): Float = from + (to - from) * f
+    private fun dimension(value: Float): Float = if (value.isFinite()) value else ParticleOutput.scale(value.toDouble())
 }

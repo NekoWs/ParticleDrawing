@@ -13,6 +13,28 @@ import kotlin.test.assertTrue
 
 class ParticleEmitterBlockTest {
     @Test
+    fun frameOutputCanBeInvalidWithoutChangingTheSimulation() {
+        val runtime = runtime("""{
+          emit burst count 2; life 3 ticks;
+          frame {
+            let result = pow(sample.index + time.s - 0.01, 2.2);
+            pos.x = result; color.a = sqrt(-1); scale = -exp(1000);
+          }
+        }""")
+        runtime.tick()
+        val (invalid, valid) = runtime.particles
+        val frame = runtime.frameValues(invalid, 0f)
+        assertTrue(frame.getValue("pos.x").isNaN())
+        assertEquals(0.0, frame["color.a"])
+        assertEquals(0.0, frame["scale"])
+        assertTrue(runtime.frameValues(valid, 0f).getValue("pos.x").isFinite())
+        assertTrue(runtime.frameValues(invalid, 0.5f).getValue("pos.x").isFinite())
+        assertEquals(0.0, invalid.x)
+        assertEquals(1.0, invalid.value("color.a"))
+        assertEquals(0, invalid.age)
+    }
+
+    @Test
     fun stableRandomAndTypedInitBindingsAreIndependentOfRenderFrequency() {
         val runtime = runtime("""
             {

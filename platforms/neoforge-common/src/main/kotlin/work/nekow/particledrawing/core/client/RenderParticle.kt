@@ -238,6 +238,8 @@ class RenderParticle(
     private var syncedAge = -1
     private var previousSyncedAge = 0
     internal var recipeSuspended = false
+    internal var formulaPositionHidden = false
+    internal val renderSuppressed: Boolean get() = recipeSuspended || formulaPositionHidden
 
     /** 出生时的引擎 tick 序号。 */
     private var bornSequence: Long = Long.MIN_VALUE
@@ -449,6 +451,7 @@ class RenderParticle(
      * 都会连续收束；显式 remove 或死亡后光源不再被收集。
      */
     fun lightIntensity(partialTick: Float = 0f): Float {
+        if (formulaPositionHidden) return 0f
         exitFade?.let { return it.light * it.remaining(partialTick) }
         if ((!emitsLight() && !lightOnly) || lightLevel <= 0) return 0f
         val value = rawLightIntensity(partialTick) + lightTransitionOffset(partialTick)

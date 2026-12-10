@@ -93,7 +93,10 @@ internal object GlParticlePasses {
                 if (opaque.isNotEmpty()) {
                     glDisable(GL_BLEND)
                     glDepthMask(true)
-                    sceneProgram(frame).applyFrame(frame)
+                    sceneProgram(frame).also {
+                        it.applyFrame(frame)
+                        it.int("PD_EmissionPass", 0)
+                    }
                     val renderer = mesh ?: GlParticleMesh().also { mesh = it }
                     renderer.draw(opaque, sceneVertexFormat)
                     glEnable(GL_BLEND)
@@ -108,8 +111,7 @@ internal object GlParticlePasses {
                 }
                 glDepthMask(false)
                 if (weighted.isNotEmpty()) renderWeighted(frame, current, weighted)
-                val materials = if (opaque.isEmpty()) scene else scene.filterNot { it.opaque }
-                if (materials.isNotEmpty()) renderMaterials(frame, current, materials)
+                if (scene.any { !it.opaque || it.emissive }) renderMaterials(frame, current, scene)
             }
         } finally {
             weighted.forEach { it.mesh.close() }
@@ -168,9 +170,11 @@ internal object GlParticlePasses {
         bindGlParticleTexture(3, snapshot?.first?.id ?: frame.lightmap)
         bindGlParticleTexture(4, snapshot?.second?.id ?: frame.lightmap)
         val renderer = mesh ?: GlParticleMesh().also { mesh = it }
+        val ordered = renderer.prepareOrdered(batches, sceneVertexFormat, frame.view)
         var depthCaptured = false
         var previousStage: Pair<Boolean, Boolean>? = null
-        for (batch in batches.sortedWith(compareBy({ it.throughBlocks }, { it.refractive }))) {
+        for (range in ordered.sortedWith(compareBy({ batches[it.draw].throughBlocks }, { batches[it.draw].refractive }))) {
+            val batch = batches[range.draw]
             val stage = batch.throughBlocks to batch.refractive
             if (stage != previousStage) {
                 val copyDepth = sampleDepth && !depthCaptured
@@ -187,17 +191,18 @@ internal object GlParticlePasses {
             }
             if (batch.throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
             if (batch.additive) additiveBlend() else alphaBlend()
-            renderer.draw(listOf(batch), sceneVertexFormat)
+            renderer.drawRange(batch, range)
         }
         if (!work.nekow.particledrawing.config.ParticleDrawingConfig.CLIENT.particleBloom.get()) return
-        val emitters = batches.filter { it.emissive }
-        if (emitters.isEmpty()) return
+        if (batches.none { it.emissive }) return
         bloom.begin(frame.width, frame.height, frame.depthTexture)
-        sceneProgram(frame).int("PD_EmissionPass", 1)
-        glBlendFunc(GL_ONE, GL_ONE)
-        for (batch in emitters) {
+        val solids = batches.indices.filter { batches[it].opaque }.map { SceneParticleOrder.Range(it) }
+        for (range in solids + ordered.sortedBy { batches[it.draw].throughBlocks }) {
+            val batch = batches[range.draw]
             if (batch.throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
-            renderer.draw(listOf(batch), sceneVertexFormat)
+            sceneProgram(frame).int("PD_EmissionPass", if (batch.additive) 2 else 1)
+            if (batch.additive) glBlendFunc(GL_ONE, GL_ONE) else alphaBlend()
+            renderer.drawRange(batch, range)
         }
         sceneProgram(frame).int("PD_EmissionPass", 0)
         bloom.composite(targets.scene.id)

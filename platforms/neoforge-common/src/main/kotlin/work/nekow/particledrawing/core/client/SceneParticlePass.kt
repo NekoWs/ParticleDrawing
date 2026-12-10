@@ -17,6 +17,8 @@ import org.lwjgl.opengl.GL14C
 import org.lwjgl.opengl.GL45C
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.ParticleDrawing
+import work.nekow.particledrawing.api.ParticleSceneMaterial
+import work.nekow.particledrawing.config.ParticleDrawingConfig
 import java.util.Optional
 import java.util.OptionalDouble
 
@@ -37,16 +39,18 @@ object SceneParticlePass {
         val throughBlocks: Boolean,
         val colorFormat: SceneGpuFormat,
         val emission: Boolean = false,
+        val opaque: Boolean = false,
     )
 
     private fun buildPipeline(key: PipelineKey): SceneRenderPipeline = SceneRenderPipeline.builder()
         .withLocation(Identifier.fromNamespaceAndPath("particledrawing",
             "scene_particle_${if (key.additive) "additive" else "alpha"}_${if (key.zeroToOne) "zo" else "no"}" +
-                (if (key.throughBlocks) "_through_blocks" else "") + if (key.emission) "_emission" else ""))
+                (if (key.throughBlocks) "_through_blocks" else "") +
+                (if (key.emission) "_emission" else "") + (if (key.opaque) "_opaque" else "")))
         .withVertexShader(shader)
         .withFragmentShader(shader)
         .withShaderDefine("PD_ZERO_TO_ONE", if (key.zeroToOne) 1 else 0)
-        .withShaderDefine("PD_EMISSION", if (key.emission) 1 else 0)
+        .withShaderDefine("PD_EMISSION", if (!key.emission) 0 else if (key.additive) 2 else 1)
         .withBindGroupLayout(BindGroupLayouts.GLOBALS)
         .withBindGroupLayout(BindGroupLayouts.PROJECTION)
         .withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
@@ -56,11 +60,12 @@ object SceneParticlePass {
         .withVertexBinding(0, vertexFormat)
         .withPrimitiveTopology(SceneTopology.QUADS)
         .withDepthStencilState(SceneDepthStencilState(
-            if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL, false,
+            if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL, key.opaque,
         ))
         .withColorTargetState(SceneColorTargetState(
-            Optional.of(when {
-                key.emission -> SceneBlendFunction.ADDITIVE
+            Optional.ofNullable(when {
+                key.opaque -> null
+                key.emission && key.additive -> SceneBlendFunction.ADDITIVE
                 key.additive -> SceneBlendFunction.LIGHTNING
                 else -> SceneBlendFunction.TRANSLUCENT
             }),
@@ -74,10 +79,11 @@ object SceneParticlePass {
 
     private data class Draw(
         val layer: SingleQuadParticle.Layer, val vertices: StagedVertexBuffer.Draw, val throughBlocks: Boolean,
-        val material: work.nekow.particledrawing.api.ParticleSceneMaterial,
+        val material: ParticleSceneMaterial, val opaque: Boolean,
     )
     private val scene = ParticleSceneBuffers()
     private val bloom = ParticleBloom()
+    private val order = SceneParticleOrder()
     private var vertices: StagedVertexBuffer? = null
     private var opaqueVertices: StagedVertexBuffer? = null
     private var savedWorldDepth: SceneTextureView? = null
@@ -182,22 +188,39 @@ object SceneParticlePass {
         worldDepthPreserved = false
         if (distant != null && distantView != null) ParticleDistantDepthPass.merge(distant, distantView, color, depth)
         renderOpaqueWorld(mc, color, depth)
-        ParticleInstancePass.render(color, depth)
-        ParticleOitPass.render(color, depth)
-        if (batches.isEmpty()) return
+        if (batches.isEmpty()) {
+            ParticleInstancePass.render(color, depth)
+            ParticleOitPass.render(color, depth)
+            return
+        }
         val staged = vertices ?: StagedVertexBuffer({ "Particle scene vertices" }, 16384).also { vertices = it }
+        val view = RenderSystem.getModelViewMatrixCopy()
+        order.reset(-view.m02().toDouble(), -view.m12().toDouble(), -view.m22().toDouble())
         val draws = arrayListOf<Draw>()
-        for ((batch, state) in batches.entries.sortedBy { it.key.throughBlocks }) {
+        val solids = arrayListOf<SceneParticleOrder.Range>()
+        for ((batch, state) in batches) {
             if (state.isEmpty) continue
             for (layer in state.layers()) {
-                val draw = staged.appendDraw(vertexFormat, SceneTopology.QUADS, VertexSorting.DISTANCE_TO_ORIGIN)
-                state.buildLayer(layer, SceneParticleVertices(staged.getVertexBuilder(draw), batch.material))
-                draws += Draw(layer, draw, batch.throughBlocks, batch.material)
+                val index = order.addDraw()
+                val draw = if (batch.opaque) staged.appendDraw(vertexFormat, SceneTopology.QUADS)
+                    else staged.appendDraw(vertexFormat, SceneTopology.QUADS, VertexSorting { order.indices(index) })
+                state.buildLayer(layer, SceneParticleVertices(staged.getVertexBuilder(draw), batch.material,
+                    if (batch.opaque) null else order, index))
+                draws += Draw(layer, draw, batch.throughBlocks, batch.material, batch.opaque)
+                if (batch.opaque) solids += SceneParticleOrder.Range(index)
             }
         }
+        val ordered = order.sort()
+        if (draws.isNotEmpty()) staged.upload()
+        if (solids.isNotEmpty()) renderMaterials(mc, staged, draws, solids, color, depth,
+            emissive = false, sampleColor = false, sampleDepth = false)
+        ParticleInstancePass.render(color, depth)
+        ParticleOitPass.render(color, depth)
         if (draws.isEmpty()) return
-        staged.upload()
-        val stages = draws.groupBy { it.throughBlocks to (it.material.distortion > 0f) }
+        val stages = ordered.groupBy { range ->
+            val draw = draws[range.draw]
+            draw.throughBlocks to (draw.material.distortion > 0f)
+        }
         var depthCaptured = false
         fun captureScene(sampleColor: Boolean, sampleDepth: Boolean) {
             val copyDepth = sampleDepth && !depthCaptured
@@ -207,24 +230,24 @@ object SceneParticlePass {
         }
         for ((key, stage) in stages.toSortedMap(compareBy({ it.first }, { it.second }))) {
             val sampleColor = key.second
-            val sampleDepth = sampleColor || stage.any { it.material.depthFade > 0f }
+            val sampleDepth = sampleColor || stage.any { draws[it.draw].material.depthFade > 0f }
             captureScene(sampleColor, sampleDepth)
-            renderMaterials(mc, staged, stage, color, depth, emissive = false, sampleColor, sampleDepth)
+            renderMaterials(mc, staged, draws, stage, color, depth, emissive = false, sampleColor, sampleDepth)
         }
-        if (work.nekow.particledrawing.config.ParticleDrawingConfig.CLIENT.particleBloom.get()) {
-            val emitters = draws.filter { it.material.emission > 0f }
-            if (emitters.isNotEmpty()) {
-                val sampleDepth = emitters.any { it.material.depthFade > 0f }
+        if (ParticleDrawingConfig.CLIENT.particleBloom.get()) {
+            if (draws.any { it.material.emission > 0f }) {
+                val sampleDepth = draws.any { it.material.depthFade > 0f }
                 captureScene(sampleColor = false, sampleDepth)
                 val emission = bloom.emission(color.getWidth(0), color.getHeight(0))
-                renderMaterials(mc, staged, emitters, emission, depth, emissive = true, sampleColor = false, sampleDepth)
+                val emissionOrder = solids + ordered.sortedBy { draws[it.draw].throughBlocks }
+                renderMaterials(mc, staged, draws, emissionOrder, emission, depth, emissive = true, sampleColor = false, sampleDepth)
                 bloom.composite(color)
             }
         }
     }
 
     private fun renderMaterials(
-        mc: Minecraft, staged: StagedVertexBuffer, draws: List<Draw>, color: SceneTextureView,
+        mc: Minecraft, staged: StagedVertexBuffer, draws: List<Draw>, ranges: List<SceneParticleOrder.Range>, color: SceneTextureView,
         depth: SceneTextureView, emissive: Boolean, sampleColor: Boolean, sampleDepth: Boolean,
     ) {
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
@@ -240,16 +263,27 @@ object SceneParticlePass {
             pass.bindSceneTexture("Sampler2", lightmap, sampler)
             // Unsampled bindings still require a valid texture distinct from the pass attachments.
             scene.bind(pass, lightmap, sampleColor, sampleDepth)
-            for ((layer, draw, throughBlocks) in draws) {
-                val info = staged.getExecuteInfo(draw) ?: continue
-                val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks, color.texture().format, emissive)
-                val pipeline = pipelines.getOrPut(key) { buildPipeline(key) }
-                val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
-                pass.useScenePipeline(pipeline)
-                pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
-                pass.setVertexBuffer(0, info.vertexBuffer().slice())
-                pass.setIndexBuffer(info.indexBuffer(), info.indexType())
-                pass.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0)
+            var previous = -1
+            var info: StagedVertexBuffer.ExecuteInfo? = null
+            for ((index, firstQuad, quadCount) in ranges) {
+                if (index != previous) {
+                    info = staged.getExecuteInfo(draws[index].vertices)
+                    previous = index
+                    if (info != null) {
+                        val (layer, _, throughBlocks, _, opaque) = draws[index]
+                        val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks,
+                            color.texture().format, emissive, opaque && !emissive)
+                        val pipeline = pipelines.getOrPut(key) { buildPipeline(key) }
+                        val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
+                        pass.useScenePipeline(pipeline)
+                        pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
+                        pass.setVertexBuffer(0, info.vertexBuffer().slice())
+                        pass.setIndexBuffer(info.indexBuffer(), info.indexType())
+                    }
+                }
+                val buffer = info ?: continue
+                pass.drawIndexed(quadCount?.times(6) ?: buffer.indexCount(), 1,
+                    buffer.firstIndex() + firstQuad * 6, buffer.baseVertex(), 0)
             }
         }
     }

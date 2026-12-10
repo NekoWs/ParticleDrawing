@@ -425,6 +425,33 @@ class ParticleCompositionTest {
         }
     }
 
+    @Test
+    fun invalidOutputIsIsolatedAndTheNextFinitePositionRecovers() {
+        val batch = batch("""{
+            let bad = pow(-0.01, 2.2);
+            draw curve vec3(pow(sample.index - 0.01 + time.s, 2.2), 0, 0) render points samples 2 {
+                look { color = rgb(bad, exp(1000), -exp(1000)); alpha = acos(2); scale = exp(1000); }
+            }
+        }""")
+        for (fast in listOf(false, true)) {
+            val runtime = runtime(batch, fast)
+            runtime.tick()
+            val (invalid, valid) = runtime.particles
+            assertTrue(invalid.x.isNaN())
+            assertTrue(valid.x.isFinite())
+            for (particle in runtime.particles) {
+                assertEquals(0.0, particle.value("color.r"))
+                assertEquals(1.0, particle.value("color.g"))
+                assertEquals(0.0, particle.value("color.b"))
+                assertEquals(0.0, particle.value("color.a"))
+                assertEquals(Float.MAX_VALUE.toDouble(), particle.value("scale"))
+            }
+            runtime.tick()
+            assertEquals(listOf(0L, 1L), runtime.particles.map { it.index })
+            assertTrue(invalid.x.isFinite())
+        }
+    }
+
     private fun batch(source: String) = ParticleComposition.parse(source).batches.single()
 
     private fun runtime(batch: ParticleComposition.Batch, fast: Boolean = true): RecipeRuntime {

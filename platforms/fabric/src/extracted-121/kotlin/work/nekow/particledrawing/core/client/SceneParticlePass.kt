@@ -6,7 +6,6 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexFormat
-import com.mojang.blaze3d.vertex.VertexSorting
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.SubmitNodeCollector
@@ -84,10 +83,9 @@ object SceneParticlePass {
                         state.buildLayer(layer, SceneParticleVertices(builder, batch.material))
                         val texture = checkNotNull(minecraft.textureManager.getTexture(layer.textureAtlasLocation()).texture.glTextureIdOrNull())
                         builder.build()?.let { mesh ->
-                            scene += GlParticleBatch(texture, mesh, layer.pipeline() === ADDITIVE_PARTICLE, batch.throughBlocks,
+                            scene += GlParticleBatch(texture, mesh, layer.pipeline() === ADDITIVE_PARTICLE, batch.throughBlocks, batch.opaque,
                                 emissive = batch.material.emission > 0f, refractive = batch.material.distortion > 0f,
                                 depthFade = batch.material.depthFade > 0f)
-                            mesh.sortQuads(storage, VertexSorting.DISTANCE_TO_ORIGIN)
                         }
                     }
                     handedOff = true

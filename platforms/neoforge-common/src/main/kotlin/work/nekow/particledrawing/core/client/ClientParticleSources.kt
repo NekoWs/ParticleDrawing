@@ -20,6 +20,7 @@ import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.platform.PlatformCompat
 import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.perf.ParticlePerf
+import work.nekow.particledrawing.render.ParticleOutput
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.UUID
@@ -285,9 +286,17 @@ internal object ClientParticleSources {
                 posOut[1] = member.y
                 posOut[2] = member.z
             } else e.runtime.frameOf(p).positionInto(p.x, p.y, p.z, posOut)
-            val x = posOut[0]
-            val y = posOut[1]
-            val z = posOut[2]
+            val validPosition = ParticleOutput.position(posOut[0], posOut[1], posOut[2])
+            if (!validPosition && member != null) {
+                if (!reuseOrder) order.add(member)
+                member.binding.particle.formulaPositionHidden = true
+                member.settled = false
+                continue
+            }
+            // Keep the bridge's age and order even when its first formula result is invalid.
+            val x = if (validPosition) posOut[0] else 0.0
+            val y = if (validPosition) posOut[1] else 0.0
+            val z = if (validPosition) posOut[2] else 0.0
             val regs = p.regs
             val r = regs[Reg.R].toFloat()
             val g = regs[Reg.G].toFloat()
@@ -341,12 +350,13 @@ internal object ClientParticleSources {
                 member = Member(binding, x, y, z, color, scale, glow, light)
                 e.members[p] = member
                 order.add(member)
-                engine.applyRecipeFrame(binding, position, color, scale, glow, light)
+                if (validPosition) engine.applyRecipeFrame(binding, position, color, scale, glow, light)
+                else binding.particle.formulaPositionHidden = true
                 continue
             }
             if (!reuseOrder) order.add(member)
             val samePosition = member.x == x && member.y == y && member.z == z
-            val same = samePosition && member.color === color &&
+            val same = !member.binding.particle.formulaPositionHidden && samePosition && member.color === color &&
                 member.scale.toRawBits() == scale.toRawBits() && member.glow == glow && member.light == light
             if (same) {
                 if (member.settled && emitChildren && !member.needsAppearanceSync && member.binding.particle.exitFade == null) continue
@@ -370,7 +380,7 @@ internal object ClientParticleSources {
 
         // 优先补主发射器的成员，余下的容量再给子粒子。
         if (emitChildren && subEmit != null) for ((particle, member) in dead) {
-            burst(engine, e, particle, member, subEmit)
+            if (!member.binding.particle.formulaPositionHidden) burst(engine, e, particle, member, subEmit)
         }
     }
 

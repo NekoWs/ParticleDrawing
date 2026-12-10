@@ -4,6 +4,8 @@
 
 模组可用 `ParticleComposition.parse` 读取同一种声明，对每个批次调用 `resolveSeeds` 和 `toRecipe`，再通过 `ParticleSources` 播放生成的配方。筛选没有留下样本时，`toRecipe` 返回空值。
 
+公式保留 `pow`、`sqrt` 和 `acos` 等数学函数的原有结果。粒子位置出现非有限值时，仅在该帧隐藏该粒子，有限位置恢复后继续显示。颜色、Alpha 和缩放输出中的 NaN 归零，正负无穷值钳制到字段边界。静态 `emission` 参数范围为 0 至 8。
+
 `Draw.formulaPoints`、`Draw.arcPoints` 和 `Draw.sourcePoints` 提供普通绘图命令使用的点坐标。需要给每个点单独设置颜色、出生延迟或初始运动时，构造 `Draw.Placement` 并用 `Draw.place` 一次提交。可以同时给 `Draw.place` 传入组程序。它会先校验粒子的寿命，再等延迟生成的成员就绪后运行程序。已有绘制也可以通过 `ParticleGroup.program` 排入组程序。
 
 ## 同一个环的光带、刻度和游星

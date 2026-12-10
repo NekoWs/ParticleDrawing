@@ -5,9 +5,9 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.BufferBuilder
 import com.mojang.blaze3d.vertex.BufferUploader
 import com.mojang.blaze3d.vertex.ByteBufferBuilder
+import com.mojang.blaze3d.vertex.MeshData
 import com.mojang.blaze3d.vertex.VertexFormat
 import com.mojang.blaze3d.vertex.VertexFormatElement
-import com.mojang.blaze3d.vertex.VertexSorting
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
@@ -35,6 +35,8 @@ object SceneParticlePass {
     private val bloom = GlParticleBloom()
     private var irisFramebuffer: GlParticleFramebuffer? = null
     private var vertices: ByteBufferBuilder? = null
+    private var mesh: LegacySceneMesh? = null
+    private val order = SceneParticleOrder()
 
     internal fun registerShaders(register: LegacyShaderRegistrar) {
         shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format)
@@ -42,6 +44,10 @@ object SceneParticlePass {
 
     private data class Batch(
         val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean, val opaque: Boolean, val refractive: Boolean,
+    )
+    private data class Draw(val batch: Batch, val depthFade: Boolean, val emissive: Boolean)
+    private data class Plan(
+        val draws: List<Draw>, val solids: List<SceneParticleOrder.Range>, val translucent: List<SceneParticleOrder.Range>,
     )
 
     @JvmStatic
@@ -95,105 +101,142 @@ object SceneParticlePass {
         target: LegacyParticleTarget, prepare: () -> Unit,
     ) {
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
-        val postShader = ShaderCompat.postShaderParticles()
         val useOit = ParticleOitPass.enabled()
-        val withDistantDepth = deferredLegacyDistantDepth()
         val activeShader = shader?.get()
         val batches = linkedMapOf<Batch, MutableList<BridgeParticle>>()
-        val opaque = linkedMapOf<Batch, MutableList<BridgeParticle>>()
-        fun collect(particle: BridgeParticle, ordinary: Boolean = false) {
+        fun collect(particle: BridgeParticle) {
             if (frustum.isVisible(particle.getRenderBoundingBox(partialTick))) {
-                val solid = ordinary && !particle.sceneAdditive && !particle.weightedAlpha(partialTick)
-                val additive = particle.sceneAdditive && (!ordinary || ParticleDrawingConfig.CLIENT.customAdditivePipeline.get())
-                val refractive = !ordinary && sceneMaterials && particle.sceneMaterial.distortion > 0f
+                val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
+                val solid = particle.sceneOpaque(partialTick) && material.depthFade == 0f && material.distortion == 0f
+                val additive = particle.sceneAdditive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
+                val refractive = material.distortion > 0f
                 val batch = Batch(particle.sceneTexture(), additive, particle.throughBlocks, solid, refractive)
-                (if (solid) opaque else batches).getOrPut(batch) { arrayListOf() }.add(particle)
+                batches.getOrPut(batch) { arrayListOf() }.add(particle)
             }
         }
         if (activeShader != null) ClientParticleEngine.instance()?.let { engine ->
-            if (postShader || withDistantDepth) {
-                engine.forEachBridgeParticle { particle ->
-                    when {
-                        particle.throughBlocks || particle.deferredSceneMaterial() || particle.postShaderAdditive() -> collect(particle)
-                        particle.deferredDistantDepth() && !(useOit && particle.weightedAlpha(partialTick)) -> collect(particle, ordinary = true)
-                    }
-                }
-            } else {
-                engine.forEachSceneParticle { particle ->
-                    if (particle.throughBlocks || sceneMaterials) collect(particle)
-                }
+            engine.forEachBridgeParticle { particle ->
+                if (particle.deferredThroughBlocks() || particle.deferredSceneMaterial() || particle.postShaderAdditive() ||
+                    particle.deferredSortedAlpha(partialTick) ||
+                    particle.deferredDistantDepth() && !(useOit && particle.weightedAlpha(partialTick))) collect(particle)
             }
         }
-        if (activeShader != null && opaque.isNotEmpty()) {
+        val plan = if (activeShader != null && batches.isNotEmpty()) {
             prepare()
-            drawBatches(opaque, camera, partialTick, lightmap, activeShader, false, target, captureScene = false)
+            uploadMeshes(batches, camera, partialTick, sceneMaterials)
+        } else null
+        if (activeShader != null && plan != null) {
+            drawBatches(plan.draws, plan.solids, lightmap, activeShader, target, captureScene = false)
         }
         ParticleInstancePass.render(camera.position, lightmap, prepare)
         ParticleOitPass.render(camera, partialTick, frustum, lightmap, target, prepare)
-        if (activeShader != null && batches.isNotEmpty()) {
-            prepare()
-            drawBatches(batches, camera, partialTick, lightmap, activeShader, sceneMaterials, target)
-            if (sceneMaterials && ParticleDrawingConfig.CLIENT.particleBloom.get()) {
-                val emitters = batches.mapValues { (_, particles) -> particles.filter { it.sceneMaterial.emission > 0f } }
-                    .filterValues { it.isNotEmpty() }
-                if (emitters.isNotEmpty()) {
-                    bloom.begin(target.width, target.height, target.depthTextureId)
-                    drawBatches(emitters, camera, partialTick, lightmap, activeShader, true, target,
-                        captureScene = false, emissive = true)
-                    bloom.composite(target.frameBufferId)
+        if (activeShader == null || plan == null) return
+        val (draws, solids, translucent) = plan
+        drawBatches(draws, translucent.sortedWith(compareBy({ draws[it.draw].batch.throughBlocks }, { draws[it.draw].batch.refractive })),
+            lightmap, activeShader, target)
+        if (ParticleDrawingConfig.CLIENT.particleBloom.get() && draws.any { it.emissive }) {
+            if (draws.any { it.depthFade }) scene.capture(target, copyColor = false, copyDepth = true)
+            bloom.begin(target.width, target.height, target.depthTextureId)
+            val radiance = solids + translucent.sortedBy { draws[it.draw].batch.throughBlocks }
+            drawBatches(draws, radiance, lightmap, activeShader, target, captureScene = false, emissive = true)
+            bloom.composite(target.frameBufferId)
+        }
+    }
+
+    private fun uploadMeshes(
+        batches: Map<Batch, List<BridgeParticle>>, camera: Camera, partialTick: Float, sceneMaterials: Boolean,
+    ): Plan? {
+        val buffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
+        val view = RenderSystem.getModelViewMatrix()
+        order.reset(-view.m02().toDouble(), -view.m12().toDouble(), -view.m22().toDouble())
+        val draws = ArrayList<Draw>(batches.size)
+        val solids = arrayListOf<SceneParticleOrder.Range>()
+        val meshes = ArrayList<MeshData?>(batches.size)
+        try {
+            for ((batch, particles) in batches) {
+                val index = order.addDraw()
+                var depthFade = false
+                var emissive = false
+                val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, format)
+                for (particle in particles) {
+                    val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
+                    depthFade = depthFade || material.depthFade > 0f
+                    emissive = emissive || material.emission > 0f
+                    particle.renderGeometry(SceneParticleVertices(builder, material, if (batch.opaque) null else order, index),
+                        camera, partialTick, scenePass = true,
+                        forceScene = particle.deferredSceneMaterial() || particle.deferredSortedAlpha(partialTick))
                 }
+                val data = builder.build()
+                meshes += data
+                draws += Draw(batch, depthFade && data != null, emissive && data != null)
+                if (data != null && batch.opaque) solids += SceneParticleOrder.Range(index)
             }
+            if (meshes.all { it == null }) return null
+            val translucent = order.sort()
+            val renderer = mesh ?: LegacySceneMesh().also { mesh = it }
+            renderer.upload(format, meshes, order)
+            return Plan(draws, solids, translucent)
+        } finally {
+            for (data in meshes) data?.close()
         }
     }
 
     private fun drawBatches(
-        batches: Map<Batch, List<BridgeParticle>>, camera: Camera, partialTick: Float, lightmap: LightTexture,
-        activeShader: LegacyShader, sceneMaterials: Boolean, target: LegacyParticleTarget, captureScene: Boolean = true, emissive: Boolean = false,
+        draws: List<Draw>, ranges: List<SceneParticleOrder.Range>, lightmap: LightTexture,
+        activeShader: LegacyShader, target: LegacyParticleTarget, captureScene: Boolean = true, emissive: Boolean = false,
     ) {
-        val buffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
+        if (ranges.isEmpty()) return
+        val renderer = checkNotNull(mesh)
         val previousShader = RenderSystem.getShader()
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
         setLegacyShader(activeShader)
         lightmap.turnOnLightLayer()
-        val sampleDepth = sceneMaterials && batches.any { (batch, particles) ->
-            (batch.refractive && !emissive) || particles.any { it.sceneMaterial.depthFade > 0f }
+        val sampleDepth = ranges.any { range ->
+            val draw = draws[range.draw]
+            draw.depthFade || draw.batch.refractive && !emissive
         }
         val fallback = RenderSystem.getShaderTexture(2)
         if (emissive) scene.bind(activeShader, fallback, sampleColor = false, sampleDepth = sampleDepth)
         var depthCaptured = false
-        activeShader.getUniform("PD_EmissionPass")?.set(if (emissive) 1 else 0)
         RenderSystem.disableCull()
+        renderer.bind()
         try {
             var previousStage: Pair<Boolean, Boolean>? = null
-            for ((batch, particles) in batches.entries.sortedWith(compareBy({ it.key.throughBlocks }, { it.key.refractive }))) {
-                val stage = batch.throughBlocks to batch.refractive
-                if (captureScene && stage != previousStage) {
-                    val copyDepth = sampleDepth && !depthCaptured
-                    if (batch.refractive || copyDepth) scene.capture(target, batch.refractive, copyDepth)
-                    scene.bind(activeShader, fallback, batch.refractive, sampleDepth)
-                    depthCaptured = depthCaptured || copyDepth
-                    previousStage = stage
+            var previousBatch: Batch? = null
+            val view = RenderSystem.getModelViewMatrix()
+            val projection = RenderSystem.getProjectionMatrix()
+            val window = Minecraft.getInstance().window
+            for (range in ranges) {
+                val batch = draws[range.draw].batch
+                if (batch != previousBatch) {
+                    val stage = batch.throughBlocks to batch.refractive
+                    if (captureScene && stage != previousStage) {
+                        val copyDepth = sampleDepth && !depthCaptured
+                        if (batch.refractive || copyDepth) scene.capture(target, batch.refractive, copyDepth)
+                        scene.bind(activeShader, fallback, batch.refractive, sampleDepth)
+                        depthCaptured = depthCaptured || copyDepth
+                        previousStage = stage
+                    }
+                    if (batch.throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
+                    if (batch.opaque && !emissive) RenderSystem.disableBlend() else RenderSystem.enableBlend()
+                    RenderSystem.depthMask(batch.opaque && !emissive)
+                    activeShader.getUniform("PD_EmissionPass")?.set(if (!emissive) 0 else if (batch.additive) 2 else 1)
+                    when {
+                        emissive && batch.additive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE)
+                        emissive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA)
+                        batch.additive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE)
+                        else -> RenderSystem.defaultBlendFunc()
+                    }
+                    RenderSystem.setShaderTexture(0, batch.texture)
+                    activeShader.setDefaultUniforms(VertexFormat.Mode.QUADS, view, projection, window)
+                    activeShader.apply()
+                    previousBatch = batch
                 }
-                if (batch.throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
-                if (batch.opaque) RenderSystem.disableBlend() else RenderSystem.enableBlend()
-                RenderSystem.depthMask(batch.opaque)
-                when {
-                    emissive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE)
-                    batch.additive -> RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE)
-                    else -> RenderSystem.defaultBlendFunc()
-                }
-                RenderSystem.setShaderTexture(0, batch.texture)
-                val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, format)
-                for (particle in particles) {
-                    val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
-                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, partialTick, scenePass = true)
-                }
-                val mesh = builder.build() ?: continue
-                if (!batch.opaque) mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
-                BufferUploader.drawWithShader(mesh)
+                renderer.draw(range)
             }
         } finally {
+            activeShader.clear()
             activeShader.getUniform("PD_EmissionPass")?.set(0)
             setLegacyShader(previousShader)
             RenderSystem.setShaderTexture(0, previousTexture)
@@ -211,6 +254,8 @@ object SceneParticlePass {
         ParticleOitPass.close()
         vertices?.close()
         vertices = null
+        mesh?.close()
+        mesh = null
         scene.close()
         sceneDepth.close()
         bloom.close()

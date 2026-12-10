@@ -8,7 +8,10 @@ import kotlin.math.sqrt
 /** 两个短整型顶点属性跨 OpenGL 和 Vulkan 共用。旧材质沿用 1/256 精度。 */
 internal class SceneParticleVertices(
     private val consumer: VertexConsumer, material: ParticleSceneMaterial,
+    private val order: SceneParticleOrder? = null, private val draw: Int = 0,
 ) : VertexConsumer by consumer {
+    private var corners = 0
+    private var depth = 0.0
     private val packed = if (!material.extended) {
         (material.distortion * 256f).roundToInt().shl(16) or (material.depthFade * 256f).roundToInt()
     } else {
@@ -23,6 +26,15 @@ internal class SceneParticleVertices(
     private fun encodePositive(value: Float, scale: Float): Int =
         if (value == 0f) 0 else (value * scale).roundToInt().coerceAtLeast(1)
 
-    override fun addVertex(x: Float, y: Float, z: Float): VertexConsumer =
-        consumer.addVertex(x, y, z).setUv1(packed.toShort().toInt(), (packed shr 16).toShort().toInt())
+    override fun addVertex(x: Float, y: Float, z: Float): VertexConsumer {
+        if (order != null) {
+            depth += order.depth(x, y, z)
+            if (++corners == 4) {
+                order.addQuad(draw, depth * 0.25)
+                corners = 0
+                depth = 0.0
+            }
+        }
+        return consumer.addVertex(x, y, z).setUv1(packed.toShort().toInt(), (packed shr 16).toShort().toInt())
+    }
 }

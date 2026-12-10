@@ -90,7 +90,8 @@ bool pdSampleParticle(out vec3 position, out vec2 size, out vec4 color, out vec2
     if (pdOriginTick.w >= 0.0) {
         float birth = particle.accelerationBirth.w;
         float age = pdOriginTick.w - birth;
-        if (age < 0.0 || age >= pdLifetimeStopPartial.x || birth > pdLifetimeStopPartial.y) return false;
+        float lifetime = particle.strandTangents.y == 1.0 ? 1.0 : pdLifetimeStopPartial.x;
+        if (age < 0.0 || age >= lifetime || birth > pdLifetimeStopPartial.y) return false;
         // 相邻两个离散状态按渲染帧插值。每刻先加速，再按新速度位移。
         float previous = max(age - 1.0, 0.0);
         vec3 velocity = particle.velocityHeight.xyz;

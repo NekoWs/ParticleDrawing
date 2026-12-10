@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.api
 
+import work.nekow.particledrawing.render.ParticleOutput
+
 import net.minecraft.world.phys.Vec3
 import java.awt.Font
 import java.util.UUID
@@ -597,10 +599,13 @@ object Draw {
             val delay = particle.delay.toLong() + index.toLong() * stagger + section.toLong() * sectionGap
             requireLocalized(delay in 0 until Int.MAX_VALUE.toLong()) { translation("error.command.v2.draw_range") }
             val resolved = color?.invoke(index, particles.size, sampleProgress(index, particles.size))?.let {
-                requireLocalized(it.x in 0.0..1.0 && it.y in 0.0..1.0 && it.z in 0.0..1.0) {
+                val r = ParticleOutput.finiteAppearance(it.x, 1.0)
+                val g = ParticleOutput.finiteAppearance(it.y, 1.0)
+                val b = ParticleOutput.finiteAppearance(it.z, 1.0)
+                requireLocalized(r in 0.0..1.0 && g in 0.0..1.0 && b in 0.0..1.0) {
                     translation("error.command.v2.color_range")
                 }
-                Color.of(it.x.toFloat(), it.y.toFloat(), it.z.toFloat(), particle.color.a)
+                Color.of(r.toFloat(), g.toFloat(), b.toFloat(), particle.color.a)
             } ?: particle.color
             particle.copy(color = resolved, delay = delay.toInt())
         }

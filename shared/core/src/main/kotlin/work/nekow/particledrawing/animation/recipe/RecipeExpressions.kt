@@ -35,7 +35,6 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private val stateBindings = recipe.state.keys.associateWith(::bindingName)
     private val variableBindings = recipe.variables.keys.associateWith(::bindingName)
     private val variableShadows = variableBindings.filter { (name, binding) -> name != binding }
-    private val runtimeVariableSlots = recipe.emitterUpdate.keys.mapTo(hashSetOf(), ::bindingName)
     private val persistentScope = (variableBindings.values + stateBindings.values).toHashSet()
     internal val externalInputs: Set<RecipeInput>
 
@@ -215,7 +214,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         }
     }
 
-    private fun evaluateLet(binding: ParticleLet): Any = finiteLet(binding.name, binding.runner.evalAny(ctx))
+    private fun evaluateLet(binding: ParticleLet): Any = typedLet(binding.name, binding.runner.evalAny(ctx))
 
     // Cached values are populated in declaration order after the usual validation. Keep the
     // per-particle storage bounded even for recipes with large formula tables.
@@ -258,7 +257,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     private fun runLets(program: List<Pair<String, ScriptRuntime.ExpressionRunner>>) {
-        for ((name, runner) in program) values[name] = finiteLet(name, runner.evalAny(ctx))
+        for ((name, runner) in program) values[name] = typedLet(name, runner.evalAny(ctx))
     }
 
     /** Captures numbers, vectors and other supported immutable math values exactly once at birth. */
@@ -307,7 +306,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     private inline fun evaluateOutputs(groups: List<OutputGroup>, store: (OutputGroup, Int, Double) -> Unit) {
         for (g in groups) {
             if (g.names.size == 1) {
-                store(g, 0, finite(g.runner.eval(ctx)))
+                store(g, 0, g.runner.eval(ctx))
             } else {
                 val v = g.runner.evalAny(ctx)
                 val color = g.names[0] == "color.r"
@@ -316,9 +315,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 }
                 val count = if (color && v is Vec3) 3 else g.names.size
                 for (k in 0 until count) {
-                    val value = finite(component(v, g.components[k], g.names[k]))
-                    if (color) requireLocalized(value in 0.0..1.0) { translation("error.command.v2.color_range") }
-                    store(g, k, value)
+                    store(g, k, component(v, g.components[k], g.names[k]))
                 }
             }
         }
@@ -357,7 +354,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         for ((k, v) in orbitState) values[bindingName(k)] = v
         for ((name, runner) in lets) {
             // let 可能引用样本级输入（u/i 等），锚点求值时没有这些值；跳过即可，逐粒子路径会自己算。
-            val value = try { finiteLet(name, runner.evalAny(ctx)) } catch (error: RuntimeException) { null }
+            val value = try { typedLet(name, runner.evalAny(ctx)) } catch (error: RuntimeException) { null }
             if (value != null) values[name] = value
         }
     }
@@ -368,8 +365,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         values["t"] = t
         values["dt"] = 1.0
         putVariables(variables)
-        for ((name, runner) in emitterLets) values[name] = finiteLet(name, runner.evalAny(ctx))
+        for ((name, runner) in emitterLets) values[name] = typedLet(name, runner.evalAny(ctx))
         evaluateInto(emitterUpdate, out)
+        for (value in out.values) requireLocalized(value.isFinite()) { translation("error.expression.nonfinite") }
         variables.putAll(out)
     }
 
@@ -438,7 +436,6 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     internal fun stateSlot(name: String): Int = slots.slot(stateBindings.getValue(name))
     internal fun variableSlot(name: String): Int = slots.slot(variableBindings.getValue(name))
-    internal fun isRuntimeVariableSlot(name: String): Boolean = name in runtimeVariableSlots
     internal fun outputSlot(name: String): Int? = slots.map[stateBindings[name] ?: name]
 
     private fun buildSlots(recipe: ParticleRecipe): RecipeSlots {
@@ -615,11 +612,6 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col), ctx, values.items)
     }
 
-    private fun finite(value: Double): Double {
-        requireLocalized(value.isFinite()) { translation("error.expression.nonfinite") }
-        return value
-    }
-
 
     private fun validate(
         root: Node,
@@ -748,7 +740,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 values.setNumber(xyz[1], p.y)
                 values.setNumber(xyz[2], p.z)
             }
-            for ((name, slot, runner) in lets) values.items[slot] = finiteLet(name, runner.evalAny(ctx))
+            for ((name, slot, runner) in lets) values.items[slot] = typedLet(name, runner.evalAny(ctx))
             return when (val result = condition.evalAny(ctx)) {
                 is Boolean -> result
                 is Double -> {
@@ -766,16 +758,11 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         internal const val COMPOSE_ORDINAL = "__pdCandidate"
         internal val COMPOSE_SEED = listOf("__pdSeedX", "__pdSeedY", "__pdSeedZ")
         /** let 可以留向量/矩阵，给后面的公式按分量用；其它类型不能继续参与算术。 */
-        private fun finiteLet(name: String, value: Any?): Any {
+        private fun typedLet(name: String, value: Any?): Any {
             val ok = when (value) {
-                is Double -> value.isFinite()
-                is ColorVal -> listOf(value.r, value.g, value.b, value.a).all(Double::isFinite)
-                is Vec2 -> value.x.isFinite() && value.y.isFinite()
-                is Vec3 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite()
-                is Vec4 -> value.x.isFinite() && value.y.isFinite() && value.z.isFinite() && value.w.isFinite()
-                is Mat3 -> value.m.all { row -> row.size == 3 && row.all(Double::isFinite) }
-                is Mat4 -> value.m.all { row -> row.size == 4 && row.all(Double::isFinite) }
-                is Boolean -> true
+                is Double, is Boolean, is ColorVal, is Vec2, is Vec3, is Vec4 -> true
+                is Mat3 -> value.m.all { it.size == 3 }
+                is Mat4 -> value.m.all { it.size == 4 }
                 else -> false
             }
             requireLocalized(ok) { translation("error.expression.let_type", name) }

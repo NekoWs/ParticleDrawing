@@ -12,6 +12,7 @@ import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.perf.ParticlePerf
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.render.ParticleOutput
 
 /**
  * 可在纯 JVM 验证的出生调度和逐粒子积分；渲染与网络只消费它的状态。
@@ -101,13 +102,11 @@ class RecipeRuntime(
     /** 当前配方的槽位表；渲染端同步时按它直接读寄存器。 */
     val slots: RecipeSlots get() = expressions.slots
 
-    /** 慢路径专用的复用表与校验槽位（只在配方编不过时用到）。 */
+    /** 解释器和帧输出的复用表。 */
     private val attrMap = HashMap<String, Double>(32)
     private val renderOut = LinkedHashMap<String, Double>()
     internal var frame: RecipeFrame? = RecipeFrame.IDENTITY
         private set
-    private var checkSlots: IntArray = intArrayOf()
-    private var checkNames: Array<String> = arrayOf()
 
     init {
         requireCadence(recipe, burst)
@@ -156,9 +155,6 @@ class RecipeRuntime(
     private fun rebuildLayout() {
         listens.fill(false)
         for (rule in recipe.emissions) listens[rule.event.ordinal] = true
-        val persistent = expressions.slots.map.filterKeys { it !in RecipeExpressions.INPUT_SLOTS && !expressions.isRuntimeVariableSlot(it) }
-        checkSlots = persistent.values.toIntArray()
-        checkNames = persistent.keys.toTypedArray()
     }
 
     private fun variableSlots() = recipe.emitterUpdate.keys.map { it to expressions.variableSlot(it) }
@@ -186,7 +182,8 @@ class RecipeRuntime(
 
     private fun orbitFrame(anchor: RecipeFrame?, out: DoubleArray): RecipeFrame? {
         if (anchor == null || !orbitOffset(out, 0f)) return anchor
-        return anchor.at(anchor.origin.add(out[0], out[1], out[2]))
+        val position = anchor.origin.add(out[0], out[1], out[2])
+        return if (ParticleOutput.position(position)) anchor.at(position) else null
     }
 
     /** 暂停期间经过的锚点行程不参与恢复首刻的扫掠或等距发射。 */
@@ -270,8 +267,9 @@ class RecipeRuntime(
             if (!particle.alive) continue
             val space = inputFrame(particle) ?: continue
             val r = particle.regs
+            val position = space.position(particle.x, particle.y, particle.z)
             val velocity = space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
-            target.add(particle, space.position(particle.x, particle.y, particle.z), velocity)
+            if (ParticleOutput.position(position) && ParticleOutput.position(velocity)) target.add(particle, position, velocity)
         }
     }
 
@@ -387,7 +385,7 @@ class RecipeRuntime(
     private fun addBornParticle(particle: Particle, frame: RecipeFrame, followerFrame: RecipeFrame) {
         val regs = particle.regs
         if (world != null && recipe.follow && recipe.collision != RecipeCollision.NONE) {
-            particle.previousWorldPosition = frame.position(particle.x, particle.y, particle.z)
+            particle.previousWorldPosition = frame.position(particle.x, particle.y, particle.z).takeIf(ParticleOutput::position)
         }
         if (listens[ParticleEvent.BIRTH.ordinal]) trigger(ParticleEvent.BIRTH, particle, frame)
         if (recipe.follow && followerFrame !== frame) {
@@ -421,6 +419,7 @@ class RecipeRuntime(
                 val position = surface?.position ?: space.position(particle.x, particle.y, particle.z)
                 val r = particle.regs
                 val velocity = incoming ?: space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
+                if (!ParticleOutput.position(position) || !ParticleOutput.position(velocity)) continue
                 triggers += Trigger(rule, EventInput(
                     position, velocity, surface?.normal ?: Vec3.ZERO, surface?.material, rule.decalRadius, rule.wrapDecal,
                 ))
@@ -516,17 +515,19 @@ class RecipeRuntime(
     private fun validateParticle(p: Particle) = validateRegisters(p.regs)
 
     private fun validateRegisters(r: DoubleArray) {
-        val slots = checkSlots
-        for (i in slots.indices) requireLocalized(r[slots[i]].isFinite()) { translation("error.expression.nonfinite_output", checkNames[i]) }
+        r[Reg.SC] = ParticleOutput.finiteAppearance(r[Reg.SC], Float.MAX_VALUE.toDouble())
+        r[Reg.R] = ParticleOutput.finiteAppearance(r[Reg.R], 1.0)
+        r[Reg.G] = ParticleOutput.finiteAppearance(r[Reg.G], 1.0)
+        r[Reg.B] = ParticleOutput.finiteAppearance(r[Reg.B], 1.0)
+        r[Reg.A] = ParticleOutput.finiteAppearance(r[Reg.A], 1.0)
+        r[Reg.GLOW] = ParticleOutput.finiteAppearance(r[Reg.GLOW], 1.0)
+        r[Reg.LIGHT] = ParticleOutput.finiteAppearance(r[Reg.LIGHT], 15.0)
         requireLocalized(r[Reg.SC] >= 0.0) { translation("error.expression.scale") }
         requireLocalized(r[Reg.R] in 0.0..1.0) { translation("error.expression.red") }
         requireLocalized(r[Reg.G] in 0.0..1.0) { translation("error.expression.green") }
         requireLocalized(r[Reg.B] in 0.0..1.0) { translation("error.expression.blue") }
         requireLocalized(r[Reg.A] in 0.0..1.0) { translation("error.expression.alpha") }
         requireLocalized(r[Reg.LIGHT] in 0.0..15.0) { translation("error.expression.light") }
-        requireLocalized(r[Reg.X].toFloat().isFinite() && r[Reg.Y].toFloat().isFinite() && r[Reg.Z].toFloat().isFinite()) {
-            translation("error.render.position_range")
-        }
         requireLocalized(r[Reg.SC].toFloat().isFinite()) { translation("error.render.scale_range") }
     }
 
@@ -594,11 +595,16 @@ class RecipeRuntime(
         prepare(p, timeMs = timeMs)
         expressions.prepareFrame(p.initBindings)
         val result = expressions.evaluateInto(expressions.frame, renderOut)
-        for ((name, value) in result) when (name) {
-            "pos.x", "pos.y", "pos.z" -> requireLocalized(value.toFloat().isFinite()) { translation("error.render.position_range") }
-            "scale" -> requireLocalized(value >= 0.0 && value.toFloat().isFinite()) { translation("error.expression.scale") }
-            "color.r", "color.g", "color.b", "color.a" -> requireLocalized(value in 0.0..1.0) {
-                translation("error.command.v2.color_range")
+        for (entry in result.entries) when (entry.key) {
+            "scale" -> {
+                val value = ParticleOutput.finiteAppearance(entry.value, Float.MAX_VALUE.toDouble())
+                requireLocalized(value >= 0.0 && value.toFloat().isFinite()) { translation("error.expression.scale") }
+                entry.setValue(value)
+            }
+            "color.r", "color.g", "color.b", "color.a" -> {
+                val value = ParticleOutput.finiteAppearance(entry.value, 1.0)
+                requireLocalized(value in 0.0..1.0) { translation("error.command.v2.color_range") }
+                entry.setValue(value)
             }
         }
         return result
@@ -634,6 +640,10 @@ class RecipeRuntime(
         val from = p.previousWorldPosition ?: space.position(oldX, oldY, oldZ)
         val to = space.position(p.x, p.y, p.z)
         val incoming = space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
+        if (!ParticleOutput.position(from) || !ParticleOutput.position(to) || !ParticleOutput.position(incoming)) {
+            p.previousWorldPosition = to.takeIf(ParticleOutput::position)
+            return
+        }
         val contact = solveMovement(p, query, space, from, to, incoming)
         p.previousWorldPosition = contact?.position ?: to
         if (contact == null) return

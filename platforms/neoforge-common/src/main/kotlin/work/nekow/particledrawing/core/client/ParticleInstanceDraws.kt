@@ -11,6 +11,7 @@ import org.lwjgl.system.MemoryUtil
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.render.InstanceFrameCache
+import work.nekow.particledrawing.render.ParticleOutput.offset
 import work.nekow.particledrawing.perf.ParticlePerf
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import java.nio.ByteBuffer
@@ -67,25 +68,23 @@ internal object ParticleInstanceDraws {
             data.putFloat(ax).putFloat(ay).putFloat(az).putFloat(birth)
         }
 
-        fun appearance(color: Color, u0: Float, v0: Float, u1: Float, v1: Float) {
+        fun appearance(color: Color, u0: Float, v0: Float, u1: Float, v1: Float, birthOnly: Boolean) {
             data.putFloat(color.r).putFloat(color.g).putFloat(color.b).putFloat(color.a)
             data.putFloat(u0).putFloat(v0).putFloat(u1).putFloat(v1)
             data.putFloat(color.r).putFloat(color.g).putFloat(color.b).putFloat(color.a)
             data.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f)
-            data.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f)
+            data.putFloat(0f).putFloat(if (birthOnly) 1f else 0f).putFloat(0f).putFloat(0f)
             count++
         }
 
         fun append(sample: Sample, origin: Vec3) {
             val from = sample.from
             val to = sample.to
-            val offset = data.position()
-            check(offset <= BLOCK_BYTES - RECORD_BYTES)
-            val record = address + offset
-            write(record, (from.x - origin.x).toFloat(), (from.y - origin.y).toFloat(),
-                (from.z - origin.z).toFloat(), sample.width0)
-            write(record + 16, (to.x - from.x).toFloat(), (to.y - from.y).toFloat(),
-                (to.z - from.z).toFloat(), sample.height0)
+            val start = data.position()
+            check(start <= BLOCK_BYTES - RECORD_BYTES)
+            val record = address + start
+            write(record, offset(from.x - origin.x), offset(from.y - origin.y), offset(from.z - origin.z), sample.width0)
+            write(record + 16, offset(to.x - from.x), offset(to.y - from.y), offset(to.z - from.z), sample.height0)
             write(record + 32, sample.width1, sample.height1, sample.light.toFloat(), 0f)
             val before = sample.color0
             val after = sample.color1
@@ -97,7 +96,7 @@ internal object ParticleInstanceDraws {
             write(record + 96, orientation?.x() ?: 0f, orientation?.y() ?: 0f,
                 orientation?.z() ?: 0f, orientation?.w() ?: 0f)
             write(record + 112, sample.uvGridCell.toFloat(), 0f, 0f, 0f)
-            data.position(offset + RECORD_BYTES)
+            data.position(start + RECORD_BYTES)
             count++
         }
 
@@ -116,10 +115,10 @@ internal object ParticleInstanceDraws {
             val b0 = strand.endpoint(end, 0f)
             val b1 = strand.endpoint(end, 1f)
             fun start(p: CoreVec3, width: Float) {
-                position((p.x - origin.x).toFloat(), (p.y - origin.y).toFloat(), (p.z - origin.z).toFloat(), width)
+                position(offset(p.x - origin.x), offset(p.y - origin.y), offset(p.z - origin.z), width)
             }
             fun delta(a: CoreVec3, b: CoreVec3, width: Float) {
-                position((b.x - a.x).toFloat(), (b.y - a.y).toFloat(), (b.z - a.z).toFloat(), width)
+                position(offset(b.x - a.x), offset(b.y - a.y), offset(b.z - a.z), width)
             }
             start(a0.position, a0.width); delta(a0.position, a1.position, a1.width)
             start(b0.position, b0.width); delta(b0.position, b1.position, b1.width)
@@ -196,7 +195,7 @@ internal object ParticleInstanceDraws {
         val origin: Vec3, val tick: Float, val lifetime: Float, val lastBirth: Float, val partialTick: Float,
     ) {
         fun write(out: ByteBuffer, order: IntArray?, count: Int) {
-            out.putFloat(origin.x.toFloat()).putFloat(origin.y.toFloat()).putFloat(origin.z.toFloat()).putFloat(tick)
+            out.putFloat(offset(origin.x)).putFloat(offset(origin.y)).putFloat(offset(origin.z)).putFloat(tick)
             out.putFloat(lifetime).putFloat(lastBirth).putFloat(partialTick).putFloat(if (order == null) 0f else 1f)
             if (order != null) for (i in 0 until count) out.putInt(order[i])
             out.position(FRAME_BYTES).flip()

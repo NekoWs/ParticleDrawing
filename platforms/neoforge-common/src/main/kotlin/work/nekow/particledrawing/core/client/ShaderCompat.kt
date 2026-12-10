@@ -23,6 +23,7 @@ object ShaderCompat {
 
     @Volatile
     private var postShaderFrame = false
+    private var bloomFrame = false
 
     /** 同一帧的几何提取、绘制与区块线程共用一份兼容状态。 */
     fun refreshFrame() {
@@ -38,6 +39,8 @@ object ShaderCompat {
         active = current
         legacyFrame = config.forceLegacyPipelines.get()
         postShaderFrame = config.shaderCompat.get() && !legacyFrame && current
+        bloomFrame = !legacyFrame && config.sceneMaterials.get() && config.particleBloom.get() &&
+            ClientParticleEngine.instance()?.hasBloomEmitter() == true
         IrisParticlePrograms.refresh(postShaderFrame)
         DistantTerrainDepth.beginFrame()
     }
@@ -45,6 +48,8 @@ object ShaderCompat {
     fun legacyPipelines(): Boolean = legacyFrame
 
     fun postShaderParticles(): Boolean = postShaderFrame
+
+    internal fun bloomNeedsSortedGeometry(): Boolean = bloomFrame
 
     fun useLightPools(): Boolean = ParticleDrawingConfig.CLIENT.shaderLightPools.get() &&
         (postShaderFrame || legacyFrame)

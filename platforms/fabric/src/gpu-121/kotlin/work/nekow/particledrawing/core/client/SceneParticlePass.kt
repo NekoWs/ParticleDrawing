@@ -4,7 +4,6 @@ import com.mojang.blaze3d.vertex.BufferBuilder
 import com.mojang.blaze3d.vertex.ByteBufferBuilder
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.VertexFormat
-import com.mojang.blaze3d.vertex.VertexSorting
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.culling.Frustum
@@ -40,16 +39,18 @@ object SceneParticlePass {
     ) {
         if (ShaderCompat.legacyPipelines()) return
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
-        val postShader = ShaderCompat.postShaderParticles()
         val useOit = ParticleOitPass.enabled()
         val oitParticles = linkedMapOf<Layer, MutableList<BridgeParticle>>()
         val sceneParticles = linkedMapOf<Layer, MutableList<BridgeParticle>>()
         ClientParticleEngine.instance()?.forEachBridgeParticle { particle ->
             if (!frustum.isVisible(particle.getRenderBoundingBox(tick))) return@forEachBridgeParticle
             when {
-                particle.throughBlocks || sceneMaterials && particle.deferredSceneMaterial() || postShader && particle.postShaderAdditive() -> {
-                    val refractive = sceneMaterials && particle.sceneMaterial.distortion > 0f
-                    val layer = Layer(particle.sceneTexture(), particle.sceneAdditive, particle.throughBlocks, refractive = refractive)
+                particle.deferredThroughBlocks() || particle.deferredSceneMaterial() ||
+                    particle.postShaderAdditive() || particle.deferredSortedAlpha(tick) -> {
+                    val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
+                    val additive = particle.sceneAdditive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
+                    val opaque = particle.sceneOpaque(tick) && material.distortion == 0f && material.depthFade == 0f
+                    val layer = Layer(particle.sceneTexture(), additive, particle.throughBlocks, opaque, refractive = material.distortion > 0f)
                     sceneParticles.getOrPut(layer, ::arrayListOf).add(particle)
                 }
                 useOit && particle.weightedAlpha(tick) -> {
@@ -58,7 +59,7 @@ object SceneParticlePass {
                 }
                 particle.deferredDistantDepth() -> {
                     val additive = particle.sceneAdditive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
-                    val opaque = !particle.sceneAdditive && !particle.weightedAlpha(tick)
+                    val opaque = particle.sceneOpaque(tick)
                     val layer = Layer(particle.sceneTexture(), additive, opaque = opaque)
                     sceneParticles.getOrPut(layer, ::arrayListOf).add(particle)
                 }
@@ -87,14 +88,14 @@ object SceneParticlePass {
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, GlParticlePasses.sceneVertexFormat)
                 particles.forEach { particle ->
                     val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
-                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick, scenePass = true)
+                    particle.renderGeometry(SceneParticleVertices(builder, material), camera, tick, scenePass = true,
+                        forceScene = particle.deferredSceneMaterial() || particle.deferredSortedAlpha(tick))
                 }
                 builder.build()?.let { mesh ->
                     val emissive = sceneMaterials && particles.any { it.sceneMaterial.emission > 0f }
                     val depthFade = sceneMaterials && particles.any { it.sceneMaterial.depthFade > 0f }
                     scene += GlParticleBatch(texture, mesh, layer.additive, layer.throughBlocks, layer.opaque,
                         emissive, layer.refractive, depthFade)
-                    if (!layer.opaque) mesh.sortQuads(buffer, VertexSorting.DISTANCE_TO_ORIGIN)
                 }
             }
             submitted = true

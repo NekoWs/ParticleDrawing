@@ -27,7 +27,7 @@ vec3 sampleRefraction(vec2 uv, vec2 offset, bool reversedDepth) {
 
 vec4 sampleParticleScene(vec4 mask, vec4 color, vec4 material, vec3 tint, mat4 projection, bool zeroToOne) {
     color.a *= particleDepthFade(material.x, projection, zeroToOne);
-    if (color.a <= 0.003) discard;
+    if (color.a <= 0.001) discard;
     if (material.y > 0.0) {
         vec2 size = vec2(textureSize(SceneDepth, 0));
         vec2 uv = gl_FragCoord.xy / size;
@@ -43,12 +43,13 @@ vec4 sampleParticleScene(vec4 mask, vec4 color, vec4 material, vec3 tint, mat4 p
     return color;
 }
 
-vec4 particleEmission(vec4 mask, vec4 color, vec4 material, float emission, mat4 projection, bool zeroToOne) {
-    float strength = mask.a * color.a * particleDepthFade(material.x, projection, zeroToOne) * emission;
-    if (strength <= 0.0) discard;
+vec4 particleEmission(vec4 mask, vec4 color, vec4 material, float emission, mat4 projection, bool zeroToOne, bool additive) {
+    float alpha = mask.a * color.a * particleDepthFade(material.x, projection, zeroToOne);
+    if (alpha <= 0.001) discard;
     // The red/green channels of a refractive texture encode direction.
     vec3 textureColor = material.y > 0.0 ? vec3(1.0) : mask.rgb;
-    return vec4(textureColor * color.rgb * strength, 0.0);
+    vec3 radiance = textureColor * color.rgb * emission;
+    return additive ? vec4(radiance * alpha, 0.0) : vec4(radiance, alpha);
 }
 
 #endif

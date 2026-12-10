@@ -81,6 +81,21 @@ class ParticleScalingTest {
     }
 
     @Test
+    fun ballisticInvalidStateKeepsItsFiniteBirthAndNeighboringShots() {
+        val recipe = ParticleRecipe(ParticleSampling.count(3), rate = 3, lifetime = 15, visual = look,
+            birth = mapOf(
+                "pos.x" to "i == 0 ? pow(-0.01, 2.2) : i",
+                "velocity.x" to "i == 1 ? sqrt(-1) : 0",
+                "scale" to "exp(1000)",
+            ))
+        val shots = ParticleRecipeExecution.bake(recipe, RecipeAnchor(Vec3.ZERO))
+        assertEquals(listOf(1.0, 2.0), shots.map { it.position.x })
+        assertEquals(listOf(true, false), shots.map { it.birthOnly })
+        assertEquals(listOf(Vec3.ZERO, Vec3.ZERO), shots.map { it.velocity })
+        assertEquals(listOf(Float.MAX_VALUE, Float.MAX_VALUE), shots.map { it.scale })
+    }
+
+    @Test
     fun instancedStrandsAcceptEditableFullBrightBursts() {
         val anchor = RecipeAnchor(Vec3.ZERO)
         val ribbon = ParticleRecipe(ParticleSampling.count(8), strandSamples = 4, visual = look,

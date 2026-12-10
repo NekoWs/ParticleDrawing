@@ -9,6 +9,7 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.render.RibbonHistory
+import work.nekow.particledrawing.render.ParticleOutput
 
 internal data class RecipeLook(val visual: ParticleVisual, val curve: ParticleLifeCurve?)
 
@@ -35,7 +36,7 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
 
     private class Member(
         val id: Long, val look: RecipeLook, val decal: RecipeDecal?, val history: RibbonHistory?,
-        var position: Vec3,
+        var position: Vec3, var invalidPosition: Boolean = false,
     )
 
     private class Detached(val sample: RecipeParticleSample, val history: RibbonHistory, val tick: Long)
@@ -60,7 +61,7 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
         for (dead in source.removedParticles) {
             val member = members.remove(dead) ?: continue
             val history = member.history
-            if (history?.hasPath() == true && member.look.visual.trailStyle.lingerTicks > 0) {
+            if (!member.invalidPosition && history?.hasPath() == true && member.look.visual.trailStyle.lingerTicks > 0) {
                 if (detached.size == MAX_DETACHED) detached.remove(detached.keys.first())
                 detached[member.id] = Detached(sample(dead, member, hidden = false), history, runtime.ticks)
             }
@@ -69,18 +70,23 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
         val look = RecipeLook(source.recipe.visual, source.recipe.lifeCurve)
         for (particle in source.particles) {
             val member = members[particle]
-            if (hidden && member == null) continue
+            if (hidden && member?.invalidPosition != false) continue
             val position = if (hidden) checkNotNull(member).position else source.frameOf(particle).position(particle.x, particle.y, particle.z)
+            val validPosition = ParticleOutput.position(position)
             if (member == null) {
                 val event = particle.event
                 val decal = event?.takeIf { it.decalRadius > 0.0 }?.let {
                     RecipeDecal(it.position, it.normal, it.decalRadius, it.wrapDecal)
                 }
-                val history = look.visual.trailTicks.takeIf { it > 0 }?.let { RibbonHistory(it, position) }
-                members[particle] = Member(nextId++, look, decal, history, position)
-            } else {
+                val initial = if (validPosition) position else Vec3.ZERO
+                val history = look.visual.trailTicks.takeIf { it > 0 }?.let { RibbonHistory(it, initial) }
+                members[particle] = Member(nextId++, look, decal, history, initial, invalidPosition = !validPosition)
+            } else if (validPosition) {
                 member.position = position
-                member.history?.record(position)
+                if (member.invalidPosition) member.history?.reset(position) else member.history?.record(position)
+                member.invalidPosition = false
+            } else {
+                member.invalidPosition = true
             }
         }
     }
@@ -89,7 +95,7 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
         val hidden = runtime.recipe.follow && runtime.frame == null
         val samples = ArrayList<RecipeParticleSample>(members.size + detached.size)
         for ((particle, member) in members) {
-            if (!particle.alive) continue
+            if (!particle.alive || member.invalidPosition) continue
             val row = sample(particle, member, hidden && particle.event == null)
             samples += if (includeHistory) row.copy(history = member.history?.oldestFirst().orEmpty()) else row
         }
@@ -113,7 +119,7 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
     /** 服务端投递首帧时按需读取。历史仍归当前模拟线程所有。 */
     fun activeTrails(): Map<Long, RibbonHistory> = buildMap {
         for ((particle, member) in members) {
-            if (particle.alive && member.history != null) put(member.id, member.history)
+            if (particle.alive && !member.invalidPosition && member.history != null) put(member.id, member.history)
         }
         for ((id, tail) in detached) put(id, tail.history)
     }
