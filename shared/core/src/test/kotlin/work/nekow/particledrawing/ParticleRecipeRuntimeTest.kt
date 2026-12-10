@@ -121,7 +121,7 @@ class ParticleRecipeRuntimeTest {
 
     @Test fun `数值内核保持向量与条件表达式逐刻结果一致`() {
         val outputs = linkedMapOf(
-            "pos" to "vec3(sampled, phase, 0)",
+            "pos" to "vec3(sampled, phase, -0.0).rotateX(phase).rotateY(-phase).rotateZ(sampled)",
             "color" to "phase > 1 && phase < 3 ? tint : vec3(0.2, 0.3, 0.4)",
         )
         val spec = recipe(count = 3, rate = 3).copy(

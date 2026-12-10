@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.api
 
+import work.nekow.particledrawing.animation.recipe.RecipeNumericProgram
 import work.nekow.particledrawing.animation.script.BuiltinRegistry
 import work.nekow.particledrawing.animation.script.CommandFormulaNames
 import work.nekow.particledrawing.animation.script.bindFormulaMembers
@@ -40,6 +41,18 @@ internal data class CurveSampling(
         }
     }
 
+    private val node by lazy {
+        formula {
+            parseExpression(expression).bindFormulaMembers(
+                methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) },
+            ) { path, origin ->
+                // Adaptive probes have a parameter but no final index or sample count.
+                CommandFormulaNames.bind(path, origin, mapOf("sample.u" to "u", "time.ms" to "t"), clock = "t")
+            }
+        }
+    }
+    private val numeric by lazy { RecipeNumericProgram.compileCurve(node) }
+
     val initial by lazy { Cursor(this, emptyList()).sample(0.0) }
     fun cursor(): Cursor = Cursor(this, initial.seeds.map { it.u })
 
@@ -48,34 +61,30 @@ internal data class CurveSampling(
     /** Parameter indices stay in insertion order; only interval traversal uses sorted parameters. */
     class Cursor internal constructor(private val sampling: CurveSampling, initial: List<Double>) {
         private val parameters = ArrayList(initial)
-        private val runner = formula {
-            val node = parseExpression(sampling.expression).bindFormulaMembers(
-                methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) },
-            ) { path, origin ->
-                // Adaptive probes have a parameter but no final index or sample count.
-                CommandFormulaNames.bind(path, origin, mapOf("sample.u" to "u", "time.ms" to "t"), clock = "t")
-            }
-            ScriptRuntime.ExpressionRunner(node)
-        }
+        private val numeric = sampling.numeric
+        private val inputs = DoubleArray(2)
+        private val output = DoubleArray(3)
+        private val runner by lazy(LazyThreadSafetyMode.NONE) { ScriptRuntime.ExpressionRunner(sampling.node) }
         private val variables = hashMapOf<String, Any?>()
         private val context = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, variables)
 
         fun sample(timeMs: Double): Frame {
             context.t = timeMs
             variables["t"] = timeMs
-            val evaluated = HashMap<Double, Vec3>()
-            fun point(u: Double): Vec3 = evaluated.getOrPut(u) { evaluate(u) }
-            val limited = when (val strategy = sampling.strategy) {
+            inputs[1] = timeMs
+            return when (val strategy = sampling.strategy) {
                 is Fixed -> {
                     if (parameters.isEmpty()) seed(strategy.limit)
-                    false
+                    Frame(parameters.mapIndexed { index, u -> ParticleSeed(evaluate(u), u = u, localIndex = index) }, false)
                 }
                 is Adaptive -> {
+                    val evaluated = HashMap<Double, Vec3>()
+                    fun point(u: Double): Vec3 = evaluated.getOrPut(u) { evaluate(u) }
                     if (parameters.isEmpty()) seed(minOf(INITIAL_SEGMENTS + 1, strategy.limit))
-                    refine(strategy, ::point)
+                    val limited = refine(strategy, ::point)
+                    Frame(parameters.mapIndexed { index, u -> ParticleSeed(point(u), u = u, localIndex = index) }, limited)
                 }
             }
-            return Frame(parameters.mapIndexed { index, u -> ParticleSeed(point(u), u = u, localIndex = index) }, limited)
         }
 
         private fun seed(count: Int) {
@@ -117,20 +126,27 @@ internal data class CurveSampling(
         }
 
         private fun evaluate(u: Double): Vec3 {
+            if (numeric != null) {
+                inputs[0] = u
+                try {
+                    numeric.run(inputs, output)
+                    return checkedPosition(output[0], output[1], output[2])
+                } catch (_: ArithmeticException) {
+                    // The interpreter identifies the original failing operation.
+                }
+            }
             variables["u"] = u
             val value = requireNotNullLocalized(formula { runner.evalAny(context) } as? ScriptVec3) {
                 translation("error.recipe.curve_expression")
             }
-            requireLocalized(value.x.toFloat().isFinite() && value.y.toFloat().isFinite() && value.z.toFloat().isFinite()) {
-                translation("error.recipe.curve_expression")
-            }
-            return Vec3(value.x, value.y, value.z)
+            return checkedPosition(value.x, value.y, value.z)
         }
 
-        private inline fun <T> formula(action: () -> T): T = try {
-            action()
-        } catch (error: ScriptException) {
-            throw LocalizedArgumentException(translation("error.expression.formula_field", "sample curve", error.message), error)
+        private fun checkedPosition(x: Double, y: Double, z: Double): Vec3 {
+            requireLocalized(x.toFloat().isFinite() && y.toFloat().isFinite() && z.toFloat().isFinite()) {
+                translation("error.recipe.curve_expression")
+            }
+            return Vec3(x, y, z)
         }
     }
 
@@ -140,5 +156,11 @@ internal data class CurveSampling(
         const val DEFAULT_DURATION = 80
         private const val INITIAL_SEGMENTS = 32
         private const val PROBE_FRACTION = 0.3819660112501051
+
+        private inline fun <T> formula(action: () -> T): T = try {
+            action()
+        } catch (error: ScriptException) {
+            throw LocalizedArgumentException(translation("error.expression.formula_field", "sample curve", error.message), error)
+        }
     }
 }

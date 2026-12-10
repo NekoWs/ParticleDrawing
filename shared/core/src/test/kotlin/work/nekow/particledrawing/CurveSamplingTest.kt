@@ -4,8 +4,11 @@ import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.CurveSampling
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ProceduralSamples
+import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -84,6 +87,15 @@ class CurveSamplingTest {
         assertTrue(runtime.particles.all { it.y == 9950.0 && it.lifetime == 1 })
         runtime.tick()
         assertTrue(runtime.finished)
+    }
+
+    @Test
+    fun compiledCurveReportsTheOriginalFormulaError() {
+        val curve = CurveSampling("vec3(u, t / (u - 1), 0)", CurveSampling.Fixed(3), live = true, duration = 5)
+        val failure = assertFailsWith<LocalizedArgumentException> { curve.initial }
+        assertEquals("particledrawing.error.expression.formula_field", failure.text.key)
+        assertEquals("sample curve", failure.text.arguments[0])
+        assertContains(failure.text.arguments[1].toString(), "division by zero")
     }
 
     private fun runtime(samples: CurveSampling, configure: ParticleRecipe.() -> ParticleRecipe = { this }): RecipeRuntime {

@@ -38,7 +38,16 @@ internal class RecipeNumericCompiler(
     private var sampleSlots = 0
     private var inputMask = 0
 
-    fun compile(): RecipeNumericProgram? = try {
+    fun compileCurve(node: Node): RecipeNumericStage? = compiling {
+        bindings["u"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 0)))
+        bindings["t"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 1)))
+        val position = update.expression(node)
+        if (position.shape != Shape.VECTOR) unsupported()
+        for ((index, part) in position.parts.withIndex()) update.store(OUTPUTS, index, part)
+        update.finish()
+    }
+
+    fun compile(): RecipeNumericProgram? = compiling {
         RecipeNumericProgram.INPUTS.forEachIndexed { slot, name ->
             bindings[name] = Value(Shape.NUMBER, listOf(Operand {
                 inputMask = inputMask or (1 shl slot)
@@ -84,6 +93,10 @@ internal class RecipeNumericCompiler(
             shared.finish(), group.finish(), sample.finish(), update.finish(),
             sharedSlots, groupSlots, groupStride, sampleSlots, inputMask,
         )
+    }
+
+    private inline fun <T> compiling(compile: () -> T): T? = try {
+        compile()
     } catch (_: UnsupportedFormula) {
         null
     } catch (_: org.objectweb.asm.MethodTooLargeException) {
@@ -327,6 +340,9 @@ internal class RecipeNumericCompiler(
         }
 
         private fun method(node: MethodNode): Value {
+            when (node.method) {
+                "rotateX", "rotateY", "rotateZ" -> return rotate(node)
+            }
             if (node.method != "lerp" || node.args.size != 2) unsupported()
             val (to, fraction) = node.args.map(::expression)
             val from = expression(node.obj)
@@ -337,6 +353,33 @@ internal class RecipeNumericCompiler(
                     invokeMath("lerp", 3, MATH)
                 }
             })
+        }
+
+        private fun rotate(node: MethodNode): Value {
+            val angle = expression(node.args.singleOrNull() ?: unsupported())
+            val vector = expression(node.obj)
+            if (vector.shape != Shape.VECTOR || angle.shape != Shape.NUMBER) unsupported()
+            val (x, y, z) = vector.parts
+            val c = emitValue { angle.load(code); invokeMath("cos", 1, JAVA_MATH) }
+            val s = emitValue { angle.load(code); invokeMath("sin", 1, JAVA_MATH) }
+            fun combine(a: Operand, b: Operand, d: Operand, e: Operand, op: Int, negateFirst: Boolean = false): Operand =
+                emitValue {
+                    a.load(code)
+                    if (negateFirst) code.visitInsn(DNEG)
+                    b.load(code)
+                    code.visitInsn(DMUL)
+                    d.load(code)
+                    e.load(code)
+                    code.visitInsn(DMUL)
+                    code.visitInsn(op)
+                }
+            val parts = when (node.method) {
+                "rotateX" -> listOf(x, combine(y, c, z, s, DSUB), combine(y, s, z, c, DADD))
+                "rotateY" -> listOf(combine(x, c, z, s, DADD), y, combine(x, s, z, c, DADD, negateFirst = true))
+                "rotateZ" -> listOf(combine(x, c, y, s, DSUB), combine(x, s, y, c, DADD), z)
+                else -> unsupported()
+            }
+            return Value(Shape.VECTOR, parts)
         }
 
         private fun invokeMath(name: String, arity: Int, owner: String) =

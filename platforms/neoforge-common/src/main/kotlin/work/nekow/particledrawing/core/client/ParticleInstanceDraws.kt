@@ -212,6 +212,8 @@ internal object ParticleInstanceDraws {
     private val available = ArrayDeque<Block>()
     private val sample = Sample()
     private val transparent = arrayListOf<Ordered>()
+    private var transparentDirty = true
+    private var transparentRuns: TransparentInstanceRuns? = null
     private val depthOrder = Comparator<Ordered> { a, b ->
         val depth = java.lang.Double.compare(b.depth, a.depth)
         if (depth == 0) a.id.compareTo(b.id) else depth
@@ -264,6 +266,7 @@ internal object ParticleInstanceDraws {
             if (sample.blend == Blend.ALPHA) batch.transparent += Ordered(page, block.count, sample, bridge.particleId)
             if (strand) block.appendStrand(sample, bridge, key.origin) else block.append(sample, key.origin)
         }
+        if (batch.transparent.isNotEmpty()) invalidateTransparent()
     }
 
     private fun cell(coordinate: Double) = floor(coordinate / 256.0 + 0.5) * 256.0
@@ -284,21 +287,31 @@ internal object ParticleInstanceDraws {
             }
         }
         submitUnordered(Blend.OPAQUE)
-        transparent.clear()
-        for (batch in batches) transparent.addAll(batch.transparent)
+        if (transparentDirty) {
+            for (batch in batches) transparent.addAll(batch.transparent)
+            transparentDirty = false
+        }
         if (transparent.isNotEmpty()) {
             val viewX = matrix.m02()
             val viewY = matrix.m12()
             val viewZ = matrix.m22()
+            var previous: Ordered? = null
+            var needsSort = false
             for (entry in transparent) {
                 val x = entry.x + entry.dx * partialTick - camera.x
                 val y = entry.y + entry.dy * partialTick - camera.y
                 val z = entry.z + entry.dz * partialTick - camera.z
                 entry.depth = -(viewX * x + viewY * y + viewZ * z)
+                if (!needsSort && previous != null && depthOrder.compare(previous, entry) > 0) needsSort = true
+                previous = entry
             }
-            transparent.sortWith(depthOrder)
+            if (needsSort) {
+                transparent.sortWith(depthOrder)
+                transparentRuns = null
+                recycleCompactPages()
+            }
             if (shouldCompactTransparent()) {
-                compactTransparent()
+                if (compactPages.isEmpty()) compactTransparent()
                 for (page in compactPages) submit(page, null, page.block.count)
             } else {
                 var page = transparent.first().page
@@ -323,18 +336,20 @@ internal object ParticleInstanceDraws {
 
     private fun shouldCompactTransparent(): Boolean {
         if (transparent.size < CAPACITY * 2) return false
-        val runs = TransparentInstanceRuns(CAPACITY)
-        var previous: Page? = null
-        for (entry in transparent) {
-            val page = entry.page
-            val material = page.key.material
-            val geometry = (material.model?.faces?.size ?: 0) + if (material.strand) 1 else 0
-            runs.add(
-                newSource = previous !== page,
-                newKey = previous !== page && previous?.key != page.key,
-                geometry = geometry,
-            )
-            previous = page
+        val runs = transparentRuns ?: TransparentInstanceRuns(CAPACITY).also {
+            var previous: Page? = null
+            for (entry in transparent) {
+                val page = entry.page
+                val material = page.key.material
+                val geometry = (material.model?.faces?.size ?: 0) + if (material.strand) 1 else 0
+                it.add(
+                    newSource = previous !== page,
+                    newKey = previous !== page && previous?.key != page.key,
+                    geometry = geometry,
+                )
+                previous = page
+            }
+            transparentRuns = it
         }
         val compact = runs.shouldPack(ParticleGeometryBudget.remaining)
         if (ParticleDrawingConfig.CLIENT.debugLogFps.get()) {
@@ -352,7 +367,6 @@ internal object ParticleInstanceDraws {
 
     /** 把深度顺序中相邻且同材质、同原点的实例连续写入页。 */
     private fun compactTransparent() {
-        recycleCompactPages()
         var current: Page? = null
         for (entry in transparent) {
             val key = entry.page.key
@@ -386,11 +400,10 @@ internal object ParticleInstanceDraws {
             batch.offered.clear()
             batch.appearanceChanged = false
         }
-        transparent.clear()
-        recycleCompactPages()
     }
 
     private fun recyclePages(batch: Batches) {
+        if (batch.transparent.isNotEmpty()) invalidateTransparent()
         for (blocks in batch.pages.values) for (page in blocks) {
             page.block.reset()
             available.addLast(page.block)
@@ -398,6 +411,13 @@ internal object ParticleInstanceDraws {
         batch.pages.clear()
         batch.transparent.clear()
         batch.data.reset()
+    }
+
+    private fun invalidateTransparent() {
+        transparent.clear()
+        transparentDirty = true
+        transparentRuns = null
+        recycleCompactPages()
     }
 
     fun close() {
@@ -408,8 +428,6 @@ internal object ParticleInstanceDraws {
             recyclePages(batch)
             batch.data.close()
         }
-        transparent.clear()
-        recycleCompactPages()
         compactData.close()
         for (block in available) block.close()
         available.clear()

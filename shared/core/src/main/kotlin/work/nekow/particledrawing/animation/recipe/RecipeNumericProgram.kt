@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.animation.recipe
 
+import work.nekow.particledrawing.animation.script.Node
 import work.nekow.particledrawing.animation.script.RandState
 import work.nekow.particledrawing.animation.script.clampNum
 import work.nekow.particledrawing.animation.script.jsRound
@@ -8,6 +9,10 @@ import kotlin.math.floor
 
 internal fun interface RecipeNumericStage {
     fun run(inputs: DoubleArray, shared: DoubleArray, group: DoubleArray, sample: DoubleArray, outputs: DoubleArray)
+}
+
+internal fun interface RecipeNumericCurve {
+    fun run(inputs: DoubleArray, outputs: DoubleArray)
 }
 
 /** Scratch space belongs to one runtime. The sampled values belong to their particle and plan. */
@@ -90,8 +95,17 @@ internal class RecipeNumericProgram(
         fun compile(
             lets: List<RecipeNumericCompiler.NumericLet>,
             outputs: List<RecipeExpressions.OutputGroup>,
-        ): RecipeNumericProgram? = try {
+        ): RecipeNumericProgram? = loadKernel {
             RecipeNumericCompiler(lets, outputs).compile()
+        }
+
+        fun compileCurve(node: Node): RecipeNumericCurve? = loadKernel {
+            val stage = RecipeNumericCompiler(emptyList(), emptyList()).compileCurve(node) ?: return@loadKernel null
+            RecipeNumericCurve { inputs, output -> stage.run(inputs, EMPTY, EMPTY, EMPTY, output) }
+        }
+
+        private inline fun <T> loadKernel(compile: () -> T): T? = try {
+            compile()
         } catch (_: LinkageError) {
             // Standalone hosts may omit the bytecode library.
             null
