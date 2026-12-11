@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 38" fill="none" stroke-width="3" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="top"><stop stop-color="#ff869d"/><stop offset=".5" stop-color="#fff5ae"/><stop offset="1" stop-color="#8bf7a5"/></linearGradient>
+    <linearGradient id="side" x2="0" y2="1"><stop stop-color="#ff819b"/><stop offset=".5" stop-color="#c698eb"/><stop offset="1" stop-color="#83baff"/></linearGradient>
+    <linearGradient id="right" x2="0" y2="1"><stop stop-color="#8cf691"/><stop offset="1" stop-color="#78bcf9"/></linearGradient>
+    <linearGradient id="inside"><stop stop-color="#ff8d9d"/><stop offset=".5" stop-color="#fff7fd"/><stop offset="1" stop-color="#96f496"/></linearGradient>
+    <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#fbfaff"/><stop offset="1" stop-color="#81bbff"/></linearGradient>
+  </defs>
+  <path fill="#1c2031" stroke="none" d="M18 2 33 10.5V27L18 36 3 27V10.5Z"/>
+  <g stroke-linecap="round">
+    <path stroke="url(#side)" d="M3 10.5V27L18 36"/>
+    <path stroke="url(#right)" d="M33 10.5V27L18 36"/>
+    <path stroke="url(#top)" d="M3 10.5 18 2 33 10.5"/>
+    <path stroke="url(#edge)" d="M18 19 18.01 36"/>
+    <path stroke="url(#inside)" d="M3 10.5 18 19 33 10.5"/>
+  </g>
+</svg>

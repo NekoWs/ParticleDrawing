@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 109 12.75">
+  <title>ParticleDrawing</title>
+  <defs>
+    <linearGradient id="spectrum">
+      <stop stop-color="#ff99be"/>
+      <stop offset=".16" stop-color="#ffbdac"/>
+      <stop offset=".31" stop-color="#fff1ae"/>
+      <stop offset=".45" stop-color="#baf6be"/>
+      <stop offset=".58" stop-color="#8eefe0"/>
+      <stop offset=".73" stop-color="#91d8ff"/>
+      <stop offset=".88" stop-color="#b3b3ff"/>
+      <stop offset="1" stop-color="#e5b0ff"/>
+    </linearGradient>
+    <path id="a" fill-rule="evenodd" d="M1 3H6V4H7V10H1V9H0V6H1V5.5H5V4.5H1ZM2 7V8.5H5V7Z"/>
+    <path id="r" d="M0 3H2V4H3V3H6V5H3V6H2V10H0Z"/>
+    <path id="i" d="M0 0H2V2H0ZM0 3H2V10H0Z"/>
+    <g id="letters" fill-rule="evenodd">
+      <path d="M0 0H7V1H8V6H7V7H2V10H0ZM2 2V5H6V2Z"/>
+      <use xlink:href="#a" x="9"/>
+      <use xlink:href="#r" x="17"/>
+      <path transform="translate(24)" d="M1 1H3V3H5.5V5H3V8H5.5V10H2V9H1V5H0V3H1Z"/>
+      <use xlink:href="#i" x="31"/>
+      <path transform="translate(34.5)" d="M1 3H6V4H7V5.5H5V5H2V8H5V7.5H7V9H6V10H1V9H0V4H1Z"/>
+      <path transform="translate(43)" d="M0 0H2V8H3V10H1V9H0Z"/>
+      <path transform="translate(47)" d="M1 3H6V4H7V7.25H2V8.5H6.5V10H1V9H0V4H1ZM2 4.5V5.75H5V4.5Z"/>
+      <path transform="translate(55.5)" d="M0 0H6V1H7V2H8V8H7V9H6V10H0ZM2 2V8H5V7H6V3H5V2Z"/>
+      <use xlink:href="#r" x="65"/>
+      <use xlink:href="#a" x="72"/>
+      <path transform="translate(80)" d="M0 3H2V8H3V5H5.5V8H6.5V3H8.5V9H7.5V10H5V9H3.5V10H1V9H0Z"/>
+      <use xlink:href="#i" x="90"/>
+      <path transform="translate(93.5)" d="M0 3H6V4H7V10H5V5H2V10H0Z"/>
+      <path transform="translate(102)" d="M1 3H7V11H6V12H.5V10.5H5V9H1V8H0V4H1ZM2 5V7H5V5Z"/>
+    </g>
+    <mask id="type"><use xlink:href="#letters" fill="white"/></mask>
+    <rect id="word" width="109" height="12" fill="url(#spectrum)" mask="url(#type)"/>
+  </defs>
+  <use xlink:href="#word" y=".65" opacity=".5"/>
+  <use xlink:href="#word"/>
+</svg>

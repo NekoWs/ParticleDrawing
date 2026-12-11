@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0b10">
+  <title>ParticleDrawing · Minecraft 粒子特效模组</title>
+  <meta name="description" content="用指令、数据包或模组 API 在 Minecraft 中绘制粒子图形、编排动画。支持 NeoForge 和 Fabric。">
+  <meta property="og:title" content="ParticleDrawing · Minecraft 粒子特效模组">
+  <meta property="og:image" content="https://nekows.github.io/ParticleDrawing/assets/arch.webp">
+  <link rel="icon" href="assets/cube.svg" type="image/svg+xml">
+  <link rel="preload" as="font" href="assets/font/pixel.woff2" type="font/woff2" crossorigin>
+  <link rel="preload" as="image" href="assets/arch.webp">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="site.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="spark" viewBox="0 0 16 16">
+      <path d="M7 0h2v4h2v2h2v1h3v2h-3v1h-2v2H9v4H7v-4H5v-2H3V9H0V7h3V6h2V4h2Z"/>
+    </symbol>
+    <symbol id="github" viewBox="0 0 24 24">
+      <path d="M12 .3a12 12 0 0 0-3.79 23.39c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.84 2.8 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.46-1.33-5.46-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.17 0 0 1.01-.32 3.3 1.23a11.49 11.49 0 0 1 6 0c2.29-1.55 3.29-1.23 3.29-1.23.66 1.65.24 2.87.12 3.17a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.38.81 1.11.81 2.23v3.3c0 .32.22.7.82.58A12 12 0 0 0 12 .3Z"/>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 16 16">
+      <path d="M4 2h10v10h-2V6h-2V4H4zM9 5h2v2H9zM7 7h2v2H7zM5 9h2v2H5zM3 11h2v2H3z"/>
+    </symbol>
+    <symbol id="down" viewBox="0 0 20 20">
+      <path d="M9 1h2v10h2V9h2V7h2v3h-2v2h-2v2h-2v2H9v-2H7v-2H5v-2H3V7h2v2h2v2h2ZM1 14h2v3h14v-3h2v5H1Z"/>
+    </symbol>
+    <symbol id="play" viewBox="0 0 18 18">
+      <path d="M4 1h2v2h3v2h3v2h3v4h-3v2H9v2H6v2H4Z"/>
+    </symbol>
+    <symbol id="pause" viewBox="0 0 18 18"><path d="M3 2h4v14H3zM11 2h4v14h-4z"/></symbol>
+    <symbol id="copy" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M6 6h13v13H6ZM8 8v9h9V8ZM1 1h13v3h-2V3H3v9h1v2H1Z"/></symbol>
+  </svg>
+  <header>
+    <a class="brand" href="#home"><img src="assets/cube.svg" width="38" height="40" alt="">ParticleDrawing</a>
+    <nav id="nav">
+      <a href="#home" aria-current="location" data-en="Home">首页</a>
+      <a href="#features" data-en="Features">特性</a>
+      <a href="#showcase" data-en="Showcase">展示</a>
+      <a href="https://github.com/NekoWs/ParticleDrawing/tree/master/doc" data-en="Docs">文档</a>
+      <a href="https://github.com/NekoWs/ParticleDrawing/releases" data-en="Changelog">更新日志</a>
+      <a href="#download" data-en="Download">下载</a>
+    </nav>
+    <div class="utilities">
+      <a href="https://github.com/NekoWs/ParticleDrawing" aria-label="GitHub"><svg><use href="#github"/></svg></a>
+      <button type="button" id="language" aria-label="English" lang="en">EN</button>
+      <button type="button" id="menu" aria-label="菜单" data-label="Menu" aria-controls="nav" aria-expanded="false">
+        <svg viewBox="0 0 20 20"><path d="M1 3h18v2H1zM1 9h18v2H1zM1 15h18v2H1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <section id="home">
+      <canvas id="particles" aria-hidden="true"></canvas>
+      <div class="hero-content">
+        <div class="kicker">
+          <svg><use href="#spark"/></svg>
+          Minecraft Particle Mod
+          <svg><use href="#spark"/></svg>
+        </div>
+        <h1><img src="assets/wordmark.svg" width="1090" height="128" alt="ParticleDrawing"></h1>
+        <p data-en="Draw shapes and animate particles in Minecraft with commands, data packs, or code.">用指令、数据包或代码，在 Minecraft 中绘制粒子特效与动画。</p>
+        <div class="actions">
+          <a href="#download" class="button primary">
+            <svg><use href="#down"/></svg><span data-en="Download">下载模组</span>
+          </a>
+          <a href="#showcase" class="button">
+            <svg><use href="#play"/></svg><span data-en="Showcase">查看展示</span>
+          </a>
+        </div>
+        <div class="loaders">
+          <span><svg viewBox="0 0 20 20" class="fabric"><path fill="#b5a88c" d="M2 13 13 2h4l2 2v3L8 18H4l-2-2z"/><path fill="#f4ebd6" d="m2 13 2-2h4l2 2v3l-2 2H4l-2-2zm4-4 2-2h4l2 2v3l-2 2v-3l-2-2zm4-4 2-2h4l2 2v3l-2 2V7l-2-2z"/><path fill="#5a5146" d="M4 13h4v3H4z"/></svg>Fabric</span>
+          <span><svg viewBox="0 0 20 20"><path fill="#ed8d51" d="M1 2h4v2h2v2h6V4h2V2h4v10h-2v3h-3v2H6v-2H3v-3H1Z"/><path fill="#fff0da" d="M1 10h4v2h3v2h4v-2h3v-2h4v3h-2v2h-3v2H6v-2H3v-2H1Z"/><path fill="#2c2433" d="M5 9h2v2H5zm8 0h2v2h-2zm-5 5h4v2H8z"/></svg>NeoForge</span>
+        </div>
+      </div>
+      <button type="button" class="motion" id="motion" aria-label="暂停粒子动画" data-label="Pause particles">
+        <svg><use href="#pause"/></svg>
+      </button>
+    </section>
+
+    <section class="wrap" id="features">
+      <h2><span data-en="Mod Features">模组特性</span></h2>
+      <div class="features">
+        <a class="feature" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md">
+          <svg viewBox="0 0 32 32"><path d="M1 6h30v21H1V6Zm2 2v17h26V8Zm4 4h3v2H7zm3 2h3v2h-3zm3 2h3v2h-3zm-3 2h3v2h-3zm-3 2h3v2H7zm10 0h8v2h-8z" fill-rule="evenodd"/></svg>
+          <h3 data-en="Draw with commands">指令绘图</h3>
+          <p data-en="Start with /pdraw in chat. Draw a circle, write in midair, or build a scene in a data pack.">在聊天栏输入 /pdraw，画出圆环、螺旋或悬空文字。把多条指令写进数据包，就能搭建完整场景。</p>
+          <span class="more"><span data-en="Command guide">指令指南</span><svg><use href="#arrow"/></svg></span>
+        </a>
+        <a class="feature" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md">
+          <svg viewBox="0 0 32 32"><use href="#spark" x="9" y="1" width="22" height="22"/><use href="#spark" x="1" y="17" width="14" height="14"/><path d="M3 4h3v3H3zm21 21h4v4h-4z"/></svg>
+          <h3 data-en="Animate particles">动画编排</h3>
+          <p data-en="Spin a particle group, morph text into a ring, then fade it out. Set the timing of each step on a shared timeline.">让一行文字变成旋转的圆环，再逐渐淡出。把动作串在同一条时间轴上，分别控制每一步的时长。</p>
+          <span class="more"><span data-en="Animation guide">动画指南</span><svg><use href="#arrow"/></svg></span>
+        </a>
+        <a class="feature" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md">
+          <svg viewBox="0 0 32 32"><path d="M8 8h3v3H8zm-3 3h3v3H5zm-3 3h3v4H2zm3 4h3v3H5zm3 3h3v3H8zm13-13h3v3h-3zm3 3h3v3h-3zm3 3h3v4h-3zm-3 4h3v3h-3zm-3 3h3v3h-3zM17 4h3v6h-3zm-2 6h3v6h-3zm-2 6h3v6h-3zm-2 6h3v6h-3z"/></svg>
+          <h3 data-en="Kotlin &amp; Java API">模组开发 API</h3>
+          <p data-en="Attach emitters to entities with Kotlin or Java. The server sends the setup and each client renders the motion.">用 Kotlin 或 Java 把发射器绑定到实体。服务端下发动画配置，客户端逐帧计算并渲染。</p>
+          <span class="more"><span data-en="API reference">API 参考</span><svg><use href="#arrow"/></svg></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="wrap" id="showcase">
+      <h2><span data-en="Particle Showcase">粒子展示</span></h2>
+      <div class="stage" data-state="loading">
+        <iframe id="preview" title="ParticleViewer" tabindex="-1"></iframe>
+        <span class="live">ParticleViewer</span>
+        <div class="status" role="status">
+          <span data-en="Loading preview…">正在载入预览…</span>
+          <button type="button" id="retry" data-en="Preview unavailable · Retry">预览加载失败 · 重试</button>
+        </div>
+        <button type="button" class="motion" id="preview-motion" aria-label="暂停粒子动画" data-label="Pause particles">
+          <svg><use href="#pause"/></svg>
+        </button>
+        <div class="shapes" role="group" aria-label="粒子造型" data-label="Particle shapes">
+          <button type="button" data-shape="cube" data-en="Prism" aria-pressed="true">棱彩方块</button>
+          <button type="button" data-shape="knot" data-en="Torus knot" aria-pressed="false">星轨纽结</button>
+          <button type="button" data-shape="helix" data-en="Double helix" aria-pressed="false">双螺旋</button>
+        </div>
+      </div>
+      <div class="tools">
+        <button type="button" id="copy-scene"><svg><use href="#copy"/></svg><span data-en="Copy game command" aria-live="polite">复制游戏指令</span></button>
+        <a id="viewer-link" href="https://nekows.github.io/ParticleViewer/"><span data-en="Open in ParticleViewer">在 ParticleViewer 中打开</span><svg><use href="#arrow"/></svg></a>
+        <a href="https://modrinth.com/mod/particledrawing/gallery"><span data-en="In-game gallery">实机画面</span><svg><use href="#arrow"/></svg></a>
+      </div>
+    </section>
+
+    <section class="wrap" id="download">
+      <h2><span data-en="Download &amp; Install">下载与安装</span></h2>
+      <p class="versions">Minecraft Java Edition &nbsp; <span>1.21 – 1.21.11 &nbsp; / &nbsp; 26.2 – 26.4</span></p>
+      <div class="actions">
+        <a class="button primary" href="https://modrinth.com/mod/particledrawing/versions"><svg><use href="#down"/></svg>Modrinth</a>
+        <a class="button" href="https://github.com/NekoWs/ParticleDrawing/releases"><svg><use href="#github"/></svg>GitHub Releases</a>
+      </div>
+      <div class="install">
+        <p data-en="Choose the JAR for your game version and loader, then place it in mods/. Fabric also requires Fabric API. Use the same build on the server and all clients.">下载与游戏版本和加载器匹配的 JAR，放入 mods/ 目录。Fabric 还需安装 Fabric API。联机时，服务端和所有客户端请使用同一构建。</p>
+        <p data-en="With commands enabled, face an open area and paste this into chat. A ring of 48 particles will appear four blocks ahead.">开启命令权限，面向空地，在聊天栏输入下方指令。前方四格处就会出现由 48 颗粒子组成的圆环。</p>
+        <div class="command">
+          <code>/pdraw draw circle</code>
+          <button type="button" id="copy-command"><svg><use href="#copy"/></svg><span data-en="Copy" aria-live="polite">复制</span></button>
+        </div>
+      </div>
+      <a class="more" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md"><span data-en="Getting started">快速开始</span><svg><use href="#arrow"/></svg></a>
+    </section>
+  </main>
+  <footer>
+    <a href="#home" class="brand"><img src="assets/cube.svg" width="28" height="30" alt="">ParticleDrawing</a>
+    <span data-en="An unofficial Minecraft mod. Not affiliated with Mojang or Microsoft.">非官方 Minecraft 模组，与 Mojang 和 Microsoft 无关联。</span>
+    <a href="https://github.com/NekoWs/ParticleDrawing/blob/master/LICENSE">Apache-2.0</a>
+  </footer>
+</body>
+</html>
