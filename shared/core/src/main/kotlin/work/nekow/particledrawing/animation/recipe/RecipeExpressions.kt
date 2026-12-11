@@ -693,71 +693,27 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     /** Pure birth-time predicate evaluated over candidates, not installed in the particle runtime. */
     internal class ComposePredicate(
-        definitions: Map<String, String>, predicate: String, private val position: String,
+        definitions: Map<String, String>, predicate: String, position: String,
     ) {
-        private val values = ExpressionValues()
-        private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
-        private val candidateInputs = COMPOSE_SEED.toSet() + COMPOSE_ORDINAL
-        private val condition: ScriptRuntime.ExpressionRunner
-        private val lets: List<StaticLet>
-        private val ordinal: Int
-        private val xyz: IntArray
-        private val readsSeed: Boolean
-
-        init {
-            // Gather only the transitive inputs of the predicate. Other lets can still
-            // animate appearance/position at runtime without entering this static pass.
-            val parsed = hashMapOf<String, Pair<Node, Set<String>>>()
-            fun parse(source: String): Pair<Node, Set<String>> {
-                val node = parseFormula(source, emptyList())
-                val references = linkedSetOf<String>()
-                require(visitFormula(node, { it in definitions || it in candidateInputs || it == "t" },
-                    references = references, bind = values::slot)) {
-                    "compose where: unseeded randomness cannot select points"
-                }
-                return node to references
-            }
-            val root = formulaAt("compose where") {
-                val (node, references) = parse(predicate)
-                val pending = ArrayDeque(references.map { it to false })
-                val checked = hashSetOf<Pair<String, Boolean>>()
-                while (pending.isNotEmpty()) {
-                    val (name, allowTime) = pending.removeLast()
-                    if (name == "t") {
-                        require(allowTime) {
-                            "compose where: predicate must be static; time is only available via first-frame sample.pos"
-                        }
-                    } else if (name in definitions) {
-                        val nextAllowTime = allowTime || name == position
-                        if (checked.add(name to nextAllowTime)) {
-                            val (_, needed) = parsed.getOrPut(name) { parse(definitions.getValue(name)) }
-                            for (reference in needed) pending.addLast(reference to nextAllowTime)
-                        }
-                    }
-                }
-                node
-            }
-            condition = ScriptRuntime.ExpressionRunner(root, ctx, values.items)
-            // Lowering emits definitions in dependency order; sample.pos is appended last.
-            lets = definitions.keys.mapNotNull { name ->
-                parsed[name]?.let { (node, _) -> StaticLet(name, values.slot(name), ScriptRuntime.ExpressionRunner(node, ctx, values.items)) }
-            }
-            ordinal = values.indexOf(COMPOSE_ORDINAL)
-            xyz = COMPOSE_SEED.map(values::indexOf).toIntArray()
-            readsSeed = xyz.any { it >= 0 }
-            values.setNumber(values.indexOf("t"), 0.0)
-        }
+        private val evaluation = ComposeEvaluation(
+            definitions, predicate, "compose where",
+            COMPOSE_SEED.toSet() + COMPOSE_ORDINAL + COMPOSE_PARAMETER, position,
+        )
+        private val ordinal = evaluation.slot(COMPOSE_ORDINAL)
+        private val parameter = evaluation.slot(COMPOSE_PARAMETER)
+        private val xyz = COMPOSE_SEED.map(evaluation::slot).toIntArray()
+        private val readsSeed = xyz.any { it >= 0 }
 
         fun test(index: Int, source: List<ParticleSeed>): Boolean {
-            values.setNumber(ordinal, index.toDouble())
-            if (readsSeed) {
-                val p = source[index % source.size].position
-                values.setNumber(xyz[0], p.x)
-                values.setNumber(xyz[1], p.y)
-                values.setNumber(xyz[2], p.z)
+            evaluation.set(ordinal, index.toDouble())
+            if (parameter >= 0 || readsSeed) {
+                val seed = source[index % source.size]
+                evaluation.set(parameter, seed.u)
+                evaluation.set(xyz[0], seed.position.x)
+                evaluation.set(xyz[1], seed.position.y)
+                evaluation.set(xyz[2], seed.position.z)
             }
-            for ((name, slot, runner) in lets) values.items[slot] = typedLet(name, runner.evalAny(ctx))
-            return when (val result = condition.evalAny(ctx)) {
+            return when (val result = evaluation.evaluate()) {
                 is Boolean -> result
                 is Double -> {
                     require(result.isFinite()) { "compose where: candidate $index produced a non-finite condition" }
@@ -766,12 +722,86 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 else -> throw IllegalArgumentException("compose where: candidate $index must produce a number or boolean")
             }
         }
+    }
+
+    /** Evaluates the authored local curve before offsets and transforms at its initial clock. */
+    internal class ComposeCurveProbe(definitions: Map<String, String>, expression: String) {
+        private val evaluation = ComposeEvaluation(definitions, expression, "compose max_gap", setOf(COMPOSE_PARAMETER))
+        private val parameter = evaluation.slot(COMPOSE_PARAMETER)
+
+        fun point(u: Double): work.nekow.particledrawing.math.Vec3 = formulaAt("compose max_gap") {
+            evaluation.set(parameter, u)
+            val value = evaluation.evaluate()
+            require(value is Vec3 && value.x.toFloat().isFinite() && value.y.toFloat().isFinite() && value.z.toFloat().isFinite()) {
+                "compose max_gap: curve must produce a finite vec3"
+            }
+            work.nekow.particledrawing.math.Vec3(value.x, value.y, value.z)
+        }
+    }
+
+    private class ComposeEvaluation(
+        definitions: Map<String, String>, source: String, field: String,
+        inputs: Set<String>, timeVia: String? = null,
+    ) {
+        private val values = ExpressionValues()
+        private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
+        private val expression: ScriptRuntime.ExpressionRunner
+        private val lets: List<StaticLet>
+
+        init {
+            // Compile only the transitive dependencies of the expression being probed.
+            val parsed = hashMapOf<String, Pair<Node, Set<String>>>()
+            fun parse(expression: String): Pair<Node, Set<String>> {
+                val node = parseFormula(expression, emptyList())
+                val references = linkedSetOf<String>()
+                require(visitFormula(node, { it in definitions || it in inputs || it == "t" },
+                    references = references, bind = values::slot)) {
+                    "$field: unseeded randomness cannot be sampled"
+                }
+                return node to references
+            }
+            val root = formulaAt(field) {
+                val (node, references) = parse(source)
+                val pending = ArrayDeque(references.map { it to (timeVia == null) })
+                val checked = hashSetOf<Pair<String, Boolean>>()
+                while (pending.isNotEmpty()) {
+                    val (name, allowTime) = pending.removeLast()
+                    if (name == "t") {
+                        require(allowTime) {
+                            "compose where: predicate must be static; time is only available via first-frame sample.pos"
+                        }
+                    } else if (name in definitions) {
+                        val nextAllowTime = allowTime || name == timeVia
+                        if (checked.add(name to nextAllowTime)) {
+                            val (_, needed) = parsed.getOrPut(name) { parse(definitions.getValue(name)) }
+                            for (reference in needed) pending.addLast(reference to nextAllowTime)
+                        }
+                    }
+                }
+                node
+            }
+            expression = ScriptRuntime.ExpressionRunner(root, ctx, values.items)
+            // Lowering emits definitions in dependency order.
+            lets = definitions.keys.mapNotNull { name ->
+                parsed[name]?.let { (node, _) -> StaticLet(name, values.slot(name), ScriptRuntime.ExpressionRunner(node, ctx, values.items)) }
+            }
+            set(slot("t"), 0.0)
+        }
+
+        fun slot(name: String): Int = values.indexOf(name)
+        fun set(slot: Int, value: Double) = values.setNumber(slot, value)
+
+        fun evaluate(): Any? {
+            for ((name, slot, runner) in lets) values.items[slot] = typedLet(name, runner.evalAny(ctx))
+            return expression.evalAny(ctx)
+        }
 
         private data class StaticLet(val name: String, val slot: Int, val runner: ScriptRuntime.ExpressionRunner)
     }
 
     companion object {
         internal const val COMPOSE_ORDINAL = "__pdCandidate"
+        internal const val COMPOSE_PARAMETER = "__pdParameter"
         internal val COMPOSE_SEED = listOf("__pdSeedX", "__pdSeedY", "__pdSeedZ")
         /** let 可以留向量/矩阵，给后面的公式按分量用；其它类型不能继续参与算术。 */
         private fun typedLet(name: String, value: Any?): Any {
@@ -869,6 +899,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                         val callee = node.callee as? VarNode
                         requireLocalized(callee != null) { translation("error.expression.math_call") }
                         requireLocalized(callee.name in FUNCTIONS) { translation("error.expression.unknown_function", callee.name) }
+                        coordinateConstructorArityError(callee.name, node.args.size)?.let {
+                            throw ScriptException(it, node.line, node.col)
+                        }
                         if (callee.name == "random" || callee.name == "rand" && node.args.isEmpty()) deterministic = false
                         node.args.forEach(::visit)
                     }
@@ -933,7 +966,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
 
         /** 命令公式允许调用的函数；必须都是运行时内建里真有的（测试钉着，别只改一边）。 */
-        val FUNCTIONS: Set<String> = setOf("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln", "floor", "ceil", "round", "fract", "pow", "min", "max", "clamp", "map_range", "remap", "int", "float", "bool", "step", "smoothstep", "mod", "noise", "fbm", "rand", "random", "hash", "color", "vec2", "vec3", "vec4", "vec", "mat3", "mat4", "norm", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic")
+        val FUNCTIONS: Set<String> = setOf("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln", "floor", "ceil", "round", "fract", "pow", "min", "max", "clamp", "map_range", "remap", "int", "float", "bool", "step", "smoothstep", "mod", "noise", "fbm", "rand", "random", "hash", "color", "vec2", "vec3", "vec4", "vec", "mat3", "mat4", "polar", "spherical", "norm", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic")
 
         /** 命令公式允许的向量/矩阵方法。 */
         val METHODS: Set<String> = setOf("len", "len2", "normalize", "dot", "cross", "dist", "angleTo", "project", "reflect", "lerp", "rotateX", "rotateY", "rotateZ", "translate", "scale")

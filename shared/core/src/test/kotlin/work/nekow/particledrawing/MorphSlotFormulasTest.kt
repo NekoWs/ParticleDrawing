@@ -13,6 +13,18 @@ import kotlin.test.*
 class MorphSlotFormulasTest {
 
     @Test
+    fun namespacedCoordinateConstructorSamplesPointSetPositions() {
+        val points = MorphSlotFormulas(3, "math.spherical(2,math.pi*u,math.pi/6)").build(0.0).map { it.position }
+        val radius = kotlin.math.sqrt(3.0)
+        assertEquals(3, points.size)
+        for ((point, expected) in points.zip(listOf(Vec3(radius, 1.0, 0.0), Vec3(0.0, 1.0, radius), Vec3(-radius, 1.0, 0.0)))) {
+            assertEquals(expected.x, point.x, 1e-12)
+            assertEquals(expected.y, point.y, 1e-12)
+            assertEquals(expected.z, point.z, 1e-12)
+        }
+    }
+
+    @Test
     fun `按 u 生成一圈槽位且半径一致`() {
         val formulas = MorphSlotFormulas(12, "vec3(cos(u*6.2832)*2, 1, sin(u*6.2832)*2)")
         val slots = formulas.build(0.0)

@@ -1,8 +1,12 @@
 package work.nekow.particledrawing.animation.morph
 
+import work.nekow.particledrawing.animation.script.BuiltinRegistry
+import work.nekow.particledrawing.animation.script.CommandFormulaNames
 import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.script.ScriptRuntime
 import work.nekow.particledrawing.animation.script.Vec3 as ScriptVec3
+import work.nekow.particledrawing.animation.script.bindFormulaMembers
+import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -75,7 +79,10 @@ class MorphSlotFormulas(
     private fun runner(expr: String, field: String): ScriptRuntime.ExpressionRunner {
         requireLocalized(expr.isNotBlank()) { translation("error.morph.empty_formula", field) }
         return try {
-            ScriptRuntime.ExpressionRunner(expr)
+            val root = parseExpression(expr).bindFormulaMembers(
+                methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) },
+            ) { path, node -> CommandFormulaNames.bind(path, node, emptyMap()) }
+            ScriptRuntime.ExpressionRunner(root)
         } catch (e: RuntimeException) {
             throw LocalizedArgumentException(translation("error.morph.invalid_formula", field, e.message), e)
         }

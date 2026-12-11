@@ -117,6 +117,21 @@ class ParticleRecipeCodecTest {
         assertFailsWith<IllegalArgumentException> { source.copy(strandSamples = 5).validate() }
     }
 
+    @Test fun adaptiveComposeRoundTripsItsNonuniformParametersAndFilteredIndices() {
+        val plan = ParticleComposition.parse(
+            "{ draw curve vec3(8 * sample.u * sample.u, 0, 0) where (sample.index >= 1) render points max_gap 0.25 }",
+        )
+        val batch = plan.batches.single()
+        val seeds = batch.resolveSeeds { error("Unexpected point set") }
+        val recipe = assertNotNull(batch.toRecipe(plan.lifetime, seeds))
+        val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe, RecipeAnchor(Vec3.ZERO), burst = true)
+        val decoded = assertNotNull(roundTrip(payload).recipe)
+        decoded.validate()
+        assertEquals(seeds, decoded.seeds)
+        assertEquals(recipe.lets, decoded.lets)
+        assertEquals(recipe.motion, decoded.motion)
+    }
+
     @Test fun largeComposeGeometrySendsOnePositionTableAndPreservesSeedIndices() {
         val batch = ParticleComposition.parse(
             "{ repeat 1024 as row { draw line from 0 0 0 to 2 0 0 render ribbon samples 1024 } }",

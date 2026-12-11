@@ -495,6 +495,7 @@ internal class RecipeNumericCompiler(
                 return Value(shape, args.flatMap { it.parts })
             }
             when (name) {
+                "polar", "spherical" -> return coordinates(name, args)
                 "bool" -> return truthValue(IFNE) { compareToZero(args.singleOrNull() ?: unsupported()) }
                 "float", "int" -> {
                     val arg = args.singleOrNull() ?: unsupported()
@@ -518,6 +519,21 @@ internal class RecipeNumericCompiler(
                 for (arg in args) arg.load(code)
                 invokeMath(function.name, function.arity, function.owner)
             }))
+        }
+
+        private fun coordinates(name: String, args: List<Value>): Value {
+            if (coordinateConstructorArityError(name, args.size) != null || args.any { it.shape != Shape.NUMBER }) unsupported()
+            val r = args[0].parts.single()
+            val (cosTheta, sinTheta) = trigonometry(args[1])
+            var radial = r
+            val y = if (name == "spherical") {
+                val (cosPhi, sinPhi) = trigonometry(args[2])
+                radial = arithmetic(DMUL, r, cosPhi)
+                arithmetic(DMUL, r, sinPhi)
+            } else args.getOrNull(2)?.parts?.single() ?: constant(0.0).parts.single()
+            val x = arithmetic(DMUL, radial, cosTheta)
+            val z = arithmetic(DMUL, radial, sinTheta)
+            return Value(Shape.VEC3, listOf(x, y, z))
         }
 
         private fun method(node: MethodNode): Value {

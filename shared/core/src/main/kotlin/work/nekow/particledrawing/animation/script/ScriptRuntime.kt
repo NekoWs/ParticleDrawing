@@ -1835,6 +1835,15 @@ object ScriptRuntime {
                 "assert" -> { if (!truthy(args[0], n)) throw ScriptException(args.getOrElse(1) { "" }.toString()); 0.0 }
                 "vec2" -> Vec2(num(args[0], "vec2", n), num(args[1], "vec2", n))
                 "vec3", "vec" -> Vec3(num(args[0], "vec3", n), num(args[1], "vec3", n), num(args[2], "vec3", n))
+                "polar", "spherical" -> {
+                    coordinateConstructorArityError(name, args.size)?.let { err(it, n) }
+                    val r = num(args[0], name, n)
+                    val theta = num(args[1], name, n)
+                    val elevation = if (args.size == 3) num(args[2], name, n) else 0.0
+                    val spherical = name == "spherical"
+                    val radial = if (spherical) r * cos(elevation) else r
+                    Vec3(radial * cos(theta), if (spherical) r * sin(elevation) else elevation, radial * sin(theta))
+                }
                 "vec4" -> Vec4(num(args[0], "vec4", n), num(args[1], "vec4", n), num(args[2], "vec4", n), num(args[3], "vec4", n))
                 "mat3" -> {
                     val r0 = args[0] as? Vec3 ?: err("mat3 rows must be vec3", n)
@@ -2032,6 +2041,7 @@ object BuiltinRegistry {
     val names: Set<String> = setOf(
         "print", "assert",
         "vec2", "vec3", "vec4", "vec", "mat3", "mat4",
+        "polar", "spherical",
         "norm",
         "clamp", "map_range", "remap", "int", "float", "bool",
         "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln",
@@ -2043,4 +2053,10 @@ object BuiltinRegistry {
         "unique", "reverse", "sort",
         "morph",
     )
+}
+
+internal fun coordinateConstructorArityError(name: String, count: Int): String? = when {
+    name == "polar" && count !in 2..3 -> "polar requires two or three arguments"
+    name == "spherical" && count != 3 -> "spherical requires three arguments"
+    else -> null
 }

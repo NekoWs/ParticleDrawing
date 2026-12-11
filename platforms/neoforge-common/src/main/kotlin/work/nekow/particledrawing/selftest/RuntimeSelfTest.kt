@@ -294,6 +294,69 @@ object RuntimeSelfTest {
                 }
             }
 
+            check("组合曲线按空间间距采样，保留顺序、颜色和动画寿命") {
+                val name = "adaptive_parity"
+                val root = "pdraw particle compose $name at 10 20 30"
+                // Same raw command and expected samples as ParticleViewer's compose-adaptive test.
+                val command = "$root { let u0 = sample.u; draw curve polar(1, 2 * PI * u0 * u0, time.s) " +
+                    "where (sample.index >= 1) render points max_gap 0.2 { look { color = rgb(sample.u, 0, 1); " +
+                    "alpha = 0.5; } }; life 20; }"
+                try {
+                    if (run("$command dryrun") != 1 || run(command) != 1) return@check false
+                    val draft = CommandParticleRecipes.get(dimension, name)
+                    val recipe = draft.recipe
+                    if (draft.anchor.position != CoreVec3(10.5, 20.0, 30.5) || recipe.lifetime != 20) return@check false
+                    val runtime = work.nekow.particledrawing.animation.recipe.RecipeRuntime(recipe, burst = true)
+                    for (tick in 0..19) {
+                        runtime.tick()
+                        if (tick !in listOf(0, 4, 19)) continue
+                        if (runtime.particles.size != 48) return@check false
+                        for ((index, point) in runtime.particles.withIndex()) {
+                            val u = if (index < 16) (index + 1) / 32.0 else (index + 17) / 64.0
+                            val angle = 2 * kotlin.math.PI * u * u
+                            if (Vec3(point.x, point.y, point.z).distanceTo(
+                                    Vec3(kotlin.math.cos(angle), tick / 20.0, kotlin.math.sin(angle)),
+                                ) > 1e-8 ||
+                                point.value("color.r") != u || point.value("color.g") != 0.0 ||
+                                point.value("color.b") != 1.0 || point.value("color.a") != 0.5
+                            ) return@check false
+                        }
+                    }
+                    runtime.tick()
+                    runtime.particles.isEmpty() &&
+                        "max_gap" in suggest("$root { draw curve polar(1, sample.u) render points ma") &&
+                        run("$root { draw curve vec3(sample.u, 0, 0) render points max_gap 0 }") == 0 &&
+                        run("$root { let bad = sample.count; draw curve vec3(bad, 0, 0) render points max_gap 1 }") == 0
+                } finally {
+                    if (CommandParticleRecipes.find(dimension, name) != null) {
+                        CommandParticleRecipes.remove(dimension, listOf(name))
+                    }
+                }
+            }
+
+            check("坐标公式用于点集与自适应发射器") {
+                val name = "coordinates_parity"
+                val flat = "pdraw particle emitter $name at 0 0 0 " +
+                    "sample curve \"polar(u*u*u,0)\" adaptive max_gap 0.02 limit 34 rate all burst"
+                val pointset = "pdraw particle pointset define $name formula 3 math.spherical(2,math.pi*u,math.pi/6)"
+                try {
+                    if (run(flat) != 1 || run(pointset) != 1) return@check false
+                    val seeds = CommandParticleRecipes.get(dimension, name).recipe.seeds
+                    val points = PointSets.get(level, name).points.points
+                    seeds.size == 34 && seeds.map { it.u } == (0..32).map { it / 32.0 } + 63.0 / 64.0 &&
+                        points.size == 3 && points.withIndex().all { (i, point) ->
+                            val theta = i * kotlin.math.PI / 2
+                            val radial = kotlin.math.sqrt(3.0)
+                            point.distanceTo(CoreVec3(radial * kotlin.math.cos(theta), 1.0, radial * kotlin.math.sin(theta))) < 1e-8
+                        }
+                } finally {
+                    run("pdraw particle pointset delete $name")
+                    if (CommandParticleRecipes.find(dimension, name) != null) {
+                        CommandParticleRecipes.remove(dimension, listOf(name))
+                    }
+                }
+            }
+
             check("组合网格条件采样保留原始序号且不再筛选动画") {
                 val name = "where_grid"
                 val second = "$name.2"

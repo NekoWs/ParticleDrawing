@@ -9,12 +9,44 @@ import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleSeed
 import work.nekow.particledrawing.math.Vec3
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 
 class EmitterFormulaNamespaceTest {
+    @Test
+    fun coordinateConstructorsUseTheSameAxesInBothEvaluators() {
+        val theta = Math.PI / 2
+        val phi = Math.PI / 6
+        val expected = listOf(
+            "polar(r, theta)" to Vec3(2 * cos(theta), 0.0, 2 * sin(theta)),
+            "math.polar(r, theta, phi)" to Vec3(2 * cos(theta), phi, 2 * sin(theta)),
+            "math.spherical(r, theta, phi)" to Vec3(2 * cos(phi) * cos(theta), 2 * sin(phi), 2 * cos(phi) * sin(theta)),
+        )
+        for ((formula, position) in expected) {
+            val recipe = ParticleRecipe(
+                ParticleSampling.count(1),
+                lets = linkedMapOf("r" to "2", "theta" to "PI / 2", "phi" to "PI / 6"),
+                birth = mapOf("pos" to formula),
+                motion = mapOf("pos" to formula),
+            )
+            assertNotNull(RecipeExpressions(recipe).numeric, formula)
+            for (preferFast in listOf(true, false)) {
+                val runtime = RecipeRuntime(recipe, burst = true, preferFast = preferFast)
+                runtime.tick()
+                assertEquals(position, runtime.particles.single().position, "$formula preferFast=$preferFast")
+            }
+        }
+        for (invalid in listOf("polar(2)", "polar(2, 0, 3, 4)", "spherical(2, 0)", "math.spherical(2, 0, 0, 1)")) {
+            assertFailsWith<IllegalArgumentException>(invalid) {
+                RecipeExpressions(ParticleRecipe(ParticleSampling.count(1), birth = mapOf("pos" to invalid)))
+            }
+        }
+    }
+
     @Test
     fun recipeEqualityComparesBooleansWithNumericValues() {
         val samples = ParticleSampling.gridSequence(Vec3(-1.0, 0.0, 0.0), Vec3(1.0, 0.0, 0.0), 1.0)

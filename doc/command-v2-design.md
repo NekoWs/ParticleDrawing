@@ -389,7 +389,9 @@ both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - ag
 
 **已废弃（将在 Release 移除）**：平铺发射器公式中的裸内置读值 `i`、`n`、`u`、`t`、`dt`、`age`、`life`、`progress`、`scale`、`glow`、`light` 只为兼容旧命令保留。新命令用上表的带前缀字段。同名局部变量独立于内置读值，不随兼容别名移除；`PI`、`E`、`TAU` 等固定常量仍不能重新定义。新公式可写 `math.pi`、`math.e` 等显式常量。仅废弃读取别名，不改变赋值目标；例如写入粒子缩放仍用 `scale = ...`。此变更不涉及旧 `.pdraw` 动画脚本。
 
-常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn vec3(cos(math.tau*sample.ordinal/sample.count),0,sin(math.tau*sample.ordinal/sample.count))` 沿圆周采样，`move set velocity.y "0.03 + 0.01*sin(time.ms/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
+常用函数包括 `sin/cos`、`sqrt`、`abs`、`min/max`、`clamp`、`smoothstep`、`rand`、`noise` 和 `vec3`。例如 `spawn polar(1,math.tau*sample.ordinal/sample.count)` 沿圆周采样，`move set velocity.y "0.03 + 0.01*sin(time.ms/200)"` 逐刻调整竖直速度。配方也可从 Kotlin/Java 构造。见 [配方示例](guide.md#配方生命周期)。
+
+`polar(r, theta)` 和 `polar(r, theta, y)` 返回 `vec3(r*cos(theta), y, r*sin(theta))`，省略 `y` 时取 0。`spherical(r, theta, phi)` 返回 `vec3(r*cos(phi)*cos(theta), r*sin(phi), r*cos(phi)*sin(theta))`。`theta` 从 +X 朝 +Z 测量，`phi` 是从 XZ 平面朝 +Y 的仰角，两者均使用弧度。绘制、编排、发射器和公式点集都可使用这两个函数，也可加 `math.` 前缀。
 
 声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。声明名须为裸标识符，可与裸内置读值或函数同名。固定常量不可声明，逐粒子状态名也不能占用粒子输出字段。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
 

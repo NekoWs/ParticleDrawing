@@ -341,6 +341,89 @@ class ParticleCompositionTest {
     }
 
     @Test
+    fun adaptiveCurveKeepsOrderedParametersInBirthAppearanceAndMotion() {
+        val plan = ParticleComposition.parse("""{
+            let u0 = sample.u;
+            draw curve polar(1, 2 * PI * u0 * u0, time.s) where (sample.index >= 1)
+                render points max_gap 0.2 { look { color = rgb(sample.u, 0, 1); alpha = 0.5; } };
+            life 20;
+        }""")
+        val batch = plan.batches.single()
+        val seeds = batch.resolveSeeds { error("pointset not expected") }
+        val parameters = seeds.map { it.u }
+        assertEquals(20, plan.lifetime)
+        assertEquals((1 until batch.samples).toList(), seeds.map { it.localIndex })
+        assertEquals(1.0, parameters.last())
+        assertTrue(parameters.zipWithNext().all { (a, b) ->
+            a < b && 2 * PI * (b * b - a * a) < 0.2001
+        })
+        assertTrue(parameters.zipWithNext().map { (a, b) -> b - a }.distinct().size > 1)
+        val recipe = checkNotNull(batch.toRecipe(plan.lifetime, seeds))
+        assertEquals(20, recipe.lifetime)
+        for (fast in listOf(false, true)) {
+            val runtime = RecipeRuntime(recipe, burst = true, preferFast = fast)
+            runtime.tick()
+            assertEquals(seeds.size, runtime.particles.size)
+            for ((particle, u) in runtime.particles.zip(parameters)) {
+                assertEquals(cos(2 * PI * u * u), particle.x, 1e-9)
+                assertEquals(sin(2 * PI * u * u), particle.z, 1e-9)
+                assertEquals(u, particle.value("color.r"), 1e-9)
+                assertEquals(0.5, particle.value("color.a"), 1e-9)
+            }
+            repeat(3) { runtime.tick() }
+            assertTrue(runtime.particles.all { it.y > 0.0 })
+            assertEquals(parameters, runtime.particles.map { it.seed.u })
+        }
+    }
+
+    @Test
+    fun adaptiveCopiesKeepTheirLocalIndexAndUseTheSameLayout() {
+        val batch = batch("""{
+            repeat 2 as row {
+                draw expr vec3(8 * sample.u * sample.u, time.deltaTicks, 0)
+                    offset local.z (row.index)
+                    where (sample.index >= 1 && sample.u <= 0.5 && sample.pos.y == 1)
+                    render points max_gap 0.25 { look { scale = sample.index; } }
+            }
+        }""")
+        val seeds = batch.resolveSeeds { error("pointset not expected") }
+        assertEquals(seeds, batch.copy().resolveSeeds { error("pointset not expected") })
+        val runtime = runtime(batch)
+        runtime.tick()
+        val copies = runtime.particles.chunked(seeds.size / 2)
+        assertEquals(copies[0].map { it.seed.u }, copies[1].map { it.seed.u })
+        for ((copy, particles) in copies.withIndex()) for ((i, particle) in particles.withIndex()) {
+            assertEquals(batch.samples * copy + i + 1, particle.seed.localIndex)
+            assertEquals((i + 1).toDouble(), particle.value("scale"))
+            assertEquals(copy.toDouble(), particle.z)
+            assertEquals(1.0, particle.y)
+        }
+    }
+
+    @Test
+    fun adaptiveCurveRejectsInvalidGapAndNonContinuousInputs() {
+        for (gap in listOf("0", "-1", "1e999", "0x1p2", "NaN")) {
+            assertFailsWith<IllegalArgumentException> { batch("{ draw curve vec3(0) render points max_gap $gap }") }
+        }
+        for (term in listOf("sample.index", "sample.ordinal", "sample.count", "world.pos.x", "row.index", "random()")) {
+            assertFailsWith<IllegalArgumentException> {
+                batch("{ repeat 2 as row { let v = $term; draw curve vec3(v,0,0) render points max_gap 0.2 } }")
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            batch("{ repeat 32769 as row { draw curve vec3(0) render points max_gap 1 } }")
+        }
+        assertFailsWith<IllegalArgumentException> {
+            batch("{ repeat 32768 as row { draw curve vec3(sample.u,0,0) render points max_gap 0.5 } }")
+        }
+        val ribbon = batch("{ draw curve vec3(sample.u,0,0) render ribbon max_gap 0.25 }")
+        assertEquals(33, ribbon.strand)
+        val prefix = "{ draw curve vec3(0) render points "
+        assertEquals(prefix.length to listOf("samples", "max_gap"), ParticleComposition.completion(prefix))
+        assertEquals(prefix.length to listOf("max_gap"), ParticleComposition.completion(prefix + "ma"))
+    }
+
+    @Test
     fun cartesianAndDirectionalOffsetsKeepTheirOwnFrames() {
         val plan = ParticleComposition.parse("""
             { path circle radius (2);

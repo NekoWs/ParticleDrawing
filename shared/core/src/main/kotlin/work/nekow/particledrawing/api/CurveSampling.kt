@@ -13,7 +13,6 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
-import java.util.PriorityQueue
 
 internal data class CurveSampling(
     val expression: String,
@@ -80,8 +79,8 @@ internal data class CurveSampling(
                 is Adaptive -> {
                     val evaluated = HashMap<Double, Vec3>()
                     fun point(u: Double): Vec3 = evaluated.getOrPut(u) { evaluate(u) }
-                    if (parameters.isEmpty()) seed(minOf(INITIAL_SEGMENTS + 1, strategy.limit))
-                    val limited = refine(strategy, ::point)
+                    if (parameters.isEmpty()) parameters.addAll(AdaptiveCurveParameters.initial(strategy.limit))
+                    val limited = AdaptiveCurveParameters.refine(parameters, strategy.limit, strategy.maxGap, ::point)
                     Frame(parameters.mapIndexed { index, u -> ParticleSeed(point(u), u = u, localIndex = index) }, limited)
                 }
             }
@@ -90,39 +89,6 @@ internal data class CurveSampling(
         private fun seed(count: Int) {
             if (count == 1) parameters += 0.0
             else repeat(count) { parameters += it.toDouble() / (count - 1) }
-        }
-
-        private data class Interval(val lo: Double, val hi: Double, val midpoint: Double, val length: Double)
-
-        private fun refine(strategy: Adaptive, point: (Double) -> Vec3): Boolean {
-            val gaps = PriorityQueue(compareByDescending<Interval> { it.length }.thenBy { it.lo })
-            fun enqueue(lo: Double, hi: Double) {
-                val width = hi - lo
-                // Off-center probes catch oscillations that return to the same point at the ends and midpoint.
-                val a = point(lo)
-                val b = point(lo + width * PROBE_FRACTION)
-                val midpoint = lo + width * 0.5
-                val c = point(midpoint)
-                val d = point(hi - width * PROBE_FRACTION)
-                val e = point(hi)
-                val length = a.distanceTo(b) + b.distanceTo(c) + c.distanceTo(d) + d.distanceTo(e)
-                if (length > strategy.maxGap) gaps.add(Interval(lo, hi, midpoint, length))
-            }
-
-            val sorted = parameters.sorted()
-            for (index in 1 until sorted.size) enqueue(sorted[index - 1], sorted[index])
-            var resolutionLimited = false
-            while (gaps.isNotEmpty() && parameters.size < strategy.limit) {
-                val gap = gaps.remove()
-                if (gap.midpoint <= gap.lo || gap.midpoint >= gap.hi) {
-                    resolutionLimited = true
-                    continue
-                }
-                parameters += gap.midpoint
-                enqueue(gap.lo, gap.midpoint)
-                enqueue(gap.midpoint, gap.hi)
-            }
-            return resolutionLimited || gaps.isNotEmpty()
         }
 
         private fun evaluate(u: Double): Vec3 {
@@ -154,8 +120,6 @@ internal data class CurveSampling(
         const val DEFAULT_COUNT = 128
         const val DEFAULT_LIMIT = 1600
         const val DEFAULT_DURATION = 80
-        private const val INITIAL_SEGMENTS = 32
-        private const val PROBE_FRACTION = 0.3819660112501051
 
         private inline fun <T> formula(action: () -> T): T = try {
             action()

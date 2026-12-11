@@ -24,11 +24,17 @@ class ComposeFigure private constructor(
     private val facing: String,
     val pointset: String?,
     private val grid: ProceduralSamples.Grid? = null,
+    private val parameters: List<Double>? = null,
 ) {
     internal val gridSize: Int? get() = grid?.size
+    internal val isAdaptiveCurve: Boolean get() = parameters != null
 
     fun seeds(samples: Int, count: Int, resolvePointSet: (String) -> List<Vec3>): List<ParticleSeed> {
         require(count in 1..ParticleComposition.MAX_SAMPLES && samples in 1..count && count % samples == 0)
+        parameters?.let { values ->
+            require(samples == values.size)
+            return List(count) { index -> ParticleSeed(Vec3.ZERO, u = values[index % samples], localIndex = index) }
+        }
         grid?.let {
             require(samples == it.size)
             return if (count == samples) it else ProceduralSamples.Selection(it, count)
@@ -156,6 +162,10 @@ class ComposeFigure private constructor(
     }
 
     companion object {
+        internal fun adaptiveCurve(shape: String, parameters: List<Double>): ComposeFigure = ComposeFigure(
+            shape, Vec3.ZERO, Vec3.ZERO, emptyMap(), "xz", false, false, null, "south", null, parameters = parameters,
+        )
+
         val shapes = listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle", "hexagram",
             "rect", "sphere", "cuboid", "text", "sin", "expr", "pointset", "curve", "path")
 

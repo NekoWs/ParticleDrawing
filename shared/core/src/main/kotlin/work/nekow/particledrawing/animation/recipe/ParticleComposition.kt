@@ -4,6 +4,7 @@ import work.nekow.particledrawing.animation.script.CommandFormulaNames
 
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.TokenSink
+import work.nekow.particledrawing.api.AdaptiveCurveParameters
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleSeed
@@ -48,27 +49,30 @@ object ParticleComposition {
             val selection = where ?: return candidates
             val definitions = LinkedHashMap(lets)
             definitions[selection.ordinal] = RecipeExpressions.COMPOSE_ORDINAL
+            val adaptive = figure?.isAdaptiveCurve == true
+            if (adaptive) definitions.remove(RecipeExpressions.COMPOSE_PARAMETER)
             definitions[WHERE_POSITION] = selection.position
             val matches = RecipeExpressions.ComposePredicate(definitions, selection.condition, WHERE_POSITION)
+            // Adaptive candidates store the original ordinal and exact parameter in seed metadata.
+            if (adaptive) return candidates.filterIndexed { index, _ -> selected(matches, index, candidates) }
             val source = if (candidates is ProceduralSamples.Selection) candidates.source else candidates as ProceduralSamples
             val mask = ByteArray(ProceduralSamples.Selection.maskSize(count))
             var kept = 0
             for (i in 0 until count) {
-                val selected = try {
-                    matches.test(i, source)
-                } catch (error: RuntimeException) {
-                    // Some existing script builtins use direct argument indexing. Turn an
-                    // invalid call into a command diagnostic instead of letting it escape.
-                    if (error is IllegalArgumentException) throw error
-                    throw IllegalArgumentException("compose where: candidate $i: ${error.message}", error)
-                }
-                if (!selected) continue
+                if (!selected(matches, i, source)) continue
                 mask[i ushr 3] = (mask[i ushr 3].toInt() or (1 shl (i and 7))).toByte()
                 kept++
             }
             if (kept == 0) return emptyList()
             if (kept == count) return candidates
             return ProceduralSamples.Selection.fromMask(source, count, kept, mask)
+        }
+
+        private fun selected(matches: RecipeExpressions.ComposePredicate, index: Int, source: List<ParticleSeed>): Boolean = try {
+            matches.test(index, source)
+        } catch (error: RuntimeException) {
+            if (error is IllegalArgumentException) throw error
+            throw IllegalArgumentException("compose where: candidate $index: ${error.message}", error)
         }
     }
 
@@ -109,7 +113,7 @@ object ParticleComposition {
     private data class Draw(
         val kind: String, val plane: String, val arguments: List<String>,
         val offsets: List<Pair<String, String>>, val samples: Int, val ribbon: Boolean, val body: List<Statement>,
-        val figure: ComposeFigure?, val where: String?,
+        val figure: ComposeFigure?, val where: String?, val maxGap: Double?,
     ) : Statement
     private data class Life(val ticks: Int) : Statement
     private data object Burst : Statement
@@ -235,11 +239,22 @@ object ParticleComposition {
                 else -> fail("unknown render mode '$mode'")
             }
             if (ribbon && (kind == "grid" || where != null)) fail("grid and 'where' require 'render points'")
+            val choices = if (kind == "curve" || kind == "expr") listOf("samples", "max_gap") else listOf("samples")
+            var maxGap: Double? = null
             val samples = figure?.gridSize?.also {
-                if (peek() == "samples") fail("'draw grid' determines samples from its bounds and step")
+                if (peek() in listOf("samples", "max_gap")) fail("'draw grid' determines samples from its bounds and step")
             } ?: run {
-                expect("samples")
-                integer(if (ribbon) 2 else 1, MAX_SAMPLES)
+                suggest?.invoke(nextOffset(), choices)
+                if ("max_gap" in choices && take("max_gap")) {
+                    val gapAt = nextOffset()
+                    val gap = word(Token.NUMBER)
+                    maxGap = gap.takeIf(decimal::matches)?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                        ?: failLocalized("error.recipe.curve_gap", gapAt)
+                    0
+                } else {
+                    expect("samples")
+                    integer(if (ribbon) 2 else 1, MAX_SAMPLES)
+                }
             }
             if (take("seam")) {
                 if (kind != "circle") fail("'seam' is only available for circles")
@@ -252,7 +267,7 @@ object ParticleComposition {
             if (kind == "path" && arguments.size == 1 && (ribbon || samples != 1)) {
                 fail("'draw path at' requires 'render points samples 1'")
             }
-            return Draw(kind, plane, arguments, offsets, samples, ribbon, body, figure, where)
+            return Draw(kind, plane, arguments, offsets, samples, ribbon, body, figure, where, maxGap)
         }
 
         private fun plane(): String {
@@ -336,15 +351,48 @@ object ParticleComposition {
             for (statement in scopes.last().statements) {
                 when (statement) {
                     is Draw -> {
-                        val count = product(copies, statement.samples)
+                        val parameters = statement.maxGap?.let { gap ->
+                            adaptiveParameters(statement, scopes, copies, gap)
+                        }
+                        val draw = if (parameters == null) statement else statement.copy(samples = parameters.size)
+                        val count = product(copies, draw.samples)
                         total += count
                         if (total > MAX_SAMPLES) bad("total samples exceed $MAX_SAMPLES")
-                        batches += Lowering(statement).lower(scopes, count)
+                        batches += Lowering(draw).lower(scopes, count, parameters)
                     }
                     is Repeat -> visit(scopes + Scope(statement, statement.body), product(copies, statement.count))
                     else -> Unit
                 }
             }
+        }
+
+        private fun adaptiveParameters(draw: Draw, scopes: List<Scope>, copies: Int, gap: Double): List<Double> {
+            val limit = minOf(ParticleRecipe.MAX_SEEDS, MAX_SAMPLES - total) / copies
+            if (limit < 2) bad("max_gap requires at least two samples per copy")
+            val parameter = RecipeExpressions.COMPOSE_PARAMETER
+            val symbols = linkedMapOf("sample.u" to parameter, "time.deltaTicks" to "1")
+            val definitions = linkedMapOf<String, String>()
+            fun bind(lets: List<Let>) {
+                for ((name, value) in lets) {
+                    val local = "__pdProbe${definitions.size}"
+                    definitions[local] = expr(value, symbols)
+                    symbols[name] = local
+                }
+            }
+            for (scope in scopes) {
+                scope.repeat?.let { copy ->
+                    for (member in listOf("index", "u", "count")) symbols["${copy.name}.$member"] = "__pdCopy"
+                }
+                bind(scope.statements.filterIsInstance<Let>())
+            }
+            bind(draw.body.filterIsInstance<Let>())
+            val probe = RecipeExpressions.ComposeCurveProbe(definitions, expr(draw.arguments.single(), symbols))
+            val cache = hashMapOf<Double, Vec3>()
+            val parameters = AdaptiveCurveParameters.initial(limit)
+            val limited = AdaptiveCurveParameters.refine(parameters, limit, gap) { u -> cache.getOrPut(u) { probe.point(u) } }
+            if (limited) bad("max_gap cannot be met within $limit samples per copy")
+            parameters.sort()
+            return parameters
         }
 
         private fun product(a: Int, b: Int): Int {
@@ -361,12 +409,19 @@ object ParticleComposition {
         private val symbols = linkedMapOf("time.ms" to "t", "time.s" to "(t/1000)")
         private lateinit var u: String
 
-        fun lower(path: List<Scope>, count: Int): Batch {
+        fun lower(path: List<Scope>, count: Int, parameters: List<Double>?): Batch {
             // A filtered draw schedules a compact list but its u metadata still encodes
             // the original draw-wide ordinal. Keep the runtime on the same numeric path.
-            val ordinal = if (draw.where == null) "i" else temp("round(u*${maxOf(1, count - 1)})")
+            val ordinal = when {
+                draw.where == null -> "i"
+                parameters != null -> temp("sample.index")
+                else -> temp("round(u*${maxOf(1, count - 1)})")
+            }
             val sample = temp("mod($ordinal," + draw.samples + ")")
-            u = temp("$sample/" + maxOf(1, draw.samples - 1))
+            u = if (parameters == null) temp("$sample/" + maxOf(1, draw.samples - 1)) else {
+                symbols["time.deltaTicks"] = "1"
+                RecipeExpressions.COMPOSE_PARAMETER.also { definitions[it] = "u" }
+            }
             symbols["sample.index"] = sample
             symbols["sample.ordinal"] = sample
             symbols["sample.u"] = u
@@ -455,7 +510,8 @@ object ParticleComposition {
             }
             outputs["pos"] = position
             outputs["color.a"]?.let { outputs["color.a"] = "clamp(${temp(it)},0,1)" }
-            return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, draw.figure, draw.samples, where)
+            val figure = if (parameters == null) draw.figure else ComposeFigure.adaptiveCurve(draw.kind, parameters)
+            return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, figure, draw.samples, where)
         }
 
         private fun basePosition(): String = when {
@@ -596,6 +652,7 @@ object ParticleComposition {
         return result.append(expression, start, expression.length).toString()
     }
 
+    private val decimal = Regex("""[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?""")
     private val identifierPattern = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
     private val drawKinds = ComposeFigure.shapes + "grid"
     private val curveTerminators = setOf("offset", "where", "render")
