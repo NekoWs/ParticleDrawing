@@ -53,20 +53,25 @@ internal class ServerSyncedRecipe(
                 }
                 continue
             }
-            val previous = visible[player.uuid]
-            val samples = frame.particles.filter { particle ->
-                val pos = particle.position
-                ParticleVisibilityManager.isWithinViewDistance(player, pos.x, pos.y, pos.z)
+            val view = ParticleVisibilityManager.snapshot(player)
+            val first = frame.particles.indexOfFirst { sample ->
+                val pos = sample.position
+                view.contains(pos.x, pos.y, pos.z)
             }
-            if (samples.isEmpty()) {
+            if (first < 0) {
                 if (visible.remove(player.uuid) != null) {
                     LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, emptyList())))
                 }
                 continue
             }
+            val previous = visible[player.uuid]
+            val rows = arrayListOf<RecipeStateRow>()
             val particleIds = hashSetOf<Long>()
             val lookIds = hashSetOf<Long>()
-            val rows = samples.map { sample ->
+            for (index in first until frame.particles.size) {
+                val sample = frame.particles[index]
+                val pos = sample.position
+                if (index != first && !view.contains(pos.x, pos.y, pos.z)) continue
                 val lookId = looks.getOrPut(sample.look) { nextLookId++ }
                 if (lookIds.add(lookId) && previous?.looks?.contains(lookId) != true) {
                     LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Look(lookId, sample.look)))
@@ -75,7 +80,7 @@ internal class ServerSyncedRecipe(
                 val history = if (sample.look.visual.trailTicks > 0 && previous?.particles?.contains(sample.id) != true) {
                     histories.getOrPut(sample.id) { trails[sample.id]?.oldestFirst().orEmpty() }
                 } else emptyList()
-                RecipeStateRow(sample, lookId, history)
+                rows.add(RecipeStateRow(sample, lookId, history))
             }
             visible[player.uuid] = Visible(particleIds, lookIds)
             LoaderPlatform.sendToPlayer(player, ParticleRecipeStatePayload(id, Content.Frame(frame.tick, rows)))

@@ -124,7 +124,7 @@ internal object ServerParticleSources {
             entries[id] = entry
             // owner 必须在首次 sync 之前登记，否则可见性过滤在首次下发时会被绕过。
             owner?.let { RuntimeServer.claimSourceOwner(id, it) }
-            for (player in level.players()) sync(id, entry, player, true)
+            for (player in level.players()) sync(id, entry, player, ParticleUtils.dimensionUUID(player.level()), initial = true)
             id
         }
     }
@@ -301,13 +301,13 @@ internal object ServerParticleSources {
         for (player in level.players()) if (player.uuid in e.sent) LoaderPlatform.sendToPlayer(player, payload)
     }
 
-    private fun sync(id: UUID, e: Entry, player: ServerPlayer, initial: Boolean = false) {
+    private fun sync(id: UUID, e: Entry, player: ServerPlayer, dimension: UUID, initial: Boolean = false) {
         // burst 只有首次投递一次；owner 可见性门控与一次性语义冲突，在 prepareStart 已显式拒绝组合。
-        if (e.synced != null || (e.burst && !initial) || e.dimension != ParticleUtils.dimensionUUID(player.level()) ||
+        if (e.synced != null || (e.burst && !initial) || e.dimension != dimension ||
             !e.emitting || (e.curve != null && e.ticks >= e.curve.duration)) return
         // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
-        if (!RuntimeServer.allowSourceSync(id, player)) return
-        if (!e.sent.add(player.uuid)) return
+        if (player.uuid in e.sent || !RuntimeServer.allowSourceSync(id, player)) return
+        e.sent.add(player.uuid)
         val replacement = e.replacement
         LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(
             id, if (replacement == null) RecipeOperation.START else RecipeOperation.START_REPLACING,
@@ -317,7 +317,11 @@ internal object ServerParticleSources {
         ))
     }
 
-    fun sync(player: ServerPlayer) { for ((id, e) in entries) sync(id, e, player) }
+    fun sync(player: ServerPlayer) {
+        if (entries.isEmpty()) return
+        val dimension = ParticleUtils.dimensionUUID(player.level())
+        for ((id, e) in entries) sync(id, e, player, dimension)
+    }
     fun forgetSynced(player: UUID) { entries.values.forEach { it.synced?.forget(player) } }
     fun forget(player: UUID) {
         entries.values.forEach { it.sent.remove(player) }
@@ -325,6 +329,8 @@ internal object ServerParticleSources {
     }
 
     fun tick(server: MinecraftServer) {
+        if (entries.isEmpty()) return
+        val levelsByDimension = server.allLevels.associateBy { ParticleUtils.dimensionUUID(it) }
         val expired = arrayListOf<UUID>()
         for ((id, e) in entries) {
             val synced = e.synced
@@ -339,9 +345,9 @@ internal object ServerParticleSources {
             if (synced == null) {
                 if (curve != null) continue
                 // 无限寿命来源 stop 后必须保留 entry 供后续 remove 清理客户端粒子；
-                // 但该维度已无在线玩家时客户端状态已卸载，entry 可以安全回收，避免永久占用 1024 额度。
+                // 该维度已无在线玩家时客户端状态已卸载，可以安全回收。
                 if (!e.emitting && e.maxLifetime <= 0) {
-                    val level = server.allLevels.firstOrNull { ParticleUtils.dimensionUUID(it) == e.dimension }
+                    val level = levelsByDimension[e.dimension]
                     if (level == null || level.players().isEmpty()) {
                         expired += id
                         continue
@@ -368,13 +374,13 @@ internal object ServerParticleSources {
                 e.synced.close()
                 continue
             }
-            val level = server.allLevels.firstOrNull { ParticleUtils.dimensionUUID(it) == e.dimension } ?: continue
+            val level = levelsByDimension[e.dimension] ?: continue
             val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
             send(e, level, ParticleRecipePayload(id, operation))
         }
         // 运行时可见性：已经下发过的玩家如果不再满足策略，要撤销（发 STOP 并移出 sent），
         // 否则 standard/instanced 来源会永久继续向该玩家同步更新。
-        val levelsByDimension = server.allLevels.associateBy { ParticleUtils.dimensionUUID(it) }
+        val playersByDimension = hashMapOf<UUID, Map<UUID, ServerPlayer>>()
         for ((id, e) in entries) {
             if (e.synced != null || e.sent.isEmpty()) continue
             if (!e.emitting) {
@@ -382,19 +388,29 @@ internal object ServerParticleSources {
                 continue
             }
             val level = levelsByDimension[e.dimension] ?: continue
-            val online = level.players().associateBy { it.uuid }
-            for (uuid in e.sent.toList()) {
-                val player = online[uuid] ?: continue
-                if (!work.nekow.particledrawing.core.runtime.RuntimeServer.allowSourceSync(id, player)) {
-                    val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
-                    LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, operation))
-                    e.sent.remove(uuid)
-                    work.nekow.particledrawing.core.runtime.RuntimeServer.metrics.increment("global", "visibility_revocations")
-                }
+            val online = playersByDimension.getOrPut(e.dimension) { level.players().associateBy { it.uuid } }
+            revokeHidden(e.sent, online, { RuntimeServer.allowSourceSync(id, it) }) { player ->
+                val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
+                LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, operation))
+                RuntimeServer.metrics.increment("global", "visibility_revocations")
             }
         }
         for (player in server.playerList.players) sync(player)
     }
+
+    /** 跨维度与离线记录由玩家事件清理。这里只撤销仍在线且不再可见的来源。 */
+    internal inline fun <P : Any> revokeHidden(
+        sent: MutableSet<UUID>, online: Map<UUID, P>, allowed: (P) -> Boolean, revoke: (P) -> Unit,
+    ) {
+        val recipients = sent.iterator()
+        while (recipients.hasNext()) {
+            val player = online[recipients.next()] ?: continue
+            if (allowed(player)) continue
+            revoke(player)
+            recipients.remove()
+        }
+    }
+
     fun discard(dimension: UUID) {
         entries.values.filter { it.dimension == dimension }.forEach { it.synced?.close() }
         entries.entries.removeIf { it.value.dimension == dimension }

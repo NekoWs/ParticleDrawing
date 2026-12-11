@@ -201,19 +201,14 @@ class ClientAnimationPlayer(
         return runtime.program.process.isNotEmpty() || runtime.program.tick.isNotEmpty() || runtime.objState.morph != null
     }
 
-    // 多目标 SET 轨道展开成逐目标：SET 是绝对值写法，逐目标结果相同，单目标索引也就完整了。
-    private val tracks: List<AnimTrack> = animation.tracks.flatMap { tr ->
-        if (tr.mode == AnimTrack.Mode.SET && tr.ids.size > 1) {
-            tr.ids.map { AnimTrack(tr.pr, listOf(it), tr.keyframes, tr.mode) }
-        } else {
-            listOf(tr)
-        }
-    }
-
+    // 多个目标共用同一轨道和相同播放时刻的插值结果。
+    private val sharedTrackSamples = animation.tracks.filter { it.ids.size > 1 && it.keyframes.size > 1 }
+        .associateWith { TrackSample() }
+    private class TrackSample(var time: Double = Double.NaN, var value: Double = 0.0)
     // 预构建求值索引，避免每 tick 线性扫描轨道 / 组 / 粒子
     private val trackIndex: Map<TrackPr, Map<String, AnimTrack>> = buildTrackIndex()
     private val opTrackIndex: Map<TrackPr, Map<String, List<AnimTrack>>> = buildOpTrackIndex()
-    // 多目标 SET 被展开时共用同一份关键帧，同轨积分也只预计算一份。
+    // 共用关键帧的速度轨道只预计算一份积分。
     private val velocityIntegrals = java.util.IdentityHashMap<List<AnimKeyframe>, VelocityIntegral>().apply {
         for (tr in animation.tracks) {
             if (tr.pr in TrackPr.VEL_X..TrackPr.VEL_Z && tr.keyframes.isNotEmpty()) {
@@ -225,7 +220,29 @@ class ClientAnimationPlayer(
         .filter { (_, tr) -> tr.pr in TrackPr.VEL_X..TrackPr.VEL_Z && tr.mode == AnimTrack.Mode.OP }
         .associate { (index, tr) -> tr to index }
     private val particleGroupIndex: Map<String, Set<String>> = buildParticleGroupIndex()
+    private val textOwners = animation.texts.asReversed().associateBy { "t:${it.id}" }
     private val groupCentroidCache: Map<String, Vec3> = buildGroupCentroids()
+    private val ownerPoses = HashMap<String, OwnerPose>()
+
+    private class OwnerPose(
+        val centroid: Vec3,
+        val scale: DoubleArray,
+        val spin: DoubleArray,
+        val spinLocal: Boolean,
+        val rotation: DoubleArray,
+        val orbitPivot: Vec3,
+        val rotationLocal: Boolean,
+    ) {
+        val scales = scale[0] != 1.0 || scale[1] != 1.0 || scale[2] != 1.0
+        val spins = spin[0] != 0.0 || spin[1] != 0.0 || spin[2] != 0.0
+        val rotates = rotation[0] != 0.0 || rotation[1] != 0.0 || rotation[2] != 0.0
+    }
+
+    private fun ownerPose(key: String, t: Double): OwnerPose = ownerPoses.getOrPut(key) {
+        OwnerPose(groupCentroidCache[key] ?: Vec3.ZERO, groupScaleAt(key, t),
+            spinVectorAt(key, t), ownerSpinLocal(key),
+            rotVectorAt(key, t), orbitCenterAt(key, t), ownerRotLocal(key))
+    }
 
     /** owner 键（'g:名' | 't:id'）→ 成员集合。 */
     private val camUp = Vec3(0.0, 1.0, 0.0)
@@ -599,13 +616,11 @@ class ClientAnimationPlayer(
 
     private fun buildTrackIndex(): Map<TrackPr, Map<String, AnimTrack>> {
         val map = HashMap<TrackPr, HashMap<String, AnimTrack>>()
-        for (tr in tracks) {
+        for (tr in animation.tracks) {
             // OP 轨道不是绝对值，不能进 SET 索引（否则 scalarAt 会把增量当绝对值返回）。
             if (tr.mode == AnimTrack.Mode.OP || tr.pr in TrackPr.VEL_X..TrackPr.VEL_Z && tr.keyframes.isEmpty()) continue
-            if (tr.ids.size == 1) {
-                val byId = map.getOrPut(tr.pr) { HashMap() }
-                byId[tr.ids[0]] = tr
-            }
+            val byId = map.getOrPut(tr.pr) { HashMap() }
+            for (id in tr.ids) byId[id] = tr
         }
         return map
     }
@@ -613,7 +628,7 @@ class ClientAnimationPlayer(
     /** OP 轨道按 pr + 目标 id 建索引，一个目标可以叠加多条。 */
     private fun buildOpTrackIndex(): Map<TrackPr, Map<String, List<AnimTrack>>> {
         val map = HashMap<TrackPr, HashMap<String, MutableList<AnimTrack>>>()
-        for (tr in tracks) {
+        for (tr in animation.tracks) {
             if (tr.mode != AnimTrack.Mode.OP) continue
             val byId = map.getOrPut(tr.pr) { HashMap() }
             for (id in tr.ids.distinct()) byId.getOrPut(id) { ArrayList(1) }.add(tr)
@@ -660,21 +675,21 @@ class ClientAnimationPlayer(
     /** owner 键（'g:名' | 't:id'）的成员粒子 id 列表。 */
     private fun ownerMembers(okey: String): List<String>? = when {
         okey.startsWith("g:") -> animation.groups[okey.removePrefix("g:")]
-        okey.startsWith("t:") -> animation.texts.firstOrNull { it.id == okey.removePrefix("t:") }?.memberIds()
+        okey.startsWith("t:") -> textOwners[okey]?.memberIds()
         else -> null
     }
 
     /** owner 键的自转空间（true=local）。 */
     private fun ownerSpinLocal(okey: String): Boolean = when {
         okey.startsWith("g:") -> animation.groupSpinSpace[okey.removePrefix("g:")] ?: true
-        okey.startsWith("t:") -> animation.texts.firstOrNull { it.id == okey.removePrefix("t:") }?.spinLocal ?: true
+        okey.startsWith("t:") -> textOwners[okey]?.spinLocal ?: true
         else -> true
     }
 
     /** owner 键的公转空间（true=local）。 */
     private fun ownerRotLocal(okey: String): Boolean = when {
         okey.startsWith("g:") -> animation.groupRotSpace[okey.removePrefix("g:")] ?: true
-        okey.startsWith("t:") -> animation.texts.firstOrNull { it.id == okey.removePrefix("t:") }?.rotLocal ?: true
+        okey.startsWith("t:") -> textOwners[okey]?.rotLocal ?: true
         else -> true
     }
 
@@ -695,7 +710,7 @@ class ClientAnimationPlayer(
             if (p.vel.x != 0.0 || p.vel.y != 0.0 || p.vel.z != 0.0) ids.add(p.id)
             if (p.ent != null) ids.add(p.id)
         }
-        for (tr in tracks) {
+        for (tr in animation.tracks) {
             if (tr.keyframes.isEmpty()) continue
             for (id in tr.ids) {
                 if (id.startsWith("g:") || id.startsWith("t:")) {
@@ -1014,6 +1029,7 @@ class ClientAnimationPlayer(
 
     /** 普通粒子：st/life 门控 + 视觉更新（轨道/速度/入场过渡）。 */
     private fun advanceOrdinary(t: Double) {
+        ownerPoses.clear()
         for (p in animation.particles) {
             val s = states[p.id] ?: continue
             val localT = t - p.st
@@ -1027,8 +1043,9 @@ class ClientAnimationPlayer(
                 // 粒子级自转（仅非广告牌时渲染端可见）
                 s.billboard = p.billboard
                 s.spinLocal = p.spinLocal
-                val sp = spinVectorAt(p.id, t)
-                s.spin[0] = sp[0]; s.spin[1] = sp[1]; s.spin[2] = sp[2]
+                s.spin[0] = angularComponent(TrackPr.SPIN_X, p.id, t)
+                s.spin[1] = angularComponent(TrackPr.SPIN_Y, p.id, t)
+                s.spin[2] = angularComponent(TrackPr.SPIN_Z, p.id, t)
             }
         }
     }
@@ -1304,6 +1321,8 @@ class ClientAnimationPlayer(
         if (kfs.isEmpty()) return fallback
         if (t <= kfs[0].ms) return kfs[0].value
         if (t >= kfs.last().ms) return kfs.last().value
+        val sample = if (sharedTrackSamples.isEmpty()) null else sharedTrackSamples[tr]
+        if (sample != null && sample.time == t) return sample.value
         var lo = 0
         var hi = kfs.size - 1
         while (lo + 1 < hi) {
@@ -1314,7 +1333,12 @@ class ClientAnimationPlayer(
         val dur = (b.ms - a.ms).toDouble()
         val f = if (dur == 0.0) 1.0 else (t - a.ms) / dur
         val e = b.easing.evaluate(f.toFloat()).toDouble()
-        return a.value + (b.value - a.value) * e
+        val value = a.value + (b.value - a.value) * e
+        if (sample != null) {
+            sample.time = t
+            sample.value = value
+        }
+        return value
     }
 
     private fun scalarAt(pr: TrackPr, id: String, t: Double, fallback: Double): Double {
@@ -1322,45 +1346,50 @@ class ClientAnimationPlayer(
         return trackValueAt(tr, t, fallback)
     }
 
-    private fun opDeltaAt(pr: TrackPr, id: String, t: Double): Double {
-        val list = opTrackIndex[pr]?.get(id) ?: return 0.0
+    private fun opDeltaAt(pr: TrackPr, id: String, t: Double): Double =
+        opDeltaAt(opTrackIndex[pr]?.get(id), t)
+
+    private fun opDeltaAt(list: List<AnimTrack>?, t: Double): Double {
+        if (list == null) return 0.0
         var sum = 0.0
         for (tr in list) if (tr.keyframes.isNotEmpty()) sum += trackValueAt(tr, t, 0.0)
         return sum
     }
 
     private fun findSetTrackFor(id: String, pr: TrackPr): AnimTrack? {
-        findTrackByPr(pr, id)?.let { if (it.mode != AnimTrack.Mode.OP) return it }
+        val byId = trackIndex[pr] ?: return null
+        byId[id]?.let { return it }
         for (okey in particleGroupIndex[id] ?: emptySet()) {
-            findTrackByPr(pr, okey)?.let { if (it.mode != AnimTrack.Mode.OP) return it }
+            byId[okey]?.let { return it }
         }
         val fx = particleFunction(id)
-        if (fx != null) {
-            findTrackByPr(pr, "f:" + fx.id)?.let { if (it.mode != AnimTrack.Mode.OP) return it }
-        }
-        return null
+        return if (fx == null) null else byId["f:" + fx.id]
     }
 
     private fun compOpDelta(p: AnimParticle, pr: TrackPr, t: Double): Double {
-        var delta = opDeltaAt(pr, p.id, t)
-        for (okey in particleGroupIndex[p.id] ?: emptySet()) delta += opDeltaAt(pr, okey, t)
+        val byId = opTrackIndex[pr] ?: return 0.0
+        var delta = opDeltaAt(byId[p.id], t)
+        for (okey in particleGroupIndex[p.id] ?: emptySet()) delta += opDeltaAt(byId[okey], t)
         val fx = particleFunction(p.id)
-        if (fx != null) delta += opDeltaAt(pr, "f:" + fx.id, t)
+        if (fx != null) delta += opDeltaAt(byId["f:" + fx.id], t)
         return delta
     }
 
+    private fun angularComponent(pr: TrackPr, id: String, t: Double): Double =
+        scalarAt(pr, id, t, 0.0) + opDeltaAt(pr, id, t)
+
     private fun rotVectorAt(id: String, t: Double): DoubleArray =
         doubleArrayOf(
-            scalarAt(TrackPr.ROT_X, id, t, 0.0) + opDeltaAt(TrackPr.ROT_X, id, t),
-            scalarAt(TrackPr.ROT_Y, id, t, 0.0) + opDeltaAt(TrackPr.ROT_Y, id, t),
-            scalarAt(TrackPr.ROT_Z, id, t, 0.0) + opDeltaAt(TrackPr.ROT_Z, id, t),
+            angularComponent(TrackPr.ROT_X, id, t),
+            angularComponent(TrackPr.ROT_Y, id, t),
+            angularComponent(TrackPr.ROT_Z, id, t),
         )
 
     private fun spinVectorAt(id: String, t: Double): DoubleArray =
         doubleArrayOf(
-            scalarAt(TrackPr.SPIN_X, id, t, 0.0) + opDeltaAt(TrackPr.SPIN_X, id, t),
-            scalarAt(TrackPr.SPIN_Y, id, t, 0.0) + opDeltaAt(TrackPr.SPIN_Y, id, t),
-            scalarAt(TrackPr.SPIN_Z, id, t, 0.0) + opDeltaAt(TrackPr.SPIN_Z, id, t),
+            angularComponent(TrackPr.SPIN_X, id, t),
+            angularComponent(TrackPr.SPIN_Y, id, t),
+            angularComponent(TrackPr.SPIN_Z, id, t),
         )
 
     private fun orbitCenterAt(id: String, t: Double): Vec3 =
@@ -1456,19 +1485,21 @@ class ClientAnimationPlayer(
     private fun applyParticleOrbit(p: AnimParticle, value: Vec3, t: Double): Vec3 {
         val fx = particleFunction(p.id)
         if (fx != null) return value // 派生粒子没有独立公转轨道
-        val rot = rotVectorAt(p.id, t)
-        if (rot[0] == 0.0 && rot[1] == 0.0 && rot[2] == 0.0) return value
-        return rotateAround(value, orbitCenterAt(p.id, t), rot)
+        val x = angularComponent(TrackPr.ROT_X, p.id, t)
+        val y = angularComponent(TrackPr.ROT_Y, p.id, t)
+        val z = angularComponent(TrackPr.ROT_Z, p.id, t)
+        if (x == 0.0 && y == 0.0 && z == 0.0) return value
+        return rotateAround(value, orbitCenterAt(p.id, t), doubleArrayOf(x, y, z))
     }
 
     private fun applySelfRotation(p: AnimParticle, value: Vec3, t: Double): Vec3 {
         val gs = particleGroupIndex[p.id]
         if (gs != null) {
             for (okey in gs) {
-                val spin = spinVectorAt(okey, t)
-                if (spin[0] == 0.0 && spin[1] == 0.0 && spin[2] == 0.0) continue
-                val pivot = groupCentroidCache[okey] ?: groupCentroid(okey)
-                return if (ownerSpinLocal(okey)) rotateAroundLocal(value, pivot, spin) else rotateAround(value, pivot, spin)
+                val pose = ownerPose(okey, t)
+                if (!pose.spins) continue
+                return if (pose.spinLocal) rotateAroundLocal(value, pose.centroid, pose.spin)
+                    else rotateAround(value, pose.centroid, pose.spin)
             }
         }
         val fx = particleFunction(p.id)
@@ -1485,14 +1516,11 @@ class ClientAnimationPlayer(
         val gs = particleGroupIndex[p.id]
         if (gs != null) {
             for (okey in gs) {
-                val rot = rotVectorAt(okey, t)
-                if (rot[0] == 0.0 && rot[1] == 0.0 && rot[2] == 0.0) continue
-                val pivot = orbitCenterAt(okey, t)
-                if (ownerRotLocal(okey)) {
-                    val spin = spinVectorAt(okey, t)
-                    return rotateAroundLocalOrbit(value, pivot, rot, spin, ownerSpinLocal(okey))
-                }
-                return rotateAround(value, pivot, rot)
+                val pose = ownerPose(okey, t)
+                if (!pose.rotates) continue
+                return if (pose.rotationLocal) {
+                    rotateAroundLocalOrbit(value, pose.orbitPivot, pose.rotation, pose.spin, pose.spinLocal)
+                } else rotateAround(value, pose.orbitPivot, pose.rotation)
             }
         }
         val fx = particleFunction(p.id)
@@ -1513,9 +1541,10 @@ class ClientAnimationPlayer(
     private fun applyGroupScale(p: AnimParticle, value: Vec3, t: Double): Vec3 {
         val gs = particleGroupIndex[p.id] ?: return value
         for (okey in gs) {
-            val s = groupScaleAt(okey, t)
-            if (s[0] == 1.0 && s[1] == 1.0 && s[2] == 1.0) continue
-            val pivot = groupCentroidCache[okey] ?: groupCentroid(okey)
+            val pose = ownerPose(okey, t)
+            if (!pose.scales) continue
+            val s = pose.scale
+            val pivot = pose.centroid
             return Vec3(
                 pivot.x + (value.x - pivot.x) * s[0],
                 pivot.y + (value.y - pivot.y) * s[1],
@@ -1537,12 +1566,6 @@ class ClientAnimationPlayer(
         if (tr.keyframes.isEmpty()) return 1.0
         return if (tr.mode == AnimTrack.Mode.OP) 1.0 + trackValueAt(tr, t, 0.0)
         else trackValueAt(tr, t, 1.0)
-    }
-
-    private fun groupCentroid(okey: String): Vec3 {
-        val byId = HashMap<String, AnimParticle>(animation.particles.size)
-        for (p in animation.particles) byId[p.id] = p
-        return centroidOf(okey, byId) ?: Vec3.ZERO
     }
 
     private fun particleColor(p: AnimParticle, t: Double): Color {
