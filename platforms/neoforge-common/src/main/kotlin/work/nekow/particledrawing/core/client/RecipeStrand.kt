@@ -1,9 +1,15 @@
 package work.nekow.particledrawing.core.client
 
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.world.phys.AABB
-import work.nekow.particledrawing.math.Vec3
+import org.joml.Vector3d
 import work.nekow.particledrawing.render.ParticleOutput
 import kotlin.math.abs
+import kotlin.math.sqrt
+
+internal interface ParticleFrustumBounds {
+    fun `pd$intersectBounds`(minX: Double, minY: Double, minZ: Double, maxX: Double, maxY: Double, maxZ: Double): Int
+}
 
 /** 一对相邻样本的柔边光带。节点的两侧使用同一个切向，段与段共享边。 */
 internal class RecipeStrand {
@@ -43,71 +49,108 @@ internal class RecipeStrand {
         following = if (rightEdge != null && local < samples - 2 && members[index + 3] != null) members[index + 2] else null
     }
 
-    internal data class Endpoint(val position: Vec3, val width: Float, val color: Int, val direction: Float)
+    internal class Endpoint {
+        var x = 0.0
+        var y = 0.0
+        var z = 0.0
+        var width = 0f
+        var color = 0
+        var direction = 0f
+    }
 
-    /** One endpoint is shared by both adjacent GPU segments. Quantize its unit tangent to eight bits per axis. */
-    internal fun endpoint(bridge: BridgeParticle, partialTick: Float): Endpoint {
-        val center = bridge.strandPosition(partialTick)
+    /** One endpoint is shared by adjacent GPU segments. Quantize its unit tangent to eight bits per axis. */
+    internal fun endpoint(bridge: BridgeParticle, partialTick: Float, out: Endpoint) {
+        val work = scratch.get()
+        val center = work.a.sample(bridge, partialTick)
         val link = checkNotNull(bridge.recipeStrand)
-        val before = link.previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: center
-        val after = link.next?.strandPosition(partialTick) ?: center
-        val tangent = tangent(before, center, after).normalize()
+        val before = link.previous?.takeUnless(BridgeParticle::formulaPositionHidden)
+        work.before.sampleOr(before, center, partialTick)
+        work.after.sampleOr(link.next, center, partialTick)
+        val tangent = unit(tangent(work.before, center, work.after, work.delta))
         fun component(value: Double) = kotlin.math.round(value.coerceIn(-1.0, 1.0) * 127.0).toInt() + 127
-        val direction = (component(tangent.x) shl 16 or (component(tangent.y) shl 8) or component(tangent.z)).toFloat()
-        return Endpoint(center, bridge.sampledHeight(partialTick), bridge.strandTint(partialTick, center), direction)
+        out.x = center.x
+        out.y = center.y
+        out.z = center.z
+        out.width = bridge.sampledHeight(partialTick)
+        out.color = bridge.strandTint(partialTick, center.x, center.y, center.z)
+        out.direction = (component(tangent.x) shl 16 or (component(tangent.y) shl 8) or component(tangent.z)).toFloat()
     }
 
     fun bounds(start: BridgeParticle, partialTick: Float, mitered: Boolean): AABB? {
-        val end = next ?: return null
-        val a = start.strandPosition(partialTick)
-        val b = end.strandPosition(partialTick)
+        val work = scratch.get()
+        if (!sampleBounds(start, partialTick, mitered, work)) return null
+        val lo = work.before
+        val hi = work.after
+        return AABB(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
+    }
+
+    fun visible(start: BridgeParticle, partialTick: Float, mitered: Boolean, frustum: Frustum): Boolean? {
+        val work = scratch.get()
+        if (!sampleBounds(start, partialTick, mitered, work)) return null
+        val lo = work.before
+        val hi = work.after
+        val fast = frustum as? ParticleFrustumBounds ?: return frustum.isVisible(AABB(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z))
+        if (lo.x.isInfinite() && lo.y.isInfinite() && lo.z.isInfinite() &&
+            hi.x.isInfinite() && hi.y.isInfinite() && hi.z.isInfinite()) return true
+        val intersection = fast.`pd$intersectBounds`(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
+        return intersection == -2 || intersection == -1
+    }
+
+    private fun sampleBounds(start: BridgeParticle, partialTick: Float, mitered: Boolean, work: Scratch): Boolean {
+        val end = next ?: return false
+        val a = work.a.sample(start, partialTick)
+        val b = work.b.sample(end, partialTick)
+        val lo = work.before.set(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z))
+        val hi = work.after.set(maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z))
         val ar = rightEdge
         val br = end.recipeStrand?.rightEdge
         if (ar != null && br != null) {
-            val c = ar.strandPosition(partialTick)
-            val d = br.strandPosition(partialTick)
-            return AABB(minOf(a.x, b.x, c.x, d.x), minOf(a.y, b.y, c.y, d.y), minOf(a.z, b.z, c.z, d.z),
-                maxOf(a.x, b.x, c.x, d.x), maxOf(a.y, b.y, c.y, d.y), maxOf(a.z, b.z, c.z, d.z))
+            val c = work.c.sample(ar, partialTick)
+            val d = work.d.sample(br, partialTick)
+            lo.set(minOf(lo.x, c.x, d.x), minOf(lo.y, c.y, d.y), minOf(lo.z, c.z, d.z))
+            hi.set(maxOf(hi.x, c.x, d.x), maxOf(hi.y, c.y, d.y), maxOf(hi.z, c.z, d.z))
+        } else {
+            if (mitered && (!valid(a) || !valid(b))) return false
+            val width = maxOf(start.sampledHeight(partialTick), end.sampledHeight(partialTick), 0f).toDouble()
+            val pad = if (mitered) width * 2.0 else width
+            lo.sub(pad, pad, pad)
+            hi.add(pad, pad, pad)
         }
-        if (mitered && (!ParticleOutput.position(a) || !ParticleOutput.position(b))) return null
-        val width = maxOf(start.sampledHeight(partialTick), end.sampledHeight(partialTick), 0f).toDouble()
-        return AABB(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z),
-            maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z)).inflate(if (mitered) width * 2.0 else width)
+        return true
     }
 
     fun append(
-        start: BridgeParticle, vertices: RibbonVertices, camera: Vec3, partialTick: Float,
+        start: BridgeParticle, vertices: RibbonVertices, cameraX: Double, cameraY: Double, cameraZ: Double, partialTick: Float,
         u0: Float, u1: Float, v0: Float, v1: Float, light: Int, mitered: Boolean,
     ) {
         val end = next ?: return
+        val work = scratch.get()
+        val a = work.a.sample(start, partialTick)
+        val b = work.b.sample(end, partialTick)
         val startRight = rightEdge
         val endRight = end.recipeStrand?.rightEdge
         if (startRight != null && endRight != null) {
             val au = u0 + (u1 - u0) * (section.toFloat() / (sectionCount - 1))
             val bu = u0 + (u1 - u0) * ((section + 1f) / (sectionCount - 1))
-            val a = start.strandPosition(partialTick)
-            val b = end.strandPosition(partialTick)
-            val c = startRight.strandPosition(partialTick)
-            val d = endRight.strandPosition(partialTick)
-            val ac = start.strandTint(partialTick, a)
-            val bc = end.strandTint(partialTick, b)
-            val cc = startRight.strandTint(partialTick, c)
-            val dc = endRight.strandTint(partialTick, d)
+            val c = work.c.sample(startRight, partialTick)
+            val d = work.d.sample(endRight, partialTick)
+            val ac = start.strandTint(partialTick, a.x, a.y, a.z)
+            val bc = end.strandTint(partialTick, b.x, b.y, b.z)
+            val cc = startRight.strandTint(partialTick, c.x, c.y, c.z)
+            val dc = endRight.strandTint(partialTick, d.x, d.y, d.z)
             if ((ac or bc or cc or dc) ushr 24 == 0 || !ParticleGeometryBudget.reserve(1)) return
-            vertices.addVertex(a, camera, au, v1, ac, light)
-            vertices.addVertex(c, camera, au, v0, cc, light)
-            vertices.addVertex(d, camera, bu, v0, dc, light)
-            vertices.addVertex(b, camera, bu, v1, bc, light)
+            vertices.addVertex(a.x - cameraX, a.y - cameraY, a.z - cameraZ, au, v1, ac, light)
+            vertices.addVertex(c.x - cameraX, c.y - cameraY, c.z - cameraZ, au, v0, cc, light)
+            vertices.addVertex(d.x - cameraX, d.y - cameraY, d.z - cameraZ, bu, v0, dc, light)
+            vertices.addVertex(b.x - cameraX, b.y - cameraY, b.z - cameraZ, bu, v1, bc, light)
             return
         }
         val u = (u0 + u1) * 0.5f
-        val a = start.strandPosition(partialTick)
-        val b = end.strandPosition(partialTick)
-        if (a.distanceToSqr(b) < 1.0E-8) return
+        if (squared(a.x - b.x, a.y - b.y, a.z - b.z) < 1.0E-8) return
         val aColor: Int
         val bColor: Int
-        val before: Vec3
-        val after: Vec3
+        val before = work.before
+        val after = work.after
         val endLight: Int
         if (mitered) {
             val alphaA = visibleAlpha(start, a, partialTick)
@@ -115,81 +158,115 @@ internal class RecipeStrand {
             if (!(alphaA > ALPHA_CUTOFF && alphaB > ALPHA_CUTOFF) || !ParticleGeometryBudget.reserve(1)) return
             aColor = start.strandTintAtAlpha(partialTick, alphaA)
             bColor = end.strandTintAtAlpha(partialTick, alphaB)
-            before = visiblePosition(previous, partialTick) ?: a
-            after = visiblePosition(end.recipeStrand?.next, partialTick) ?: b
+            before.visibleOr(previous, a, partialTick)
+            after.visibleOr(end.recipeStrand?.next, b, partialTick)
             endLight = end.strandLight(partialTick)
         } else {
-            aColor = start.strandTint(partialTick, a)
-            bColor = end.strandTint(partialTick, b)
+            aColor = start.strandTint(partialTick, a.x, a.y, a.z)
+            bColor = end.strandTint(partialTick, b.x, b.y, b.z)
             if ((aColor ushr 24 == 0 && bColor ushr 24 == 0) || !ParticleGeometryBudget.reserve(1)) return
-            before = previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: a
-            after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
+            before.sampleOr(previous?.takeUnless(BridgeParticle::formulaPositionHidden), a, partialTick)
+            after.sampleOr(end.recipeStrand?.next, b, partialTick)
             endLight = light
         }
         val radiusA = start.sampledHeight(partialTick).coerceAtLeast(0f)
         val radiusB = end.sampledHeight(partialTick).coerceAtLeast(0f)
         if (vertices.compactScene) {
-            vertices.addCenterline(before, a, b, after, camera, radiusA, radiusB, u, v0, v1,
+            vertices.addCenterline(before, a, b, after, cameraX, cameraY, cameraZ, radiusA, radiusB, u, v0, v1,
                 aColor, bColor, light, endLight, mitered)
             return
         }
-        val axisA = if (mitered) miterAxis(before, a, b, camera) else widthAxis(before, a, b, camera)
-        val axisB = if (mitered) miterAxis(a, b, after, camera) else widthAxis(a, b, after, camera)
-        val widthA = axisA.scale(radiusA.toDouble())
-        val widthB = axisB.scale(radiusB.toDouble())
-        // Both segments at a node compute the same section, including its vertex light.
-        vertices.addVertex(a.subtract(widthA), camera, u, v0, aColor, light)
-        vertices.addVertex(a.add(widthA), camera, u, v1, aColor, light)
-        vertices.addVertex(b.add(widthB), camera, u, v1, bColor, endLight)
-        vertices.addVertex(b.subtract(widthB), camera, u, v0, bColor, endLight)
+        val widthA = work.c
+        val widthB = work.d
+        work.axis(before, a, b, cameraX, cameraY, cameraZ, mitered, widthA).mul(radiusA.toDouble())
+        work.axis(a, b, after, cameraX, cameraY, cameraZ, mitered, widthB).mul(radiusB.toDouble())
+        vertices.addVertex(a.x - widthA.x - cameraX, a.y - widthA.y - cameraY, a.z - widthA.z - cameraZ, u, v0, aColor, light)
+        vertices.addVertex(a.x + widthA.x - cameraX, a.y + widthA.y - cameraY, a.z + widthA.z - cameraZ, u, v1, aColor, light)
+        vertices.addVertex(b.x + widthB.x - cameraX, b.y + widthB.y - cameraY, b.z + widthB.z - cameraZ, u, v1, bColor, endLight)
+        vertices.addVertex(b.x - widthB.x - cameraX, b.y - widthB.y - cameraY, b.z - widthB.z - cameraZ, u, v0, bColor, endLight)
     }
 
-    private fun visibleAlpha(bridge: BridgeParticle, position: Vec3, partialTick: Float): Float =
-        if (bridge.formulaPositionHidden() || !ParticleOutput.position(position)) 0f
-        else bridge.strandAlpha(partialTick, position)
+    private fun Vector3d.sample(bridge: BridgeParticle, partialTick: Float): Vector3d =
+        set(bridge.sampledX(partialTick), bridge.sampledY(partialTick), bridge.sampledZ(partialTick))
 
-    private fun visiblePosition(bridge: BridgeParticle?, partialTick: Float): Vec3? {
-        val position = bridge?.strandPosition(partialTick) ?: return null
-        return position.takeIf { visibleAlpha(bridge, it, partialTick) > ALPHA_CUTOFF }
+    private fun Vector3d.sampleOr(bridge: BridgeParticle?, fallback: Vector3d, partialTick: Float) {
+        if (bridge == null) set(fallback) else sample(bridge, partialTick)
     }
 
-    private fun miterAxis(before: Vec3, center: Vec3, after: Vec3, camera: Vec3): Vec3 {
-        val view = camera.subtract(center)
-        val incoming = miterSide(center.subtract(before), view)
-        val outgoing = miterSide(after.subtract(center), view)
-        if (incoming == Vec3.ZERO) return outgoing
-        if (outgoing == Vec3.ZERO) return incoming
-        val bisector = incoming.add(outgoing).normalize()
-        if (bisector == Vec3.ZERO) return incoming
-        return bisector.scale(1.0 / maxOf(0.5, bisector.dot(outgoing)))
+    private fun Vector3d.visibleOr(bridge: BridgeParticle?, fallback: Vector3d, partialTick: Float) {
+        if (bridge == null || !(visibleAlpha(bridge, sample(bridge, partialTick), partialTick) > ALPHA_CUTOFF)) set(fallback)
     }
 
-    private fun miterSide(tangent: Vec3, view: Vec3): Vec3 {
-        if (tangent.lengthSqr() < 1.0E-8) return Vec3.ZERO
-        val across = tangent.cross(view).normalize()
-        if (across != Vec3.ZERO) return across
-        val basis = if (abs(tangent.y) < abs(tangent.x)) UP else RIGHT
-        val fallback = tangent.cross(basis).normalize()
-        return if (fallback == Vec3.ZERO) tangent.cross(FORWARD).normalize() else fallback
-    }
+    private fun visibleAlpha(bridge: BridgeParticle, p: Vector3d, partialTick: Float): Float =
+        if (bridge.formulaPositionHidden() || !valid(p)) 0f else bridge.strandAlpha(partialTick, p.x, p.y, p.z)
 
-    private fun widthAxis(before: Vec3, center: Vec3, after: Vec3, camera: Vec3): Vec3 {
-        val tangent = tangent(before, center, after)
-        val across = tangent.cross(camera.subtract(center)).normalize()
-        if (across.lengthSqr() > 0.0) return across
-        val basis = if (abs(tangent.y) < abs(tangent.x)) UP else RIGHT
-        return tangent.cross(basis).normalize()
-    }
+    private class Scratch {
+        val a = Vector3d()
+        val b = Vector3d()
+        val c = Vector3d()
+        val d = Vector3d()
+        val before = Vector3d()
+        val after = Vector3d()
+        val delta = Vector3d()
+        private val incoming = Vector3d()
+        private val outgoing = Vector3d()
 
-    private fun tangent(before: Vec3, center: Vec3, after: Vec3): Vec3 {
-        val tangent = after.subtract(before)
-        return if (tangent.lengthSqr() < 1.0E-8) center.subtract(before) else tangent
+        fun axis(
+            before: Vector3d, center: Vector3d, after: Vector3d, cameraX: Double, cameraY: Double, cameraZ: Double,
+            mitered: Boolean, out: Vector3d,
+        ): Vector3d {
+            val x = cameraX - center.x
+            val y = cameraY - center.y
+            val z = cameraZ - center.z
+            if (!mitered) {
+                tangent(before, center, after, delta)
+                unit(cross(delta, x, y, z, out))
+                return if (squared(out.x, out.y, out.z) > 0.0) out else basisSide(delta, out)
+            }
+            delta.set(center).sub(before)
+            miterSide(delta, x, y, z, incoming)
+            delta.set(after).sub(center)
+            miterSide(delta, x, y, z, outgoing)
+            if (zero(incoming)) return out.set(outgoing)
+            if (zero(outgoing)) return out.set(incoming)
+            unit(out.set(incoming).add(outgoing))
+            if (zero(out)) return out.set(incoming)
+            val dot = out.x * outgoing.x + out.y * outgoing.y + out.z * outgoing.z
+            return out.mul(1.0 / maxOf(0.5, dot))
+        }
+
+        private fun miterSide(delta: Vector3d, x: Double, y: Double, z: Double, out: Vector3d) {
+            if (squared(delta.x, delta.y, delta.z) < 1.0E-8) {
+                out.zero()
+            } else if (zero(unit(cross(delta, x, y, z, out))) && zero(basisSide(delta, out))) {
+                unit(cross(delta, 0.0, 0.0, 1.0, out))
+            }
+        }
+
+        private fun basisSide(tangent: Vector3d, out: Vector3d): Vector3d =
+            unit(if (abs(tangent.y) < abs(tangent.x)) cross(tangent, 0.0, 1.0, 0.0, out)
+            else cross(tangent, 1.0, 0.0, 0.0, out))
     }
 
     companion object {
-        private val UP = Vec3(0.0, 1.0, 0.0)
-        private val RIGHT = Vec3(1.0, 0.0, 0.0)
-        private val FORWARD = Vec3(0.0, 0.0, 1.0)
         private const val ALPHA_CUTOFF = 0.001f
+        private val scratch = ThreadLocal.withInitial(::Scratch)
+
+        private fun valid(p: Vector3d) = ParticleOutput.position(p.x, p.y, p.z)
+        private fun squared(x: Double, y: Double, z: Double) = x * x + y * y + z * z
+        private fun zero(p: Vector3d) = p.x == 0.0 && p.y == 0.0 && p.z == 0.0
+
+        private fun tangent(before: Vector3d, center: Vector3d, after: Vector3d, out: Vector3d): Vector3d {
+            out.set(after).sub(before)
+            return if (squared(out.x, out.y, out.z) < 1.0E-8) out.set(center).sub(before) else out
+        }
+
+        private fun unit(p: Vector3d): Vector3d {
+            val length = sqrt(squared(p.x, p.y, p.z))
+            return if (length < 1.0E-4) p.zero() else p.set(p.x / length, p.y / length, p.z / length)
+        }
+
+        private fun cross(p: Vector3d, x: Double, y: Double, z: Double, out: Vector3d): Vector3d =
+            out.set(p.y * z - p.z * y, p.z * x - p.x * z, p.x * y - p.y * x)
     }
 }

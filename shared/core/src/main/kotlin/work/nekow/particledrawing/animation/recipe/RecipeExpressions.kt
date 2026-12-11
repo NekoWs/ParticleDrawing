@@ -303,8 +303,21 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         for (i in 0 until written) registers[pendingSlots[i]] = pendingValues[i]
     }
 
+    internal fun writeFrameOutputs(out: DoubleArray): Int {
+        var written = 0
+        evaluateOutputs(frame) { group, component, value ->
+            val slot = group.registers[component]
+            if (slot >= 0) {
+                out[slot] = value
+                written = written or (1 shl slot)
+            }
+        }
+        return written
+    }
+
     private inline fun evaluateOutputs(groups: List<OutputGroup>, store: (OutputGroup, Int, Double) -> Unit) {
-        for (g in groups) {
+        for (index in groups.indices) {
+            val g = groups[index]
             if (g.names.size == 1) {
                 store(g, 0, g.runner.eval(ctx))
             } else {
@@ -398,6 +411,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     init {
         for (group in birth + motion) {
             group.registers = group.names.map { outputSlot(it) ?: -1 }.toIntArray()
+        }
+        for (group in frame) {
+            group.registers = group.names.map { Reg.ATTR_SLOTS[it] ?: -1 }.toIntArray()
         }
     }
     private val inputSlots = EXPRESSION_INPUTS.map(values::indexOf).toIntArray()

@@ -109,9 +109,8 @@ class RecipeRuntime(
     /** 当前配方的槽位表；渲染端同步时按它直接读寄存器。 */
     val slots: RecipeSlots get() = expressions.slots
 
-    /** 解释器和帧输出的复用表。 */
+    /** 解释器的复用输入表。 */
     private val attrMap = HashMap<String, Double>(32)
-    private val renderOut = LinkedHashMap<String, Double>()
     internal var frame: RecipeFrame? = RecipeFrame.IDENTITY
         private set
 
@@ -604,26 +603,36 @@ class RecipeRuntime(
         return expressions.accepts() && !expressions.kills()
     }
 
-    /** Evaluates presentation at the current partial tick without writing any particle registers. */
-    internal fun frameValues(p: Particle, partialTick: Float): Map<String, Double> {
-        if (expressions.frame.isEmpty()) return emptyMap()
+    /** Copies presentation defaults and writes overrides without changing the particle registers. */
+    internal fun frameValuesInto(p: Particle, partialTick: Float, out: DoubleArray): Int {
+        p.regs.copyInto(out, Reg.X, Reg.X, Reg.SC + 1)
+        if (expressions.frame.isEmpty()) return 0
         val timeMs = (maxOf(0, ticks - 1) + partialTick.coerceIn(0f, 1f).toDouble()) * 50.0
         prepare(p, timeMs = timeMs)
         expressions.prepareFrame(p.initBindings)
-        val result = expressions.evaluateInto(expressions.frame, renderOut)
-        for (entry in result.entries) when (entry.key) {
-            "scale" -> {
-                val value = ParticleOutput.finiteAppearance(entry.value, Float.MAX_VALUE.toDouble())
-                requireLocalized(value >= 0.0 && value.toFloat().isFinite()) { translation("error.expression.scale") }
-                entry.setValue(value)
-            }
-            "color.r", "color.g", "color.b", "color.a" -> {
-                val value = ParticleOutput.finiteAppearance(entry.value, 1.0)
-                requireLocalized(value in 0.0..1.0) { translation("error.command.v2.color_range") }
-                entry.setValue(value)
+        val written = expressions.writeFrameOutputs(out)
+        for (slot in Reg.R..Reg.A) {
+            if (written and (1 shl slot) == 0) continue
+            val value = ParticleOutput.finiteAppearance(out[slot], 1.0)
+            requireLocalized(value in 0.0..1.0) { translation("error.command.v2.color_range") }
+            out[slot] = value
+        }
+        if (written and (1 shl Reg.SC) != 0) {
+            val value = ParticleOutput.finiteAppearance(out[Reg.SC], Float.MAX_VALUE.toDouble())
+            requireLocalized(value >= 0.0 && value.toFloat().isFinite()) { translation("error.expression.scale") }
+            out[Reg.SC] = value
+        }
+        return written
+    }
+
+    internal fun frameValues(p: Particle, partialTick: Float): Map<String, Double> {
+        val out = DoubleArray(Reg.SC + 1)
+        val written = frameValuesInto(p, partialTick, out)
+        return buildMap {
+            for ((name, slot) in Reg.ATTR_SLOTS) {
+                if (written and (1 shl slot) != 0) put(name, out[slot])
             }
         }
-        return result
     }
 
     internal fun frameOf(p: Particle): RecipeFrame = if (recipe.follow) frame ?: p.birthFrame else p.birthFrame

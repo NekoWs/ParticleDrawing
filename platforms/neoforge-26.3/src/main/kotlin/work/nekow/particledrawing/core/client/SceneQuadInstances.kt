@@ -120,7 +120,8 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
     override fun setNormal(x: Float, y: Float, z: Float): VertexConsumer = this
     override fun setLineWidth(width: Float): VertexConsumer = this
 
-    private var scratch = MemoryUtil.memAllocInt(0)
+    private var scratchBytes = MemoryUtil.memAlloc(0)
+    private var scratch = scratchBytes.asIntBuffer()
 
     override fun upload(indices: IntArray, count: Int) {
         check(this.count == count && corner == 0)
@@ -133,7 +134,10 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
             val end = minOf(first + SCENE_QUAD_PAGE_CAPACITY, count)
             val headers = ((end - first) * 2 + 3) and -4
             val maximum = headers + (end - first) * 32
-            if (scratch.capacity() < maximum) scratch = MemoryUtil.memRealloc(scratch, maximum)
+            if (scratch.capacity() < maximum) {
+                scratchBytes = MemoryUtil.memRealloc(scratchBytes.clear(), maximum * Int.SIZE_BYTES)
+                scratch = scratchBytes.asIntBuffer()
+            }
             var at = headers
             for (i in first until end) {
                 val index = indices[i]
@@ -147,7 +151,7 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
             }
             val bytes = at.toLong() * Int.SIZE_BYTES
             val previous = buffers.getOrNull(page)
-            val buffer = if (previous != null && previous.size() >= bytes) previous else {
+            if (previous == null || previous.size() < bytes) {
                 previous?.close()
                 val capacity = maxOf(4096L, java.lang.Long.highestOneBit(bytes - 1) * 2)
                 device.createBuffer({ "Particle scene instances" }, sceneQuadBufferUsage(), capacity).also {
@@ -160,8 +164,8 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
                     }
                 }
             }
-            val data = MemoryUtil.memByteBuffer(MemoryUtil.memAddress(scratch), bytes.toInt())
-            encoder.writeToBuffer(buffer.slice(0, bytes), data)
+            scratchBytes.clear().limit(bytes.toInt())
+            encoder.writeToBuffer(bufferViews[page], scratchBytes)
         }
     }
 
@@ -171,6 +175,6 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
         buffers.forEach(SceneGpuBuffer::close)
         buffers.clear()
         bufferViews.clear()
-        MemoryUtil.memFree(scratch)
+        MemoryUtil.memFree(scratchBytes)
     }
 }

@@ -64,10 +64,10 @@ class ClientParticleEngine {
 
     // 带寿命曲线的粒子：每渲染帧刷新颜色/缩放（淡出/收缩逐帧才连续）。
     // 位置不在这里动：每帧改写 xo/x 会把插值端点折叠成同值对，破坏 partialTick 扫掠。
-    private val curveIds: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+    private val curveParticles = ArrayList<RenderParticle>()
 
     // 正在做缩放缓动的粒子：每渲染帧按分数刻重写桥接尺寸，和观察入口用同一套采样。
-    private val scaleEaseIds: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+    private val scaleEaseParticles = ArrayList<RenderParticle>()
 
     // 实体锚点：客户端每 tick 本地解析（服务端只在挂载时下发一次）
     private val attachments: MutableMap<UUID, Attachment> = ConcurrentHashMap()
@@ -127,7 +127,6 @@ class ClientParticleEngine {
         particleVersion++
         particles[id] = rp
         if (lightsUp(emits || lightShape != null, lightLevel)) lightIndex.add(id)
-        if (lifeCurve != null && !lifeCurve.isEmpty()) curveIds.add(id)
 
         val client = Minecraft.getInstance()
         val level = client.level
@@ -142,6 +141,11 @@ class ClientParticleEngine {
             if (prev != null) bp.syncPosition(position.x, position.y, position.z, snap = false)
             if (deferBridgeAdmission) pendingBridges.addLast(bp) else client.particleEngine.add(bp)
             bridges[id] = bp
+            rp.frameBridge = bp
+            if (rp.hasAppearanceCurve()) {
+                rp.curveSlot = curveParticles.size
+                curveParticles.add(rp)
+            }
         }
     }
 
@@ -220,9 +224,16 @@ class ClientParticleEngine {
         pos: CoreVec3, velocity: CoreVec3, r: Float, g: Float, b: Float, a: Float, scale: Float,
         lifetime: Int, glowing: Boolean, lightLevel: Int, visual: ResolvedVisual,
         lifeCurve: ParticleLifeCurve? = null, partialTick: Float = 0f,
+    ): Boolean = spawnLocalEmitterParticle(pos.x, pos.y, pos.z, velocity, r, g, b, a, scale,
+        lifetime, glowing, lightLevel, visual, lifeCurve, partialTick)
+
+    internal fun spawnLocalEmitterParticle(
+        x: Double, y: Double, z: Double, velocity: CoreVec3, r: Float, g: Float, b: Float, a: Float, scale: Float,
+        lifetime: Int, glowing: Boolean, lightLevel: Int, visual: ResolvedVisual,
+        lifeCurve: ParticleLifeCurve?, partialTick: Float,
     ): Boolean {
         val id = UUID.randomUUID()
-        spawnParticle(id, pos.x, pos.y, pos.z, r, g, b, a, scale, lifetime, null, glowing, lightLevel, visual, lifeCurve)
+        spawnParticle(id, x, y, z, r, g, b, a, scale, lifetime, null, glowing, lightLevel, visual, lifeCurve)
         if (!containsParticle(id)) return false
         markSpawnedDuringRender(id, partialTick)
         if (velocity != CoreVec3.ZERO) setVelocity(id, velocity.x, velocity.y, velocity.z)
@@ -257,7 +268,7 @@ class ClientParticleEngine {
             val color = if (hasColor) Color.of(r, g, b, a) else null
             rp.setTargetColorScale(color, if (hasScale) scale else null, easing, durationTicks * 50L)
             if (hasScale) {
-                if (durationTicks > 0) scaleEaseIds.add(id) else scaleEaseIds.remove(id)
+                if (durationTicks > 0) trackScaleEase(rp) else untrackScaleEase(rp)
             }
             if (durationTicks <= 0) {
                 // 零时长目标立即落地，不等分批轮转，否则紧随其后的缓动包会把起点读成旧值；
@@ -323,7 +334,7 @@ class ClientParticleEngine {
                             spinLocal: Boolean = true, resetEffects: Boolean = snap) {
         val rp = particles[id] ?: return
         takeover.markAppearance(id)
-        scaleEaseIds.remove(id) // 直写尺寸接管缓动
+        untrackScaleEase(rp) // 直写尺寸接管缓动
         trackBuffers.remove(id) // 动画直写接管位置，丢开 track 缓冲
         attachments.remove(id)
         val bridge = bridges[id]
@@ -345,8 +356,12 @@ class ClientParticleEngine {
     }
 
     private fun writeDirectAppearance(rp: RenderParticle, color: Color, glowing: Boolean, lightLevel: Int,
-                                      scale: Float, scaleArray: FloatArray?) {
-        rp.setColorDirect(color)
+                                      scale: Float, scaleArray: FloatArray?) =
+        writeDirectAppearance(rp, color.r, color.g, color.b, color.a, glowing, lightLevel, scale, scaleArray)
+
+    private fun writeDirectAppearance(rp: RenderParticle, r: Float, g: Float, b: Float, a: Float,
+                                      glowing: Boolean, lightLevel: Int, scale: Float, scaleArray: FloatArray?) {
+        rp.setColorDirect(r, g, b, a)
         if (scaleArray != null) rp.setScaleArrayDirect(scaleArray) else rp.setScaleDirect(scale)
         rp.setGlowing(glowing)
         if (lightLevel != 0 || rp.lightLevel() != 0) {
@@ -514,7 +529,20 @@ class ClientParticleEngine {
      * 摘掉一个粒子：桥接粒子、各索引与 track 缓冲一并清掉。
      */
     private fun removeOne(id: UUID, keepTrail: Boolean = false, elapsedTicks: ((Float) -> Float)? = null) {
-        if (particles.remove(id) != null) particleVersion++
+        particles.remove(id)?.let { particle ->
+            particleVersion++
+            val slot = particle.curveSlot
+            if (slot >= 0) {
+                val last = curveParticles.removeAt(curveParticles.lastIndex)
+                if (slot < curveParticles.size) {
+                    curveParticles[slot] = last
+                    last.curveSlot = slot
+                }
+                particle.curveSlot = -1
+            }
+            untrackScaleEase(particle)
+            particle.frameBridge = null
+        }
         ClientAnimationProgramManager.onParticleRemoved(id)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         bridges.remove(id)?.let { bridge ->
@@ -528,8 +556,6 @@ class ClientParticleEngine {
         bloomIds.remove(id)
         trackBuffers.remove(id)
         attachments.remove(id)
-        curveIds.remove(id)
-        scaleEaseIds.remove(id)
     }
 
     internal fun clearDetachedTrails(owner: UUID) {
@@ -765,13 +791,11 @@ class ClientParticleEngine {
      * 破坏原版按 partialTick 的扫掠。
      */
     fun frameSyncCurves(partialTick: Float) {
-        if (curveIds.isEmpty()) return
-        for (id in curveIds) {
-            val rp = particles[id] ?: continue
+        for (slot in curveParticles.indices) {
+            val rp = curveParticles[slot]
             if (rp.recipeSuspended) continue
-            if (!rp.hasAppearanceCurve()) continue // 只有光强曲线：外观仍由原 tick 路径管
-            if (takeover.hasAppearance(id)) continue // 动画直写路径提供最终外观
-            val bp = bridges[id] ?: continue
+            if (takeover.hasAppearance(rp.id())) continue // 动画直写路径提供最终外观
+            val bp = rp.frameBridge ?: continue
             // 曲线用分数年龄采样。只有尺寸曲线的粒子继续插值颜色。
             syncAppearanceToBridge(rp, bp, partialTick, snap = true, snapColor = rp.hasColorCurve())
         }
@@ -784,17 +808,11 @@ class ClientParticleEngine {
      * 这里让 Bridge 上屏尺寸和 [forEachParticleSample] 的 `visualScaleAt` 用同一套采样。
      */
     fun frameSyncScaleEases(partialTick: Float) {
-        if (scaleEaseIds.isEmpty()) return
-        val it = scaleEaseIds.iterator()
-        while (it.hasNext()) {
-            val id = it.next()
-            val rp = particles[id]
-            if (rp == null) {
-                it.remove()
-                continue
-            }
-            val bp = bridges[id]
-            if (bp != null && !takeover.hasAppearance(id)) {
+        var slot = 0
+        while (slot < scaleEaseParticles.size) {
+            val rp = scaleEaseParticles[slot]
+            val bp = rp.frameBridge
+            if (bp != null && !takeover.hasAppearance(rp.id())) {
                 rp.visualScaleAt(partialTick, curveScaleBuf, applyCurve = true)
                 if (curveScaleBuf[0] != curveScaleBuf[1]) {
                     bp.syncScaleArray(curveScaleBuf, snap = true)
@@ -802,8 +820,25 @@ class ClientParticleEngine {
                     bp.syncScale(curveScaleBuf[0], snap = true)
                 }
             }
-            if (!rp.isScaleEasing()) it.remove()
+            if (rp.isScaleEasing()) slot++ else untrackScaleEase(rp)
         }
+    }
+
+    private fun trackScaleEase(particle: RenderParticle) {
+        if (particle.scaleEaseSlot >= 0) return
+        particle.scaleEaseSlot = scaleEaseParticles.size
+        scaleEaseParticles.add(particle)
+    }
+
+    private fun untrackScaleEase(particle: RenderParticle) {
+        val slot = particle.scaleEaseSlot
+        if (slot < 0) return
+        val last = scaleEaseParticles.removeAt(scaleEaseParticles.lastIndex)
+        if (slot < scaleEaseParticles.size) {
+            scaleEaseParticles[slot] = last
+            last.scaleEaseSlot = slot
+        }
+        particle.scaleEaseSlot = -1
     }
 
     /**
@@ -828,8 +863,8 @@ class ClientParticleEngine {
         bloomIds.clear()
         trackBuffers.clear()
         attachments.clear()
-        curveIds.clear()
-        scaleEaseIds.clear()
+        curveParticles.clear()
+        scaleEaseParticles.clear()
         exitWatches.clear()
         cachedParticles = arrayOfNulls(0)
         cachedCount = 0
@@ -901,6 +936,11 @@ class ClientParticleEngine {
     internal fun applyRecipeFrame(
         binding: RecipeBinding, x: Double, y: Double, z: Double, color: Color, scale: Float,
         glow: Boolean, light: Int, direct: Boolean = false,
+    ) = applyRecipeFrame(binding, x, y, z, color.r, color.g, color.b, color.a, scale, glow, light, direct)
+
+    internal fun applyRecipeFrame(
+        binding: RecipeBinding, x: Double, y: Double, z: Double, r: Float, g: Float, b: Float, a: Float,
+        scale: Float, glow: Boolean, light: Int, direct: Boolean = false,
     ) {
         val bridge = binding.bridge
         // 已注销的桥接粒子不会再更新位置、外观或光照索引。
@@ -923,10 +963,10 @@ class ClientParticleEngine {
         }
         sizes[2] = 1f
         rp.setRecipePositionDirect(x, y, z, snap)
-        writeDirectAppearance(rp, color, glow, light, scale = 0f, scaleArray = sizes)
+        writeDirectAppearance(rp, r, g, b, a, glow, light, scale = 0f, scaleArray = sizes)
         if (bridge != null) {
             bridge.syncPosition(x, y, z, snap, resetEffects = recovered)
-            bridge.syncRecipeAppearance(color, sizes, glow)
+            bridge.syncRecipeAppearance(r, g, b, a, sizes, glow)
             if (rp.hasAppearanceCurve()) syncAppearanceToBridge(rp, bridge)
             if (snap) bridge.holdRecipeFrame()
         }
@@ -1012,7 +1052,7 @@ class ClientParticleEngine {
         val rp = particles[id] ?: return
         val firstTakeover = !takeover.hasPosition(id)
         takeover.markProgram(id)
-        scaleEaseIds.remove(id) // 程序直写尺寸接管缓动
+        untrackScaleEase(rp) // 程序直写尺寸接管缓动
         trackBuffers.remove(id) // 程序接管位置，丢开 track 缓冲
         if (!ParticleOutput.position(pos.x, pos.y, pos.z)) {
             rp.formulaPositionHidden = true

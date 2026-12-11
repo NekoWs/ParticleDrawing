@@ -13,7 +13,6 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.render.InstanceFrameCache
 import work.nekow.particledrawing.render.ParticleOutput.offset
 import work.nekow.particledrawing.perf.ParticlePerf
-import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import java.nio.ByteBuffer
 import kotlin.math.floor
 
@@ -30,8 +29,8 @@ internal object ParticleInstanceDraws {
 
     enum class Blend { OPAQUE, ALPHA, ADDITIVE }
     data class Material(
-        val texture: Identifier, val model: ParticleModelRenderer.Model?, val blend: Blend,
-        val strand: Boolean = false, val throughBlocks: Boolean = false,
+        var texture: Identifier, var model: ParticleModelRenderer.Model?, var blend: Blend,
+        var strand: Boolean = false, var throughBlocks: Boolean = false,
     )
 
     class Sample {
@@ -57,6 +56,7 @@ internal object ParticleInstanceDraws {
 
     class Block(val capacity: Int = CAPACITY) : AutoCloseable {
         private var data = MemoryUtil.memCalloc(BLOCK_BYTES)
+        private var uploadView = data.duplicate().order(data.order())
         private var address = MemoryUtil.memAddress(data)
         val texels get() = capacity > CAPACITY
         var revision = 0L
@@ -71,6 +71,7 @@ internal object ParticleInstanceDraws {
             if (data.remaining() >= RECORD_BYTES) return
             data = MemoryUtil.memRealloc(data, minOf(capacity * RECORD_BYTES, data.capacity() * 2))
             address = MemoryUtil.memAddress(data)
+            uploadView = data.duplicate().order(data.order())
         }
 
         fun position(x: Float, y: Float, z: Float, width: Float) {
@@ -125,28 +126,30 @@ internal object ParticleInstanceDraws {
         fun appendStrand(sample: Sample, bridge: BridgeParticle, origin: Vec3) {
             val strand = checkNotNull(sample.strand)
             val end = checkNotNull(strand.next)
-            val a0 = strand.endpoint(bridge, 0f)
-            val a1 = strand.endpoint(bridge, 1f)
-            val b0 = strand.endpoint(end, 0f)
-            val b1 = strand.endpoint(end, 1f)
-            fun start(p: CoreVec3, width: Float) {
-                position(offset(p.x - origin.x), offset(p.y - origin.y), offset(p.z - origin.z), width)
+            strand.endpoint(bridge, 0f, strandA0)
+            strand.endpoint(bridge, 1f, strandA1)
+            strand.endpoint(end, 0f, strandB0)
+            strand.endpoint(end, 1f, strandB1)
+            fun start(point: RecipeStrand.Endpoint) {
+                position(offset(point.x - origin.x), offset(point.y - origin.y), offset(point.z - origin.z), point.width)
             }
-            fun delta(a: CoreVec3, b: CoreVec3, width: Float) {
-                position(offset(b.x - a.x), offset(b.y - a.y), offset(b.z - a.z), width)
+            fun delta(before: RecipeStrand.Endpoint, after: RecipeStrand.Endpoint) {
+                position(offset(after.x - before.x), offset(after.y - before.y), offset(after.z - before.z), after.width)
             }
-            start(a0.position, a0.width); delta(a0.position, a1.position, a1.width)
-            start(b0.position, b0.width); delta(b0.position, b1.position, b1.width)
+            start(strandA0)
+            delta(strandA0, strandA1)
+            start(strandB0)
+            delta(strandB0, strandB1)
             data.putFloat((sample.uv.x + sample.uv.z) * 0.5f).putFloat(sample.uv.y).putFloat(sample.uv.w).putFloat(0f)
             fun rg(color: Int) = (color ushr 8 and 0xffff).toFloat()
             fun ba(color: Int) = ((color and 255) shl 8 or (color ushr 24)).toFloat()
-            data.putFloat(rg(a0.color)).putFloat(rg(a1.color)).putFloat(rg(b0.color)).putFloat(rg(b1.color))
-            data.putFloat(ba(a0.color)).putFloat(ba(a1.color)).putFloat(ba(b0.color)).putFloat(ba(b1.color))
-            data.putFloat(a0.direction).putFloat(a1.direction).putFloat(b0.direction).putFloat(b1.direction)
+            data.putFloat(rg(strandA0.color)).putFloat(rg(strandA1.color)).putFloat(rg(strandB0.color)).putFloat(rg(strandB1.color))
+            data.putFloat(ba(strandA0.color)).putFloat(ba(strandA1.color)).putFloat(ba(strandB0.color)).putFloat(ba(strandB1.color))
+            data.putFloat(strandA0.direction).putFloat(strandA1.direction).putFloat(strandB0.direction).putFloat(strandB1.direction)
             count++
         }
 
-        fun bytes(): ByteBuffer = data.duplicate().order(data.order()).clear().apply {
+        fun bytes(): ByteBuffer = uploadView.clear().apply {
             if (texels) limit(count * RECORD_BYTES)
         }
 
@@ -210,18 +213,42 @@ internal object ParticleInstanceDraws {
     }
 
     data class Frame(
-        val origin: Vec3, val tick: Float, val lifetime: Float, val lastBirth: Float, val partialTick: Float,
+        private var x: Double, private var y: Double, private var z: Double,
+        val tick: Float, val lifetime: Float, val lastBirth: Float, private var partialTick: Float,
     ) {
+        constructor(origin: Vec3, tick: Float, lifetime: Float, lastBirth: Float, partialTick: Float) :
+            this(origin.x, origin.y, origin.z, tick, lifetime, lastBirth, partialTick)
+
+        fun relativeTo(origin: Vec3, camera: Vec3, partialTick: Float): Frame {
+            x = origin.x - camera.x
+            y = origin.y - camera.y
+            z = origin.z - camera.z
+            this.partialTick = partialTick
+            return this
+        }
+
         fun write(out: ByteBuffer, order: IntArray?, count: Int) {
-            out.putFloat(offset(origin.x)).putFloat(offset(origin.y)).putFloat(offset(origin.z)).putFloat(tick)
+            out.putFloat(offset(x)).putFloat(offset(y)).putFloat(offset(z)).putFloat(tick)
             out.putFloat(lifetime).putFloat(lastBirth).putFloat(partialTick).putFloat(if (order == null) 0f else 1f)
             if (order != null) for (i in 0 until count) out.putInt(order[i])
             out.position(FRAME_BYTES).flip()
         }
     }
 
-    private data class Key(val material: Material, val origin: Vec3)
-    private class Page(val key: Key, val block: Block)
+    private data class Key(val material: Material, var x: Double, var y: Double, var z: Double)
+    private class Group(val key: Key) {
+        val pages = arrayListOf<Page>()
+        val origin = Vec3(key.x, key.y, key.z)
+        val frame = Frame(Vec3.ZERO, if (key.material.strand) -2f else -1f, 0f, 0f, 0f)
+    }
+
+    private class Page(val group: Group, val block: Block) {
+        val key get() = group.key
+    }
+
+    fun interface DrawConsumer {
+        fun draw(material: Material, block: Block, frame: Frame, order: IntArray?, count: Int)
+    }
     private class TransparentBatch {
         private var pages = arrayOfNulls<Page>(0)
         private var slots = IntArray(0)
@@ -281,7 +308,7 @@ internal object ParticleInstanceDraws {
     private class Batches {
         val cache = InstanceFrameCache<BridgeParticle>()
         val offered = arrayListOf<BridgeParticle>()
-        val pages = linkedMapOf<Key, MutableList<Page>>()
+        val groups = linkedMapOf<Key, Group>()
         val data = CpuPages()
         val transparent = TransparentBatch()
         var appearanceChanged = false
@@ -293,6 +320,12 @@ internal object ParticleInstanceDraws {
     private val available = ArrayDeque<Block>()
     private val availableLarge = ArrayDeque<Block>()
     private val sample = Sample()
+    private val strandA0 = RecipeStrand.Endpoint()
+    private val strandA1 = RecipeStrand.Endpoint()
+    private val strandB0 = RecipeStrand.Endpoint()
+    private val strandB1 = RecipeStrand.Endpoint()
+    // This mutable key is only a lookup probe. Keys retained by pages use their own values.
+    private val keyProbe = Key(Material(Identifier.fromNamespaceAndPath("minecraft", "textures/atlas/particles.png"), null, Blend.OPAQUE), 0.0, 0.0, 0.0)
     private val transparent = TransparentDepthOrder(::compareIds)
     private var transparentDirty = true
     private var transparentRuns: TransparentInstanceRuns? = null
@@ -319,34 +352,46 @@ internal object ParticleInstanceDraws {
                 batch.offered, batch.appearanceChanged)) return
         recyclePages(batch)
         sample.lights.begin()
-        var lastGroup: MutableList<Page>? = null
-        var lastKey: Key? = null
+        var lastGroup: Group? = null
         for (bridge in batch.offered) {
             bridge.instanceSample(partialTick, sample)
             val strand = sample.strand != null
             if (!strand && maxOf(sample.color0.w, sample.color1.w) <= PARTICLE_ALPHA_CUTOFF) continue
             val from = sample.from
             val x = cell(from.x); val y = cell(from.y); val z = cell(from.z)
-            val prior = lastKey
-            val key = if (prior != null && prior.origin.x == x && prior.origin.y == y && prior.origin.z == z &&
+            val prior = lastGroup?.key
+            val group = if (prior != null && prior.x == x && prior.y == y && prior.z == z &&
                 prior.material.texture == sample.texture && prior.material.model === sample.model &&
                 prior.material.blend == sample.blend && prior.material.strand == strand &&
                 prior.material.throughBlocks == sample.throughBlocks
-            ) prior else Key(Material(sample.texture, sample.model, sample.blend, strand, sample.throughBlocks), Vec3(x, y, z))
-            val group = if (key === prior) checkNotNull(lastGroup) else batch.pages.getOrPut(key) { arrayListOf() }
-            lastKey = key
+            ) {
+                checkNotNull(lastGroup)
+            } else {
+                keyProbe.x = x
+                keyProbe.y = y
+                keyProbe.z = z
+                val material = keyProbe.material
+                material.texture = sample.texture
+                material.model = sample.model
+                material.blend = sample.blend
+                material.strand = strand
+                material.throughBlocks = sample.throughBlocks
+                batch.groups[keyProbe] ?: Group(keyProbe.copy(material = material.copy())).also {
+                    batch.groups[it.key] = it
+                }
+            }
             lastGroup = group
             val capacity = if (sample.blend == Blend.ADDITIVE && sample.model == null && !strand) unorderedCapacity else CAPACITY
-            val page = group.lastOrNull()?.takeIf { it.block.count < capacity } ?: run {
+            val page = group.pages.lastOrNull()?.takeIf { it.block.count < capacity } ?: run {
                 val pool = if (capacity == CAPACITY) available else availableLarge
-                Page(key, pool.removeFirstOrNull() ?: Block(capacity)).also {
-                    group.add(it)
+                Page(group, pool.removeFirstOrNull() ?: Block(capacity)).also {
+                    group.pages.add(it)
                     if (!it.block.texels) batch.data.add(it.block)
                 }
             }
             val block = page.block
             if (sample.blend == Blend.ALPHA) batch.transparent.add(page, block.count, sample, bridge.particleId)
-            if (strand) block.appendStrand(sample, bridge, key.origin) else block.append(sample, key.origin)
+            if (strand) block.appendStrand(sample, bridge, page.group.origin) else block.append(sample, page.group.origin)
         }
         sample.lights.end()
         if (batch.transparent.size != 0) invalidateTransparent()
@@ -369,21 +414,22 @@ internal object ParticleInstanceDraws {
         return if (high != 0) high else batchA.leastSignificantBits(indexA).compareTo(batchB.leastSignificantBits(indexB))
     }
 
-    fun forEach(camera: Vec3, matrix: Matrix4fc, draw: (Material, Block, Frame, IntArray?, Int) -> Unit) {
+    fun forEach(camera: Vec3, matrix: Matrix4fc, draw: DrawConsumer) {
         val partialTick = ClientGpuParticles.partialTick.coerceIn(0f, 1f)
         val packStart = ParticlePerf.start()
         for (batch in batches) pack(batch, partialTick)
         ParticlePerf.end(ParticlePerf.INSTANCE_PACK, packStart)
         fun submit(page: Page, indices: IntArray?, count: Int) {
-            val (material, origin) = page.key
-            if (material.model != null && !ParticleGeometryBudget.reserve(count * material.model.faces.size)) return
+            val material = page.key.material
+            val origin = page.group.origin
+            val model = material.model
+            if (model != null && !ParticleGeometryBudget.reserve(count * model.faces.size)) return
             if (material.strand && !ParticleGeometryBudget.reserve(count)) return
-            val mode = if (material.strand) -2f else -1f
-            draw(material, page.block, Frame(origin.subtract(camera), mode, 0f, 0f, partialTick), indices, count)
+            draw.draw(material, page.block, page.group.frame.relativeTo(origin, camera, partialTick), indices, count)
         }
         fun submitUnordered(blend: Blend) {
-            for (batch in batches) for ((key, blocks) in batch.pages) {
-                if (key.material.blend == blend) for (page in blocks) submit(page, null, page.block.count)
+            for (batch in batches) for (group in batch.groups.values) {
+                if (group.key.material.blend == blend) for (page in group.pages) submit(page, null, page.block.count)
             }
         }
         submitUnordered(Blend.OPAQUE)
@@ -429,7 +475,7 @@ internal object ParticleInstanceDraws {
         submitUnordered(Blend.ADDITIVE)
         ClientGpuParticles.forEach(camera) { texture, blocks, frame, throughBlocks ->
             val material = Material(texture, null, Blend.ADDITIVE, throughBlocks = throughBlocks)
-            for (block in blocks) draw(material, block, frame, null, block.count)
+            for (block in blocks) draw.draw(material, block, frame, null, block.count)
         }
     }
 
@@ -476,7 +522,7 @@ internal object ParticleInstanceDraws {
             val key = source.key
             var page = current
             if (page == null || page.block.count == CAPACITY || page.key != key) {
-                page = Page(key, available.removeFirstOrNull() ?: Block())
+                page = Page(source.group, available.removeFirstOrNull() ?: Block())
                 compactPages.add(page)
                 compactData.add(page.block)
                 current = page
@@ -497,7 +543,7 @@ internal object ParticleInstanceDraws {
 
     fun endFrame() {
         for (batch in batches) {
-            if (batch.offered.isEmpty() && batch.pages.isNotEmpty()) {
+            if (batch.offered.isEmpty() && batch.groups.isNotEmpty()) {
                 batch.cache.clear()
                 recyclePages(batch)
             }
@@ -508,12 +554,12 @@ internal object ParticleInstanceDraws {
 
     private fun recyclePages(batch: Batches) {
         if (batch.transparent.size != 0) invalidateTransparent()
-        for (blocks in batch.pages.values) for (page in blocks) {
+        for (group in batch.groups.values) for (page in group.pages) {
             page.block.reset()
             val pool = if (page.block.texels) availableLarge else available
             pool.addLast(page.block)
         }
-        batch.pages.clear()
+        batch.groups.clear()
         batch.transparent.clear()
         batch.data.reset()
     }

@@ -29,16 +29,45 @@ internal object EmitterSampling {
      * 再在垂直于运动方向的圆盘里抖动，半径不超过 [jitter] 格。
      */
     fun offset(seed: Long, index: Long, direction: Vec3, jitter: Double, along: Double): Vec3 {
-        val d = unitDirection(direction)
-        var offset = d.scale(along)
+        val out = DoubleArray(3)
+        offsetInto(seed, index, direction.x, direction.y, direction.z, jitter, along, out)
+        return Vec3(out[0], out[1], out[2])
+    }
+
+    fun offsetInto(seed: Long, index: Long, x: Double, y: Double, z: Double, jitter: Double, along: Double, out: DoubleArray) {
+        val lengthSq = x * x + y * y + z * z
+        val length = sqrt(lengthSq)
+        val useForward = lengthSq < 1e-12
+        val dx = if (length < 1e-4) 0.0 else x / length
+        val dy = if (length < 1e-4) 0.0 else y / length
+        val dz = if (useForward) 1.0 else if (length < 1e-4) 0.0 else z / length
+        var ox = dx * along
+        var oy = dy * along
+        var oz = dz * along
         if (jitter > 0.0) {
-            val (u, v) = perpendicularBasis(d)
+            val basisLength = sqrt(dx * dx + dy * dy + dz * dz)
+            val bx = if (basisLength < 1e-4) 0.0 else dx / basisLength
+            val by = if (basisLength < 1e-4) 0.0 else dy / basisLength
+            val bz = if (basisLength < 1e-4) 1.0 else dz / basisLength
+            val hx = if (abs(by) < 0.9) 0.0 else 1.0
+            val hy = 1.0 - hx
+            val crossX = by * 0.0 - bz * hy
+            val crossY = bz * hx - bx * 0.0
+            val crossZ = bx * hy - by * hx
+            val uLength = sqrt(crossX * crossX + crossY * crossY + crossZ * crossZ)
+            val ux = if (uLength < 1e-4) 0.0 else crossX / uLength
+            val uy = if (uLength < 1e-4) 0.0 else crossY / uLength
+            val uz = if (uLength < 1e-4) 0.0 else crossZ / uLength
             // sqrt 让点在圆盘内均匀，不做这一步会全挤在圆心附近
             val radius = jitter * sqrt(unit(seed, index, 1L))
             val angle = 2.0 * PI * unit(seed, index, 2L)
-            offset = offset.add(u.scale(radius * cos(angle))).add(v.scale(radius * sin(angle)))
+            val alongU = radius * cos(angle)
+            val alongV = radius * sin(angle)
+            ox = (ox + ux * alongU) + (by * uz - bz * uy) * alongV
+            oy = (oy + uy * alongU) + (bz * ux - bx * uz) * alongV
+            oz = (oz + uz * alongU) + (bx * uy - by * ux) * alongV
         }
-        return offset
+        out[0] = ox; out[1] = oy; out[2] = oz
     }
 
     /** 单位方向；零向量时给 +Z，抖动平面保持稳定。 */

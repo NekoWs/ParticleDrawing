@@ -44,7 +44,7 @@ object SceneParticlePass {
     }
 
     private data class Batch(
-        val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean, val opaque: Boolean, val refractive: Boolean,
+        var texture: Identifier, var additive: Boolean, var throughBlocks: Boolean, var opaque: Boolean, var refractive: Boolean,
     )
     private data class Draw(val batch: Batch, val depthFade: Boolean, val emissive: Boolean)
     private data class Plan(
@@ -105,14 +105,19 @@ object SceneParticlePass {
         val useOit = ParticleOitPass.enabled()
         val activeShader = shader?.get()
         val batches = linkedMapOf<Batch, MutableList<BridgeParticle>>()
+        val probe = Batch(Identifier.withDefaultNamespace("missingno"), false, false, false, false)
+        val customAdditive = ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
         fun collect(particle: BridgeParticle) {
-            if (frustum.isVisible(particle.getRenderBoundingBox(partialTick))) {
+            if (particle.visibleInFrustum(frustum, partialTick)) {
                 val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
                 val solid = particle.sceneOpaque(partialTick) && material.depthFade == 0f && material.distortion == 0f
-                val additive = particle.sceneAdditive && ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
-                val refractive = material.distortion > 0f
-                val batch = Batch(particle.sceneTexture(), additive, particle.throughBlocks, solid, refractive)
-                batches.getOrPut(batch) { arrayListOf() }.add(particle)
+                probe.texture = particle.sceneTexture()
+                probe.additive = particle.sceneAdditive && customAdditive
+                probe.throughBlocks = particle.throughBlocks
+                probe.opaque = solid
+                probe.refractive = material.distortion > 0f
+                val group = batches[probe] ?: arrayListOf<BridgeParticle>().also { batches[probe.copy()] = it }
+                group.add(particle)
             }
         }
         if (activeShader != null) ClientParticleEngine.instance()?.let { engine ->
@@ -159,12 +164,15 @@ object SceneParticlePass {
                 var depthFade = false
                 var emissive = false
                 val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, format)
+                val consumers = hashMapOf<ParticleSceneMaterial, SceneParticleVertices>()
                 for (particle in particles) {
                     val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
                     depthFade = depthFade || material.depthFade > 0f
                     emissive = emissive || material.emission > 0f
-                    particle.renderGeometry(SceneParticleVertices(builder, material, if (batch.opaque) null else order, index),
-                        camera, partialTick, scenePass = true,
+                    val consumer = consumers.getOrPut(material) {
+                        SceneParticleVertices(builder, material, if (batch.opaque) null else order, index)
+                    }
+                    particle.renderGeometry(consumer, camera, partialTick, scenePass = true,
                         forceScene = particle.deferredSceneMaterial() || particle.deferredSortedAlpha(partialTick))
                 }
                 val data = builder.build()

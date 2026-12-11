@@ -3,6 +3,7 @@ package work.nekow.particledrawing.core.client
 /** Global quad order, with one index sequence per texture draw and contiguous draw ranges. */
 internal class SceneParticleOrder {
     data class Range(val draw: Int, val firstQuad: Int = 0, val quadCount: Int? = null)
+    class Span(var draw: Int, var firstQuad: Int = 0, var count: Int = -1)
 
     private val order = TransparentDepthOrder { a, b -> a.compareTo(b) }
     private var drawIds = IntArray(0)
@@ -15,7 +16,9 @@ internal class SceneParticleOrder {
     private var cursors = IntArray(0)
     private var reusableIndices = BooleanArray(0)
     private var indexLists = emptyArray<IntArray?>()
-    private val ranges = arrayListOf<Range>()
+    private val ranges = arrayListOf<Span>()
+    private val rangeStorage = arrayListOf<Span>()
+    private val legacyRanges = arrayListOf<Range>()
     private var depthX = 0.0
     private var depthY = 0.0
     private var depthZ = 0.0
@@ -30,6 +33,7 @@ internal class SceneParticleOrder {
         drawCount = 0
         directIndices = false
         ranges.clear()
+        legacyRanges.clear()
     }
 
     fun addDraw(reuseIndices: Boolean = false): Int {
@@ -59,14 +63,34 @@ internal class SceneParticleOrder {
         counts[draw]++
     }
 
+    private fun addRange(draw: Int, firstQuad: Int, count: Int) {
+        val index = ranges.size
+        val range = if (index < rangeStorage.size) rangeStorage[index] else
+            Span(0).also(rangeStorage::add)
+        range.draw = draw
+        range.firstQuad = firstQuad
+        range.count = count
+        ranges.add(range)
+    }
+
     fun sort(): List<Range> {
+        val spans = sortSpans()
+        legacyRanges.clear()
+        for (index in spans.indices) {
+            val span = spans[index]
+            legacyRanges.add(Range(span.draw, span.firstQuad, span.count))
+        }
+        return legacyRanges
+    }
+
+    fun sortSpans(): List<Span> {
         order.reset(count)
         depths.copyInto(order.depths, endIndex = count)
         val inversion = order.firstInversion()
         if (inversion < count) order.sort(inversion)
         if (drawCount == 1 && reusableIndices[0]) {
             directIndices = true
-            if (count > 0) ranges += Range(0, 0, count)
+            if (count > 0) addRange(0, 0, count)
             return ranges
         }
         for (draw in 0 until drawCount) {
@@ -86,7 +110,7 @@ internal class SceneParticleOrder {
             do {
                 indices[cursors[draw]++] = quadIds[order.indices[end++]]
             } while (end < count && drawIds[order.indices[end]] == draw)
-            ranges += Range(draw, firstQuad, end - start)
+            addRange(draw, firstQuad, end - start)
             start = end
         }
         return ranges

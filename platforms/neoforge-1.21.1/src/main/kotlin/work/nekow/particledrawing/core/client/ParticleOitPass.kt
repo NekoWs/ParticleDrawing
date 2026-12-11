@@ -43,7 +43,7 @@ internal object ParticleOitPass {
         val batches = linkedMapOf<Identifier, MutableList<BridgeParticle>>()
         engine.forEachBridgeParticle { particle ->
             if (particle.weightedAlpha(partialTick) && !particle.deferredSortedAlpha(partialTick) &&
-                frustum.isVisible(particle.getRenderBoundingBox(partialTick))) {
+                particle.visibleInFrustum(frustum, partialTick)) {
                 batches.getOrPut(particle.sceneTexture()) { arrayListOf() }.add(particle)
             }
         }

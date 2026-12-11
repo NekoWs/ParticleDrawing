@@ -43,6 +43,19 @@ internal class MovableAnchorSamples {
         )
     }
 
+    fun resolveInto(partialTick: Float, nowNanos: Long, out: DoubleArray): Boolean {
+        val c = cur ?: return false
+        val p = prev
+        if (p == null || nowNanos - lastSampleNanos > STALE_NANOS) {
+            out[0] = c.x; out[1] = c.y; out[2] = c.z
+        } else {
+            out[0] = p.x + (c.x - p.x) * partialTick
+            out[1] = p.y + (c.y - p.y) * partialTick
+            out[2] = p.z + (c.z - p.z) * partialTick
+        }
+        return true
+    }
+
     companion object {
         /** 一条样本跳这么远（格）就按瞬移处理。 */
         const val TELEPORT_LIMIT = 8.0

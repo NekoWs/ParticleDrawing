@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.Camera
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.particle.ParticleRenderType
 import net.minecraft.util.Mth
@@ -16,6 +17,7 @@ import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.lighting.DynamicLightManager
+import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.render.RibbonHistory
 import java.util.UUID
@@ -263,8 +265,8 @@ class BridgeParticle(
         applyScale(snap)
     }
 
-    internal fun syncRecipeAppearance(color: Color, size: FloatArray, glow: Boolean) {
-        syncColor(color.r, color.g, color.b, color.a)
+    internal fun syncRecipeAppearance(r: Float, g: Float, b: Float, a: Float, size: FloatArray, glow: Boolean) {
+        syncColor(r, g, b, a)
         syncScaleArray(size)
         setGlowing(glow)
     }
@@ -353,18 +355,15 @@ class BridgeParticle(
 
     internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
 
-    internal fun strandPosition(partialTick: Float) =
-        CoreVec3(sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick))
-
-    internal fun strandTint(partialTick: Float, position: CoreVec3): Int {
+    internal fun strandTint(partialTick: Float, x: Double, y: Double, z: Double): Int {
         val f = frameFactor(partialTick)
-        val opacity = effects?.alpha(position.x, position.y, position.z, f) ?: 1f
+        val opacity = effects?.alpha(x, y, z, f) ?: 1f
         return RibbonVertices.color(blend.redAt(f), blend.greenAt(f), blend.blueAt(f), blend.alphaAt(f) * opacity)
     }
 
-    internal fun strandAlpha(partialTick: Float, position: CoreVec3): Float {
+    internal fun strandAlpha(partialTick: Float, x: Double, y: Double, z: Double): Float {
         val f = frameFactor(partialTick)
-        return blend.alphaAt(f) * (effects?.alpha(position.x, position.y, position.z, f) ?: 1f)
+        return blend.alphaAt(f) * (effects?.alpha(x, y, z, f) ?: 1f)
     }
 
     internal fun strandTintAtAlpha(partialTick: Float, alpha: Float): Int {
@@ -405,6 +404,17 @@ class BridgeParticle(
         val pz = sampledZ(partialTicks)
         effects?.let { if (it.trail != null) return it.bounds(px, py, pz, half) }
         return net.minecraft.world.phys.AABB(px - half, py - half, pz - half, px + half, py + half, pz + half)
+    }
+
+    internal fun visibleInFrustum(frustum: Frustum, partialTick: Float): Boolean {
+        val fast = frustum as? ParticleFrustumBounds ?: return frustum.isVisible(getRenderBoundingBox(partialTick))
+        recipeStrand?.visible(this, partialTick, mitered = !additive, frustum)?.let { return it }
+        if (effects?.trail != null) return frustum.isVisible(getRenderBoundingBox(partialTick))
+        val half = maxOf(frameWidth(partialTick), frameHeight(partialTick), 0.5f, model?.fixedRadius ?: 0f)
+        val px = sampledX(partialTick)
+        val py = sampledY(partialTick)
+        val pz = sampledZ(partialTick)
+        return fast.`pd$intersectBounds`(px - half, py - half, pz - half, px + half, py + half, pz + half) == -2
     }
 
     override fun tick() {
@@ -464,7 +474,7 @@ class BridgeParticle(
         if (link != null && !submitInstances) {
             texEntry?.let { updateTextureRegion(it, partialTick) }
             ribbonVertices.clear()
-            link.append(this, ribbonVertices, CoreVec3(cam.x, cam.y, cam.z), partialTick,
+            link.append(this, ribbonVertices, cam.x, cam.y, cam.z, partialTick,
                 getU0(), getU1(), getV0(), getV1(), strandLight(partialTick), mitered = !additive)
             ribbonVertices.writeTo(consumer)
             return
@@ -497,7 +507,8 @@ class BridgeParticle(
             if (!submitInstances && !hideHead && (alpha > 0f || effect == null)) {
                 // Sodium 可在原版入口直接写正方形，桥接粒子需要自己的宽高和朝向。
                 val rotation = camera.rotation()
-                val facing = if (roll == 0f) rotation else Quaternionf(rotation).rotateZ(Mth.lerp(partialTick, oRoll, roll))
+                val facing = if (roll == 0f) rotation else
+                    rolledRotation.get().set(rotation).rotateZ(Mth.lerp(partialTick, oRoll, roll))
                 renderRotatedQuad(consumer, camera, facing, partialTick)
             }
             if (trail != null) {
@@ -540,7 +551,8 @@ class BridgeParticle(
             return
         }
         // 场景缓冲需要自定义顶点字段，Sodium 的原版快路径只接受其批量写入接口。
-        if (w == h && consumer !is SceneParticleVertices) {
+        val vanillaUniform = w == h && consumer !is SceneParticleVertices
+        if (vanillaUniform && sodiumLoaded) {
             super.renderRotatedQuad(consumer, camera, q, partialTick)
             return
         }
@@ -551,19 +563,20 @@ class BridgeParticle(
         val u0 = getU0(); val u1 = getU1(); val v0 = getV0(); val v1 = getV1()
         val light = getLightColor(partialTick)
         // 四角顺序与原版一致：(+,-) (+,+) (-,+) (-,-)，长边走 X、短边走 Y
-        emitCorner(consumer, q, px, py, pz, 1f, -1f, w, h, u1, v1, light)
-        emitCorner(consumer, q, px, py, pz, 1f, 1f, w, h, u1, v0, light)
-        emitCorner(consumer, q, px, py, pz, -1f, 1f, w, h, u0, v0, light)
-        emitCorner(consumer, q, px, py, pz, -1f, -1f, w, h, u0, v1, light)
+        emitCorner(consumer, q, px, py, pz, 1f, -1f, w, h, u1, v1, light, vanillaUniform)
+        emitCorner(consumer, q, px, py, pz, 1f, 1f, w, h, u1, v0, light, vanillaUniform)
+        emitCorner(consumer, q, px, py, pz, -1f, 1f, w, h, u0, v0, light, vanillaUniform)
+        emitCorner(consumer, q, px, py, pz, -1f, -1f, w, h, u0, v1, light, vanillaUniform)
     }
 
     private fun emitCorner(
         consumer: VertexConsumer, q: Quaternionf,
         px: Float, py: Float, pz: Float,
         nx: Float, ny: Float, w: Float, h: Float,
-        u: Float, v: Float, light: Int,
+        u: Float, v: Float, light: Int, vanillaUniform: Boolean,
     ) {
-        scratch.set(nx * w, ny * h, 0f).rotate(q)
+        if (vanillaUniform) scratch.set(nx, ny, 0f).rotate(q).mul(w)
+        else scratch.set(nx * w, ny * h, 0f).rotate(q)
         consumer.addVertex(scratch.x + px, scratch.y + py, scratch.z + pz)
             .setUv(u, v)
             .setColor(rCol, gCol, bCol, alpha)
@@ -642,6 +655,9 @@ class BridgeParticle(
     }
 
     companion object {
+        private val rolledRotation = ThreadLocal.withInitial { Quaternionf() }
+        private val sodiumLoaded by lazy { LoaderPlatform.isModLoaded("sodium") }
+
         private val modelPosition = Vector3f()
         private val ribbonVertices = RibbonVertices()
         /** 编辑器 → Minecraft 世界单位的缩放因子。 */

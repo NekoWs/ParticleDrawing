@@ -308,13 +308,13 @@ class BridgeParticle(
         quadSize = w  // 兼容原版字段
     }
 
-    internal fun syncRecipeAppearance(color: Color, size: FloatArray, glow: Boolean) {
+    internal fun syncRecipeAppearance(r: Float, g: Float, b: Float, a: Float, size: FloatArray, glow: Boolean) {
         baseScaleW = size[0]
         baseScaleH = size[1]
         val w = baseScaleW * EDITOR_TO_MC_SCALE * texScale
         val h = baseScaleH * EDITOR_TO_MC_SCALE * texScale
-        blend.setRecipeAppearance(color.r, color.g, color.b, color.a, w, h)
-        rCol = color.r; gCol = color.g; bCol = color.b; alpha = color.a
+        blend.setRecipeAppearance(r, g, b, a, w, h)
+        rCol = r; gCol = g; bCol = b; alpha = a
         scaleW = w; scaleH = h; quadSize = w
         setGlowing(glow)
     }
@@ -396,18 +396,15 @@ class BridgeParticle(
     private fun strandDefinitelyInvisible(partialTick: Float): Boolean =
         effects?.translucent != true && sampledAlpha(partialTick) <= PARTICLE_ALPHA_CUTOFF
 
-    internal fun strandPosition(partialTick: Float) =
-        CoreVec3(sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick))
-
-    internal fun strandTint(partialTick: Float, position: CoreVec3): Int {
+    internal fun strandTint(partialTick: Float, x: Double, y: Double, z: Double): Int {
         val f = frameFactor(partialTick)
-        val opacity = effects?.alpha(position.x, position.y, position.z, f) ?: 1f
+        val opacity = effects?.alpha(x, y, z, f) ?: 1f
         return RibbonVertices.color(blend.redAt(f), blend.greenAt(f), blend.blueAt(f), blend.alphaAt(f) * opacity)
     }
 
-    internal fun strandAlpha(partialTick: Float, position: CoreVec3): Float {
+    internal fun strandAlpha(partialTick: Float, x: Double, y: Double, z: Double): Float {
         val f = frameFactor(partialTick)
-        return blend.alphaAt(f) * (effects?.alpha(position.x, position.y, position.z, f) ?: 1f)
+        return blend.alphaAt(f) * (effects?.alpha(x, y, z, f) ?: 1f)
     }
 
     internal fun strandTintAtAlpha(partialTick: Float, alpha: Float): Int {
@@ -448,7 +445,7 @@ class BridgeParticle(
         recipeStrand?.let { strand ->
             if (strand.isCenterline && strandDefinitelyInvisible(partialTick) &&
                 strand.next?.strandDefinitelyInvisible(partialTick) == true) return false
-            return strand.bounds(this, partialTick, mitered = !additive)?.let(frustum::isVisible) == true
+            return strand.visible(this, partialTick, mitered = !additive, frustum = frustum) == true
         }
         val visual = effects
         if (visual?.trail == null) return frustum.pointInFrustum(renderX(), renderY(), renderZ())
@@ -481,7 +478,7 @@ class BridgeParticle(
         if (link != null && !submitInstances) {
             texEntry?.let { updateTextureRegion(it, partialTick) }
             if (state is OrientedQuadRenderState) {
-                link.append(this, state.ribbonVertices(getLayer()), CoreVec3(cam.x, cam.y, cam.z), partialTick,
+                link.append(this, state.ribbonVertices(getLayer()), cam.x, cam.y, cam.z, partialTick,
                     getU0(), getU1(), getV0(), getV1(), strandLight(partialTick), mitered = !additive)
             }
             return
@@ -499,7 +496,7 @@ class BridgeParticle(
         }
         entry?.let { updateTextureRegion(it, partialTick) }
         if (!submitInstances && f <= 0f && effect == null && model == null) {
-            if (alpha > PARTICLE_ALPHA_CUTOFF) super.extract(state, camera, partialTick)
+            if (alpha > PARTICLE_ALPHA_CUTOFF) extractQuad(state, camera, partialTick)
             return
         }
         val cr = rCol
@@ -514,7 +511,7 @@ class BridgeParticle(
         }
         alpha *= effect?.alpha(x, y, z, f) ?: 1f
         try {
-            if (!submitInstances && !hideHead && alpha > PARTICLE_ALPHA_CUTOFF) super.extract(state, camera, partialTick)
+            if (!submitInstances && !hideHead && alpha > PARTICLE_ALPHA_CUTOFF) extractQuad(state, camera, partialTick)
             if (trail != null && state is OrientedQuadRenderState) {
                 state.ribbonVertices(getLayer()).append(
                     trail, CoreVec3(sampledX(f), sampledY(f), sampledZ(f)),
@@ -529,6 +526,14 @@ class BridgeParticle(
             bCol = cb
             alpha = ca
         }
+    }
+
+    private fun extractQuad(state: QuadParticleRenderState, camera: net.minecraft.client.Camera, partialTick: Float) {
+        // Match SingleQuadParticle.extract while reusing its temporary rotation on this thread.
+        val rotation = extractRotation.get().identity()
+        facingCameraMode.setRotation(rotation, camera, partialTick)
+        if (roll != 0f) rotation.rotateZ(Mth.lerp(partialTick, oRoll, roll))
+        extractRotatedQuad(state, camera, rotation, partialTick)
     }
 
     /**
@@ -677,6 +682,8 @@ class BridgeParticle(
     }
 
     companion object {
+        private val extractRotation = ThreadLocal.withInitial { Quaternionf() }
+
         /**
          * 编辑器 → Minecraft 世界单位的缩放因子：原版 quad 顶点把 scale 当半宽用（±scale），
          * 编辑器 aSize 是整宽，取 PARTICLE_SIZE_FACTOR 的一半。

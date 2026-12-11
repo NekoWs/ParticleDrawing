@@ -37,14 +37,24 @@ class OrientedQuadRenderState(internal val compactScene: Boolean = false) : Quad
     // 按层排队：一次 buildLayer 只画一层，每层的加入顺序就是它顶点生成的顺序
     private val widths = HashMap<SingleQuadParticle.Layer, Widths>()
     private val ribbons = HashMap<SingleQuadParticle.Layer, RibbonVertices>()
+    private val combinedLayers = it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<SingleQuadParticle.Layer>()
 
     internal fun ribbonVertices(layer: SingleQuadParticle.Layer): RibbonVertices =
         ribbons.getOrPut(layer) { RibbonVertices(compactScene) }
 
     override fun isEmpty(): Boolean = super.isEmpty() && ribbons.values.all { it.isEmpty }
 
-    override fun layers(): Set<SingleQuadParticle.Layer> =
-        super.layers() + ribbons.asSequence().filter { !it.value.isEmpty }.map { it.key }.asIterable()
+    override fun layers(): Set<SingleQuadParticle.Layer> {
+        val quadLayers = super.layers()
+        if (ribbons.isEmpty()) return quadLayers
+
+        combinedLayers.clear()
+        combinedLayers.addAll(quadLayers)
+        for ((layer, ribbon) in ribbons) {
+            if (!ribbon.isEmpty) combinedLayers.add(layer)
+        }
+        return combinedLayers
+    }
 
     override fun submit(collector: SubmitNodeCollector, camera: CameraRenderState) {
         if (!isEmpty()) collector.submitQuadParticleGroup(this)
@@ -79,7 +89,7 @@ class OrientedQuadRenderState(internal val compactScene: Boolean = false) : Quad
     override fun buildLayer(layer: SingleQuadParticle.Layer, bufferBuilder: VertexConsumer) {
         current = widths[layer]
         cursor = 0
-        super.buildLayer(layer, bufferBuilder)
+        if ((current?.count ?: 0) > 0) super.buildLayer(layer, bufferBuilder)
         ribbons[layer]?.writeTo(bufferBuilder)
         current = null
     }

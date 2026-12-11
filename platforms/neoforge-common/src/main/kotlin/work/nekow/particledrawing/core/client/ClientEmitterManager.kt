@@ -1,8 +1,10 @@
 package work.nekow.particledrawing.core.client
 
+import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
-import net.minecraft.world.phys.Vec3
+import net.minecraft.util.Mth
 import work.nekow.particledrawing.animation.emitter.DistanceAdvance
 import work.nekow.particledrawing.animation.emitter.EmitterSampling
 import work.nekow.particledrawing.animation.emitter.TimeAdvance
@@ -11,10 +13,9 @@ import work.nekow.particledrawing.api.EmitMode
 import work.nekow.particledrawing.core.network.EmitterParams
 import work.nekow.particledrawing.core.network.EmitterSpawnPayload
 import work.nekow.particledrawing.core.network.EmitterUpdatePayload
-import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.platform.toCore
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.sqrt
 
 // 客户端发射器运行时：服务端声明一次锚点、口径与粒子外观，之后由这里按渲染帧推进里程/时间并就地生成粒子，
 // 锚点位置取相邻两个服务器样本的插值。
@@ -39,23 +40,29 @@ internal object ClientEmitterManager {
         /** 移动锚点的相邻样本；Fixed / Entity 锚点不用。 */
         val samples = MovableAnchorSamples()
 
-        /** 上一帧的锚点位置，即里程口径的段起点；null = 还没建立基准。 */
-        var lastPos: CoreVec3? = null
+        /** 上一帧的锚点位置，即里程口径的段起点。 */
+        var hasLastPos = false
+        var lastPos = DoubleArray(3)
 
         /** 上一帧的运动方向，时间口径的抖动平面用它。 */
-        var lastDir: CoreVec3 = CoreVec3(0.0, 0.0, 1.0)
+        var dirX = 0.0
+        var dirY = 0.0
+        var dirZ = 1.0
+        var velocity = params.velocity.toCore()
 
         /** 已发射的颗数，逐颗抖动的确定性哈希用它。 */
         var emissionIndex: Long = 0L
 
         /** 已发射粒子各自的到期引擎 tick，用于 maxAlive 上限；与寿命同一时钟，暂停时不流逝。 */
-        val alive = ArrayDeque<Long>()
-
-        /** 一帧内要发射的位置；复用列表，避免每帧分配。 */
-        val scratch = ArrayList<CoreVec3>(8)
+        val alive = LongArrayFIFOQueue()
     }
 
-    private val emitters = ConcurrentHashMap<UUID, Active>()
+    // 生命周期消息已排入客户端线程。UUID 索引只在消息入口使用。
+    private val emitters = ArrayList<Active>()
+    private val emitterSlots = Object2IntOpenHashMap<UUID>().apply { defaultReturnValue(-1) }
+    private var anchorPosition = DoubleArray(3)
+    private val offset = DoubleArray(3)
+    private val distancePoints by lazy { DoubleArray(MAX_DISTANCE_EMISSIONS_PER_FRAME * 3) }
     private var lastFrameNanos = 0L
 
     fun spawn(payload: EmitterSpawnPayload) {
@@ -70,12 +77,20 @@ internal object ClientEmitterManager {
         (payload.anchor as? Anchor.Movable)?.let {
             active.samples.onSample(it.pos, System.nanoTime())
         }
-        emitters[payload.emitterId] = active
+        val slot = emitterSlots.getInt(active.id)
+        if (slot >= 0) {
+            emitters[slot] = active
+        } else {
+            emitterSlots.put(active.id, emitters.size)
+            emitters.add(active)
+        }
     }
 
     /** 运行期变更：只应用载荷里带了的段（锚点 / 口径 / 整份静态参数）。 */
     fun update(payload: EmitterUpdatePayload) {
-        val active = emitters[payload.emitterId] ?: return
+        val slot = emitterSlots.getInt(payload.emitterId)
+        if (slot < 0) return
+        val active = emitters[slot]
         val now = System.nanoTime()
 
         payload.anchor?.let { anchor ->
@@ -98,18 +113,26 @@ internal object ClientEmitterManager {
         payload.params?.let { p ->
             val cadenceChanged = p.mode != active.params.mode || p.spacing != active.params.spacing
             active.params = p
+            active.velocity = p.velocity.toCore()
             active.visual = ResolvedVisual.of(p.visual, p.scale)
             if (cadenceChanged) active.distance = null
         }
     }
 
     fun stop(emitterId: UUID) {
-        emitters.remove(emitterId)
+        val slot = emitterSlots.removeInt(emitterId)
+        if (slot < 0) return
+        val last = emitters.removeAt(emitters.lastIndex)
+        if (slot < emitters.size) {
+            emitters[slot] = last
+            emitterSlots.put(last.id, slot)
+        }
     }
 
     /** 维度卸载 / 断线：全部清掉；已生成的粒子由粒子引擎自己走完寿命。 */
     fun clearAll() {
         emitters.clear()
+        emitterSlots.clear()
         lastFrameNanos = 0L
     }
 
@@ -135,41 +158,54 @@ internal object ClientEmitterManager {
         }
         lastFrameNanos = now
 
-        for (active in emitters.values) emitFrame(active, engine, level, partialTick, deltaMs, now)
+        for (slot in emitters.indices) emitFrame(emitters[slot], engine, level, partialTick, deltaMs, now)
     }
 
     private fun emitFrame(active: Active, engine: ClientParticleEngine, level: ClientLevel,
                           partialTick: Float, deltaMs: Double, now: Long) {
-        val pos = resolveAnchor(active, level, partialTick, now)?.toCore() ?: return
+        val pos = anchorPosition
+        if (!resolveAnchor(active, level, partialTick, now, pos)) return
         val prev = active.lastPos
         active.lastPos = pos
-        if (prev == null) return // 第一帧只建立基准，不从上次位置补发
+        anchorPosition = prev
+        if (!active.hasLastPos) {
+            active.hasLastPos = true
+            return
+        }
 
         val nowTick = ClientParticleEngine.tickSequence()
-        while (active.alive.isNotEmpty() && active.alive.first() <= nowTick) active.alive.removeFirst()
-        val available = (active.params.maxAlive - active.alive.size).coerceAtLeast(0)
-        val dir = frameDirection(active, pos, prev)
+        while (!active.alive.isEmpty && active.alive.firstLong() <= nowTick) active.alive.dequeueLong()
+        val available = (active.params.maxAlive - active.alive.size()).coerceAtLeast(0)
+        updateDirection(active, pos, prev)
         if (active.params.mode == EmitMode.DISTANCE) {
             val advance = active.distance
                 ?: DistanceAdvance(active.params.spacing).also { active.distance = it }
-            active.scratch.clear()
             val limit = minOf(MAX_DISTANCE_EMISSIONS_PER_FRAME, available)
-            advance.advance(prev, pos, active.scratch, limit)
-            for (point in active.scratch) emitOne(active, engine, point, dir, partialTick, nowTick)
+            val points = distancePoints
+            val count = advance.advanceInto(prev, pos, points, limit)
+            for (i in 0 until count) {
+                val at = i * 3
+                emitOne(active, engine, points[at], points[at + 1], points[at + 2], partialTick, nowTick)
+            }
         } else {
             val advance = active.time
                 ?: TimeAdvance(active.params.intervalMs.toDouble(), Int.MAX_VALUE).also { active.time = it }
             val count = minOf(advance.advance(deltaMs), available)
-            for (i in 0 until count) emitOne(active, engine, pos, dir, partialTick, nowTick)
+            for (i in 0 until count) emitOne(active, engine, pos[0], pos[1], pos[2], partialTick, nowTick)
         }
     }
 
     /** 本帧的运动方向：优先用锚点这一帧的位移，位移退化时沿用上一帧，原地发射也要有稳定的抖动平面。 */
-    private fun frameDirection(active: Active, pos: CoreVec3, prev: CoreVec3): CoreVec3 {
-        val delta = pos.subtract(prev)
-        val dir = if (delta.lengthSqr() > 1e-10) delta.normalize() else active.lastDir
-        active.lastDir = dir
-        return dir
+    private fun updateDirection(active: Active, pos: DoubleArray, prev: DoubleArray) {
+        val x = pos[0] - prev[0]
+        val y = pos[1] - prev[1]
+        val z = pos[2] - prev[2]
+        val lengthSq = x * x + y * y + z * z
+        if (!(lengthSq > 1e-10)) return
+        val length = sqrt(lengthSq)
+        active.dirX = if (length < 1e-4) 0.0 else x / length
+        active.dirY = if (length < 1e-4) 0.0 else y / length
+        active.dirZ = if (length < 1e-4) 0.0 else z / length
     }
 
     /**
@@ -178,36 +214,46 @@ internal object ClientEmitterManager {
      * - Entity 取实体的插值位置，实体不在场返回 null，这一帧不推进；
      * - Movable 用相邻两个服务器样本插值，瞬移与断流的语义见 [MovableAnchorSamples]。
      */
-    private fun resolveAnchor(active: Active, level: ClientLevel, partialTick: Float, now: Long): Vec3? =
+    private fun resolveAnchor(active: Active, level: ClientLevel, partialTick: Float, now: Long, out: DoubleArray): Boolean {
         when (val anchor = active.anchor) {
-            is Anchor.Fixed -> anchor.pos
-            is Anchor.Entity -> {
-                val entity = level.getEntity(anchor.entityId) ?: return null
-                entity.getPosition(partialTick).add(anchor.offset)
+            is Anchor.Fixed -> {
+                out[0] = anchor.pos.x; out[1] = anchor.pos.y; out[2] = anchor.pos.z
             }
-            is Anchor.Movable -> active.samples.resolve(partialTick, now)
+            is Anchor.Entity -> {
+                val entity = level.getEntity(anchor.entityId) ?: return false
+                val f = partialTick.toDouble()
+                out[0] = Mth.lerp(f, entity.xo, entity.x) + anchor.offset.x
+                out[1] = Mth.lerp(f, entity.yo, entity.y) + anchor.offset.y
+                out[2] = Mth.lerp(f, entity.zo, entity.z) + anchor.offset.z
+            }
+            is Anchor.Movable -> return active.samples.resolveInto(partialTick, now, out)
         }
+        return true
+    }
 
     private fun emitOne(
         active: Active,
         engine: ClientParticleEngine,
-        pos: CoreVec3,
-        dir: CoreVec3,
+        x: Double,
+        y: Double,
+        z: Double,
         partialTick: Float,
         nowTick: Long,
     ) {
         val p = active.params
 
         val index = active.emissionIndex++
-        val offset = EmitterSampling.offset(active.seed, index, dir, p.jitter, p.offsetAlong)
-        val spawnPos = if (offset.lengthSqr() == 0.0) pos else pos.add(offset)
+        EmitterSampling.offsetInto(active.seed, index, active.dirX, active.dirY, active.dirZ, p.jitter, p.offsetAlong, offset)
+        val ox = offset[0]; val oy = offset[1]; val oz = offset[2]
+        val moved = ox * ox + oy * oy + oz * oz != 0.0
 
         if (engine.spawnLocalEmitterParticle(
-                spawnPos, p.velocity.toCore(), p.r, p.g, p.b, p.a, p.scale, p.lifetimeTicks,
+                if (moved) x + ox else x, if (moved) y + oy else y, if (moved) z + oz else z,
+                active.velocity, p.r, p.g, p.b, p.a, p.scale, p.lifetimeTicks,
                 p.glowing, p.lightLevel, active.visual, p.lifeCurve, partialTick,
             )
         ) {
-            active.alive.addLast(nowTick + p.lifetimeTicks)
+            active.alive.enqueue(nowTick + p.lifetimeTicks)
         }
     }
 }

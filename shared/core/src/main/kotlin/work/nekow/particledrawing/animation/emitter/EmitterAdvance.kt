@@ -25,28 +25,44 @@ internal class DistanceAdvance(private val spacing: Double) {
     fun reset() { carry = 0.0 }
 
     fun advance(from: Vec3, to: Vec3, out: MutableList<Vec3>, limit: Int = Int.MAX_VALUE) {
-        val dx = to.x - from.x
-        val dy = to.y - from.y
-        val dz = to.z - from.z
+        advance(from.x, from.y, from.z, to.x, to.y, to.z, limit) { _, x, y, z -> out.add(Vec3(x, y, z)) }
+    }
+
+    fun advanceInto(from: DoubleArray, to: DoubleArray, out: DoubleArray, limit: Int): Int =
+        advance(from[0], from[1], from[2], to[0], to[1], to[2], minOf(limit, out.size / 3)) { index, x, y, z ->
+            val at = index * 3
+            out[at] = x
+            out[at + 1] = y
+            out[at + 2] = z
+        }
+
+    private inline fun advance(
+        x: Double, y: Double, z: Double, toX: Double, toY: Double, toZ: Double, limit: Int,
+        point: (Int, Double, Double, Double) -> Unit,
+    ): Int {
+        val dx = toX - x
+        val dy = toY - y
+        val dz = toZ - z
         val dist = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
-        if (dist <= 0.0) return
+        if (dist <= 0.0) return 0
 
         val total = carry + dist
         if (total < spacing) {
             carry = total
-            return
+            return 0
         }
         // 本段里第一颗的位置：距段起点 (spacing - carry) 格，之后每 spacing 格一颗
         var offset = spacing - carry
         var emitted = 0
         while (offset <= dist && emitted < limit) {
             val f = offset / dist
-            out.add(Vec3(from.x + dx * f, from.y + dy * f, from.z + dz * f))
+            point(emitted, x + dx * f, y + dy * f, z + dz * f)
             emitted++
             offset += spacing
         }
         // 余下的里程留到下一帧，恒 < spacing
         carry = if (offset <= dist) total % spacing else (total - emitted * spacing).coerceIn(0.0, spacing)
+        return emitted
     }
 }
 

@@ -35,45 +35,92 @@ internal object ParticleInstancePass {
             .withColorTargetState(SceneColorTargetState(Optional.of(blend), colorFormat, SceneColorTargetState.WRITE_ALL))
             .withCull(false)
             .build()
-    private data class PipelineKey(
-        val blend: ParticleInstanceDraws.Blend, val mesh: Boolean, val throughBlocks: Boolean, val colorFormat: SceneGpuFormat,
-        val texels: Boolean,
-    )
-    private val pipelines = hashMapOf<PipelineKey, SceneRenderPipeline>()
+    private val pipelines = Array(SceneGpuFormat.entries.size) {
+        Array(ParticleInstanceDraws.Blend.entries.size) { arrayOfNulls<SceneRenderPipeline>(8) }
+    }
 
     private fun pipeline(material: ParticleInstanceDraws.Material, colorFormat: SceneGpuFormat, texels: Boolean): SceneRenderPipeline {
-        val key = PipelineKey(material.blend, material.model != null, material.throughBlocks, colorFormat, texels)
-        return pipelines.getOrPut(key) {
-            val additive = key.blend == ParticleInstanceDraws.Blend.ADDITIVE
-            val topology = if (key.mesh) SceneTopology.TRIANGLES else SceneTopology.TRIANGLE_STRIP
-            val shape = if (key.mesh) "mesh" else "quad"
-            val suffix = (if (key.throughBlocks) "_through_blocks" else "") + (if (key.texels) "_texels" else "")
+        val mesh = material.model != null
+        val flags = (if (mesh) 1 else 0) or (if (material.throughBlocks) 2 else 0) or (if (texels) 4 else 0)
+        val variants = pipelines[colorFormat.ordinal][material.blend.ordinal]
+        return variants[flags] ?: run {
+            val additive = material.blend == ParticleInstanceDraws.Blend.ADDITIVE
+            val topology = if (mesh) SceneTopology.TRIANGLES else SceneTopology.TRIANGLE_STRIP
+            val shape = if (mesh) "mesh" else "quad"
+            val suffix = (if (material.throughBlocks) "_through_blocks" else "") + (if (texels) "_texels" else "")
             val depth = SceneDepthStencilState(
-                if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL,
-                !key.throughBlocks && key.blend == ParticleInstanceDraws.Blend.OPAQUE,
+                if (material.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL,
+                !material.throughBlocks && material.blend == ParticleInstanceDraws.Blend.OPAQUE,
             )
-            pipeline("particle_instances_${key.blend.name.lowercase()}_$shape$suffix",
+            pipeline("particle_instances_${material.blend.name.lowercase()}_$shape$suffix",
                 if (additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT,
-                topology, depth, colorFormat, key.texels)
+                topology, depth, colorFormat, texels).also { variants[flags] = it }
         }
     }
+
     private class Arena {
         val buffers = arrayOfNulls<SceneGpuBuffer>(3)
+        private val views = Array(buffers.size) { arrayListOf<SceneGpuBufferSlice>() }
+        private val wholeViews = arrayOfNulls<SceneGpuBufferSlice>(buffers.size)
         var cursor = buffers.lastIndex
         var revision = Long.MIN_VALUE
+        var used = false
+
+        fun replace(buffer: SceneGpuBuffer) {
+            buffers[cursor]?.close()
+            buffers[cursor] = buffer
+            views[cursor].clear()
+            wholeViews[cursor] = buffer.slice()
+        }
+
+        fun view(): SceneGpuBufferSlice = checkNotNull(wholeViews[cursor])
+
+        fun page(page: Int, stride: Long, size: Long): SceneGpuBufferSlice {
+            val pages = views[cursor]
+            val buffer = checkNotNull(buffers[cursor])
+            while (pages.size <= page) {
+                pages.add(buffer.slice(pages.size * stride, size))
+            }
+            return pages[page]
+        }
 
         fun close() { for (buffer in buffers) buffer?.close() }
     }
+
+    private class Resource(val buffer: SceneGpuBuffer) {
+        val view = buffer.slice()
+        var used = false
+    }
+
     private val texelArenas = hashMapOf<ParticleInstanceDraws.Block, Arena>()
-    private val usedTexelArenas = hashSetOf<ParticleInstanceDraws.Block>()
-    private val resident = hashMapOf<ParticleInstanceDraws.Block, SceneGpuBuffer>()
-    private val used = hashSetOf<ParticleInstanceDraws.Block>()
+    private val resident = hashMapOf<ParticleInstanceDraws.Block, Resource>()
     private val arenas = hashMapOf<ParticleInstanceDraws.CpuPages, Arena>()
-    private val usedArenas = hashSetOf<ParticleInstanceDraws.CpuPages>()
-    private val geometry = hashMapOf<ParticleModelRenderer.Model?, SceneGpuBuffer>()
-    private val usedGeometry = hashSetOf<ParticleModelRenderer.Model?>()
-    private data class Draw(val material: ParticleInstanceDraws.Material, val vertices: SceneGpuBufferSlice,
-                            val frame: SceneGpuBufferSlice, val data: SceneGpuBufferSlice, val count: Int, val texels: Boolean)
+    private val geometry = hashMapOf<ParticleModelRenderer.Model?, Resource>()
+    private class Draw {
+        var material: ParticleInstanceDraws.Material? = null
+        var vertices: SceneGpuBufferSlice? = null
+        var frame: SceneGpuBufferSlice? = null
+        var data: SceneGpuBufferSlice? = null
+        var count = 0
+        var texels = false
+
+        fun clear() {
+            material = null
+            vertices = null
+            frame = null
+            data = null
+        }
+    }
+
+    private val draws = arrayListOf<Draw>()
+    private var drawCount = 0
+    private val unorderedFrames = hashMapOf<ParticleInstanceDraws.Frame, SceneGpuBufferSlice>()
+
+    private fun clearDraws() {
+        for (index in 0 until drawCount) draws[index].clear()
+        drawCount = 0
+        unorderedFrames.clear()
+    }
 
     fun render(color: SceneTextureView, depth: SceneTextureView) {
         // 调试旧管线时，桥接粒子由普通绘制提交。
@@ -86,11 +133,10 @@ internal object ParticleInstancePass {
         val align = device.deviceInfo.limits().minUniformOffsetAlignment().toLong()
         val blockSize = ParticleInstanceDraws.BLOCK_BYTES.toLong()
         val stride = ((blockSize + align - 1) / align * align).toInt()
-        val draws = arrayListOf<Draw>()
+        clearDraws()
         val view = RenderSystem.getModelViewMatrixCopy()
         MemoryStack.stackPush().use { stack ->
             val frame = stack.calloc(ParticleInstanceDraws.FRAME_BYTES)
-            val unorderedFrames = hashMapOf<ParticleInstanceDraws.Frame, SceneGpuBufferSlice>()
             ParticleInstanceDraws.forEach(PlatformCompat.cameraPosition(mc), view) { material, block, uniforms, order, count ->
                 fun uploadFrame(): SceneGpuBufferSlice {
                     frame.clear()
@@ -100,8 +146,8 @@ internal object ParticleInstancePass {
                 val frameSlice = if (order == null) unorderedFrames.getOrPut(uniforms, ::uploadFrame) else uploadFrame()
                 val pages = block.pageSet
                 val data = if (block.texels) {
-                    usedTexelArenas += block
                     val arena = texelArenas.getOrPut(block, ::Arena)
+                    arena.used = true
                     if (arena.revision != block.revision) {
                         arena.cursor = (arena.cursor + 1) % arena.buffers.size
                         val input = block.bytes()
@@ -109,22 +155,20 @@ internal object ParticleInstancePass {
                         val old = arena.buffers[arena.cursor]
                         ParticlePerf.measure(ParticlePerf.BUFFER_UPLOAD) {
                             if (old == null || old.size() < bytes) {
-                                old?.close()
-                                arena.buffers[arena.cursor] = device.createBuffer({ "Particle instance texels" },
-                                    sceneQuadBufferUsage(), input)
-                            } else encoder.writeToBuffer(old.slice(0L, bytes), input)
+                                arena.replace(device.createBuffer({ "Particle instance texels" },
+                                    sceneQuadBufferUsage(), input))
+                            } else encoder.writeToBuffer(arena.view(), input)
                         }
                         arena.revision = block.revision
                     }
-                    checkNotNull(arena.buffers[arena.cursor]).slice()
+                    arena.view()
                 } else if (pages == null) {
-                    used += block
                     resident.getOrPut(block) {
-                        device.createBuffer({ "GPU particle seeds" }, SceneGpuBuffer.USAGE_UNIFORM, block.bytes())
-                    }.slice()
+                        Resource(device.createBuffer({ "GPU particle seeds" }, SceneGpuBuffer.USAGE_UNIFORM, block.bytes()))
+                    }.also { it.used = true }.view
                 } else {
-                    usedArenas += pages
                     val arena = arenas.getOrPut(pages, ::Arena)
+                    arena.used = true
                     if (arena.revision != pages.revision) {
                         arena.cursor = (arena.cursor + 1) % arena.buffers.size
                         val input = ParticlePerf.measure(ParticlePerf.STAGING_COPY) { pages.bytes(stride) }
@@ -132,28 +176,34 @@ internal object ParticleInstancePass {
                         val buffer = arena.buffers[arena.cursor]
                         val uploadStart = ParticlePerf.start()
                         if (buffer == null || buffer.size() < bytes) {
-                            buffer?.close()
-                            arena.buffers[arena.cursor] = device.createBuffer({ "CPU particle pages" },
-                                SceneGpuBuffer.USAGE_UNIFORM or SceneGpuBuffer.USAGE_COPY_DST, input)
-                        } else encoder.writeToBuffer(buffer.slice(0L, bytes), input)
+                            arena.replace(device.createBuffer({ "CPU particle pages" },
+                                SceneGpuBuffer.USAGE_UNIFORM or SceneGpuBuffer.USAGE_COPY_DST, input))
+                        } else encoder.writeToBuffer(arena.view(), input)
                         ParticlePerf.end(ParticlePerf.BUFFER_UPLOAD, uploadStart)
                         arena.revision = pages.revision
                     }
-                    checkNotNull(arena.buffers[arena.cursor]).slice(block.pageIndex.toLong() * stride, blockSize)
+                    arena.page(block.pageIndex, stride.toLong(), blockSize)
                 }
                 val model = material.model
-                usedGeometry += model
                 val mesh = geometry.getOrPut(model) {
                     MemoryStack.stackPush().use { meshStack ->
                         val data = meshStack.malloc(ParticleInstanceGeometry.count(model) * ParticleInstanceGeometry.STRIDE)
                         ParticleInstanceGeometry.write(model, data)
-                        device.createBuffer({ "Particle instance geometry" }, SceneGpuBuffer.USAGE_VERTEX, data)
+                        Resource(device.createBuffer({ "Particle instance geometry" }, SceneGpuBuffer.USAGE_VERTEX, data))
                     }
                 }
-                draws += Draw(material, mesh.slice(), frameSlice, data, count, block.texels)
+                mesh.used = true
+                val draw = if (drawCount < draws.size) draws[drawCount] else Draw().also { draws.add(it) }
+                drawCount++
+                draw.material = material
+                draw.vertices = mesh.view
+                draw.frame = frameSlice
+                draw.data = data
+                draw.count = count
+                draw.texels = block.texels
             }
         }
-        if (draws.isEmpty()) return
+        if (drawCount == 0) return
         val submitStart = ParticlePerf.start()
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(view)
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
@@ -163,8 +213,10 @@ internal object ParticleInstancePass {
             var textureId: Identifier? = null
             var vertices: SceneGpuBufferSlice? = null
             var uniforms: SceneGpuBufferSlice? = null
-            for (draw in draws) {
-                val pipeline = pipeline(draw.material, color.texture().format, draw.texels)
+            for (index in 0 until drawCount) {
+                val draw = draws[index]
+                val material = checkNotNull(draw.material)
+                val pipeline = pipeline(material, color.texture().format, draw.texels)
                 if (currentPipeline !== pipeline) {
                     currentPipeline = pipeline
                     pass.useScenePipeline(pipeline)
@@ -175,22 +227,22 @@ internal object ParticleInstancePass {
                     vertices = null
                     uniforms = null
                 }
-                if (textureId != draw.material.texture) {
-                    textureId = draw.material.texture
-                    val texture = mc.textureManager.getTexture(draw.material.texture)
+                if (textureId != material.texture) {
+                    textureId = material.texture
+                    val texture = mc.textureManager.getTexture(material.texture)
                     pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                 }
                 if (vertices != draw.vertices) {
                     vertices = draw.vertices
-                    pass.setVertexBuffer(0, draw.vertices)
+                    pass.setVertexBuffer(0, checkNotNull(draw.vertices))
                 }
                 if (uniforms != draw.frame) {
                     uniforms = draw.frame
-                    pass.setUniform("PDFrame", draw.frame)
+                    pass.setUniform("PDFrame", checkNotNull(draw.frame))
                 }
-                pass.setUniform(if (draw.texels) "PDInstanceTexels" else "PDInstances", draw.data)
+                pass.setUniform(if (draw.texels) "PDInstanceTexels" else "PDInstances", checkNotNull(draw.data))
                 ParticlePerf.draw()
-                pass.draw(ParticleInstanceGeometry.count(draw.material.model), draw.count, 0, 0)
+                pass.draw(ParticleInstanceGeometry.count(material.model), draw.count, 0, 0)
             }
         }
         ParticlePerf.end(ParticlePerf.DRAW_SUBMIT, submitStart)
@@ -198,38 +250,44 @@ internal object ParticleInstancePass {
 
     fun endFrame() {
         ParticleInstanceDraws.endFrame()
-        resident.entries.removeIf { (block, buffer) ->
-            if (block in used) false else { buffer.close(); true }
+        clearDraws()
+        resident.values.removeIf { resource ->
+            val unused = !resource.used
+            if (unused) resource.buffer.close()
+            resource.used = false
+            unused
         }
-        used.clear()
-        arenas.entries.removeIf { (pages, arena) ->
-            if (pages in usedArenas) false else { arena.close(); true }
+        arenas.values.removeIf { arena ->
+            val unused = !arena.used
+            if (unused) arena.close()
+            arena.used = false
+            unused
         }
-        usedArenas.clear()
-        texelArenas.entries.removeIf { (block, arena) ->
-            if (block in usedTexelArenas) false else { arena.close(); true }
+        texelArenas.values.removeIf { arena ->
+            val unused = !arena.used
+            if (unused) arena.close()
+            arena.used = false
+            unused
         }
-        usedTexelArenas.clear()
-        geometry.entries.removeIf { (model, buffer) ->
-            if (model in usedGeometry) false else { buffer.close(); true }
+        geometry.values.removeIf { resource ->
+            val unused = !resource.used
+            if (unused) resource.buffer.close()
+            resource.used = false
+            unused
         }
-        usedGeometry.clear()
     }
 
     fun close() {
         ParticleInstanceDraws.close()
-        for (buffer in resident.values) buffer.close()
+        clearDraws()
+        for (resource in resident.values) resource.buffer.close()
         resident.clear()
-        used.clear()
         for (arena in arenas.values) arena.close()
         arenas.clear()
-        usedArenas.clear()
         for (arena in texelArenas.values) arena.close()
         texelArenas.clear()
-        usedTexelArenas.clear()
-        for (buffer in geometry.values) buffer.close()
+        for (resource in geometry.values) resource.buffer.close()
         geometry.clear()
-        usedGeometry.clear()
     }
 }
 

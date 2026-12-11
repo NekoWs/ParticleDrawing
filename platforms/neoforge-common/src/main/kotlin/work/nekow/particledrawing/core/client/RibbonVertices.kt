@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.vertex.VertexConsumer
+import org.joml.Vector3d
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.math.Vec3
@@ -70,7 +71,10 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
         }
     }
 
-    internal fun addVertex(position: Vec3, camera: Vec3, u: Float, v: Float, tint: Int, light: Int) {
+    internal fun addVertex(position: Vec3, camera: Vec3, u: Float, v: Float, tint: Int, light: Int) =
+        addVertex(position.x - camera.x, position.y - camera.y, position.z - camera.z, u, v, tint, light)
+
+    internal fun addVertex(x: Double, y: Double, z: Double, u: Float, v: Float, tint: Int, light: Int) {
         if (size == colors.size) {
             val capacity = colors.size * 2
             geometry = geometry.copyOf(capacity * STRIDE)
@@ -78,9 +82,9 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
             lights = lights.copyOf(capacity)
         }
         val i = size * STRIDE
-        geometry[i] = (position.x - camera.x).toFloat()
-        geometry[i + 1] = (position.y - camera.y).toFloat()
-        geometry[i + 2] = (position.z - camera.z).toFloat()
+        geometry[i] = x.toFloat()
+        geometry[i + 1] = y.toFloat()
+        geometry[i + 2] = z.toFloat()
         geometry[i + 3] = u
         geometry[i + 4] = v
         colors[size] = tint
@@ -88,7 +92,8 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
     }
 
     fun addCenterline(
-        before: Vec3, a: Vec3, b: Vec3, after: Vec3, camera: Vec3,
+        before: Vector3d, a: Vector3d, b: Vector3d, after: Vector3d,
+        cameraX: Double, cameraY: Double, cameraZ: Double,
         widthA: Float, widthB: Float, u: Float, v0: Float, v1: Float,
         colorA: Int, colorB: Int, lightA: Int, lightB: Int, mitered: Boolean,
     ) {
@@ -96,14 +101,14 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
         if (at == sections.size) sections = sections.copyOf(at * 2)
         sectionWords += CENTERLINE_WORDS
         sections[at] = size
-        writeDifference(at + 1, a, camera)
+        writeDifference(at + 1, a, cameraX, cameraY, cameraZ)
         sections[at + 4] = if (mitered) 3 else 2
-        writeDifference(at + 5, b, camera)
+        writeDifference(at + 5, b, cameraX, cameraY, cameraZ)
         sections[at + 8] = widthB.toRawBits()
-        writeDifference(at + 9, a, before)
+        writeDifference(at + 9, a, before.x, before.y, before.z)
         sections[at + 12] = widthA.toRawBits()
-        writeDifference(at + 13, b, a)
-        writeDifference(at + 17, after, b)
+        writeDifference(at + 13, b, a.x, a.y, a.z)
+        writeDifference(at + 17, after, b.x, b.y, b.z)
         sections[at + 21] = u.toRawBits()
         sections[at + 22] = v0.toRawBits()
         sections[at + 23] = v1.toRawBits()
@@ -113,10 +118,10 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
         sections[at + 28] = lightB
     }
 
-    private fun writeDifference(at: Int, a: Vec3, b: Vec3) {
-        sections[at] = (a.x - b.x).toFloat().toRawBits()
-        sections[at + 1] = (a.y - b.y).toFloat().toRawBits()
-        sections[at + 2] = (a.z - b.z).toFloat().toRawBits()
+    private fun writeDifference(at: Int, a: Vector3d, x: Double, y: Double, z: Double) {
+        sections[at] = (a.x - x).toFloat().toRawBits()
+        sections[at + 1] = (a.y - y).toFloat().toRawBits()
+        sections[at + 2] = (a.z - z).toFloat().toRawBits()
     }
 
     fun writeTo(builder: VertexConsumer) {

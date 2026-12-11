@@ -109,6 +109,9 @@ class RenderParticle(
     /** 光源形状（射灯锥角、半径、衰减）；null = 点光。 */
     private var lightShape: LightShape? = null,
 ) {
+    internal var frameBridge: BridgeParticle? = null
+    internal var curveSlot = -1
+    internal var scaleEaseSlot = -1
 
     // 位置 / 颜色 / 缩放（直接缓动）
     private val pos = Position()
@@ -145,7 +148,42 @@ class RenderParticle(
             target = null
         }
     }
-    private val col = EaseVar(Color.BLACK, Color.BLACK, Color.BLACK)
+    private val col = Tint(color)
+
+    private class Tint(color: Color) {
+        var r = color.r
+        var g = color.g
+        var b = color.b
+        var a = color.a
+        private var startR = r
+        private var startG = g
+        private var startB = b
+        private var startA = a
+        private var target = color
+
+        fun set(r: Float, g: Float, b: Float, a: Float) {
+            this.r = r
+            this.g = g
+            this.b = b
+            this.a = a
+        }
+
+        fun begin(target: Color) {
+            startR = r
+            startG = g
+            startB = b
+            startA = a
+            this.target = target
+        }
+
+        fun finish() = set(target.r, target.g, target.b, target.a)
+
+        fun interpolate(progress: Float) {
+            val t = if (progress.isNaN()) 0f else progress.coerceIn(0f, 1f)
+            set(startR + (target.r - startR) * t, startG + (target.g - startG) * t,
+                startB + (target.b - startB) * t, startA + (target.a - startA) * t)
+        }
+    }
     private var scaleX = scale
 
     // 非均匀缩放三分量 [sx, sy, sz]；标量路径写 [s, s, 1]（粒子模型的 Z 恒为 1）
@@ -296,8 +334,6 @@ class RenderParticle(
     init {
         pos.cur = position
         pos.tgt = position
-        col.cur = color
-        col.tgt = color
         sclArray[0] = scale; sclArray[1] = scale; sclArray[2] = 1f
         val start = prev ?: position
         prevX = start.x
@@ -428,7 +464,7 @@ class RenderParticle(
     internal fun curvedColorInto(out: FloatArray, partialTick: Float): Boolean {
         if (lifeCurve == null) return false
         refreshCurve(partialTick)
-        val base = col.cur
+        val base = col
         out[0] = (base.r * mulR).coerceIn(0f, 1f)
         out[1] = (base.g * mulG).coerceIn(0f, 1f)
         out[2] = (base.b * mulB).coerceIn(0f, 1f)
@@ -438,9 +474,9 @@ class RenderParticle(
 
     /** 寿命曲线调制后的透明度（发光粒子的可见性判断用；无曲线时就是自身 alpha）。 */
     fun effectiveAlpha(partialTick: Float = 0f): Float {
-        if (lifeCurve == null) return col.cur.a
+        if (lifeCurve == null) return col.a
         refreshCurve(partialTick)
-        return (col.cur.a * mulA).coerceIn(0f, 1f)
+        return (col.a * mulA).coerceIn(0f, 1f)
     }
 
     /**
@@ -468,7 +504,7 @@ class RenderParticle(
             val only = lightLevel * baseLightIntensity * curveLight
             return if (only.isFinite()) only.coerceAtLeast(0f) else 0f
         }
-        val alpha = (col.cur.a * if (lifeCurve != null) mulA else 1f).coerceIn(0f, 1f)
+        val alpha = (col.a * if (lifeCurve != null) mulA else 1f).coerceIn(0f, 1f)
         val curveScale = if (lifeCurve != null) mulScale else 1f
         val sizeBuffer = lightScaleBuf ?: FloatArray(3).also { lightScaleBuf = it }
         visualScaleAt(partialTick, sizeBuffer, applyCurve = false)
@@ -605,7 +641,8 @@ class RenderParticle(
         if (t == curveSampleTicks) return
         curveSampleTicks = t
         var r = 1f; var g = 1f; var b = 1f; var a = 1f; var s = 1f; var l = 1f
-        for (c in curve.curves) {
+        for (i in curve.curves.indices) {
+            val c = curve.curves[i]
             val v = c.valueAt(t)
             when (c.channel) {
                 CurveChannel.ALPHA -> a *= v
@@ -626,13 +663,13 @@ class RenderParticle(
         if (lightShape == null) return 0xffffff
         if (lifeCurve != null) refreshCurve(partialTick)
         fun channel(value: Float) = (value.coerceIn(0f, 1f) * 255f).toInt()
-        return (channel(col.cur.r * mulR) shl 16) or (channel(col.cur.g * mulG) shl 8) or channel(col.cur.b * mulB)
+        return (channel(col.r * mulR) shl 16) or (channel(col.g * mulG) shl 8) or channel(col.b * mulB)
     }
 
-    fun r(): Float = col.cur.r
-    fun g(): Float = col.cur.g
-    fun b(): Float = col.cur.b
-    fun a(): Float = col.cur.a
+    fun r(): Float = col.r
+    fun g(): Float = col.g
+    fun b(): Float = col.b
+    fun a(): Float = col.a
     fun scale(): Float = scaleX
     /** 非均匀缩放三分量 [sx, sy, sz]（动画系统使用）。 */
     fun scaleArray(): FloatArray = sclArray
@@ -688,8 +725,7 @@ class RenderParticle(
         transforms?.cancel()
         pos.start = pos.cur
         pos.tgt = position
-        col.start = col.cur
-        col.tgt = color
+        col.begin(color)
         beginScaleTarget(scale, durationMs, easingType)
         posEase.easing = easingType.curve
         colEase.easing = easingType.curve
@@ -712,8 +748,7 @@ class RenderParticle(
      */
     fun setTargetColorScale(color: Color?, scale: Float?, easingType: EasingType, durationMs: Long) {
         if (color != null) {
-            col.start = col.cur
-            col.tgt = color
+            col.begin(color)
             colEase.easing = easingType.curve
             colEase.startMs = engineMs
             colEase.durationMs = durationMs
@@ -877,9 +912,10 @@ class RenderParticle(
     }
 
     /** 直接设置颜色。 */
-    fun setColorDirect(color: Color) {
-        col.cur = color
-        col.tgt = color
+    fun setColorDirect(color: Color) = setColorDirect(color.r, color.g, color.b, color.a)
+
+    internal fun setColorDirect(r: Float, g: Float, b: Float, a: Float) {
+        col.set(r, g, b, a)
         colEase.startMs = -1L
     }
 
@@ -922,7 +958,7 @@ class RenderParticle(
      */
     fun finishColorScale(finishColor: Boolean = true, finishScale: Boolean = true) {
         if (finishColor && colEase.startMs >= 0L) {
-            col.cur = col.tgt
+            col.finish()
             colEase.startMs = -1L
         }
         if (finishScale && scaleEase.startMs >= 0L) {
@@ -1001,11 +1037,11 @@ class RenderParticle(
         if (colEase.startMs >= 0L) {
             val elapsed = now - colEase.startMs
             if (elapsed >= colEase.durationMs) {
-                col.cur = col.tgt
+                col.finish()
                 colEase.startMs = -1L
             } else {
                 val e = colEase.easing.evaluate(elapsed.toFloat() / colEase.durationMs)
-                col.cur = col.start.lerp(col.tgt, e)
+                col.interpolate(e)
             }
         }
 
