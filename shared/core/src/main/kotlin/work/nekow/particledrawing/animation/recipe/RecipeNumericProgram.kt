@@ -21,6 +21,20 @@ internal fun interface RecipeNumericCurve {
     fun run(inputs: DoubleArray, outputs: DoubleArray)
 }
 
+internal class RecipeNumericExpression(
+    private val stage: RecipeNumericStage,
+    val usedInputs: Map<String, RecipeNumericCompiler.Input>,
+    val outputWidth: Int,
+    val decode: (DoubleArray) -> Any,
+) : RecipeNumericCurve {
+    override fun run(inputs: DoubleArray, outputs: DoubleArray) =
+        stage.run(inputs, EMPTY, EMPTY, EMPTY, outputs, EMPTY)
+
+    companion object {
+        private val EMPTY = DoubleArray(0)
+    }
+}
+
 /** Generated stages are stateless and can be shared between runtimes. */
 internal class RecipeNumericKernel(
     val sharedStage: RecipeNumericStage,
@@ -99,6 +113,7 @@ internal class RecipeNumericProgram(internal val kernel: RecipeNumericKernel, pr
     companion object {
         val INPUTS = listOf("i", "n", "u", "t", "dt", "age", "life", "progress", "seed.pos.x", "seed.pos.y", "seed.pos.z")
         private val EMPTY = DoubleArray(0)
+        private val CURVE_INPUTS = mapOf("u" to 0, "t" to 1)
         private const val AGE_INPUTS = 0b111 shl 5
         private const val SEED_INPUTS = 0b111 shl 8
         private val UNSET_TIME = Double.NaN.toRawBits()
@@ -111,10 +126,23 @@ internal class RecipeNumericProgram(internal val kernel: RecipeNumericKernel, pr
             RecipeNumericCache.recipe(lets, outputs)
         }
 
-        fun compileCurve(node: Node): RecipeNumericCurve? = loadKernel {
-            RecipeNumericCache.curve(node) {
-                val stage = RecipeNumericCompiler(emptyList(), emptyList()).compileCurve(node) ?: return@curve null
-                RecipeNumericCurve { inputs, output -> stage.run(inputs, EMPTY, EMPTY, EMPTY, output, EMPTY) }
+        fun compileCurve(node: Node): RecipeNumericCurve? =
+            compileExpression(node, CURVE_INPUTS, RecipeNumericCompiler.Result.VEC3)
+
+        fun compileExpression(
+            node: Node, inputs: Map<String, Int>, result: RecipeNumericCompiler.Result,
+            definitions: List<Pair<String, Node>> = emptyList(),
+        ): RecipeNumericExpression? = compileTypedExpression(
+            node, inputs.mapValues { (_, slot) -> RecipeNumericCompiler.Input(slot, RecipeNumericCompiler.Shape.NUMBER) },
+            result, definitions,
+        )
+
+        fun compileTypedExpression(
+            node: Node, inputs: Map<String, RecipeNumericCompiler.Input>, result: RecipeNumericCompiler.Result,
+            definitions: List<Pair<String, Node>> = emptyList(),
+        ): RecipeNumericExpression? = loadKernel {
+            RecipeNumericCache.standalone(node, inputs, definitions, result) {
+                RecipeNumericCompiler(emptyList(), emptyList()).compileExpression(node, inputs, definitions, result)
             }
         }
 

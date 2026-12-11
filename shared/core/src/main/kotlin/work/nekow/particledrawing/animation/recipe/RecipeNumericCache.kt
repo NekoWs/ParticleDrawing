@@ -7,7 +7,7 @@ import java.util.IdentityHashMap
 /** Bound the strong references to hidden classes so an evicted class can unload when idle. */
 internal object RecipeNumericCache {
     private val recipes = KernelCache<RecipeNumericKernel>()
-    private val curves = KernelCache<RecipeNumericCurve>()
+    private val expressions = KernelCache<RecipeNumericExpression>()
 
     fun recipe(
         lets: List<RecipeNumericCompiler.NumericLet>,
@@ -36,8 +36,24 @@ internal object RecipeNumericCache {
         return RecipeNumericProgram(kernel, if (key == null) DoubleArray(0) else template.constants.toDoubleArray())
     }
 
-    fun curve(node: Node, compile: () -> RecipeNumericCurve?): RecipeNumericCurve? =
-        curves.get(signature(Signature()) { expression(node) }, compile)
+    fun standalone(
+        node: Node, inputs: Map<String, RecipeNumericCompiler.Input>, definitions: List<Pair<String, Node>>,
+        result: RecipeNumericCompiler.Result, compile: () -> RecipeNumericExpression?,
+    ): RecipeNumericExpression? = expressions.get(signature(Signature()) {
+        number(result.ordinal)
+        number(inputs.size)
+        for ((binding, input) in inputs) {
+            name(binding)
+            number(input.slot)
+            number(input.shape.ordinal)
+        }
+        number(definitions.size)
+        for ((binding, value) in definitions) {
+            name(binding)
+            expression(value)
+        }
+        expression(node)
+    }, compile)
 
     // A null key bypasses caching. A cached null is a deterministic compiler rejection.
     private class KernelCache<T> {

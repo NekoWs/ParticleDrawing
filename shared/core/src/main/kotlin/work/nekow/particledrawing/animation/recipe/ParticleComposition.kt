@@ -586,19 +586,13 @@ object ParticleComposition {
     // Skip member names and exponent suffixes, but resolve the longest visible qualified alias.
     private val reference = Regex("(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
     internal fun expressionAliases(source: String, symbols: Map<String, String>): String =
-        expressionAliases(source, symbols, compose = false)
-
-    private fun expressionAliases(source: String, symbols: Map<String, String>, compose: Boolean): String =
-        helperCalls(reference.replace(source) { match ->
+        reference.replace(source) { match ->
             val token = match.value
             if (token.startsWith("__pd")) bad("reserved formula identifier '$token'")
             var after = match.range.last + 1
             while (after < source.length && source[after].isWhitespace()) after++
             val call = source.getOrNull(after) == '('
-            if (call && (token == "rgb" || token == "math.rgb")) return@replace "vec3"
-            if (call && (token.removePrefix("math.") in RecipeExpressions.FUNCTIONS ||
-                token == "mix" || token == "math.mix" || token == "rand01" ||
-                compose && token.removePrefix("math.") == "length")) return@replace token
+            if (call && (token.removePrefix("math.") in RecipeExpressions.FUNCTIONS || token == "rand01")) return@replace token
             if (token !in symbols && '.' in token &&
                 (CommandFormulaNames.isQualified(token) || token in RecipeExpressions.INPUTS)) return@replace token
             var root = token
@@ -612,45 +606,9 @@ object ParticleComposition {
                 replacement != null -> replacement + token.substring(root.length)
                 else -> token
             }
-        }, compose)
-
-    // Author-facing compose helpers lower into the same vector methods used by recipe formulas.
-    private fun expr(source: String, symbols: Map<String, String>): String = expressionAliases(source, symbols, compose = true)
-
-    private val mixStart = Regex("(?<![A-Za-z0-9_.])(?:math\\.)?(mix)\\s*\\(")
-    private val composeHelperStart = Regex("(?<![A-Za-z0-9_.])(?:math\\.)?(mix|length)\\s*\\(")
-    private fun helperCalls(expression: String, compose: Boolean, depth: Int = 0): String {
-        if (depth > 24) bad("helper expression is too deeply nested")
-        val result = StringBuilder()
-        var start = 0
-        while (true) {
-            val mix = (if (compose) composeHelperStart else mixStart).find(expression, start) ?: break
-            val helper = mix.groupValues[1]
-            result.append(expression, start, mix.range.first)
-            val args = mutableListOf<String>()
-            var pos = mix.range.last + 1
-            var arg = pos
-            var nested = 0
-            while (pos < expression.length) {
-                val char = expression[pos]
-                if (nested == 0 && (char == ',' || char == ')')) {
-                    args += expression.substring(arg, pos).trim()
-                    arg = pos + 1
-                    if (char == ')') break
-                } else if (char == '(' || char == '[') nested++ else if (char == ')' || char == ']') nested--
-                pos++
-            }
-            val arity = if (helper == "mix") 3 else 1
-            if (pos == expression.length || args.size != arity || args.any(String::isEmpty)) {
-                bad(if (arity == 3) "mix expects three arguments" else "length expects one vector argument")
-            }
-            val values = args.map { helperCalls(it, compose, depth + 1) }
-            if (arity == 3) result.append("(${values[0]}).lerp(${values[1]},${values[2]})")
-            else result.append("(${values[0]}).len()")
-            start = pos + 1
         }
-        return result.append(expression, start, expression.length).toString()
-    }
+
+    private fun expr(source: String, symbols: Map<String, String>): String = expressionAliases(source, symbols)
 
     private val decimal = Regex("""[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?""")
     private val identifierPattern = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")

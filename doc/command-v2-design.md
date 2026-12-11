@@ -393,6 +393,24 @@ both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - ag
 
 `polar(r, theta)` 和 `polar(r, theta, y)` 返回 `vec3(r*cos(theta), y, r*sin(theta))`，省略 `y` 时取 0。`spherical(r, theta, phi)` 返回 `vec3(r*cos(phi)*cos(theta), r*sin(phi), r*cos(phi)*sin(theta))`。`theta` 从 +X 朝 +Z 测量，`phi` 是从 XZ 平面朝 +Y 的仰角，两者均使用弧度。绘制、编排、发射器和公式点集都可使用这两个函数，也可加 `math.` 前缀。
 
+以下函数在绘制、编排、块状与平铺发射器、组表达式、公式点集和形变中都可使用，也可加 `math.` 前缀。
+
+| 函数 | 结果 |
+| --- | --- |
+| `hypot(x, y[, z])` | 两个或三个标量的平方和开根号。 |
+| `length(v)` | `vec2`、`vec3` 或 `vec4` 的长度。 |
+| `distance(a, b)` | 两个同维向量的欧氏距离。 |
+| `rgb(r, g, b)` | 由三个显示 RGB 分量构成的 `vec3`。 |
+| `hsv(h, s, v)` | 返回显示 RGB。色相以整圈为单位循环，`0`、`1/3`、`2/3` 分别对应红、绿、蓝。饱和度和明度限制在 `[0, 1]`。 |
+| `mix(a, b, t)` | 对两个标量、同维向量或两个 RGBA 颜色逐分量做线性插值。 |
+| `bezier(p0, p1, p2, t)`、`bezier(p0, p1, p2, p3, t)` | 由三个或四个控制点定义二次或三次贝塞尔曲线。控制点须全部为标量或同维向量。`t` 可超出 `[0, 1]`，此时曲线按原多项式外推。 |
+
+按空间间距采样一条二次贝塞尔光带，并沿曲线循环色相。
+
+```mcfunction
+pdraw particle compose bezier_ribbon at ~ ~ ~ { draw curve bezier(vec3(0,0,0), vec3(1,2,0), vec3(2,0,0), sample.u) render ribbon max_gap 0.05 { look { color = hsv(sample.u,1,1); } }; life 40; }
+```
+
 声明 `with variable`、`with state` 和 `let` 时，同一配方内每个名称只能由其中一种声明使用。声明名须为裸标识符，可与裸内置读值或函数同名。固定常量不可声明，逐粒子状态名也不能占用粒子输出字段。校验失败会指出冲突名称和声明来源。公式语法错误会回显字段、解析器原因和行列号。 [排查函数失败](datapacks.md#排查函数失败)
 
 ### 4.4 运行参数与动作

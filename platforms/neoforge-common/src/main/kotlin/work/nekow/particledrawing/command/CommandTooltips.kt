@@ -5,6 +5,7 @@ import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.translation
 
 internal object CommandTooltips {
+    private val describedFunctions = setOf("hypot", "length", "distance", "hsv", "bezier", "rgb", "mix")
     private val described = """
         animation particle runtime help camera texture
         draw emitter group pointset program template use start burst stop clear delete bind unbind
@@ -34,6 +35,9 @@ internal object CommandTooltips {
 
     fun formula(candidate: String, kind: CommandPreview.Kind): Component {
         val name = candidate.removeSuffix("(")
+        if (kind == CommandPreview.Kind.FUNCTION && name in describedFunctions) {
+            return translation("command.suggest.formula.function.$name").component()
+        }
         val key = when (kind) {
             CommandPreview.Kind.FUNCTION -> "function"
             CommandPreview.Kind.NUMBER -> "constant"

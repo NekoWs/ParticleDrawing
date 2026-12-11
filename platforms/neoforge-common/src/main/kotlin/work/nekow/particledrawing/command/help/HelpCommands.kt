@@ -39,10 +39,12 @@ internal object HelpCommands {
             HelpParam("enter", "command.help.cmd.draw.enter"),
             HelpParam("edges", "command.help.cmd.draw.edges"),
             HelpParam("curve / path", "command.help.cmd.draw.curve_path"),
+            HelpParam("formula", "command.help.formula_functions"),
         )),
         "compose" to ("particle" to listOf(
             HelpParam("repeat / along path", "command.help.cmd.compose.p1"),
             HelpParam("draw / look", "command.help.cmd.compose.p2"),
+            HelpParam("formula", "command.help.formula_functions"),
             HelpParam("look { emission 2 }", "command.help.cmd.compose.material"),
         )),
         "emitter" to ("emitter" to listOf(
@@ -51,6 +53,7 @@ internal object HelpCommands {
             HelpParam("spawn", "command.help.cmd.emitter.p3"),
             HelpParam("move", "command.help.cmd.emitter.p4"),
             HelpParam("let / both", "command.help.cmd.emitter.assignments"),
+            HelpParam("formula", "command.help.formula_functions"),
             HelpParam("look", "command.help.cmd.emitter.p5"),
             HelpParam("list / inspect / edit / apply / remove_selected", "command.help.cmd.emitter.operations"),
             HelpParam("motion", "command.help.cmd.emitter.motion"),

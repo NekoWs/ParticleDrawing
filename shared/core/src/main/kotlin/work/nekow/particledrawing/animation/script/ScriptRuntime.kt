@@ -11,6 +11,7 @@ import work.nekow.particledrawing.animation.morph.MorphParticle
 import work.nekow.particledrawing.animation.morph.MorphPath
 import work.nekow.particledrawing.animation.morph.MorphSlot
 import work.nekow.particledrawing.animation.morph.MorphWobble
+import work.nekow.particledrawing.animation.recipe.NumericFormula
 import work.nekow.particledrawing.math.Vec3 as WorldVec3
 import work.nekow.particledrawing.light.LightFalloff
 import work.nekow.particledrawing.light.LightShape
@@ -190,10 +191,11 @@ object ScriptRuntime {
         internal constructor(node: Node, groupFormula: Boolean) : this(node, groupFormula, recipeFormula = false)
         constructor(node: Node) : this(node, false)
         constructor(expr: String) : this(parseExpression(expr))
-        internal constructor(node: Node, context: ProcessCtx, variables: List<Any?>) :
+        internal constructor(node: Node, context: ProcessCtx, variables: List<Any?>, preferNumeric: Boolean = false) :
             this(node, groupFormula = false, recipeFormula = true) {
             boundContext = context
             boundVariables = variables
+            if (preferNumeric && FormulaMath.isUsedBy(node)) numericInputs = FormulaMath.inputsOf(node)
         }
 
         private val program = ScriptProgram(emptyList(), emptyList(), emptyList(), emptyMap())
@@ -203,12 +205,23 @@ object ScriptRuntime {
         private var boundContext: ProcessCtx? = null
         private var boundVariables: List<Any?>? = null
         private var usingBindings = false
+        private var numericInputs: Set<String>? = null
+        private var numeric: NumericFormula? = null
+        internal val usesNumeric: Boolean get() = numeric != null
 
         /** 求值为任意脚本值；公式里的向量/矩阵中间量走这里。 */
         fun evalAny(ctx: ProcessCtx): Any? {
             // Validated recipe formulas have no local declarations or user functions.
             // Their runtime scope stays empty while the caller replaces the slot values.
             if (ctx === boundContext) {
+                numericInputs?.let { inputs ->
+                    // A let can also be probed before its sample inputs are available.
+                    if (inputs.all { ctx.vars[it] != null }) {
+                        numeric = NumericFormula.compileTyped(node, inputs, ctx)
+                        numericInputs = null
+                    }
+                }
+                numeric?.eval(ctx)?.let { return it }
                 if (!usingBindings) rt.resetExpr(ctx, topScope, boundVariables)
                 usingBindings = true
             } else {
@@ -1013,7 +1026,7 @@ object ScriptRuntime {
             val callee = n.callee
             if (callee is VarNode) {
                 if (callee.name in BUILTINS) return@withArguments callBuiltin(callee.name, args, n)
-                if (groupFormula && (callee.name == "mix" || callee.name == "lerp")) {
+                if (groupFormula && callee.name == "lerp") {
                     if (args.size != 3) err("${callee.name} expects 3 arguments", n)
                     return@withArguments lerp(args[0], args[1], num(args[2], "${callee.name} t", n), n)
                 }
@@ -1026,6 +1039,9 @@ object ScriptRuntime {
         }
 
         private fun evalMethod(n: MethodNode): Any? {
+            CommandFormulaNames.mathFunction(n, FormulaMath.names)?.let { name ->
+                return withArguments(n.args) { callBuiltin(name, it, n) }
+            }
             // this.get(资产名)：取工程级资产句柄，只读。
             if (n.obj is VarNode && n.obj.name == CTX_NAME && n.method == "get") {
                 if (n.args.size != 1) err("this.get expects exactly 1 argument", n)
@@ -1833,6 +1849,7 @@ object ScriptRuntime {
                     0.0
                 }
                 "assert" -> { if (!truthy(args[0], n)) throw ScriptException(args.getOrElse(1) { "" }.toString()); 0.0 }
+                "rgb", "hsv", "mix", "hypot", "length", "distance", "bezier" -> formulaMath(name, args, n)
                 "vec2" -> Vec2(num(args[0], "vec2", n), num(args[1], "vec2", n))
                 "vec3", "vec" -> Vec3(num(args[0], "vec3", n), num(args[1], "vec3", n), num(args[2], "vec3", n))
                 "polar", "spherical" -> {
@@ -1940,6 +1957,74 @@ object ScriptRuntime {
             is Vec3 if b is Vec3 -> Vec3(a.x - b.x, a.y - b.y, a.z - b.z)
             is Vec4 if b is Vec4 -> Vec4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w)
             else -> err("subtraction requires vectors", n)
+        }
+
+        private fun formulaMath(name: String, args: List<Any?>, n: Node): Any {
+            FormulaMath.arityError(name, args.size)?.let { err(it, n) }
+            fun scalar(index: Int) = num(args[index], name, n)
+            return when (name) {
+                "rgb" -> Vec3(scalar(0), scalar(1), scalar(2))
+                "hsv" -> {
+                    val h = scalar(0)
+                    val s = scalar(1)
+                    val v = scalar(2)
+                    Vec3(FormulaMath.hsvChannel(h, s, v, 5.0), FormulaMath.hsvChannel(h, s, v, 3.0), FormulaMath.hsvChannel(h, s, v, 1.0))
+                }
+                "mix" -> lerp(args[0], args[1], scalar(2), n)
+                "hypot" -> {
+                    val x = scalar(0)
+                    val y = scalar(1)
+                    val xy = x * x + y * y
+                    if (args.size == 2) sqrt(xy) else scalar(2).let { z -> sqrt(xy + z * z) }
+                }
+                "length", "distance" -> {
+                    val a = args[0]
+                    val b = args.getOrNull(1)
+                    if (!isVec(a) || name == "distance" && a!!::class != b?.let { it::class }) {
+                        err(if (name == "length") "length requires one vector argument" else "distance requires two matching vectors", n)
+                    }
+                    fun delta(i: Int): Double {
+                        val component = vectorComponent(a!!, i)
+                        return if (b == null) component else component - vectorComponent(b, i)
+                    }
+                    val x = delta(0)
+                    val y = delta(1)
+                    var sum = x * x + y * y
+                    for (i in 2 until vecDim(a!!)) {
+                        val d = delta(i)
+                        sum += d * d
+                    }
+                    sqrt(sum)
+                }
+                else -> {
+                    val points = args.subList(0, args.lastIndex)
+                    val t = scalar(args.lastIndex)
+                    fun component(parts: List<Double>) = if (parts.size == 3) {
+                        FormulaMath.bezier(parts[0], parts[1], parts[2], t)
+                    } else {
+                        FormulaMath.bezier(parts[0], parts[1], parts[2], parts[3], t)
+                    }
+                    val first = points.first()
+                    if (first == null || points.any { it?.let { value -> value::class } != first::class }) {
+                        err("bezier requires matching numeric or vector points", n)
+                    }
+                    when {
+                        first is Double -> component(points.map { it as Double })
+                        isVec(first) -> {
+                            val components = points.map { vecComps(it!!) }
+                            mkVec(vecDim(first), List(vecDim(first)) { i -> component(components.map { it[i] }) })
+                        }
+                        else -> err("bezier requires matching numeric or vector points", n)
+                    }
+                }
+            }
+        }
+
+        private fun vectorComponent(value: Any, i: Int): Double = when (value) {
+            is Vec2 -> if (i == 0) value.x else value.y
+            is Vec3 -> when (i) { 0 -> value.x; 1 -> value.y; else -> value.z }
+            is Vec4 -> when (i) { 0 -> value.x; 1 -> value.y; 2 -> value.z; else -> value.w }
+            else -> error("expected a validated vector")
         }
 
         private fun lerp(a: Any?, b: Any?, t: Double, n: Node): Any = when (a) {
@@ -2052,7 +2137,7 @@ object BuiltinRegistry {
         "color",
         "unique", "reverse", "sort",
         "morph",
-    )
+    ) + FormulaMath.names
 }
 
 internal fun coordinateConstructorArityError(name: String, count: Int): String? = when {

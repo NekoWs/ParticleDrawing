@@ -1,6 +1,13 @@
 package work.nekow.particledrawing.pointset
 
+import work.nekow.particledrawing.animation.recipe.NumericFormula
+import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
+import work.nekow.particledrawing.animation.script.CommandFormulaNames
+import work.nekow.particledrawing.animation.script.FormulaMath
 import work.nekow.particledrawing.animation.script.ScriptRuntime
+import work.nekow.particledrawing.animation.script.VarNode
+import work.nekow.particledrawing.animation.script.bindFormulaMembers
+import work.nekow.particledrawing.animation.script.formulaValue
 import work.nekow.particledrawing.animation.script.Vec3 as ScriptVec3
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -95,19 +102,33 @@ data class PointSet(val points: List<Vec3>) {
         } catch (error: RuntimeException) {
             throw LocalizedArgumentException(translation("error.pointset.filter", formula, error.message ?: error.javaClass.simpleName), error)
         }
+        val coordinates = listOf("pos.x", "pos.y", "pos.z")
+        val bound = runner.node.bindFormulaMembers(methodFunction = { CommandFormulaNames.mathFunction(it, FormulaMath.names) }) { path, node ->
+            when (path) {
+                "pos" -> formulaValue(coordinates, node)
+                in coordinates -> VarNode(path, node.line, node.col)
+                else -> CommandFormulaNames.bind(path, node, emptyMap())
+            }
+        }
+        val numeric = NumericFormula.compile(bound, coordinates + listOf("i", "n", "u"), RecipeNumericCompiler.Result.SCALAR)
         val n = points.size.toDouble()
         val kept = ArrayList<Vec3>(points.size)
+        val values = HashMap<String, Any?>(7)
+        val ctx = ScriptRuntime.ProcessCtx(0.0, n, 0.0, 1.0, 1.0, 0.0, 0.0, values)
+        values["n"] = n
         for ((index, point) in points.withIndex()) {
             val i = index.toDouble()
-            val ctx = ScriptRuntime.ProcessCtx(
-                i = i, n = n, t = 0.0, dt = 1.0, life = 1.0, uv_x = 0.0, uv_y = 0.0,
-                vars = mapOf(
-                    "pos" to ScriptVec3(point.x, point.y, point.z),
-                    "i" to i, "n" to n, "u" to if (n <= 1) 0.0 else i / (n - 1),
-                ),
-            )
+            ctx.i = i
+            values["i"] = i
+            values["u"] = if (n <= 1) 0.0 else i / (n - 1)
+            values["pos.x"] = point.x
+            values["pos.y"] = point.y
+            values["pos.z"] = point.z
             val value = try {
-                runner.evalAny(ctx)
+                numeric?.eval(ctx) ?: run {
+                    values["pos"] = ScriptVec3(point.x, point.y, point.z)
+                    runner.evalAny(ctx)
+                }
             } catch (error: RuntimeException) {
                 throw LocalizedArgumentException(translation("error.pointset.filter", formula, error.message ?: error.javaClass.simpleName), error)
             }

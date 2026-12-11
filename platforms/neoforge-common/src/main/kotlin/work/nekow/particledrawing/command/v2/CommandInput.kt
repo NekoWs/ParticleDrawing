@@ -16,6 +16,8 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions
+import work.nekow.particledrawing.animation.script.BuiltinRegistry
 import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.animation.script.parseStatements
@@ -562,8 +564,10 @@ internal class CommandInput(
 
     private fun StringReader.peekOrNull(): Char? = if (canRead()) peek() else null
 
-    private fun completeFormula(text: CommandFormulaEditing.Text, variables: Set<String>? = null) {
-        val (from, choices) = text.complete(formulaNames, entityHandles, variables) ?: return
+    private fun completeFormula(
+        text: CommandFormulaEditing.Text, variables: Set<String>? = null, functions: Set<String> = BuiltinRegistry.names,
+    ) {
+        val (from, choices) = text.complete(formulaNames, entityHandles, variables, functions) ?: return
         if (choices.isNotEmpty()) offer(from, choices.keys) { CommandTooltips.formula(it, choices.getValue(it)) }
     }
 
@@ -625,6 +629,10 @@ internal class CommandInput(
                 Token.EXPRESSION -> {
                     val formula = CommandFormulaEditing.Text(body.substring(start, end), from + start, quoted = false)
                     spans += formula.spans(PARTICLE_BLOCK_FUNCTIONS)
+                    if (end == body.length) {
+                        val draft = CommandFormulaEditing.Text(remaining.substring(start), from + start, quoted = false)
+                        completeFormula(draft, functions = RecipeExpressions.FUNCTIONS)
+                    }
                 }
                 Token.KEYWORD -> spans += Span(from + start, from + end, Kind.KEYWORD)
                 Token.VALUE -> spans += Span(from + start, from + end, Kind.VALUE)
@@ -684,7 +692,7 @@ internal class CommandInput(
     private class PendingArgument : RuntimeException(null, null, false, false)
 
     companion object {
-        private val PARTICLE_BLOCK_FUNCTIONS = setOf("rgb", "mix", "rand01")
+        private val PARTICLE_BLOCK_FUNCTIONS = setOf("rand01")
         private val NAME = Regex("[A-Za-z0-9_.:-]{1,64}")
         private val DECIMAL = Regex("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
         private val NUMBER_PREFIXES = setOf("-", "+", ".", "-.", "+.")

@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation.morph
 
+import work.nekow.particledrawing.animation.recipe.NumericFormula
+import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
 import work.nekow.particledrawing.animation.script.BuiltinRegistry
 import work.nekow.particledrawing.animation.script.CommandFormulaNames
 import work.nekow.particledrawing.animation.script.ScriptException
@@ -76,16 +78,25 @@ class MorphSlotFormulas(
         return out
     }
 
-    private fun runner(expr: String, field: String): ScriptRuntime.ExpressionRunner {
+    private fun runner(expr: String, field: String): SlotFormula {
         requireLocalized(expr.isNotBlank()) { translation("error.morph.empty_formula", field) }
         return try {
             val root = parseExpression(expr).bindFormulaMembers(
                 methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) },
             ) { path, node -> CommandFormulaNames.bind(path, node, emptyMap()) }
-            ScriptRuntime.ExpressionRunner(root)
+            val result = when (field) {
+                "yaw", "pitch", "size" -> RecipeNumericCompiler.Result.NUMBER
+                else -> RecipeNumericCompiler.Result.VEC3
+            }
+            SlotFormula(ScriptRuntime.ExpressionRunner(root), NumericFormula.compile(root, listOf("i", "n", "u", "t"), result))
         } catch (e: RuntimeException) {
             throw LocalizedArgumentException(translation("error.morph.invalid_formula", field, e.message), e)
         }
+    }
+
+    private class SlotFormula(private val runner: ScriptRuntime.ExpressionRunner, private val numeric: NumericFormula?) {
+        fun evalAny(ctx: ScriptRuntime.ProcessCtx): Any? = numeric?.eval(ctx) ?: runner.evalAny(ctx)
+        fun eval(ctx: ScriptRuntime.ProcessCtx): Double = numeric?.eval(ctx) as? Double ?: runner.eval(ctx)
     }
 
     private fun scalar(v: Double): Double {

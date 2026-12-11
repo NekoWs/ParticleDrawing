@@ -1,5 +1,7 @@
 package work.nekow.particledrawing.animation.script
 
+import work.nekow.particledrawing.animation.recipe.NumericFormula
+import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.localizedError
 import work.nekow.particledrawing.i18n.translation
@@ -28,9 +30,16 @@ internal fun compileBoundExpressionBlock(statements: List<Node>, extNames: List<
     compileScalarBlock(statements, emptyList(), extNames) ?: InterpretedExpression.parse(statements, extNames)
 
 private sealed interface Step
-private class ScalarStep(val name: String, val runner: ScriptRuntime.ExpressionRunner) : Step
-private class ListStep(val names: List<String>, val runners: List<ScriptRuntime.ExpressionRunner>) : Step
-private class VectorStep(val names: List<String>, val runner: ScriptRuntime.ExpressionRunner) : Step
+private class ScalarStep(val name: String, val formula: BlockFormula) : Step
+private class ListStep(val names: List<String>, val formulas: List<BlockFormula>) : Step
+private class VectorStep(val names: List<String>, val formula: BlockFormula, val color: Boolean) : Step
+
+private class BlockFormula(node: Node, inputs: Collection<String>, result: RecipeNumericCompiler.Result) {
+    private val runner = ScriptRuntime.ExpressionRunner(node, groupFormula = true)
+    private val numeric = NumericFormula.compile(node, inputs, result)
+
+    fun eval(ctx: ScriptRuntime.ProcessCtx): Any? = numeric?.eval(ctx) ?: runner.evalAny(ctx)
+}
 
 /** 按语句顺序逐条求值的解释器；只在快路径编不出时使用，允许向量/矩阵和完整内建函数。 */
 private class InterpretedExpression private constructor(
@@ -64,13 +73,14 @@ private class InterpretedExpression private constructor(
         ctx.i = i; ctx.n = n; ctx.t = t
         for (step in steps) {
             when (step) {
-                is ScalarStep -> write(step.name, step.runner.evalAny(ctx), regs)
+                is ScalarStep -> write(step.name, step.formula.eval(ctx), regs)
                 is ListStep -> for (idx in step.names.indices) {
-                    write(step.names[idx], step.runners[idx].evalAny(ctx), regs)
+                    write(step.names[idx], step.formulas[idx].eval(ctx), regs)
                 }
                 is VectorStep -> {
-                    val value = step.runner.evalAny(ctx)
-                    for (idx in step.names.indices) write(step.names[idx], component(value, idx), regs)
+                    val value = step.formula.eval(ctx)
+                    val count = if (step.color && value is Vec3) 3 else step.names.size
+                    for (idx in 0 until count) write(step.names[idx], component(value, idx), regs)
                 }
             }
         }
@@ -103,6 +113,7 @@ private class InterpretedExpression private constructor(
     companion object {
         fun parse(statements: List<Node>, extNames: List<String>): InterpretedExpression? {
             val steps = ArrayList<Step>()
+            val inputNames = (listOf("i", "n", "t") + Reg.ATTR_SLOTS.keys + extNames).toMutableSet()
             for (stmt in statements) {
                 val assign = stmt as? AssignNode ?: return null
                 val names = when (val target = assign.target) {
@@ -112,16 +123,19 @@ private class InterpretedExpression private constructor(
                 }
                 if (names.isEmpty()) return null
                 val value = assign.value
-                val runner = ScriptRuntime.ExpressionRunner(value, groupFormula = true)
+                val color = (assign.target as? VarTarget)?.name == "color"
+                fun scalar(node: Node) = BlockFormula(node, inputNames, RecipeNumericCompiler.Result.SCALAR)
+                fun vector() = VectorStep(names, BlockFormula(value, inputNames, RecipeNumericCompiler.Result.VECTOR), color)
                 steps += when {
                     value is ArrayNode -> {
                         if (value.items.size != names.size || assign.target is VarTarget && names.size == 1) return null
-                        if (assign.target is VarTarget) VectorStep(names, runner)
-                        else ListStep(names, value.items.map { ScriptRuntime.ExpressionRunner(it, groupFormula = true) })
+                        if (assign.target is VarTarget) vector()
+                        else ListStep(names, value.items.map(::scalar))
                     }
-                    names.size == 1 -> ScalarStep(names.single(), runner)
-                    else -> VectorStep(names, runner)
+                    names.size == 1 -> ScalarStep(names.single(), scalar(value))
+                    else -> vector()
                 }
+                inputNames += names
             }
             return InterpretedExpression(steps, extNames)
         }

@@ -20,14 +20,17 @@ internal class RecipeNumericCompiler(
     private val constantSlots: Map<NumNode, Int> = emptyMap(),
 ) {
     enum class Scope { SHARED, GROUP, SAMPLE, UPDATE }
+    enum class Result { SCALAR, NUMBER, VEC3, VECTOR, VALUE }
     data class NumericLet(val name: String, val node: Node, val scope: Scope)
 
-    private enum class Shape(val width: Int) {
+    enum class Shape(val width: Int) {
         NUMBER(1), BOOLEAN(1), VEC2(2), VEC3(3), VEC4(4), COLOR(4), MAT3(9), MAT4(16);
 
         val isVector: Boolean get() = this in VEC2..VEC4
         val isMatrix: Boolean get() = this == MAT3 || this == MAT4
     }
+    data class Input(val slot: Int, val shape: Shape)
+
     private fun interface Operand {
         fun load(code: MethodVisitor)
     }
@@ -57,13 +60,41 @@ internal class RecipeNumericCompiler(
     private var scratchSlots = 0
     private var inputMask = 0
 
-    fun compileCurve(node: Node): RecipeNumericStage? = compiling {
-        bindings["u"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 0)))
-        bindings["t"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 1)))
-        val position = update.emitCurveExpression(node)
-        if (position.shape != Shape.VEC3) unsupported()
-        for ((index, part) in position.parts.withIndex()) update.store(OUTPUTS, index, part)
-        update.finish()
+    fun compileExpression(
+        node: Node, inputs: Map<String, Input>, definitions: List<Pair<String, Node>>, result: Result,
+    ): RecipeNumericExpression? = compiling {
+        val used = LinkedHashMap<String, Input>()
+        for ((name, input) in inputs) {
+            bindings[name] = Value(input.shape, List(input.shape.width) { component ->
+                Operand { code ->
+                    used[name] = input
+                    arrayElement(INPUTS, input.slot + component).load(code)
+                }
+            })
+        }
+        for ((name, definition) in definitions) {
+            bindings[name] = update.keepLocal(update.emitStandaloneExpression(definition))
+        }
+        val value = update.emitStandaloneExpression(node)
+        val matches = when (result) {
+            Result.SCALAR -> value.shape == Shape.NUMBER || value.shape == Shape.BOOLEAN
+            Result.NUMBER -> value.shape == Shape.NUMBER
+            Result.VEC3 -> value.shape == Shape.VEC3
+            Result.VECTOR -> value.shape.isVector || value.shape == Shape.COLOR
+            Result.VALUE -> !value.shape.isMatrix
+        }
+        if (!matches) unsupported()
+        for ((index, part) in value.parts.withIndex()) update.store(OUTPUTS, index, part)
+        val decode: (DoubleArray) -> Any = when (value.shape) {
+            Shape.NUMBER -> { output -> output[0] }
+            Shape.BOOLEAN -> { output -> output[0] != 0.0 }
+            Shape.VEC2 -> { output -> Vec2(output[0], output[1]) }
+            Shape.VEC3 -> { output -> Vec3(output[0], output[1], output[2]) }
+            Shape.VEC4 -> { output -> Vec4(output[0], output[1], output[2], output[3]) }
+            Shape.COLOR -> { output -> ColorVal(output[0], output[1], output[2], output[3]) }
+            else -> unsupported()
+        }
+        RecipeNumericExpression(update.finish(), used, value.shape.width, decode)
     }
 
     fun compile(): RecipeNumericKernel? = compiling {
@@ -314,7 +345,7 @@ internal class RecipeNumericCompiler(
             return emitExpression(node)
         }
 
-        fun emitCurveExpression(node: Node): Value = lazyExpression(node)
+        fun emitStandaloneExpression(node: Node): Value = lazyExpression(node)
 
         private fun lazyExpression(node: Node): Value {
             lazyBranchDepth++
@@ -478,7 +509,7 @@ internal class RecipeNumericCompiler(
             val args = node.args.map(::expression)
             val shape = when (name) {
                 "vec2" -> Shape.VEC2
-                "vec3", "vec" -> Shape.VEC3
+                "vec3", "vec", "rgb" -> Shape.VEC3
                 "vec4" -> Shape.VEC4
                 "color" -> Shape.COLOR
                 "mat3" -> Shape.MAT3
@@ -495,6 +526,43 @@ internal class RecipeNumericCompiler(
                 return Value(shape, args.flatMap { it.parts })
             }
             when (name) {
+                "hypot", "length", "distance" -> {
+                    val a = args.firstOrNull() ?: unsupported()
+                    val parts = when (name) {
+                        "hypot" -> {
+                            if (args.size !in 2..3 || args.any { it.shape != Shape.NUMBER }) unsupported()
+                            args.map { it.parts.single() }
+                        }
+                        "length" -> {
+                            if (args.size != 1 || !a.shape.isVector) unsupported()
+                            a.parts
+                        }
+                        else -> {
+                            if (args.size != 2 || !a.shape.isVector || args[1].shape != a.shape) unsupported()
+                            a.parts.zip(args[1].parts) { x, y -> arithmetic(DSUB, x, y) }
+                        }
+                    }
+                    return Value(Shape.NUMBER, listOf(length(parts)))
+                }
+                "hsv" -> {
+                    if (args.size != 3 || args.any { it.shape != Shape.NUMBER }) unsupported()
+                    val parts = args.map { it.parts.single() }
+                    return Value(Shape.VEC3, listOf(5.0, 3.0, 1.0).map { offset ->
+                        formulaMath("hsvChannel", parts + constant(offset).parts.single())
+                    })
+                }
+                "mix", "bezier" -> {
+                    if (FormulaMath.arityError(name, args.size) != null) unsupported()
+                    val shape = args.first().shape
+                    if (shape != Shape.NUMBER && !shape.isVector && !(name == "mix" && shape == Shape.COLOR)) unsupported()
+                    val points = args.dropLast(1)
+                    if (points.any { it.shape != shape } || args.last().shape != Shape.NUMBER) unsupported()
+                    val t = args.last().parts.single()
+                    return Value(shape, List(shape.width) { i ->
+                        if (name == "mix") operation("lerp", points[0].parts[i], points[1].parts[i], t)
+                        else formulaMath("bezier", points.map { it.parts[i] } + t)
+                    })
+                }
                 "polar", "spherical" -> return coordinates(name, args)
                 "bool" -> return truthValue(IFNE) { compareToZero(args.singleOrNull() ?: unsupported()) }
                 "float", "int" -> {
@@ -617,6 +685,11 @@ internal class RecipeNumericCompiler(
                 code.visitInsn(DMUL)
                 if (i > 0 || startAtZero) code.visitInsn(DADD)
             }
+        }
+
+        private fun formulaMath(name: String, parts: List<Operand>): Operand = emitValue {
+            for (part in parts) part.load(code)
+            invokeMath(name, parts.size, FORMULA_MATH)
         }
 
         private fun length(parts: List<Operand>): Operand {
@@ -750,6 +823,7 @@ internal class RecipeNumericCompiler(
         private const val RUN_DESCRIPTOR = "([D[D[D[D[D[D)V"
         private val STAGE = Type.getInternalName(RecipeNumericStage::class.java)
         private val MATH = Type.getInternalName(RecipeNumericMath::class.java)
+        private val FORMULA_MATH = Type.getInternalName(FormulaMath::class.java)
         private const val JAVA_MATH = "java/lang/Math"
         private val KERNEL = STAGE + "Kernel"
         private val NO_STAGE = RecipeNumericStage { _, _, _, _, _, _ -> }

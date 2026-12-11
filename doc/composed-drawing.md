@@ -64,6 +64,8 @@ pdraw particle compose adaptive_wave at ~ ~ ~ { draw curve polar(1, TAU * sample
 
 `render points` 和 `render ribbon` 都支持 `max_gap`。采样布局在初始时刻根据局部曲线确定，所有重复副本及后续动画共用同一组参数。用于曲线位置的公式可引用 `sample.u`、时钟和满足同样条件的 `let`。偏移、变换和 `where` 筛选基于已确定的采样布局执行。筛选、外观和运动仍可读取原始 `sample.index`、`sample.count` 和实际的 `sample.u`。单条自适应绘制包含所有副本最多支持 65,536 点，超出采样上限时命令会报错。公式极窄的弯曲可能落在有限的探测点之间。
 
+用 `bezier` 可直接按控制点定义曲线，`hsv(sample.u, 1, 1)` 可让颜色沿曲线循环一圈。见[贝塞尔光带示例](command-v2-design.md#43-公式与求值阶段)。
+
 例如，`draw cuboid size 2 render points samples 8` 和 `draw sphere radius 2 render points samples 8` 各输出 8 颗粒子。组合图元省略独立绘制命令中的 `count`。块内写 `glow` 时需指定模式，如 `look { glow normal }`。
 
 组合图元 `draw text` 按内置 GNU Unifont 点阵采样。ParticleViewer 和 ParticleDrawing 使用同一份字形数据，因此本机安装的字体不会改变点坐标或顺序。字符按 Unicode 码点排布，缺字使用替代符，不执行复杂字形连写。可用 `facing north|south|east|west` 指定阅读方向，默认为 `south`。

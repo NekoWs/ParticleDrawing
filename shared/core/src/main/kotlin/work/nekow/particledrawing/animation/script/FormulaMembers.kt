@@ -38,12 +38,18 @@ internal fun Node.bindFormulaMembers(
         )
         is CallNode -> {
             val function = if (callee is VarNode) callee.also(checkCall) else bind(callee)
-            CallNode(function, args.map(::bind), line, col)
+            val boundArgs = args.map(::bind)
+            if (function is VarNode) FormulaMath.validateCall(function.name, boundArgs, this)
+            CallNode(function, boundArgs, line, col)
         }
         is MethodNode -> {
             val function = methodFunction(this)
             if (function == null) MethodNode(bind(obj), method, args.map(::bind), line, col)
-            else CallNode(VarNode(function, line, col), args.map(::bind), line, col)
+            else {
+                val boundArgs = args.map(::bind)
+                FormulaMath.validateCall(function, boundArgs, this)
+                CallNode(VarNode(function, line, col), boundArgs, line, col)
+            }
         }
         else -> this
     }

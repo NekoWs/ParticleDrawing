@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.command.v2
 
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.script.BuiltinRegistry
 import work.nekow.particledrawing.api.EntityProp
 import work.nekow.particledrawing.api.WorldProp
@@ -11,7 +12,9 @@ internal object CommandFormulaEditing {
     private val variables = setOf("i", "n", "u", "t", "dt", "age", "life", "progress", "pos", "velocity",
         "acceleration", "color", "size", "this", "world", "entity")
     private val members = setOf("x", "y", "z", "w", "r", "g", "b", "a")
+    private val mathConstants = setOf("pi", "e", "tau", "halfPi", "quarterPi", "deg2rad", "rad2deg")
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    private val mathMember = Regex("""(?:^|[^\w.])math\s*\.$""")
     private val entityMember = Regex("""(?:^|[^\w.])entity\.[A-Za-z_][A-Za-z0-9_]*\.$""")
     private val tokens = Regex(
         """//[^\n]*|/\*[\s\S]*?(?:\*/|$)|"(?:\\[\s\S]|[^"\\])*+(?:"|$)|\{[A-Za-z0-9_.:-]+}|[A-Za-z_][A-Za-z0-9_]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|\S""",
@@ -64,7 +67,10 @@ internal object CommandFormulaEditing {
             Span(offset(match.range.first), offset(match.range.last + 1), kind)
         }.toList()
 
-        fun complete(names: Set<String>, handles: Set<String>, allowedVariables: Set<String>?): Pair<Int, Map<String, Kind>>? {
+        fun complete(
+            names: Set<String>, handles: Set<String>, allowedVariables: Set<String>?,
+            functions: Set<String> = BuiltinRegistry.names,
+        ): Pair<Int, Map<String, Kind>>? {
             if (closed) return null
             val last = tokens.findAll(value).lastOrNull()
             if (last?.value?.let { it.startsWith('"') || it.startsWith("//") || it.startsWith("/*") } == true) return null
@@ -72,6 +78,8 @@ internal object CommandFormulaEditing {
             val from = prefix?.range?.first ?: value.length
             val before = value.substring(0, from).trimEnd()
             val candidates = when {
+                mathMember.containsMatchIn(before) -> mathConstants.associateWith { Kind.NUMBER } +
+                    RecipeExpressions.FUNCTIONS.associate { "$it(" to Kind.FUNCTION }
                 before.endsWith("sample.") && allowedVariables?.contains("sample") == true ->
                     listOf("index", "count", "u").associateWith { Kind.VARIABLE }
                 before.endsWith("world.") -> WorldProp.entries.associate { it.wire to Kind.VARIABLE }
@@ -80,9 +88,9 @@ internal object CommandFormulaEditing {
                     EntityProp.entries.associate { it.wire to Kind.VARIABLE }
                 before.endsWith('.') -> members.associateWith { Kind.VARIABLE }
                 before.isEmpty() || before.last() in "(,[=+-*/%^<>!&|?:;" ->
-                    (allowedVariables ?: (variables + names)).associateWith { Kind.VARIABLE } +
+                    ((allowedVariables ?: (variables + names)) + "math").associateWith { Kind.VARIABLE } +
                         constants.associateWith { Kind.NUMBER } +
-                        BuiltinRegistry.names.associate { "$it(" to Kind.FUNCTION }
+                        functions.associate { "$it(" to Kind.FUNCTION }
                 else -> return null
             }
             return offset(from) to candidates.filterKeys { it.startsWith(prefix?.value.orEmpty(), ignoreCase = true) }

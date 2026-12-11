@@ -11,6 +11,7 @@ import work.nekow.particledrawing.i18n.translation
 
 /** 复用脚本数学表达式，限制为无赋值、无循环的纯求值；每个输出分量独立求值。 */
 class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
+    private val preferNumericPhases = preferFast && recipe.phases != null
     private val values = ExpressionValues()
     private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
     private val lets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
@@ -339,12 +340,13 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         val runner = formulaAt(if (curve) "draw curve" else "draw expr") {
             compile(formula, false, aliases).also { validate(it.node, setOf("i", "n", "u")) }
         }
+        val numeric = NumericFormula.compile(runner.node, listOf("i", "n", "u"), RecipeNumericCompiler.Result.VEC3)
         return { i, n, u ->
             values.clear()
             values["i"] = i.toDouble()
             values["n"] = n.toDouble()
             values["u"] = u
-            val vector = runner.evalAny(ctx)
+            val vector = numeric?.eval(ctx) ?: runner.evalAny(ctx)
             requireNotNullLocalized(vector as? Vec3) { translation("error.expression.orbit_vec3") }
         }
     }
@@ -594,7 +596,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 when (name) {
                     "vec2", "mat3", "mat4" -> false
                     "vec4", "color" -> node.args.size == 4 && node.args.all { it !is NumNode || it.value in 0.0..1.0 }
-                    "vec3" -> node.args.size == 3 && node.args.all { it !is NumNode || it.value in 0.0..1.0 }
+                    "vec3", "rgb" -> node.args.size == 3 && node.args.all { it !is NumNode || it.value in 0.0..1.0 }
                     else -> true
                 }
             }
@@ -622,10 +624,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         expr: String, condition: Boolean, aliases: Map<String, String> = emptyMap(), scope: Set<String> = emptySet(),
     ): ScriptRuntime.ExpressionRunner {
         val node = parseFormula(expr, probeKeys, aliases, scope)
-        if (!condition) return ScriptRuntime.ExpressionRunner(node, ctx, values.items)
+        if (!condition) return ScriptRuntime.ExpressionRunner(node, ctx, values.items, preferNumericPhases)
         val yes = NumNode(1.0, node.line, node.col)
         val no = NumNode(0.0, node.line, node.col)
-        return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col), ctx, values.items)
+        return ScriptRuntime.ExpressionRunner(TernaryNode(node, yes, no, node.line, node.col), ctx, values.items, preferNumericPhases)
     }
 
 
@@ -726,7 +728,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     /** Evaluates the authored local curve before offsets and transforms at its initial clock. */
     internal class ComposeCurveProbe(definitions: Map<String, String>, expression: String) {
-        private val evaluation = ComposeEvaluation(definitions, expression, "compose max_gap", setOf(COMPOSE_PARAMETER))
+        private val evaluation = ComposeEvaluation(
+            definitions, expression, "compose max_gap", setOf(COMPOSE_PARAMETER), vector = true,
+        )
+        internal val usesNumericProbe: Boolean get() = evaluation.usesNumeric
         private val parameter = evaluation.slot(COMPOSE_PARAMETER)
 
         fun point(u: Double): work.nekow.particledrawing.math.Vec3 = formulaAt("compose max_gap") {
@@ -741,12 +746,16 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     private class ComposeEvaluation(
         definitions: Map<String, String>, source: String, field: String,
-        inputs: Set<String>, timeVia: String? = null,
+        inputs: Set<String>, timeVia: String? = null, private val vector: Boolean = false,
     ) {
         private val values = ExpressionValues()
         private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
         private val expression: ScriptRuntime.ExpressionRunner
         private val lets: List<StaticLet>
+        private val numeric: RecipeNumericExpression?
+        private val numericInputs: DoubleArray
+        private val numericOutput = DoubleArray(if (vector) 3 else 1)
+        val usesNumeric: Boolean get() = numeric != null
 
         init {
             // Compile only the transitive dependencies of the expression being probed.
@@ -785,13 +794,33 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             lets = definitions.keys.mapNotNull { name ->
                 parsed[name]?.let { (node, _) -> StaticLet(name, values.slot(name), ScriptRuntime.ExpressionRunner(node, ctx, values.items)) }
             }
+            val inputSlots = (inputs + "t").mapNotNull { name ->
+                values.indexOf(name).takeIf { it >= 0 }?.let { name to it }
+            }.toMap()
+            numericInputs = DoubleArray(values.items.size)
+            numeric = RecipeNumericProgram.compileExpression(
+                root, inputSlots,
+                if (vector) RecipeNumericCompiler.Result.VEC3 else RecipeNumericCompiler.Result.SCALAR,
+                lets.map { it.name to it.runner.node },
+            )
             set(slot("t"), 0.0)
         }
 
         fun slot(name: String): Int = values.indexOf(name)
-        fun set(slot: Int, value: Double) = values.setNumber(slot, value)
+        fun set(slot: Int, value: Double) {
+            values.setNumber(slot, value)
+            if (slot >= 0) numericInputs[slot] = value
+        }
 
         fun evaluate(): Any? {
+            if (numeric != null) {
+                try {
+                    numeric.run(numericInputs, numericOutput)
+                    return numeric.decode(numericOutput)
+                } catch (_: ArithmeticException) {
+                    // Replay the originating formula to preserve the interpreter's error and location.
+                }
+            }
             for ((name, slot, runner) in lets) values.items[slot] = typedLet(name, runner.evalAny(ctx))
             return expression.evalAny(ctx)
         }
@@ -966,7 +995,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,47}")
 
         /** 命令公式允许调用的函数；必须都是运行时内建里真有的（测试钉着，别只改一边）。 */
-        val FUNCTIONS: Set<String> = setOf("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln", "floor", "ceil", "round", "fract", "pow", "min", "max", "clamp", "map_range", "remap", "int", "float", "bool", "step", "smoothstep", "mod", "noise", "fbm", "rand", "random", "hash", "color", "vec2", "vec3", "vec4", "vec", "mat3", "mat4", "polar", "spherical", "norm", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic")
+        val FUNCTIONS: Set<String> = setOf("sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "abs", "sign", "exp", "log", "ln", "floor", "ceil", "round", "fract", "pow", "min", "max", "clamp", "map_range", "remap", "int", "float", "bool", "step", "smoothstep", "mod", "noise", "fbm", "rand", "random", "hash", "color", "vec2", "vec3", "vec4", "vec", "mat3", "mat4", "polar", "spherical", "norm", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic") + FormulaMath.names
 
         /** 命令公式允许的向量/矩阵方法。 */
         val METHODS: Set<String> = setOf("len", "len2", "normalize", "dot", "cross", "dist", "angleTo", "project", "reflect", "lerp", "rotateX", "rotateY", "rotateZ", "translate", "scale")

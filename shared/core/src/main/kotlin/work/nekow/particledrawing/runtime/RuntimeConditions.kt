@@ -1,5 +1,8 @@
 package work.nekow.particledrawing.runtime
 
+import work.nekow.particledrawing.animation.recipe.NumericFormula
+import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
+import work.nekow.particledrawing.animation.script.CommandFormulaNames
 import work.nekow.particledrawing.animation.script.bindFormulaMembers
 import work.nekow.particledrawing.animation.script.formulaValue
 
@@ -36,6 +39,7 @@ class CompiledCondition private constructor(
     /** 表达式实际引用到的变量名（含实例参数）；供宿主按作用域校验/按需注入输入。 */
     val usedInputs: Set<String>,
 ) {
+    private val numeric = NumericFormula.compile(runner.node, usedInputs, RecipeNumericCompiler.Result.NUMBER)
     private val values = HashMap<String, Any?>(16)
     private val context = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values)
 
@@ -54,7 +58,7 @@ class CompiledCondition private constructor(
 
     private fun evaluate(): Boolean {
         val result = try {
-            runner.eval(context)
+            numeric?.eval(context) as? Double ?: runner.eval(context)
         } catch (error: RuntimeException) {
             throw LocalizedArgumentException(translation("error.runtime.condition_eval", source), error)
         }
@@ -78,7 +82,9 @@ class CompiledCondition private constructor(
                 translation("error.runtime.condition_length", MAX_LENGTH)
             }
             val node = try {
-                parseExpression("($text) ? 1 : 0").bindFormulaMembers { path, node ->
+                parseExpression("($text) ? 1 : 0").bindFormulaMembers(
+                    methodFunction = { CommandFormulaNames.mathFunction(it, BuiltinRegistry.names) },
+                ) { path, node ->
                     val components = listOf("$path.x", "$path.y", "$path.z")
                     when {
                         path in RuntimeInputs.NAMES || path in extraInputs -> VarNode(path, node.line, node.col)

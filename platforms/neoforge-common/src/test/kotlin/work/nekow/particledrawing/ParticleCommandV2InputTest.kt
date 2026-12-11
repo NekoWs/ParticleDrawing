@@ -34,6 +34,7 @@ import work.nekow.particledrawing.pointset.PointAxis
 import work.nekow.particledrawing.pointset.PointTransform
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.math.Vec3
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -475,6 +476,50 @@ class ParticleCommandV2InputTest {
         assertTrue(candidate.tooltip.string.trimEnd().last() !in ".。")
         assertTrue(preview.spans.any { it.kind == CommandPreview.Kind.FUNCTION && raw.substring(it.start, it.end) == "vec3" })
         assertTrue(preview.spans.any { it.kind == CommandPreview.Kind.NUMBER && raw.substring(it.start, it.end) == "0" })
+    }
+
+    @Test fun mathematicalFunctionsCompleteAndHighlightInCommandFormulas() {
+        val calls = mapOf(
+            "hypot" to "3,4", "length" to "vec2(3,4)", "distance" to "vec2(0,0),vec2(3,4)",
+            "hsv" to "0,1,1", "bezier" to "0,1,2,0.5", "rgb" to "1,0,0", "mix" to "0,1,0.5",
+        )
+        for ((name, arguments) in calls) {
+            val key = "command.suggest.formula.function.$name"
+            val description = translation(key)
+            assertTrue(description.resolve(Locale.ENGLISH).startsWith("$name("))
+            assertTrue(description.resolve(Locale.SIMPLIFIED_CHINESE).any { it in '\u4e00'..'\u9fff' })
+            for (namespace in listOf("", "math.")) {
+                val head = "spawn \"$namespace"
+                val draft = head + name.take(2)
+                val input = CommandInput(draft, suggesting = true)
+                input.parsePreview(0) {
+                    input.expect("spawn")
+                    input.formula("position")
+                }
+                val candidate = input.suggestions(SuggestionsBuilder(draft, 0)).build().list.single { it.text == "$name(" }
+                assertEquals(head + "$name(", candidate.apply(draft))
+                assertEquals(description.component(), candidate.tooltip)
+
+                val command = head + "$name($arguments)\""
+                val complete = CommandInput(command, suggesting = true)
+                val preview = complete.parsePreview(0) {
+                    complete.expect("spawn")
+                    complete.formula("position")
+                }
+                assertTrue(preview.spans.any {
+                    it.kind == Kind.FUNCTION && it.start == head.length && command.substring(it.start, it.end) == name
+                })
+            }
+        }
+    }
+
+    @Test fun particleBlocksCompleteNamespacedFunctionsInsideAnExpression() {
+        val raw = "{ let curve = math.bez"
+        val input = CommandInput(raw, suggesting = true)
+        input.parsePreview(0) { input.readParticleBlock(ParticleComposition::parse, ParticleComposition::completion) }
+        val candidate = input.suggestions(SuggestionsBuilder(raw, 0)).build().list.single { it.text == "bezier(" }
+        assertEquals("{ let curve = math.bezier(", candidate.apply(raw))
+        assertEquals(translation("command.suggest.formula.function.bezier").component(), candidate.tooltip)
     }
 
     @Test fun velocityCompletionReplacesTheTypedPrefixAndPreservesTheRestOfTheCommand() {

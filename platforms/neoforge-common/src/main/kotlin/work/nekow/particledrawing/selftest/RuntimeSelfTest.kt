@@ -18,6 +18,7 @@ import work.nekow.particledrawing.animation.morph.MorphOptions
 import work.nekow.particledrawing.animation.morph.MorphParticle
 import work.nekow.particledrawing.animation.morph.MorphRuntime
 import work.nekow.particledrawing.animation.morph.MorphSlot
+import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.api.CurveChannel
 import work.nekow.particledrawing.api.Draw
@@ -331,6 +332,77 @@ object RuntimeSelfTest {
                     if (CommandParticleRecipes.find(dimension, name) != null) {
                         CommandParticleRecipes.remove(dimension, listOf(name))
                     }
+                }
+            }
+
+            check("公式标准库在平铺发射器和自适应贝塞尔光带中使用 JVM 编译路径") {
+                val flatName = "formula_library_flat"
+                val ribbonName = "formula_library_ribbon"
+                // Same commands, sample order, and expected particles as ParticleViewer's formula-library test.
+                val flat = "pdraw particle emitter $flatName at 0.0 0.0 0.0 sample count 3 " +
+                    "both { pos = vec3(length(vec2(3,u*4)), math.hypot(3,4) + distance(vec2(0,0),vec2(3,4)), " +
+                    "hypot(2,3,6) + math.distance(vec3(0,0,0),vec3(2,3,6))); color = mix(hsv(u - 1/3,1,1), " +
+                    "math.rgb(0,0,0), 0); } life 20 burst"
+                val ribbon = "pdraw particle compose $ribbonName at 10.0 20.0 30.0 { " +
+                    "draw curve math.bezier(vec3(0,0,0), vec3(0,2,time.s), vec3(2,2,time.s), vec3(2,0,0), sample.u) " +
+                    "render ribbon max_gap 0.05 { look { color = math.hsv(-sample.u,1,1); alpha = 0.5; } }; life 20; }"
+                val bad = "pdraw particle emitter formula_library_invalid at 0.0 0.0 0.0 sample count 1 " +
+                    "both { pos.x = distance(vec2(0,0), vec3(0,0,0)); } life 20 burst"
+                try {
+                    kotlin.check(run(flat) == 1) { "Flat emitter command rejected" }
+                    kotlin.check(run(ribbon) == 1) { "Adaptive ribbon command rejected" }
+                    kotlin.check(run(bad) == 0) { "Mismatched `distance` dimensions were accepted" }
+                    val flatDraft = CommandParticleRecipes.get(dimension, flatName)
+                    val ribbonDraft = CommandParticleRecipes.get(dimension, ribbonName)
+                    if (flatDraft.anchor.position != CoreVec3.ZERO || ribbonDraft.anchor.position != CoreVec3(10.0, 20.0, 30.0) ||
+                        flatDraft.recipe.lifetime != 20 || ribbonDraft.recipe.lifetime != 20 || ribbonDraft.recipe.strandSamples != 113
+                    ) return@check false
+                    val flatRuntime = RecipeRuntime(flatDraft.recipe, burst = true)
+                    val ribbonRuntime = RecipeRuntime(ribbonDraft.recipe, burst = true)
+                    val counts = listOf(flatRuntime, ribbonRuntime).map { runtime ->
+                        RecipeRuntime.FormulaExecutionCounts().also { runtime.formulaExecutionCounts = it }
+                    }
+                    val parameters = (0..128).filter { it % 2 == 0 || it <= 47 || it >= 81 }.map { it / 128.0 }
+                    val flatX = listOf(3.0, kotlin.math.sqrt(13.0), 5.0)
+                    fun color(point: RecipeRuntime.Particle) = "rgba".map { point.value("color.$it") }
+                    for (tick in 0..19) {
+                        flatRuntime.tick()
+                        ribbonRuntime.tick()
+                        if (tick !in listOf(0, 4, 19)) continue
+                        if (flatRuntime.particles.size != 3 || ribbonRuntime.particles.size != 113) return@check false
+                        for ((index, point) in flatRuntime.particles.withIndex()) {
+                            if (point.position != CoreVec3(flatX[index], 10.0, 14.0) || color(point) !=
+                                if (index == 1) listOf(1.0, 1.0, 0.0, 1.0) else listOf(0.0, 0.0, 1.0, 1.0)
+                            ) return@check false
+                        }
+                        for ((index, point) in ribbonRuntime.particles.withIndex()) {
+                            val u = parameters[index]
+                            val v = 1 - u
+                            val expected = CoreVec3(6 * v * u * u + 2 * u * u * u, 6 * v * u, 3 * v * u * tick / 20)
+                            val sector = ((1 - u) * 6) % 6
+                            val f = sector % 1
+                            val rgb = when (sector.toInt()) {
+                                0 -> listOf(1.0, f, 0.0)
+                                1 -> listOf(1 - f, 1.0, 0.0)
+                                2 -> listOf(0.0, 1.0, f)
+                                3 -> listOf(0.0, 1 - f, 1.0)
+                                4 -> listOf(f, 0.0, 1.0)
+                                else -> listOf(1.0, 0.0, 1 - f)
+                            }
+                            if (point.position.distanceTo(expected) > 1e-12 || color(point) != rgb + 0.5) return@check false
+                        }
+                    }
+                    flatRuntime.tick()
+                    ribbonRuntime.tick()
+                    val interpreterFallback = counts.sumOf { it.interpretedBirths + it.interpretedUpdates }
+                    kotlin.check(interpreterFallback == 0L) {
+                        "Interpreter fallbacks: $interpreterFallback; ${counts.joinToString { "${it.interpretedBirths}/${it.interpretedUpdates}" }} births/updates"
+                    }
+                    flatRuntime.particles.isEmpty() && ribbonRuntime.particles.isEmpty()
+                } finally {
+                    CommandParticleRecipes.remove(dimension, listOf(flatName, ribbonName, "formula_library_invalid").filter {
+                        CommandParticleRecipes.find(dimension, it) != null
+                    })
                 }
             }
 
