@@ -29,9 +29,11 @@ internal object ParticlePerf {
     private val renderTimes = LongArray(names.size)
     private val networkTimes = AtomicLongArray(2)
     private var owner: Thread? = null
+    private var renderDraws = 0L
 
     fun attach() {
         java.util.Arrays.fill(renderTimes, 0L)
+        renderDraws = 0L
         owner = Thread.currentThread()
     }
 
@@ -42,6 +44,16 @@ internal object ParticlePerf {
         val elapsed = System.nanoTime() - start
         if (stage >= DECLARATION_READ) networkTimes.addAndGet(stage - DECLARATION_READ, elapsed)
         else if (Thread.currentThread() === owner) renderTimes[stage] += elapsed
+    }
+
+    fun draw(count: Int = 1) {
+        if (enabled && Thread.currentThread() === owner) renderDraws += count
+    }
+
+    fun drainDraws(): Long {
+        val draws = renderDraws
+        renderDraws = 0L
+        return draws
     }
 
     inline fun <T> measure(stage: Int, body: () -> T): T {

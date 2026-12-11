@@ -16,7 +16,7 @@ import org.joml.Vector3f
  * renderRotatedQuad() 里先在四边形自己的坐标系按宽高各自缩放，再按朝向四元数旋转。
  * 宽度缺失时交回原版，均匀四边形不多算。
  */
-class OrientedQuadRenderState : QuadParticleRenderState() {
+class OrientedQuadRenderState(internal val compactScene: Boolean = false) : QuadParticleRenderState() {
 
     /** 单层的宽度队列：数组只增不减地复用，稳态零分配。 */
     private class Widths {
@@ -39,7 +39,7 @@ class OrientedQuadRenderState : QuadParticleRenderState() {
     private val ribbons = HashMap<SingleQuadParticle.Layer, RibbonVertices>()
 
     internal fun ribbonVertices(layer: SingleQuadParticle.Layer): RibbonVertices =
-        ribbons.getOrPut(layer) { RibbonVertices() }
+        ribbons.getOrPut(layer) { RibbonVertices(compactScene) }
 
     override fun isEmpty(): Boolean = super.isEmpty() && ribbons.values.all { it.isEmpty }
 
@@ -109,13 +109,20 @@ class OrientedQuadRenderState : QuadParticleRenderState() {
         // 均匀四边形也自己画：原版那条路每颗粒子每帧会 new 一个 Quaternionf 加四个 Vector3f，
         // 两万颗粒子就是每秒几百万个临时对象，是帧时间抖动的主因。
         val uniform = width < 0f || width == scale
-        scratchQ.set(xRot, yRot, zRot, wRot)
         val model = if (queue != null && index < queue.count) queue.models[index] else null
         if (model != null) {
+            scratchQ.set(xRot, yRot, zRot, wRot)
             ParticleModelRenderer.draw(model, builder, modelPosition.set(x, y, z), scratchQ,
                 if (uniform) scale else width, scale, u0, u1, v0, v1, color, lightCoords)
             return
         }
+        val instances = (builder as? SceneParticleVertices)?.instances
+        if (instances != null) {
+            instances.sprite(x, y, z, xRot, yRot, zRot, wRot, if (uniform) scale else width, scale,
+                u0, u1, v0, v1, color, lightCoords)
+            return
+        }
+        scratchQ.set(xRot, yRot, zRot, wRot)
         if (uniform) {
             vertex(builder, x, y, z, 1f, -1f, scale, scale, u1, v1, color, lightCoords)
             vertex(builder, x, y, z, 1f, 1f, scale, scale, u1, v0, color, lightCoords)

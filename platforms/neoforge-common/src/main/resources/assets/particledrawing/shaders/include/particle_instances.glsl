@@ -9,9 +9,27 @@ struct PDParticle {
     vec4 strandTangents;
 };
 
+#if PD_INSTANCE_TEXELS
+uniform samplerBuffer PDInstanceTexels;
+
+PDParticle pdParticle(int slot) {
+    int at = slot * 8;
+    return PDParticle(
+        texelFetch(PDInstanceTexels, at), texelFetch(PDInstanceTexels, at + 1),
+        texelFetch(PDInstanceTexels, at + 2), texelFetch(PDInstanceTexels, at + 3),
+        texelFetch(PDInstanceTexels, at + 4), texelFetch(PDInstanceTexels, at + 5),
+        texelFetch(PDInstanceTexels, at + 6), texelFetch(PDInstanceTexels, at + 7)
+    );
+}
+#else
 layout(std140) uniform PDInstances {
     PDParticle pdParticles[128];
 };
+
+PDParticle pdParticle(int slot) {
+    return pdParticles[slot];
+}
+#endif
 
 layout(std140) uniform PDFrame {
     vec4 pdOriginTick;
@@ -61,7 +79,7 @@ bool pdSampleParticle(out vec3 position, out vec2 size, out vec4 color, out vec2
                       out vec4 rotation, out int light, vec2 cornerUv, vec3 faceNormal) {
     int slot = PD_INSTANCE_INDEX;
     if (pdLifetimeStopPartial.w > 0.0) slot = pdOrder[slot / 4][slot % 4];
-    PDParticle particle = pdParticles[slot];
+    PDParticle particle = pdParticle(slot);
     position = pdOriginTick.xyz + particle.positionWidth.xyz;
     size = vec2(particle.positionWidth.w, particle.velocityHeight.w);
     color = particle.color;

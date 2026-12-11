@@ -10,6 +10,7 @@ import net.minecraft.resources.Identifier
 import org.joml.Vector4f
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.config.ParticleDrawingConfig
+import work.nekow.particledrawing.perf.ParticlePerf
 import java.util.Optional
 import java.util.OptionalDouble
 
@@ -91,12 +92,14 @@ internal object ParticleOitPass {
                 pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                 pass.setVertexBuffer(0, info.vertexBuffer().slice())
                 pass.setIndexBuffer(info.indexBuffer(), info.indexType())
+                ParticlePerf.draw()
                 pass.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0)
             }
         }
         encoder.createRenderPass({ "Composite translucent particles" }, color, Optional.empty()).use { pass ->
             pass.useScenePipeline(composite(color.texture().format))
             pass.bindSceneTexture("InSampler", accum, sampler)
+            ParticlePerf.draw()
             pass.draw(3, 1, 0, 0)
         }
     }

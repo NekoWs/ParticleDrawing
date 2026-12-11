@@ -14,6 +14,7 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 
 /** Collects the legacy bridge quads and delegates custom passes to the shared OpenGL host. */
 object SceneParticlePass {
+    internal const val supportsSceneTexels = false
     private data class Layer(val texture: Identifier, val additive: Boolean, val throughBlocks: Boolean = false, val opaque: Boolean = false, val refractive: Boolean = false)
     private var vertices: ByteBufferBuilder? = null
 

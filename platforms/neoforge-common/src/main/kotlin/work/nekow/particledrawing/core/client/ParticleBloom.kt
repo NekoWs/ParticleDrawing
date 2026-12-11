@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.ParticleDrawing
+import work.nekow.particledrawing.perf.ParticlePerf
 import java.util.Optional
 
 /** Accumulates only opted-in particle radiance, then blurs it at half resolution. */
@@ -51,6 +52,7 @@ internal class ParticleBloom : AutoCloseable {
         encoder.createRenderPass({ "Particle bloom" }, target, Optional.empty()).use { pass ->
             pass.useScenePipeline(pipeline)
             pass.bindSceneTexture("InSampler", source, sampler)
+            ParticlePerf.draw()
             pass.draw(3, 1, 0, 0)
         }
     }

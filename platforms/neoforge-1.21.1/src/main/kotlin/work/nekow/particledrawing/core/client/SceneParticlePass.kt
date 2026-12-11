@@ -22,6 +22,7 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 
 /** 在世界合成后绘制场景材质与穿透方块的粒子。 */
 object SceneParticlePass {
+    internal const val supportsSceneTexels = false
     private val format = VertexFormat.builder()
         .add("Position", VertexFormatElement.POSITION)
         .add("UV0", VertexFormatElement.UV0)

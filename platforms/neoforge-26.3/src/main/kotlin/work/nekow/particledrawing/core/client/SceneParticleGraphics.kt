@@ -34,16 +34,26 @@ internal fun sceneSamplerLayout(): SceneBindGroupLayout = SceneBindGroupLayout.b
     .build()
 
 internal fun sceneQuadInstanceLayout(): SceneBindGroupLayout? =
-    SceneBindGroupLayout.builder().withUniform("PDSceneQuads", SceneUniformType.UNIFORM_BUFFER).build()
+    SceneBindGroupLayout.builder()
+        .withUniform("PDSceneQuads", SceneUniformType.TEXEL_BUFFER, SceneGpuFormat.RGBA32_UINT)
+        .apply {
+            for (slot in 0 until SCENE_QUAD_TEXTURE_SLOTS)
+                withUniform("PDSceneTexture" + slot, SceneUniformType.COMBINED_IMAGE_SAMPLER)
+        }.build()
 
-internal fun createSceneQuadInstances(): SceneQuadInstances = object : SceneQuadInstances() {
+internal fun sceneQuadBufferUsage(): Int = SceneGpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or SceneGpuBuffer.USAGE_COPY_DST
+
+internal fun createSceneQuadInstances(): SceneQuadBatch = object : SceneQuadInstances() {
     override fun setUv3(u: Float, v: Float): com.mojang.blaze3d.vertex.VertexConsumer = this
 }
 
-internal fun particleInstanceLayout(): SceneBindGroupLayout = SceneBindGroupLayout.builder()
+internal fun particleInstanceLayout(texels: Boolean = false): SceneBindGroupLayout = SceneBindGroupLayout.builder()
     .withUniform("Sampler0", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)
     .withUniform("Sampler2", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)
-    .withUniform("PDInstances", com.mojang.renderpearl.api.pipeline.UniformType.UNIFORM_BUFFER)
+    .apply {
+        if (texels) withUniform("PDInstanceTexels", SceneUniformType.TEXEL_BUFFER, SceneGpuFormat.RGBA32_FLOAT)
+        else withUniform("PDInstances", SceneUniformType.UNIFORM_BUFFER)
+    }
     .withUniform("PDFrame", com.mojang.renderpearl.api.pipeline.UniformType.UNIFORM_BUFFER)
     .build()
 

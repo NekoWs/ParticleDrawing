@@ -47,8 +47,8 @@ internal object ClientGpuParticles {
         val size = ParticleVisual.texScaleOf(look.uv, texture.width, texture.height) * VisualMath.EDITOR_TO_MC_SCALE
         val width = (look.scaleArray?.get(0) ?: 1f).toDouble() * size
         val height = (look.scaleArray?.get(1) ?: 1f).toDouble() * size
-        val blocks = shots.chunked(ParticleInstanceDraws.CAPACITY).map { batch ->
-            ParticleInstanceDraws.Block().also { block ->
+        val blocks = shots.chunked(ParticleInstanceDraws.unorderedCapacity).map { batch ->
+            ParticleInstanceDraws.Block(ParticleInstanceDraws.unorderedCapacity).also { block ->
                 for (shot in batch) {
                     val (p, v, a, color, scale, birth, birthOnly) = shot
                     block.position(p.x.toFloat(), p.y.toFloat(), p.z.toFloat(), ParticleOutput.scale(width * scale))

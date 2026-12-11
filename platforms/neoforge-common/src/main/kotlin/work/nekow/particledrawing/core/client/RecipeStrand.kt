@@ -106,8 +106,8 @@ internal class RecipeStrand {
         if (a.distanceToSqr(b) < 1.0E-8) return
         val aColor: Int
         val bColor: Int
-        val axisA: Vec3
-        val axisB: Vec3
+        val before: Vec3
+        val after: Vec3
         val endLight: Int
         if (mitered) {
             val alphaA = visibleAlpha(start, a, partialTick)
@@ -115,23 +115,28 @@ internal class RecipeStrand {
             if (!(alphaA > ALPHA_CUTOFF && alphaB > ALPHA_CUTOFF) || !ParticleGeometryBudget.reserve(1)) return
             aColor = start.strandTintAtAlpha(partialTick, alphaA)
             bColor = end.strandTintAtAlpha(partialTick, alphaB)
-            val before = visiblePosition(previous, partialTick) ?: a
-            val after = visiblePosition(end.recipeStrand?.next, partialTick) ?: b
-            axisA = miterAxis(before, a, b, camera)
-            axisB = miterAxis(a, b, after, camera)
+            before = visiblePosition(previous, partialTick) ?: a
+            after = visiblePosition(end.recipeStrand?.next, partialTick) ?: b
             endLight = end.strandLight(partialTick)
         } else {
             aColor = start.strandTint(partialTick, a)
             bColor = end.strandTint(partialTick, b)
             if ((aColor ushr 24 == 0 && bColor ushr 24 == 0) || !ParticleGeometryBudget.reserve(1)) return
-            val before = previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: a
-            val after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
-            axisA = widthAxis(before, a, b, camera)
-            axisB = widthAxis(a, b, after, camera)
+            before = previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: a
+            after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
             endLight = light
         }
-        val widthA = axisA.scale(start.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
-        val widthB = axisB.scale(end.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
+        val radiusA = start.sampledHeight(partialTick).coerceAtLeast(0f)
+        val radiusB = end.sampledHeight(partialTick).coerceAtLeast(0f)
+        if (vertices.compactScene) {
+            vertices.addCenterline(before, a, b, after, camera, radiusA, radiusB, u, v0, v1,
+                aColor, bColor, light, endLight, mitered)
+            return
+        }
+        val axisA = if (mitered) miterAxis(before, a, b, camera) else widthAxis(before, a, b, camera)
+        val axisB = if (mitered) miterAxis(a, b, after, camera) else widthAxis(a, b, after, camera)
+        val widthA = axisA.scale(radiusA.toDouble())
+        val widthB = axisB.scale(radiusB.toDouble())
         // Both segments at a node compute the same section, including its vertex light.
         vertices.addVertex(a.subtract(widthA), camera, u, v0, aColor, light)
         vertices.addVertex(a.add(widthA), camera, u, v1, aColor, light)

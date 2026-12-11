@@ -30,9 +30,12 @@ internal fun sceneSamplerLayout(): SceneBindGroupLayout =
 
 internal fun sceneQuadInstanceLayout(): SceneBindGroupLayout? = null
 
-internal fun createSceneQuadInstances(): SceneQuadInstances = object : SceneQuadInstances() {}
+internal fun sceneQuadBufferUsage(): Int = error("Scene texel buffers are unavailable")
 
-internal fun particleInstanceLayout(): SceneBindGroupLayout = SceneBindGroupLayout.builder()
+internal fun createSceneQuadInstances(): SceneQuadBatch = error("Scene texel buffers are unavailable")
+
+@Suppress("UNUSED_PARAMETER")
+internal fun particleInstanceLayout(texels: Boolean = false): SceneBindGroupLayout = SceneBindGroupLayout.builder()
     .withSampler("Sampler0")
     .withSampler("Sampler2")
     .withUniform("PDInstances", com.mojang.blaze3d.shaders.UniformType.UNIFORM_BUFFER)

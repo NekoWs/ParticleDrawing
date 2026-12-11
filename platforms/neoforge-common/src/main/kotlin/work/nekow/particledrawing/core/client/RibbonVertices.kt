@@ -7,15 +7,18 @@ import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.render.RibbonHistory
 
 /** 将同一份带状几何写入旧版即时渲染或新版分层缓冲。 */
-internal class RibbonVertices {
+internal class RibbonVertices(val compactScene: Boolean = false) {
     private var geometry = FloatArray(256 * STRIDE)
     private var colors = IntArray(256)
     private var lights = IntArray(256)
     private var size = 0
-    val isEmpty get() = size == 0
+    private var sections = IntArray(16 * CENTERLINE_WORDS)
+    private var sectionWords = 0
+    val isEmpty get() = size == 0 && sectionWords == 0
 
     fun clear() {
         size = 0
+        sectionWords = 0
     }
 
     fun append(
@@ -84,8 +87,56 @@ internal class RibbonVertices {
         lights[size++] = light
     }
 
+    fun addCenterline(
+        before: Vec3, a: Vec3, b: Vec3, after: Vec3, camera: Vec3,
+        widthA: Float, widthB: Float, u: Float, v0: Float, v1: Float,
+        colorA: Int, colorB: Int, lightA: Int, lightB: Int, mitered: Boolean,
+    ) {
+        val at = sectionWords
+        if (at == sections.size) sections = sections.copyOf(at * 2)
+        sectionWords += CENTERLINE_WORDS
+        sections[at] = size
+        writeDifference(at + 1, a, camera)
+        sections[at + 4] = if (mitered) 3 else 2
+        writeDifference(at + 5, b, camera)
+        sections[at + 8] = widthB.toRawBits()
+        writeDifference(at + 9, a, before)
+        sections[at + 12] = widthA.toRawBits()
+        writeDifference(at + 13, b, a)
+        writeDifference(at + 17, after, b)
+        sections[at + 21] = u.toRawBits()
+        sections[at + 22] = v0.toRawBits()
+        sections[at + 23] = v1.toRawBits()
+        sections[at + 25] = colorA
+        sections[at + 26] = colorB
+        sections[at + 27] = lightA
+        sections[at + 28] = lightB
+    }
+
+    private fun writeDifference(at: Int, a: Vec3, b: Vec3) {
+        sections[at] = (a.x - b.x).toFloat().toRawBits()
+        sections[at + 1] = (a.y - b.y).toFloat().toRawBits()
+        sections[at + 2] = (a.z - b.z).toFloat().toRawBits()
+    }
+
     fun writeTo(builder: VertexConsumer) {
-        for (vertex in 0 until size) {
+        if (sectionWords == 0) {
+            writeVertices(builder, 0, size)
+            return
+        }
+        val instances = checkNotNull((builder as? SceneParticleVertices)?.instances)
+        var first = 0
+        for (at in 0 until sectionWords step CENTERLINE_WORDS) {
+            val next = sections[at]
+            writeVertices(builder, first, next)
+            instances.centerline(sections, at + 1)
+            first = next
+        }
+        writeVertices(builder, first, size)
+    }
+
+    private fun writeVertices(builder: VertexConsumer, first: Int, end: Int) {
+        for (vertex in first until end) {
             val i = vertex * STRIDE
             builder.addVertex(geometry[i], geometry[i + 1], geometry[i + 2])
                 .setUv(geometry[i + 3], geometry[i + 4]).setColor(colors[vertex]).setLight(lights[vertex])
@@ -93,6 +144,7 @@ internal class RibbonVertices {
     }
 
     companion object {
+        private const val CENTERLINE_WORDS = 29
         private const val STRIDE = 5
 
         fun color(r: Float, g: Float, b: Float, a: Float): Int =

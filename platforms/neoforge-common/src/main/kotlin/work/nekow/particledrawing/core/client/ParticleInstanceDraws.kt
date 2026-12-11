@@ -22,6 +22,8 @@ internal const val PARTICLE_ALPHA_CUTOFF = 0.001f
 /** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，同材质实例可按此顺序装入连续页。 */
 internal object ParticleInstanceDraws {
     const val CAPACITY = 128
+    private const val LARGE_CAPACITY = 8192
+    val unorderedCapacity get() = if (SceneParticlePass.supportsSceneTexels) LARGE_CAPACITY else CAPACITY
     private const val RECORD_BYTES = 8 * 16
     const val BLOCK_BYTES = CAPACITY * RECORD_BYTES
     const val FRAME_BYTES = 2 * 16 + CAPACITY * Int.SIZE_BYTES
@@ -53,15 +55,26 @@ internal object ParticleInstanceDraws {
         var strand: RecipeStrand? = null
     }
 
-    class Block : AutoCloseable {
-        private val data = MemoryUtil.memCalloc(BLOCK_BYTES)
-        private val address = MemoryUtil.memAddress(data)
+    class Block(val capacity: Int = CAPACITY) : AutoCloseable {
+        private var data = MemoryUtil.memCalloc(BLOCK_BYTES)
+        private var address = MemoryUtil.memAddress(data)
+        val texels get() = capacity > CAPACITY
+        var revision = 0L
+            private set
         var count = 0
             private set
         var pageSet: CpuPages? = null
         var pageIndex = 0
 
+        private fun prepare() {
+            check(count < capacity)
+            if (data.remaining() >= RECORD_BYTES) return
+            data = MemoryUtil.memRealloc(data, minOf(capacity * RECORD_BYTES, data.capacity() * 2))
+            address = MemoryUtil.memAddress(data)
+        }
+
         fun position(x: Float, y: Float, z: Float, width: Float) {
+            if (count * RECORD_BYTES == data.position()) prepare()
             data.putFloat(x).putFloat(y).putFloat(z).putFloat(width)
         }
 
@@ -83,7 +96,7 @@ internal object ParticleInstanceDraws {
             val from = sample.from
             val to = sample.to
             val start = data.position()
-            check(start <= BLOCK_BYTES - RECORD_BYTES)
+            prepare()
             val record = address + start
             write(record, offset(from.x - origin.x), offset(from.y - origin.y), offset(from.z - origin.z), sample.width0)
             write(record + 16, offset(to.x - from.x), offset(to.y - from.y), offset(to.z - from.z), sample.height0)
@@ -133,7 +146,9 @@ internal object ParticleInstanceDraws {
             count++
         }
 
-        fun bytes(): ByteBuffer = data.duplicate().order(data.order()).clear()
+        fun bytes(): ByteBuffer = data.duplicate().order(data.order()).clear().apply {
+            if (texels) limit(count * RECORD_BYTES)
+        }
 
         fun copyPageTo(target: ByteBuffer, offset: Int) {
             target.put(offset, data, 0, BLOCK_BYTES)
@@ -151,6 +166,7 @@ internal object ParticleInstanceDraws {
             data.clear()
             count = 0
             pageSet = null
+            revision++
         }
 
         override fun close() = MemoryUtil.memFree(data)
@@ -275,6 +291,7 @@ internal object ParticleInstanceDraws {
     private val sampled = Batches()
     private val batches = listOf(fixed, sampled)
     private val available = ArrayDeque<Block>()
+    private val availableLarge = ArrayDeque<Block>()
     private val sample = Sample()
     private val transparent = TransparentDepthOrder(::compareIds)
     private var transparentDirty = true
@@ -319,11 +336,14 @@ internal object ParticleInstanceDraws {
             val group = if (key === prior) checkNotNull(lastGroup) else batch.pages.getOrPut(key) { arrayListOf() }
             lastKey = key
             lastGroup = group
-            val page = group.lastOrNull()?.takeIf { it.block.count < CAPACITY }
-                ?: Page(key, available.removeFirstOrNull() ?: Block()).also {
+            val capacity = if (sample.blend == Blend.ADDITIVE && sample.model == null && !strand) unorderedCapacity else CAPACITY
+            val page = group.lastOrNull()?.takeIf { it.block.count < capacity } ?: run {
+                val pool = if (capacity == CAPACITY) available else availableLarge
+                Page(key, pool.removeFirstOrNull() ?: Block(capacity)).also {
                     group.add(it)
-                    batch.data.add(it.block)
+                    if (!it.block.texels) batch.data.add(it.block)
                 }
+            }
             val block = page.block
             if (sample.blend == Blend.ALPHA) batch.transparent.add(page, block.count, sample, bridge.particleId)
             if (strand) block.appendStrand(sample, bridge, key.origin) else block.append(sample, key.origin)
@@ -490,7 +510,8 @@ internal object ParticleInstanceDraws {
         if (batch.transparent.size != 0) invalidateTransparent()
         for (blocks in batch.pages.values) for (page in blocks) {
             page.block.reset()
-            available.addLast(page.block)
+            val pool = if (page.block.texels) availableLarge else available
+            pool.addLast(page.block)
         }
         batch.pages.clear()
         batch.transparent.clear()
@@ -514,6 +535,8 @@ internal object ParticleInstanceDraws {
         compactData.close()
         for (block in available) block.close()
         available.clear()
+        for (block in availableLarge) block.close()
+        availableLarge.clear()
     }
 }
 

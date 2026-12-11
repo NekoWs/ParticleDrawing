@@ -18,6 +18,7 @@ import work.nekow.particledrawing.mixin.fabric.GlBufferHandleAccessor
 import work.nekow.particledrawing.platform.extractedLightRenderType
 
 object SceneParticlePass {
+    internal const val supportsSceneTexels = false
     @JvmStatic
     fun submitLights(poses: PoseStack, state: LevelRenderState, collector: SubmitNodeCollector) {
         val camera = state.cameraRenderState.pos

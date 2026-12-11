@@ -44,6 +44,13 @@ object RecordingCapture {
     private var scene: CompletableFuture<Unit>? = null
     private var take: Take? = null
     private var failed = false
+    private var frameStart = 0L
+
+    @SubscribeEvent
+    @JvmStatic
+    fun beforeFrame(event: RenderFrameEvent.Pre) {
+        if (timingOnly && ParticlePerf.enabled) frameStart = System.nanoTime()
+    }
 
     @SubscribeEvent
     @JvmStatic
@@ -63,7 +70,7 @@ object RecordingCapture {
                 take = null
                 if (automation) client.stop()
             } else if (timingOnly && !current.stopping && client.level != null) {
-                current.markFrame(now)
+                current.markFrame(now, frameStart, client.level?.gameTime ?: -1L)
             } else if (!current.stopping && client.level != null && now >= current.nextFrame) {
                 current.nextFrame = if (current.nextFrame + interval * 2 < now) now + interval else current.nextFrame + interval
                 current.inFlight++
@@ -237,10 +244,10 @@ object RecordingCapture {
             markFrame(stamp)
         }
 
-        fun markFrame(stamp: Long) {
+        fun markFrame(stamp: Long, started: Long = stamp, gameTick: Long = -1L) {
             if (frames == 0) first = stamp
             last = stamp
-            stages?.frame(stamp - first)
+            stages?.frame(stamp - first, (stamp - started).coerceAtLeast(0L), gameTick)
             index.write("${++frames} ${stamp - first} $width $height\n")
             if (frames == 1 && automation) Files.createFile(dir.resolve("capture.active"))
         }
@@ -271,17 +278,21 @@ object RecordingCapture {
         private var lastBytes = bytes()
 
         init {
-            Files.writeString(dir.resolve("stages.names"), (listOf("stamp", "allocated") + ParticlePerf.names).joinToString(" "))
+            Files.writeString(dir.resolve("stages.names"),
+                (listOf("stamp", "allocated", "draws", "render_event", "game_tick") + ParticlePerf.names).joinToString(" "))
             ParticlePerf.attach()
         }
 
         private fun bytes() = allocation?.getThreadAllocatedBytes(threadId) ?: -1L
 
-        fun frame(stamp: Long) {
+        fun frame(stamp: Long, renderEventTime: Long, gameTick: Long) {
             val current = bytes()
             ParticlePerf.drain(stages)
             stream.writeLong(stamp)
             stream.writeLong(if (current >= 0L && lastBytes >= 0L) current - lastBytes else -1L)
+            stream.writeLong(ParticlePerf.drainDraws())
+            stream.writeLong(renderEventTime)
+            stream.writeLong(gameTick)
             for (stage in stages) stream.writeLong(stage)
             lastBytes = current
         }
