@@ -10,8 +10,8 @@ import work.nekow.particledrawing.perf.ParticlePerf
 import java.lang.invoke.MethodHandles
 
 /**
- * Lowers the statically typed subset of recipe math to JVM instructions. A vector is three
- * doubles, so component extraction and vector arithmetic allocate no script objects.
+ * Lowers the statically typed subset of recipe math to JVM instructions. Vector components
+ * are stored as doubles, so vector operations allocate no script objects.
  * Unhandled expressions stay on the interpreter, with the same parser and validation.
  */
 internal class RecipeNumericCompiler(
@@ -21,7 +21,11 @@ internal class RecipeNumericCompiler(
     enum class Scope { SHARED, GROUP, SAMPLE, UPDATE }
     data class NumericLet(val name: String, val node: Node, val scope: Scope)
 
-    private enum class Shape(val width: Int) { NUMBER(1), BOOLEAN(1), VECTOR(3) }
+    private enum class Shape(val width: Int) {
+        NUMBER(1), BOOLEAN(1), VEC2(2), VEC3(3), VEC4(4);
+
+        val isVector: Boolean get() = width > 1
+    }
     private fun interface Operand {
         fun load(code: MethodVisitor)
     }
@@ -47,7 +51,7 @@ internal class RecipeNumericCompiler(
         bindings["u"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 0)))
         bindings["t"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 1)))
         val position = update.expression(node)
-        if (position.shape != Shape.VECTOR) unsupported()
+        if (position.shape != Shape.VEC3) unsupported()
         for ((index, part) in position.parts.withIndex()) update.store(OUTPUTS, index, part)
         update.finish()
     }
@@ -92,7 +96,7 @@ internal class RecipeNumericCompiler(
         val pending = ArrayList<Pair<Int, Operand>>()
         for (group in outputs) {
             val value = update.expression(group.runner.node)
-            val expected = if (group.names.size == 1) Shape.NUMBER else Shape.VECTOR
+            val expected = if (group.names.size == 1) Shape.NUMBER else Shape.VEC3
             if (value.shape != expected || group.names.size < value.shape.width) unsupported()
             for (i in value.parts.indices) {
                 val register = group.registers[i]
@@ -258,14 +262,15 @@ internal class RecipeNumericCompiler(
             is TernaryNode -> conditional(node)
             is CompNode -> {
                 val vector = expression(node.target)
-                if (vector.shape != Shape.VECTOR) unsupported()
+                if (!vector.shape.isVector) unsupported()
                 val index = when (node.comp) {
                     "x", "r" -> 0
                     "y", "g" -> 1
                     "z", "b" -> 2
+                    "w", "a" -> 3
                     else -> unsupported()
                 }
-                Value(Shape.NUMBER, listOf(vector.parts[index]))
+                Value(Shape.NUMBER, listOf(vector.parts.getOrNull(index) ?: unsupported()))
             }
             is CallNode -> call(node)
             is MethodNode -> method(node)
@@ -295,17 +300,16 @@ internal class RecipeNumericCompiler(
                 return truthValue(comparison.onTrue) { compare(comparison, left, right) }
             }
             if (left.shape == Shape.BOOLEAN || right.shape == Shape.BOOLEAN) unsupported()
-            val vector = left.shape == Shape.VECTOR || right.shape == Shape.VECTOR
-            if (vector) {
-                val both = left.shape == right.shape
-                if (both && node.op !in VECTOR_OPERATORS ||
-                    !both && node.op != "*" && !(node.op == "/" && left.shape == Shape.VECTOR)) unsupported()
+            val shape = if (left.shape.isVector) left.shape else right.shape
+            if (left.shape.isVector && right.shape.isVector) {
+                if (left.shape != right.shape || node.op !in VECTOR_OPERATORS) unsupported()
+            } else if (shape.isVector && node.op != "*" && !(node.op == "/" && left.shape.isVector)) {
+                unsupported()
             }
-            val shape = if (vector) Shape.VECTOR else Shape.NUMBER
             return Value(shape, List(shape.width) { i ->
                 emitValue {
-                    left.parts[if (left.shape == Shape.VECTOR) i else 0].load(code)
-                    right.parts[if (right.shape == Shape.VECTOR) i else 0].load(code)
+                    left.parts[if (left.shape.isVector) i else 0].load(code)
+                    right.parts[if (right.shape.isVector) i else 0].load(code)
                     when (node.op) {
                         "+" -> code.visitInsn(DADD)
                         "-" -> code.visitInsn(DSUB)
@@ -337,7 +341,7 @@ internal class RecipeNumericCompiler(
         }
 
         private fun compare(comparison: Comparison, left: Value, right: Value) {
-            if (left.shape == Shape.VECTOR || left.shape != right.shape || !comparison.equality && left.shape != Shape.NUMBER) unsupported()
+            if (left.shape.isVector || left.shape != right.shape || !comparison.equality && left.shape != Shape.NUMBER) unsupported()
             left.load(code)
             right.load(code)
             code.visitInsn(comparison.compare)
@@ -386,7 +390,7 @@ internal class RecipeNumericCompiler(
         }
 
         private fun compareToZero(value: Value) {
-            if (value.shape == Shape.VECTOR) unsupported()
+            if (value.shape.isVector) unsupported()
             value.load(code)
             code.visitInsn(DCONST_0)
             code.visitInsn(DCMPL)
@@ -396,9 +400,15 @@ internal class RecipeNumericCompiler(
             val name = (node.callee as? VarNode)?.name ?: unsupported()
             val args = node.args.map(::expression)
             if (args.any { it.shape != Shape.NUMBER }) unsupported()
-            if (name == "vec3" || name == "vec") {
-                if (args.size != 3) unsupported()
-                return Value(Shape.VECTOR, args.map { it.parts.single() })
+            val vector = when (name) {
+                "vec2" -> Shape.VEC2
+                "vec3", "vec" -> Shape.VEC3
+                "vec4" -> Shape.VEC4
+                else -> null
+            }
+            if (vector != null) {
+                if (args.size != vector.width) unsupported()
+                return Value(vector, args.map { it.parts.single() })
             }
             val function = FUNCTIONS[name] ?: unsupported()
             if (function.arity != args.size) unsupported()
@@ -411,6 +421,20 @@ internal class RecipeNumericCompiler(
         private fun method(node: MethodNode): Value {
             when (node.method) {
                 "rotateX", "rotateY", "rotateZ" -> return rotate(node)
+                "len" -> {
+                    if (node.args.isNotEmpty()) unsupported()
+                    val vector = expression(node.obj)
+                    if (!vector.shape.isVector) unsupported()
+                    return Value(Shape.NUMBER, listOf(emitValue {
+                        for ((index, component) in vector.parts.withIndex()) {
+                            component.load(code)
+                            code.visitInsn(DUP2)
+                            code.visitInsn(DMUL)
+                            if (index > 0) code.visitInsn(DADD)
+                        }
+                        invokeMath("sqrt", 1, JAVA_MATH)
+                    }))
+                }
             }
             if (node.method != "lerp" || node.args.size != 2) unsupported()
             val (to, fraction) = node.args.map(::expression)
@@ -427,7 +451,7 @@ internal class RecipeNumericCompiler(
         private fun rotate(node: MethodNode): Value {
             val angle = expression(node.args.singleOrNull() ?: unsupported())
             val vector = expression(node.obj)
-            if (vector.shape != Shape.VECTOR || angle.shape != Shape.NUMBER) unsupported()
+            if (vector.shape != Shape.VEC3 || angle.shape != Shape.NUMBER) unsupported()
             val (x, y, z) = vector.parts
             val c = emitValue { angle.load(code); invokeMath("cos", 1, JAVA_MATH) }
             val s = emitValue { angle.load(code); invokeMath("sin", 1, JAVA_MATH) }
@@ -448,7 +472,7 @@ internal class RecipeNumericCompiler(
                 "rotateZ" -> listOf(combine(x, c, y, s, DSUB), combine(x, s, y, c, DADD), z)
                 else -> unsupported()
             }
-            return Value(Shape.VECTOR, parts)
+            return Value(Shape.VEC3, parts)
         }
 
         private fun invokeMath(name: String, arity: Int, owner: String) =

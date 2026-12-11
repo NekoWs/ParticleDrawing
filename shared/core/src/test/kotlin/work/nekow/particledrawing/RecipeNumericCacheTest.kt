@@ -10,7 +10,9 @@ import work.nekow.particledrawing.animation.script.Vec3
 import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.math.Vec3 as PositionVec3
 import java.lang.reflect.Modifier
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -156,5 +158,46 @@ class RecipeNumericCacheTest {
         assertNotSame(first, assertNotNull(RecipeNumericProgram.compileCurve(parseExpression("vec3(t,u,0)"))))
         assertNull(RecipeNumericProgram.compileCurve(parseExpression("u + t")))
         assertNull(RecipeNumericProgram.compileCurve(parseExpression("u+t")))
+    }
+
+    @Test
+    fun composeVectorLengthsCompileAndMatchTheInterpreter() {
+        val plan = ParticleComposition.parse("""
+            {
+                let edge = vec2(sample.index + 3, -4)
+                let point = sample.index == 0 ? vec3(0,0,0) : vec3(-2, time.s, 4)
+                let extra = vec4(-1, 2, -2, 4) * 2
+                draw curve vec3(length(edge), math.length(point), extra.len()) render points samples 2
+                life 4
+            }
+        """.trimIndent())
+        val batch = plan.batches.single()
+        val recipe = checkNotNull(batch.toRecipe(plan.lifetime, batch.resolveSeeds { error(it) }))
+        assertNotNull(RecipeExpressions(recipe).numeric)
+
+        val numeric = RecipeRuntime(recipe, burst = true)
+        val interpreted = RecipeRuntime(recipe, burst = true, preferFast = false)
+        repeat(plan.lifetime) { tick ->
+            numeric.tick()
+            interpreted.tick()
+            val positions = numeric.particles.map { it.position }
+            assertEquals(interpreted.particles.map { it.position }, positions)
+            assertEquals(PositionVec3(5.0, 0.0, 10.0), positions.first())
+            val time = tick / 20.0
+            assertEquals(sqrt(4.0 + time * time + 16.0), positions.last().y)
+        }
+    }
+
+    @Test
+    fun numericLengthPreservesNonfiniteResultsAndDeclinesInvalidCalls() {
+        val node = parseExpression("vec3(vec2(0,0).len(), vec3(1e308,0,0).len(), vec4(sqrt(-1),0,0,0).len())")
+        val curve = assertNotNull(RecipeNumericProgram.compileCurve(node))
+        val outputs = DoubleArray(3)
+        curve.run(doubleArrayOf(0.0, 0.0), outputs)
+        assertEquals(0.0, outputs[0])
+        assertEquals(Double.POSITIVE_INFINITY, outputs[1])
+        assertTrue(outputs[2].isNaN())
+        assertNull(RecipeNumericProgram.compileCurve(parseExpression("vec3((1).len(),0,0)")))
+        assertNull(RecipeNumericProgram.compileCurve(parseExpression("vec3(vec3(1,2,3).len(1),0,0)")))
     }
 }
