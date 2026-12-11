@@ -68,6 +68,13 @@ class RecipeRuntime(
         val variables: Map<String, Double>,
     )
 
+    internal class FormulaExecutionCounts {
+        var interpretedBirths = 0L
+        var interpretedUpdates = 0L
+        var generatedReplays = 0L
+    }
+
+    internal var formulaExecutionCounts: FormulaExecutionCounts? = null
     private var expressions = RecipeExpressions(recipe, preferFast)
     private var variables = recipe.variables.toMutableMap()
     private val emitterOutput = linkedMapOf<String, Double>()
@@ -541,6 +548,10 @@ class RecipeRuntime(
             val override = p.motionOverride
             if (override != null) advanceOverride(p, override)
             else if (numeric == null || !advanceNumeric(p, numeric, count, time)) {
+                formulaExecutionCounts?.let {
+                    it.interpretedUpdates++
+                    if (numeric != null) it.generatedReplays++
+                }
                 prepare(p)
                 if (expressions.kills()) p.alive = false
                 else {
@@ -572,8 +583,13 @@ class RecipeRuntime(
 
     private fun spawnSlow(p: Particle): Boolean {
         val regs = p.regs
-        val numeric = expressions.numeric?.write(p, sampleCount, ticks * 50.0) == true
+        val program = expressions.numeric
+        val numeric = program?.write(p, sampleCount, ticks * 50.0) == true
         if (!numeric) {
+            formulaExecutionCounts?.let {
+                it.interpretedBirths++
+                if (program != null) it.generatedReplays++
+            }
             prepare(p, p.birthFrame)
             if (recipe.phases != null) p.initBindings = expressions.captureInit()
             expressions.writeParticleOutputs(expressions.birth, regs)

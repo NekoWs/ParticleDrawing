@@ -33,6 +33,13 @@ internal fun sceneSamplerLayout(): SceneBindGroupLayout = SceneBindGroupLayout.b
     .withUniform("SceneColor", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)
     .build()
 
+internal fun sceneQuadInstanceLayout(): SceneBindGroupLayout? =
+    SceneBindGroupLayout.builder().withUniform("PDSceneQuads", SceneUniformType.UNIFORM_BUFFER).build()
+
+internal fun createSceneQuadInstances(): SceneQuadInstances = object : SceneQuadInstances() {
+    override fun setUv3(u: Float, v: Float): com.mojang.blaze3d.vertex.VertexConsumer = this
+}
+
 internal fun particleInstanceLayout(): SceneBindGroupLayout = SceneBindGroupLayout.builder()
     .withUniform("Sampler0", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)
     .withUniform("Sampler2", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.pipeline.RenderTarget
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.VertexSorting
+import com.mojang.blaze3d.vertex.VertexConsumer
 import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.client.particle.SingleQuadParticle
@@ -19,6 +20,7 @@ import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.config.ParticleDrawingConfig
+import work.nekow.particledrawing.perf.ParticlePerf
 import java.util.Optional
 import java.util.OptionalDouble
 
@@ -32,6 +34,7 @@ object SceneParticlePass {
         .addAttribute("UV1", SceneGpuFormat.RG16_SINT)
         .build()
     private val sceneLayout = sceneSamplerLayout()
+    private val sceneInstancesLayout = sceneQuadInstanceLayout()
     private val shader = Identifier.fromNamespaceAndPath("particledrawing", "core/scene_particle")
     private data class PipelineKey(
         val additive: Boolean,
@@ -40,13 +43,15 @@ object SceneParticlePass {
         val colorFormat: SceneGpuFormat,
         val emission: Boolean = false,
         val opaque: Boolean = false,
+        val instanced: Boolean = false,
     )
 
     private fun buildPipeline(key: PipelineKey): SceneRenderPipeline = SceneRenderPipeline.builder()
         .withLocation(Identifier.fromNamespaceAndPath("particledrawing",
             "scene_particle_${if (key.additive) "additive" else "alpha"}_${if (key.zeroToOne) "zo" else "no"}" +
                 (if (key.throughBlocks) "_through_blocks" else "") +
-                (if (key.emission) "_emission" else "") + (if (key.opaque) "_opaque" else "")))
+                (if (key.emission) "_emission" else "") + (if (key.opaque) "_opaque" else "") +
+                (if (key.instanced) "_instanced" else "")))
         .withVertexShader(shader)
         .withFragmentShader(shader)
         .withShaderDefine("PD_ZERO_TO_ONE", if (key.zeroToOne) 1 else 0)
@@ -57,8 +62,16 @@ object SceneParticlePass {
         .withBindGroupLayout(BindGroupLayouts.FOG)
         .withBindGroupLayout(BindGroupLayouts.SAMPLER0_SAMPLER2)
         .withBindGroupLayout(sceneLayout)
-        .withVertexBinding(0, vertexFormat)
-        .withPrimitiveTopology(SceneTopology.QUADS)
+        .apply {
+            if (key.instanced) {
+                withShaderDefine("PD_SCENE_INSTANCED", 1)
+                withBindGroupLayout(checkNotNull(sceneInstancesLayout))
+                withPrimitiveTopology(SceneTopology.TRIANGLES)
+            } else {
+                withVertexBinding(0, vertexFormat)
+                withPrimitiveTopology(SceneTopology.QUADS)
+            }
+        }
         .withDepthStencilState(SceneDepthStencilState(
             if (key.throughBlocks) SceneCompareOp.ALWAYS_PASS else SceneCompareOp.GREATER_THAN_OR_EQUAL, key.opaque,
         ))
@@ -78,12 +91,17 @@ object SceneParticlePass {
     private val opaqueColorPipelines = hashMapOf<Pair<SceneRenderPipeline, SceneGpuFormat>, SceneRenderPipeline>()
 
     private data class Draw(
-        val layer: SingleQuadParticle.Layer, val vertices: StagedVertexBuffer.Draw, val throughBlocks: Boolean,
+        val layer: SingleQuadParticle.Layer, val vertices: StagedVertexBuffer.Draw?, val throughBlocks: Boolean,
         val material: ParticleSceneMaterial, val opaque: Boolean,
+        val instances: SceneQuadInstances?,
+        var pages: List<SceneGpuBufferSlice> = emptyList(),
     )
     private val scene = ParticleSceneBuffers()
     private val bloom = ParticleBloom()
     private val order = SceneParticleOrder()
+    private val instanceStorage = arrayListOf<SceneQuadInstances>()
+    private val perfLogger = LogUtils.getLogger()
+    private var nextInstanceReport = 0L
     private var vertices: StagedVertexBuffer? = null
     private var opaqueVertices: StagedVertexBuffer? = null
     private var savedWorldDepth: SceneTextureView? = null
@@ -202,16 +220,43 @@ object SceneParticlePass {
             if (state.isEmpty) continue
             for (layer in state.layers()) {
                 val index = order.addDraw()
-                val draw = if (batch.opaque) staged.appendDraw(vertexFormat, SceneTopology.QUADS)
-                    else staged.appendDraw(vertexFormat, SceneTopology.QUADS, VertexSorting { order.indices(index) })
-                state.buildLayer(layer, SceneParticleVertices(staged.getVertexBuilder(draw), batch.material,
+                val useInstances = !batch.opaque && sceneInstancesLayout != null
+                val instances = if (useInstances) {
+                    instanceStorage.getOrNull(index) ?: run {
+                        while (instanceStorage.size <= index) instanceStorage += createSceneQuadInstances()
+                        instanceStorage[index]
+                    }
+                } else null
+                instances?.reset()
+                val draw = when {
+                    instances != null -> null
+                    batch.opaque -> staged.appendDraw(vertexFormat, SceneTopology.QUADS)
+                    else -> staged.appendDraw(vertexFormat, SceneTopology.QUADS, VertexSorting { order.indices(index) })
+                }
+                val consumer = instances ?: staged.getVertexBuilder(checkNotNull(draw))
+                state.buildLayer(layer, SceneParticleVertices(consumer, batch.material,
                     if (batch.opaque) null else order, index))
-                draws += Draw(layer, draw, batch.throughBlocks, batch.material, batch.opaque)
+                draws += Draw(layer, draw, batch.throughBlocks, batch.material, batch.opaque, instances)
                 if (batch.opaque) solids += SceneParticleOrder.Range(index)
             }
         }
-        val ordered = order.sort()
-        if (draws.isNotEmpty()) staged.upload()
+        val ordered = ParticlePerf.measure(ParticlePerf.DEPTH_SORT) { order.sort() }
+        if (draws.any { it.vertices != null }) staged.upload()
+        for ((index, draw) in draws.withIndex()) {
+            draw.instances?.let {
+                draw.pages = ParticlePerf.measure(ParticlePerf.INSTANCE_PACK) { it.upload(order.indices(index)) }
+            }
+        }
+        if (ParticlePerf.enabled) {
+            val now = System.nanoTime()
+            if (now >= nextInstanceReport) {
+                val quadCount = draws.indices.sumOf { if (draws[it].instances == null) 0 else order.indices(it).size }
+                if (quadCount > 0) {
+                    perfLogger.info("[PD-perf] sceneInstances={} uniformPages={}", quadCount, draws.sumOf { it.pages.size })
+                    nextInstanceReport = now + 1_000_000_000L
+                }
+            }
+        }
         if (solids.isNotEmpty()) renderMaterials(mc, staged, draws, solids, color, depth,
             emissive = false, sampleColor = false, sampleDepth = false)
         ParticleInstancePass.render(color, depth)
@@ -253,6 +298,7 @@ object SceneParticlePass {
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
         val zeroToOne = RenderSystem.getDevice().deviceInfo.isZZeroToOne
+        val submitStart = ParticlePerf.start()
         RenderSystem.getDevice().createCommandEncoder().createRenderPass(
             { if (emissive) "Accumulate particle emission" else "Particle scene materials" }, color,
             if (emissive) Optional.of(org.joml.Vector4f()) else Optional.empty(), depth, OptionalDouble.empty(),
@@ -264,28 +310,59 @@ object SceneParticlePass {
             // Unsampled bindings still require a valid texture distinct from the pass attachments.
             scene.bind(pass, lightmap, sampleColor, sampleDepth)
             var previous = -1
+            var previousPage = -1
+            var previousPipeline: PipelineKey? = null
+            var previousTexture: Identifier? = null
             var info: StagedVertexBuffer.ExecuteInfo? = null
             for ((index, firstQuad, quadCount) in ranges) {
+                val draw = draws[index]
+                val instanced = draw.instances != null
                 if (index != previous) {
-                    info = staged.getExecuteInfo(draws[index].vertices)
+                    info = draw.vertices?.let(staged::getExecuteInfo)
                     previous = index
-                    if (info != null) {
-                        val (layer, _, throughBlocks, _, opaque) = draws[index]
-                        val key = PipelineKey(layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, throughBlocks,
-                            color.texture().format, emissive, opaque && !emissive)
-                        val pipeline = pipelines.getOrPut(key) { buildPipeline(key) }
-                        val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
-                        pass.useScenePipeline(pipeline)
-                        pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
-                        pass.setVertexBuffer(0, info.vertexBuffer().slice())
-                        pass.setIndexBuffer(info.indexBuffer(), info.indexType())
+                    previousPage = -1
+                    if (info != null || instanced) {
+                        val key = PipelineKey(draw.layer.pipeline() === ADDITIVE_PARTICLE, zeroToOne, draw.throughBlocks,
+                            color.texture().format, emissive, draw.opaque && !emissive, instanced)
+                        if (key != previousPipeline) {
+                            pass.useScenePipeline(pipelines.getOrPut(key) { buildPipeline(key) })
+                            previousPipeline = key
+                            previousTexture = null
+                        }
+                        val textureId = draw.layer.textureAtlasLocation()
+                        if (textureId != previousTexture) {
+                            val texture = mc.textureManager.getTexture(textureId)
+                            pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
+                            previousTexture = textureId
+                        }
+                        info?.let {
+                            pass.setVertexBuffer(0, it.vertexBuffer().slice())
+                            pass.setIndexBuffer(it.indexBuffer(), it.indexType())
+                        }
                     }
                 }
-                val buffer = info ?: continue
-                pass.drawIndexed(quadCount?.times(6) ?: buffer.indexCount(), 1,
-                    buffer.firstIndex() + firstQuad * 6, buffer.baseVertex(), 0)
+                if (instanced) {
+                    var start = firstQuad
+                    val end = start + checkNotNull(quadCount)
+                    while (start < end) {
+                        val page = start / SceneQuadInstances.PAGE_CAPACITY
+                        val offset = start % SceneQuadInstances.PAGE_CAPACITY
+                        val count = minOf(end - start, SceneQuadInstances.PAGE_CAPACITY - offset)
+                        if (previousPage != page) {
+                            pass.setUniform("PDSceneQuads", draw.pages[page])
+                            previousPage = page
+                        }
+                        pass.draw(6, count, 6 * offset, 0)
+                        start += count
+                    }
+                } else {
+                    val buffer = info ?: continue
+                    pass.drawIndexed(quadCount?.times(6) ?: buffer.indexCount(), 1,
+                        buffer.firstIndex() + firstQuad * 6, buffer.baseVertex(), 0)
+                }
             }
         }
+        ParticlePerf.end(ParticlePerf.DRAW_SUBMIT, submitStart)
     }
 
     private fun renderOpaqueWorld(mc: Minecraft, color: SceneTextureView, depth: SceneTextureView) {
@@ -505,5 +582,81 @@ private object ParticleDistantDepthPass {
     fun close() {
         inputView?.close()
         inputView = null
+    }
+}
+
+/** Final scene vertices, copied in sorted order into uniform pages. */
+internal abstract class SceneQuadInstances : VertexConsumer {
+    private var vertices = IntArray(0)
+    private var cursor = -WORDS_PER_VERTEX
+
+    fun reset() {
+        cursor = -WORDS_PER_VERTEX
+    }
+
+    override fun addVertex(x: Float, y: Float, z: Float): VertexConsumer {
+        cursor += WORDS_PER_VERTEX
+        if (cursor == vertices.size) vertices = vertices.copyOf(maxOf(WORDS_PER_QUAD * 32, cursor * 2))
+        vertices[cursor] = x.toRawBits()
+        vertices[cursor + 1] = y.toRawBits()
+        vertices[cursor + 2] = z.toRawBits()
+        return this
+    }
+
+    override fun setUv(u: Float, v: Float): VertexConsumer {
+        vertices[cursor + 3] = u.toRawBits()
+        vertices[cursor + 4] = v.toRawBits()
+        return this
+    }
+
+    override fun setColor(argb: Int): VertexConsumer {
+        vertices[cursor + 5] = argb
+        return this
+    }
+
+    override fun setColor(red: Int, green: Int, blue: Int, alpha: Int): VertexConsumer =
+        setColor((alpha and 255) shl 24 or ((red and 255) shl 16) or ((green and 255) shl 8) or (blue and 255))
+
+    override fun setUv1(u: Int, v: Int): VertexConsumer {
+        // Scene material is constant across the entire draw.
+        material = (u and 65535) or (v shl 16)
+        return this
+    }
+
+    override fun setUv2(u: Int, v: Int): VertexConsumer {
+        vertices[cursor + 6] = (u and 65535) or (v shl 16)
+        return this
+    }
+
+    override fun setNormal(x: Float, y: Float, z: Float): VertexConsumer = this
+    override fun setLineWidth(width: Float): VertexConsumer = this
+
+    private var material = 0
+
+    fun upload(indices: IntArray): List<SceneGpuBufferSlice> {
+        if (indices.isEmpty()) return emptyList()
+        val device = RenderSystem.getDevice()
+        val memory = device.createCommandEncoder().transientMemory()
+        val alignment = device.deviceInfo.limits().minUniformOffsetAlignment().toLong()
+        return MemoryStack.stackPush().use { stack ->
+            val data = stack.calloc(BLOCK_BYTES)
+            val words = data.asIntBuffer()
+            words.put(WORDS_PER_QUAD * PAGE_CAPACITY, material)
+            List((indices.size + PAGE_CAPACITY - 1) / PAGE_CAPACITY) { page ->
+                val start = page * PAGE_CAPACITY
+                val count = minOf(PAGE_CAPACITY, indices.size - start)
+                for (i in 0 until count) {
+                    words.put(i * WORDS_PER_QUAD, vertices, indices[start + i] * WORDS_PER_QUAD, WORDS_PER_QUAD)
+                }
+                memory.uploadGpu(data, alignment, SceneGpuBuffer.USAGE_UNIFORM)
+            }
+        }
+    }
+
+    companion object {
+        const val PAGE_CAPACITY = 128
+        private const val WORDS_PER_VERTEX = 7
+        private const val WORDS_PER_QUAD = 4 * WORDS_PER_VERTEX
+        private const val BLOCK_BYTES = (WORDS_PER_QUAD * PAGE_CAPACITY + 4) * Int.SIZE_BYTES
     }
 }

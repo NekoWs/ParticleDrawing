@@ -9,8 +9,10 @@ internal class SceneParticleOrder {
     private var quadIds = IntArray(0)
     private var depths = DoubleArray(0)
     private var count = 0
-    private val counts = arrayListOf<Int>()
-    private var indexLists = emptyArray<IntArray>()
+    private var drawCount = 0
+    private var counts = IntArray(0)
+    private var cursors = IntArray(0)
+    private var indexLists = emptyArray<IntArray?>()
     private val ranges = arrayListOf<Range>()
     private var depthX = 0.0
     private var depthY = 0.0
@@ -21,12 +23,21 @@ internal class SceneParticleOrder {
         depthY = y
         depthZ = z
         count = 0
-        counts.clear()
-        indexLists = emptyArray()
+        counts.fill(0, 0, drawCount)
+        cursors.fill(0, 0, drawCount)
+        drawCount = 0
         ranges.clear()
     }
 
-    fun addDraw(): Int = counts.size.also { counts += 0 }
+    fun addDraw(): Int {
+        if (drawCount == counts.size) {
+            val capacity = maxOf(16, drawCount * 2)
+            counts = counts.copyOf(capacity)
+            cursors = cursors.copyOf(capacity)
+            indexLists = indexLists.copyOf(capacity)
+        }
+        return drawCount++
+    }
 
     fun depth(x: Float, y: Float, z: Float): Double = depthX * x + depthY * y + depthZ * z
 
@@ -48,15 +59,17 @@ internal class SceneParticleOrder {
         depths.copyInto(order.depths, endIndex = count)
         val inversion = order.firstInversion()
         if (inversion < count) order.sort(inversion)
-        indexLists = Array(counts.size) { IntArray(counts[it]) }
-        val cursors = IntArray(counts.size)
+        for (draw in 0 until drawCount) {
+            if (indexLists[draw]?.size != counts[draw]) indexLists[draw] = IntArray(counts[draw])
+        }
         var start = 0
         while (start < count) {
             val draw = drawIds[order.indices[start]]
+            val indices = indices(draw)
             val firstQuad = cursors[draw]
             var end = start
             do {
-                indexLists[draw][cursors[draw]++] = quadIds[order.indices[end++]]
+                indices[cursors[draw]++] = quadIds[order.indices[end++]]
             } while (end < count && drawIds[order.indices[end]] == draw)
             ranges += Range(draw, firstQuad, end - start)
             start = end
@@ -64,5 +77,5 @@ internal class SceneParticleOrder {
         return ranges
     }
 
-    fun indices(draw: Int): IntArray = indexLists[draw]
+    fun indices(draw: Int): IntArray = checkNotNull(indexLists[draw])
 }

@@ -17,6 +17,8 @@ import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import java.nio.ByteBuffer
 import kotlin.math.floor
 
+internal const val PARTICLE_ALPHA_CUTOFF = 0.001f
+
 /** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，同材质实例可按此顺序装入连续页。 */
 internal object ParticleInstanceDraws {
     const val CAPACITY = 128
@@ -305,7 +307,7 @@ internal object ParticleInstanceDraws {
         for (bridge in batch.offered) {
             bridge.instanceSample(partialTick, sample)
             val strand = sample.strand != null
-            if (!strand && maxOf(sample.color0.w, sample.color1.w) <= 0f) continue
+            if (!strand && maxOf(sample.color0.w, sample.color1.w) <= PARTICLE_ALPHA_CUTOFF) continue
             val from = sample.from
             val x = cell(from.x); val y = cell(from.y); val z = cell(from.z)
             val prior = lastKey

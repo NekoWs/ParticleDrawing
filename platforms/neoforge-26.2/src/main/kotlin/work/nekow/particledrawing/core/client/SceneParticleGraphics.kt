@@ -28,6 +28,10 @@ internal typealias SceneGpuBufferSlice = com.mojang.blaze3d.buffers.GpuBufferSli
 internal fun sceneSamplerLayout(): SceneBindGroupLayout =
     SceneBindGroupLayout.builder().withSampler("SceneDepth").withSampler("SceneColor").build()
 
+internal fun sceneQuadInstanceLayout(): SceneBindGroupLayout? = null
+
+internal fun createSceneQuadInstances(): SceneQuadInstances = object : SceneQuadInstances() {}
+
 internal fun particleInstanceLayout(): SceneBindGroupLayout = SceneBindGroupLayout.builder()
     .withSampler("Sampler0")
     .withSampler("Sampler2")

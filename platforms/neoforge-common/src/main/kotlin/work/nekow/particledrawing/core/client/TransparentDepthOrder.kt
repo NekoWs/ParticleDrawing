@@ -10,10 +10,9 @@ internal class TransparentDepthOrder(private val ties: Ties) {
         private set
     var depths = DoubleArray(0)
         private set
-    private var keys = CharArray(0)
+    private var keys = IntArray(0)
     private var scratch = IntArray(0)
-    private val low = IntArray(256)
-    private val high = IntArray(256)
+    private val histogram = Array(Int.SIZE_BYTES) { IntArray(256) }
     var size = 0
         private set
 
@@ -22,7 +21,7 @@ internal class TransparentDepthOrder(private val ties: Ties) {
             val capacity = maxOf(count, indices.size + indices.size / 2, 128)
             indices = IntArray(capacity)
             depths = DoubleArray(capacity)
-            keys = CharArray(capacity)
+            keys = IntArray(capacity)
             scratch = IntArray(capacity)
         }
         size = count
@@ -54,47 +53,34 @@ internal class TransparentDepthOrder(private val ties: Ties) {
     }
 
     private fun radixSort() {
-        var min = Double.POSITIVE_INFINITY
-        var max = Double.NEGATIVE_INFINITY
+        for (counts in histogram) counts.fill(0)
         for (i in 0 until size) {
-            val depth = depths[i]
-            if (depth.isFinite()) {
-                min = minOf(min, depth)
-                max = maxOf(max, depth)
+            // Float conversion is monotonic. Exact double ordering is resolved within colliding keys.
+            val bits = java.lang.Float.floatToIntBits(depths[i].toFloat())
+            val key = bits xor (bits shr 31).inv().ushr(1)
+            keys[i] = key
+            histogram[0][key and 255]++
+            histogram[1][(key ushr 8) and 255]++
+            histogram[2][(key ushr 16) and 255]++
+            histogram[3][key ushr 24]++
+        }
+        var source = indices
+        var target = scratch
+        for (byte in histogram.indices) {
+            val shift = byte * Byte.SIZE_BITS
+            val counts = histogram[byte]
+            if (counts[(keys[0] ushr shift) and 255] == size) continue
+            offsetCounts(counts)
+            for (i in 0 until size) {
+                val index = source[i]
+                target[counts[(keys[index] ushr shift) and 255]++] = index
             }
+            val previousSource = source
+            source = target
+            target = previousSource
         }
-        val scale = if (max - min == Double.POSITIVE_INFINITY) 0.5 else 1.0
-        val lower = min * scale
-        val span = max * scale - lower
-        val multiplier = if (span == 0.0) 0.0 else FINITE_STEPS / span
-        low.fill(0)
-        high.fill(0)
-        for (i in 0 until size) {
-            val depth = depths[i]
-            val key = when {
-                depth.isNaN() -> 0
-                depth == Double.POSITIVE_INFINITY -> 1
-                depth == Double.NEGATIVE_INFINITY -> 65535
-                else -> {
-                    val offset = depth * scale - lower
-                    val step = if (multiplier.isFinite()) offset * multiplier else (offset / span) * FINITE_STEPS
-                    65534 - step.toInt().coerceIn(0, FINITE_STEPS)
-                }
-            }
-            keys[i] = key.toChar()
-            low[key and 255]++
-            high[key ushr 8]++
-        }
-        offsetCounts(low)
-        offsetCounts(high)
-        for (i in 0 until size) {
-            val index = indices[i]
-            scratch[low[keys[index].code and 255]++] = index
-        }
-        for (i in 0 until size) {
-            val index = scratch[i]
-            indices[high[keys[index].code ushr 8]++] = index
-        }
+        indices = source
+        scratch = target
     }
 
     private fun offsetCounts(counts: IntArray) {
@@ -145,9 +131,5 @@ internal class TransparentDepthOrder(private val ties: Ties) {
             }
             indices[dest] = index
         }
-    }
-
-    private companion object {
-        const val FINITE_STEPS = 65532
     }
 }

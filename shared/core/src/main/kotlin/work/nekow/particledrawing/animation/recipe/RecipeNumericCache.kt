@@ -2,6 +2,7 @@ package work.nekow.particledrawing.animation.recipe
 
 import work.nekow.particledrawing.animation.script.*
 import work.nekow.particledrawing.perf.ParticlePerf
+import java.util.IdentityHashMap
 
 /** Bound the strong references to hidden classes so an evicted class can unload when idle. */
 internal object RecipeNumericCache {
@@ -11,27 +12,32 @@ internal object RecipeNumericCache {
     fun recipe(
         lets: List<RecipeNumericCompiler.NumericLet>,
         outputs: List<RecipeExpressions.OutputGroup>,
-    ): RecipeNumericKernel? = recipes.get(signature {
-        number(lets.size)
-        for ((binding, node, scope) in lets) {
-            name(binding)
-            number(scope.ordinal)
-            expression(node)
+    ): RecipeNumericProgram? {
+        val template = Signature(IdentityHashMap())
+        val key = signature(template) {
+            number(lets.size)
+            for ((binding, node, scope) in lets) {
+                name(binding)
+                number(scope.ordinal)
+                expression(node)
+            }
+            number(outputs.size)
+            for (output in outputs) {
+                number(output.names.size)
+                for (field in output.names) name(field)
+                number(output.registers.size)
+                for (register in output.registers) number(register)
+                expression(output.runner.node)
+            }
         }
-        number(outputs.size)
-        for (output in outputs) {
-            number(output.names.size)
-            for (field in output.names) name(field)
-            number(output.registers.size)
-            for (register in output.registers) number(register)
-            expression(output.runner.node)
-        }
-    }) {
-        RecipeNumericCompiler(lets, outputs).compile()
+        val kernel = recipes.get(key) {
+            RecipeNumericCompiler(lets, outputs, if (key == null) emptyMap() else checkNotNull(template.slots)).compile()
+        } ?: return null
+        return RecipeNumericProgram(kernel, if (key == null) DoubleArray(0) else template.constants.toDoubleArray())
     }
 
     fun curve(node: Node, compile: () -> RecipeNumericCurve?): RecipeNumericCurve? =
-        curves.get(signature { expression(node) }, compile)
+        curves.get(signature(Signature()) { expression(node) }, compile)
 
     // A null key bypasses caching. A cached null is a deterministic compiler rejection.
     private class KernelCache<T> {
@@ -60,14 +66,15 @@ internal object RecipeNumericCache {
 
     private class Result<T>(val kernel: T?)
 
-    private inline fun signature(write: Signature.() -> Unit): String? = try {
-        Signature().apply(write).toString()
+    private inline fun signature(signature: Signature, write: Signature.() -> Unit): String? = try {
+        signature.apply(write).toString()
     } catch (_: UncacheableSignature) {
         null
     }
 
     /** The compiler uses the node structure, not source coordinates or interpreter slots. */
-    private class Signature {
+    private class Signature(val slots: IdentityHashMap<NumNode, Int>? = null) {
+        val constants = ArrayList<Double>()
         private val text = StringBuilder()
 
         fun number(value: Int) {
@@ -82,11 +89,18 @@ internal object RecipeNumericCache {
             checkSize()
         }
 
-        fun expression(node: Node, depth: Int = 0): Unit {
+        fun expression(node: Node, depth: Int = 0, structuralLiteral: Boolean = false): Unit {
             if (depth >= MAX_DEPTH) throw UncacheableSignature
             val next = depth + 1
             when (node) {
-                is NumNode -> text.append('n').append(node.value.toRawBits()).append(';')
+                is NumNode -> {
+                    val slot = if (slots == null || structuralLiteral) -1 else constants.size
+                    if (slots?.put(node, slot) != null) throw UncacheableSignature
+                    if (slot >= 0) {
+                        text.append('k')
+                        constants += node.value
+                    } else text.append('n').append(node.value.toRawBits()).append(';')
+                }
                 is BoolNode -> text.append(if (node.value) 't' else 'f')
                 is VarNode -> {
                     text.append('v')
@@ -101,7 +115,8 @@ internal object RecipeNumericCache {
                     text.append('b')
                     name(node.op)
                     expression(node.left, next)
-                    expression(node.right, next)
+                    // Repeat stride changes stage partitioning and belongs to the template shape.
+                    expression(node.right, next, node.op == "/" && (node.left as? VarNode)?.name == "i")
                 }
                 is TernaryNode -> {
                     text.append('?')

@@ -152,6 +152,74 @@ class RecipeNumericCacheTest {
     }
 
     @Test
+    fun structuralTemplatesKeepEachRecipeLiteralsAndRepeatStride() {
+        fun recipe(stride: Int, gain: Double, offset: Double): ParticleRecipe {
+            val output = mapOf("pos" to "vec3(u * $gain + $offset, u * sin(t / 1000), band + 1).rotateZ(t / 1000)")
+            return ParticleRecipe(
+                ParticleSampling.count(9), lifetime = 12,
+                lets = linkedMapOf("band" to "floor(i / $stride)"),
+                birth = output, motion = output,
+            )
+        }
+        val first = recipe(3, 1.25, 9.0)
+        val second = recipe(3, 7.75, -9.0)
+        val differentValues = recipe(3, 7.75, 0.0)
+        val differentStride = recipe(2, 1.25, 9.0)
+        val a = assertNotNull(RecipeExpressions(first).numeric)
+        val b = assertNotNull(RecipeExpressions(differentValues).numeric)
+        assertSame(a.kernel, b.kernel)
+        assertNotSame(a.kernel, assertNotNull(RecipeExpressions(differentStride).numeric).kernel)
+        assertTrue(a.kernel.sharedSize > 0)
+
+        val active = listOf(first, differentValues, second, differentStride).map { recipe ->
+            RecipeRuntime(recipe, burst = true) to RecipeRuntime(recipe, burst = true, preferFast = false)
+        }
+        repeat(4) {
+            for ((numeric, interpreted) in active) {
+                numeric.tick()
+                interpreted.tick()
+                assertEquals(interpreted.particles.map { it.position }, numeric.particles.map { it.position })
+            }
+        }
+    }
+
+    @Test
+    fun vectorMethodsAndMathBuiltinsPreserveDoublePrecision() {
+        val formulas = listOf(
+            "vec2(u, 2).len2()",
+            "vec3(1, u, 3).normalize().y",
+            "vec3(1, u, 3).dot(vec3(2, t, -0.4))",
+            "vec3(1, u, 3).cross(vec3(2, t, -0.4)).y",
+            "vec4(1, u, 3, 9).dist(vec4(2, t, -0.4, 8))",
+            "vec2(u, t).angleTo(vec2(1, -2))",
+            "vec3(u, t, 1).project(vec3(1, 2, 3)).z",
+            "vec3(u, t, 1).reflect(vec3(1, 2, 3)).z",
+            "vec3(u, t, 1).translate(1, 2, 3).z",
+            "vec3(u, t, 1).scale(vec3(1, 2, 3)).y",
+            "color(u, t, 1, 0.5).a",
+            "clamp(vec3(u, t, 1), vec3(0, 2, 2), 3).z",
+            "(int(mat3(vec3(1.25,2,3), vec3(2,3,4), vec3(4,5,6))) * vec3(1,u,t)).x",
+            "(float(mat4(vec4(1,2,3,4), vec4(2,3,4,5), vec4(4,5,6,7), vec4(1,2,3,4))) * vec3(1,u,t)).z",
+            "bool(u) ? norm(1, 4) : 1",
+            "map_range(u, 0, 1, 2, 3) + remap(t, 0, 1, 9, 4)",
+            "noise(u, t, 1) + noise(u, t, 1, -5)",
+            "fbm(t, u, 1) + fbm(u, t, 1, 3) + fbm(u, t, 1, 3, 51)",
+            "hash(11, 21) + rand(5)",
+            "ease_linear(1, 2, u) + ease_in_out(1, 2, u) + ease_out_back(1, 2, u) + ease_in_elastic(1, 2, u)",
+        )
+        val input = doubleArrayOf(0.375, 1.75)
+        val context = ScriptRuntime.ProcessCtx(input[1], 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, mapOf("u" to input[0], "t" to input[1]))
+        for (formula in formulas) {
+            val node = parseExpression("vec3($formula, 0, 0)")
+            val bytecode = assertNotNull(RecipeNumericProgram.compileCurve(node), formula)
+            val output = DoubleArray(3)
+            bytecode.run(input, output)
+            val expected = ScriptRuntime.ExpressionRunner(node).evalAny(context) as Vec3
+            assertEquals(expected.x.toRawBits(), output[0].toRawBits(), formula)
+        }
+    }
+
+    @Test
     fun curveKernelsAreSharedByParsedStructure() {
         val first = assertNotNull(RecipeNumericProgram.compileCurve(parseExpression("vec3(u, t, 0)")))
         assertSame(first, RecipeNumericProgram.compileCurve(parseExpression(" vec3( u,t,0.0 ) ")))
@@ -198,6 +266,7 @@ class RecipeNumericCacheTest {
         assertEquals(Double.POSITIVE_INFINITY, outputs[1])
         assertTrue(outputs[2].isNaN())
         assertNull(RecipeNumericProgram.compileCurve(parseExpression("vec3((1).len(),0,0)")))
+        assertNull(RecipeNumericProgram.compileCurve(parseExpression("vec3(color(0,0,0,0).lerp(color(1,1,1,1),0.5).r,0,0)")))
         assertNull(RecipeNumericProgram.compileCurve(parseExpression("vec3(vec3(1,2,3).len(1),0,0)")))
     }
 }

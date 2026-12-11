@@ -17,14 +17,16 @@ import java.lang.invoke.MethodHandles
 internal class RecipeNumericCompiler(
     private val lets: List<NumericLet>,
     private val outputs: List<RecipeExpressions.OutputGroup>,
+    private val constantSlots: Map<NumNode, Int> = emptyMap(),
 ) {
     enum class Scope { SHARED, GROUP, SAMPLE, UPDATE }
     data class NumericLet(val name: String, val node: Node, val scope: Scope)
 
     private enum class Shape(val width: Int) {
-        NUMBER(1), BOOLEAN(1), VEC2(2), VEC3(3), VEC4(4);
+        NUMBER(1), BOOLEAN(1), VEC2(2), VEC3(3), VEC4(4), COLOR(4), MAT3(9), MAT4(16);
 
-        val isVector: Boolean get() = width > 1
+        val isVector: Boolean get() = this in VEC2..VEC4
+        val isMatrix: Boolean get() = this == MAT3 || this == MAT4
     }
     private fun interface Operand {
         fun load(code: MethodVisitor)
@@ -37,6 +39,14 @@ internal class RecipeNumericCompiler(
     }
 
     private val bindings = HashMap<String, Value>()
+    private val bindingDependencies = hashMapOf(
+        "t" to FRAME_DEPENDENCY, "dt" to 0,
+        "i" to SAMPLE_DEPENDENCY, "u" to SAMPLE_DEPENDENCY, "life" to SAMPLE_DEPENDENCY,
+        "seed.pos.x" to SAMPLE_DEPENDENCY, "seed.pos.y" to SAMPLE_DEPENDENCY, "seed.pos.z" to SAMPLE_DEPENDENCY,
+    )
+    private val expressionDependencies = java.util.IdentityHashMap<Node, Int>()
+    private val frameValues = java.util.IdentityHashMap<Node, Value>()
+    private val frameAngles = java.util.IdentityHashMap<Node, Pair<Operand, Operand>>()
     private val shared = Stage()
     private val group = Stage()
     private val sample = Stage()
@@ -50,7 +60,7 @@ internal class RecipeNumericCompiler(
     fun compileCurve(node: Node): RecipeNumericStage? = compiling {
         bindings["u"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 0)))
         bindings["t"] = Value(Shape.NUMBER, listOf(arrayElement(INPUTS, 1)))
-        val position = update.expression(node)
+        val position = update.emitCurveExpression(node)
         if (position.shape != Shape.VEC3) unsupported()
         for ((index, part) in position.parts.withIndex()) update.store(OUTPUTS, index, part)
         update.finish()
@@ -85,6 +95,13 @@ internal class RecipeNumericCompiler(
                 if (scope == Scope.UPDATE) spillUpdateLocals()
             }
             val value = stage.expression(node)
+            // Update values live in another generated stage. Only let bindings already stored
+            // in a shared, group, or sample array can be used by another extracted stage.
+            bindingDependencies[name] = when (scope) {
+                Scope.SHARED -> dependencies(node)
+                Scope.GROUP, Scope.SAMPLE -> dependencies(node) or SAMPLE_DEPENDENCY
+                Scope.UPDATE -> LIVE_DEPENDENCY
+            }
             bindings[name] = when (scope) {
                 Scope.SHARED -> stage.save(value, SHARED, sharedSlots).also { sharedSlots += value.shape.width }
                 Scope.GROUP -> stage.save(value, GROUP, groupSlots).also { groupSlots += value.shape.width }
@@ -95,10 +112,21 @@ internal class RecipeNumericCompiler(
         update.beginExpression(outputs.sumOf { cost(it.runner.node) }, ::spillUpdateLocals)
         val pending = ArrayList<Pair<Int, Operand>>()
         for (group in outputs) {
-            val value = update.expression(group.runner.node)
-            val expected = if (group.names.size == 1) Shape.NUMBER else Shape.VEC3
-            if (value.shape != expected || group.names.size < value.shape.width) unsupported()
-            for (i in value.parts.indices) {
+            val node = group.runner.node
+            val value = if (node !is VarNode && dependencies(node) == SAMPLE_DEPENDENCY) {
+                sample.beginExpression(cost(node)) {}
+                val extracted = sample.expression(node)
+                sample.save(extracted, SAMPLE, sampleSlots).also { sampleSlots += extracted.shape.width }
+            } else update.expression(node)
+            val color = group.names.first() == "color.r" && group.names.size > 1
+            val count = when {
+                group.names.size == 1 && value.shape == Shape.NUMBER -> 1
+                color && group.names.size == 4 && value.shape in setOf(Shape.COLOR, Shape.VEC4) -> 4
+                group.names.size >= 3 && value.shape == Shape.VEC3 -> 3
+                !color && group.names.size == 3 && value.shape == Shape.VEC4 -> 3
+                else -> unsupported()
+            }
+            for (i in 0 until count) {
                 val register = group.registers[i]
                 if (register < 0) unsupported()
                 pending += register to value.parts[i]
@@ -146,6 +174,26 @@ internal class RecipeNumericCompiler(
         return strides
     }
 
+    private fun frameInvariant(node: Node): Boolean = dependencies(node) and (SAMPLE_DEPENDENCY or LIVE_DEPENDENCY) == 0
+
+    private fun dependencies(node: Node): Int = expressionDependencies.getOrPut(node) {
+        when (node) {
+            is NumNode, is BoolNode -> 0
+            is VarNode -> bindingDependencies[node.name] ?: LIVE_DEPENDENCY
+            is UnaryNode -> dependencies(node.operand)
+            is BinaryNode -> dependencies(node.left) or dependencies(node.right)
+            is TernaryNode -> dependencies(node.cond) or dependencies(node.thenExpr) or dependencies(node.elseExpr)
+            is CompNode -> dependencies(node.target)
+            is MethodNode -> node.args.fold(dependencies(node.obj)) { result, arg -> result or dependencies(arg) }
+            is CallNode -> {
+                val name = (node.callee as? VarNode)?.name
+                val intrinsic = if (name == "random" || name == "rand" && node.args.isEmpty()) LIVE_DEPENDENCY else 0
+                node.args.fold(intrinsic) { result, arg -> result or dependencies(arg) }
+            }
+            else -> LIVE_DEPENDENCY
+        }
+    }
+
     private fun repeatStride(node: CallNode): Int? {
         if ((node.callee as? VarNode)?.name != "floor") return null
         val division = node.args.singleOrNull() as? BinaryNode ?: return null
@@ -171,9 +219,10 @@ internal class RecipeNumericCompiler(
 
     private inner class Stage {
         private val writer = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS)
-        private var nextLocal = OUTPUTS + 1
+        private var nextLocal = CONSTANTS + 1
         private var empty = true
         private var blockCost = 0
+        private var lazyBranchDepth = 0
         private var blockCount = 0
         private var code: MethodVisitor
 
@@ -195,7 +244,7 @@ internal class RecipeNumericCompiler(
                 beforeSplit()
                 endMethod(code)
                 code = openBlock()
-                nextLocal = OUTPUTS + 1
+                nextLocal = CONSTANTS + 1
                 blockCost = 0
             }
             blockCost += cost
@@ -218,7 +267,7 @@ internal class RecipeNumericCompiler(
                 val entry = writer.visitMethod(ACC_PUBLIC, "run", RUN_DESCRIPTOR, null, null)
                 entry.visitCode()
                 for (block in 0 until blockCount) {
-                    for (array in INPUTS..OUTPUTS) entry.visitVarInsn(ALOAD, array + 1)
+                    for (array in INPUTS..CONSTANTS) entry.visitVarInsn(ALOAD, array + 1)
                     entry.visitMethodInsn(INVOKESTATIC, KERNEL, "block$block", RUN_DESCRIPTOR, false)
                 }
                 endMethod(entry)
@@ -253,8 +302,32 @@ internal class RecipeNumericCompiler(
             if (part is Local) part else emitValue { part.load(code) }
         })
 
-        fun expression(node: Node): Value = when (node) {
-            is NumNode -> constant(node.value)
+        fun expression(node: Node): Value {
+            if (this === update && lazyBranchDepth == 0 &&
+                node !is NumNode && node !is BoolNode && node !is VarNode && frameInvariant(node)) {
+                return frameValues.getOrPut(node) {
+                    shared.beginExpression(cost(node)) {}
+                    val value = shared.expression(node)
+                    shared.save(value, SHARED, sharedSlots).also { sharedSlots += value.shape.width }
+                }
+            }
+            return emitExpression(node)
+        }
+
+        fun emitCurveExpression(node: Node): Value = lazyExpression(node)
+
+        private fun lazyExpression(node: Node): Value {
+            lazyBranchDepth++
+            return try {
+                expression(node)
+            } finally {
+                lazyBranchDepth--
+            }
+        }
+
+        private fun emitExpression(node: Node): Value = when (node) {
+            is NumNode -> constantSlots[node]?.takeIf { it >= 0 }?.let { Value(Shape.NUMBER, listOf(arrayElement(CONSTANTS, it))) }
+                ?: constant(node.value)
             is BoolNode -> constant(if (node.value) 1.0 else 0.0, Shape.BOOLEAN)
             is VarNode -> bindings[node.name] ?: unsupported()
             is UnaryNode -> unary(node)
@@ -262,7 +335,7 @@ internal class RecipeNumericCompiler(
             is TernaryNode -> conditional(node)
             is CompNode -> {
                 val vector = expression(node.target)
-                if (!vector.shape.isVector) unsupported()
+                if (!vector.shape.isVector && vector.shape != Shape.COLOR) unsupported()
                 val index = when (node.comp) {
                     "x", "r" -> 0
                     "y", "g" -> 1
@@ -281,7 +354,7 @@ internal class RecipeNumericCompiler(
             val v = expression(node.operand)
             return when (node.op) {
                 "-" -> {
-                    if (v.shape == Shape.BOOLEAN) unsupported()
+                    if (v.shape != Shape.NUMBER && !v.shape.isVector) unsupported()
                     Value(v.shape, v.parts.map { part ->
                         emitValue { part.load(code); code.visitInsn(DNEG) }
                     })
@@ -299,7 +372,9 @@ internal class RecipeNumericCompiler(
             if (comparison != null) {
                 return truthValue(comparison.onTrue) { compare(comparison, left, right) }
             }
-            if (left.shape == Shape.BOOLEAN || right.shape == Shape.BOOLEAN) unsupported()
+            if (left.shape.isMatrix || right.shape.isMatrix) return matrix(node.op, left, right)
+            if (left.shape == Shape.BOOLEAN || right.shape == Shape.BOOLEAN ||
+                left.shape == Shape.COLOR || right.shape == Shape.COLOR) unsupported()
             val shape = if (left.shape.isVector) left.shape else right.shape
             if (left.shape.isVector && right.shape.isVector) {
                 if (left.shape != right.shape || node.op !in VECTOR_OPERATORS) unsupported()
@@ -324,24 +399,26 @@ internal class RecipeNumericCompiler(
         }
 
         private fun logical(left: Value, node: BinaryNode): Value {
-            if (left.shape != Shape.BOOLEAN) unsupported()
+            if (left.shape.width != 1) unsupported()
             val shortCircuit = Label()
             val end = Label()
             val conjunction = node.op == "&&"
             compareToZero(left)
             code.visitJumpInsn(if (conjunction) IFEQ else IFNE, shortCircuit)
-            val right = expression(node.right)
-            if (right.shape != Shape.BOOLEAN) unsupported()
+            val right = lazyExpression(node.right)
+            if (right.shape != left.shape) unsupported()
             right.load(code)
             code.visitJumpInsn(GOTO, end)
             code.visitLabel(shortCircuit)
             left.load(code)
             code.visitLabel(end)
-            return Value(Shape.BOOLEAN, listOf(saveTop()))
+            return Value(left.shape, listOf(saveTop()))
         }
 
         private fun compare(comparison: Comparison, left: Value, right: Value) {
-            if (left.shape.isVector || left.shape != right.shape || !comparison.equality && left.shape != Shape.NUMBER) unsupported()
+            if (left.shape.width != 1 || right.shape.width != 1 ||
+                !comparison.equality && (left.shape != Shape.NUMBER || right.shape != Shape.NUMBER) ||
+                outputs.isEmpty() && left.shape != right.shape) unsupported()
             left.load(code)
             right.load(code)
             code.visitInsn(comparison.compare)
@@ -359,14 +436,14 @@ internal class RecipeNumericCompiler(
                 compareToZero(expression(node.cond))
                 code.visitJumpInsn(IFEQ, alternative)
             }
-            val chosen = expression(node.thenExpr)
+            val chosen = lazyExpression(node.thenExpr)
             val slots = chosen.parts.map { part -> nextSlot().also { slot ->
                 part.load(code)
                 code.visitVarInsn(DSTORE, slot)
             } }
             code.visitJumpInsn(GOTO, end)
             code.visitLabel(alternative)
-            val fallback = expression(node.elseExpr)
+            val fallback = lazyExpression(node.elseExpr)
             if (fallback.shape != chosen.shape) unsupported()
             for (i in slots.indices) {
                 fallback.parts[i].load(code)
@@ -390,7 +467,7 @@ internal class RecipeNumericCompiler(
         }
 
         private fun compareToZero(value: Value) {
-            if (value.shape.isVector) unsupported()
+            if (value.shape.width != 1) unsupported()
             value.load(code)
             code.visitInsn(DCONST_0)
             code.visitInsn(DCMPL)
@@ -399,19 +476,44 @@ internal class RecipeNumericCompiler(
         private fun call(node: CallNode): Value {
             val name = (node.callee as? VarNode)?.name ?: unsupported()
             val args = node.args.map(::expression)
-            if (args.any { it.shape != Shape.NUMBER }) unsupported()
-            val vector = when (name) {
+            val shape = when (name) {
                 "vec2" -> Shape.VEC2
                 "vec3", "vec" -> Shape.VEC3
                 "vec4" -> Shape.VEC4
+                "color" -> Shape.COLOR
+                "mat3" -> Shape.MAT3
+                "mat4" -> Shape.MAT4
                 else -> null
             }
-            if (vector != null) {
-                if (args.size != vector.width) unsupported()
-                return Value(vector, args.map { it.parts.single() })
+            if (shape != null) {
+                val argument = when (shape) {
+                    Shape.MAT3 -> Shape.VEC3
+                    Shape.MAT4 -> Shape.VEC4
+                    else -> Shape.NUMBER
+                }
+                if (args.size * argument.width != shape.width || args.any { it.shape != argument }) unsupported()
+                return Value(shape, args.flatMap { it.parts })
             }
-            val function = FUNCTIONS[name] ?: unsupported()
-            if (function.arity != args.size) unsupported()
+            when (name) {
+                "bool" -> return truthValue(IFNE) { compareToZero(args.singleOrNull() ?: unsupported()) }
+                "float", "int" -> {
+                    val arg = args.singleOrNull() ?: unsupported()
+                    if (arg.shape == Shape.BOOLEAN || arg.shape == Shape.COLOR) unsupported()
+                    return if (name == "float") arg
+                    else Value(arg.shape, arg.parts.map { operation("trunc", it) })
+                }
+                "clamp" -> {
+                    if (args.size != 3) unsupported()
+                    val shape = args.first().shape
+                    if (shape != Shape.NUMBER && !shape.isVector ||
+                        args.any { it.shape != shape && it.shape != Shape.NUMBER }) unsupported()
+                    return Value(shape, List(shape.width) { i ->
+                        operation("clamp", *args.map { it.parts[if (it.shape == Shape.NUMBER) 0 else i] }.toTypedArray())
+                    })
+                }
+            }
+            if (args.any { it.shape != Shape.NUMBER }) unsupported()
+            val function = FUNCTIONS[name]?.get(args.size) ?: unsupported()
             return Value(Shape.NUMBER, listOf(emitValue {
                 for (arg in args) arg.load(code)
                 invokeMath(function.name, function.arity, function.owner)
@@ -419,42 +521,157 @@ internal class RecipeNumericCompiler(
         }
 
         private fun method(node: MethodNode): Value {
-            when (node.method) {
-                "rotateX", "rotateY", "rotateZ" -> return rotate(node)
-                "len" -> {
-                    if (node.args.isNotEmpty()) unsupported()
-                    val vector = expression(node.obj)
-                    if (!vector.shape.isVector) unsupported()
-                    return Value(Shape.NUMBER, listOf(emitValue {
-                        for ((index, component) in vector.parts.withIndex()) {
-                            component.load(code)
-                            code.visitInsn(DUP2)
-                            code.visitInsn(DMUL)
-                            if (index > 0) code.visitInsn(DADD)
-                        }
-                        invokeMath("sqrt", 1, JAVA_MATH)
-                    }))
-                }
+            if (node.method in ROTATIONS) return rotate(node)
+            val args = node.args.map(::expression)
+            val vector = expression(node.obj)
+            if (node.method == "lerp") {
+                if (args.size != 2 || vector.shape != Shape.NUMBER && !vector.shape.isVector ||
+                    vector.shape != args[0].shape || args[1].shape != Shape.NUMBER) unsupported()
+                return Value(vector.shape, List(vector.shape.width) { i ->
+                    operation("lerp", vector.parts[i], args[0].parts[i], args[1].parts.single())
+                })
             }
-            if (node.method != "lerp" || node.args.size != 2) unsupported()
-            val (to, fraction) = node.args.map(::expression)
-            val from = expression(node.obj)
-            if (from.shape == Shape.BOOLEAN || from.shape != to.shape || fraction.shape != Shape.NUMBER) unsupported()
-            return Value(from.shape, List(from.shape.width) { i ->
-                emitValue {
-                    from.parts[i].load(code); to.parts[i].load(code); fraction.load(code)
-                    invokeMath("lerp", 3, MATH)
+            if (!vector.shape.isVector) unsupported()
+            val a = vector.parts
+            fun matchingArgument(): List<Operand> {
+                val other = args.singleOrNull() ?: unsupported()
+                if (other.shape != vector.shape) unsupported()
+                return other.parts
+            }
+            fun scalar(part: Operand) = Value(Shape.NUMBER, listOf(part))
+            return when (node.method) {
+                "len", "len2", "normalize" -> {
+                    if (args.isNotEmpty()) unsupported()
+                    val length = length(a)
+                    when (node.method) {
+                        "len" -> scalar(length)
+                        "len2" -> scalar(arithmetic(DMUL, length, length))
+                        else -> {
+                            val reciprocal = operation("divide", constant(1.0).parts.single(), length)
+                            Value(vector.shape, a.map { arithmetic(DMUL, it, reciprocal) })
+                        }
+                    }
                 }
+                "dot" -> scalar(dot(a, matchingArgument()))
+                "cross" -> {
+                    if (vector.shape != Shape.VEC3) unsupported()
+                    val b = matchingArgument()
+                    Value(Shape.VEC3, List(3) { i ->
+                        val j = (i + 1) % 3
+                        val k = (i + 2) % 3
+                        arithmetic(DSUB, arithmetic(DMUL, a[j], b[k]), arithmetic(DMUL, a[k], b[j]))
+                    })
+                }
+                "dist" -> {
+                    val b = matchingArgument()
+                    scalar(length(a.zip(b) { x, y -> arithmetic(DSUB, x, y) }))
+                }
+                "angleTo" -> {
+                    val b = matchingArgument()
+                    scalar(operation("angle", length(a), length(b), dot(a, b)))
+                }
+                "project" -> {
+                    val b = matchingArgument()
+                    val factor = operation("divide", dot(a, b), dot(b, b))
+                    Value(vector.shape, b.map { arithmetic(DMUL, it, factor) })
+                }
+                "reflect" -> {
+                    val b = matchingArgument()
+                    val factor = arithmetic(DMUL, dot(a, b), constant(2.0).parts.single())
+                    Value(vector.shape, a.zip(b) { x, y -> arithmetic(DSUB, x, arithmetic(DMUL, y, factor)) })
+                }
+                "translate" -> {
+                    if (args.size != a.size || args.any { it.shape != Shape.NUMBER }) unsupported()
+                    Value(vector.shape, a.zip(args) { x, y -> arithmetic(DADD, x, y.parts.single()) })
+                }
+                "scale" -> {
+                    val factor = args.singleOrNull() ?: unsupported()
+                    if (factor.shape != Shape.NUMBER && factor.shape != vector.shape) unsupported()
+                    Value(vector.shape, a.mapIndexed { i, part -> arithmetic(DMUL, part, factor.parts[i % factor.shape.width]) })
+                }
+                else -> unsupported()
+            }
+        }
+
+        private fun dot(a: List<Operand>, b: List<Operand>, startAtZero: Boolean = false): Operand = emitValue {
+            if (startAtZero) code.visitInsn(DCONST_0)
+            for (i in a.indices) {
+                a[i].load(code)
+                b[i].load(code)
+                code.visitInsn(DMUL)
+                if (i > 0 || startAtZero) code.visitInsn(DADD)
+            }
+        }
+
+        private fun length(parts: List<Operand>): Operand {
+            val squared = dot(parts, parts)
+            return emitValue {
+                squared.load(code)
+                invokeMath("sqrt", 1, JAVA_MATH)
+            }
+        }
+
+        private fun matrix(operator: String, a: Value, b: Value): Value {
+            if (a.shape == b.shape && operator in setOf("+", "-")) {
+                val opcode = if (operator == "+") DADD else DSUB
+                return Value(a.shape, a.parts.zip(b.parts) { x, y -> arithmetic(opcode, x, y) })
+            }
+            if (a.shape.isMatrix && b.shape == Shape.NUMBER) {
+                return Value(a.shape, a.parts.map {
+                    when (operator) {
+                        "*" -> arithmetic(DMUL, it, b.parts.single())
+                        "/" -> operation("divide", it, b.parts.single())
+                        else -> unsupported()
+                    }
+                })
+            }
+            if (operator != "*") unsupported()
+            if (a.shape == Shape.NUMBER && b.shape.isMatrix) {
+                return Value(b.shape, b.parts.map { arithmetic(DMUL, it, a.parts.single()) })
+            }
+            if (!a.shape.isMatrix) unsupported()
+            val size = if (a.shape == Shape.MAT3) 3 else 4
+            if (a.shape == b.shape) {
+                return Value(a.shape, List(a.shape.width) { index ->
+                    val row = index / size
+                    val column = index % size
+                    dot(a.parts.subList(row * size, (row + 1) * size), List(size) { b.parts[it * size + column] }, startAtZero = true)
+                })
+            }
+            if (!b.shape.isVector || b.shape.width < 3 || b.shape.width > size) unsupported()
+            return Value(b.shape, List(b.shape.width) { row ->
+                val start = row * size
+                val value = dot(a.parts.subList(start, start + b.shape.width), b.parts)
+                if (b.shape.width < size) arithmetic(DADD, value, a.parts[start + b.shape.width]) else value
             })
         }
 
+        private fun arithmetic(opcode: Int, a: Operand, b: Operand): Operand = emitValue {
+            a.load(code)
+            b.load(code)
+            code.visitInsn(opcode)
+        }
+
+        private fun operation(name: String, vararg parts: Operand): Operand = emitValue {
+            for (part in parts) part.load(code)
+            invokeMath(name, parts.size, MATH)
+        }
+
         private fun rotate(node: MethodNode): Value {
-            val angle = expression(node.args.singleOrNull() ?: unsupported())
+            val angleNode = node.args.singleOrNull() ?: unsupported()
+            val (c, s) = if (this === update && lazyBranchDepth == 0 && frameInvariant(angleNode)) {
+                frameAngles.getOrPut(angleNode) {
+                    shared.beginExpression(4 + cost(angleNode)) {}
+                    val (cosine, sine) = shared.trigonometry(shared.expression(angleNode))
+                    val paired = Value(Shape.VEC2, listOf(cosine, sine))
+                    val saved = shared.save(paired, SHARED, sharedSlots)
+                    sharedSlots += paired.shape.width
+                    saved.parts[0] to saved.parts[1]
+                }
+            } else trigonometry(expression(angleNode))
             val vector = expression(node.obj)
-            if (vector.shape != Shape.VEC3 || angle.shape != Shape.NUMBER) unsupported()
+            if (vector.shape != Shape.VEC3) unsupported()
             val (x, y, z) = vector.parts
-            val c = emitValue { angle.load(code); invokeMath("cos", 1, JAVA_MATH) }
-            val s = emitValue { angle.load(code); invokeMath("sin", 1, JAVA_MATH) }
             fun combine(a: Operand, b: Operand, d: Operand, e: Operand, op: Int, negateFirst: Boolean = false): Operand =
                 emitValue {
                     a.load(code)
@@ -473,6 +690,13 @@ internal class RecipeNumericCompiler(
                 else -> unsupported()
             }
             return Value(Shape.VEC3, parts)
+        }
+
+        private fun trigonometry(angle: Value): Pair<Operand, Operand> {
+            if (angle.shape != Shape.NUMBER) unsupported()
+            val cosine = emitValue { angle.load(code); invokeMath("cos", 1, JAVA_MATH) }
+            val sine = emitValue { angle.load(code); invokeMath("sin", 1, JAVA_MATH) }
+            return cosine to sine
         }
 
         private fun invokeMath(name: String, arity: Int, owner: String) =
@@ -502,29 +726,38 @@ internal class RecipeNumericCompiler(
         private const val GROUP = 2
         private const val SAMPLE = 3
         private const val OUTPUTS = 4
+        private const val CONSTANTS = 5
+        private const val FRAME_DEPENDENCY = 1
+        private const val SAMPLE_DEPENDENCY = 2
+        private const val LIVE_DEPENDENCY = 4
         private const val MAX_BLOCK_COST = 256
-        private const val RUN_DESCRIPTOR = "([D[D[D[D[D)V"
+        private const val RUN_DESCRIPTOR = "([D[D[D[D[D[D)V"
         private val STAGE = Type.getInternalName(RecipeNumericStage::class.java)
         private val MATH = Type.getInternalName(RecipeNumericMath::class.java)
         private const val JAVA_MATH = "java/lang/Math"
         private val KERNEL = STAGE + "Kernel"
-        private val NO_STAGE = RecipeNumericStage { _, _, _, _, _ -> }
+        private val NO_STAGE = RecipeNumericStage { _, _, _, _, _, _ -> }
         private val VECTOR_OPERATORS = setOf("+", "-", "*")
         private val COMPARISONS = mapOf(
             "==" to Comparison(IFEQ, IFNE, equality = true), "!=" to Comparison(IFNE, IFEQ, equality = true),
             "<" to Comparison(IFLT, IFGE, DCMPG), "<=" to Comparison(IFLE, IFGT, DCMPG),
             ">" to Comparison(IFGT, IFLE), ">=" to Comparison(IFGE, IFLT),
         )
-        private val FUNCTIONS = buildMap {
+        private val ROTATIONS = setOf("rotateX", "rotateY", "rotateZ")
+        private val FUNCTIONS = buildList {
             for (name in listOf("sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs", "exp", "log", "floor", "ceil"))
-                put(name, Function(name, 1, JAVA_MATH))
-            for (name in listOf("atan2", "pow", "min", "max")) put(name, Function(name, 2, JAVA_MATH))
-            put("sign", Function("signum", 1, JAVA_MATH))
-            put("ln", Function("log", 1, JAVA_MATH))
-            for (name in listOf("fract", "round", "rand")) put(name, Function(name, 1, MATH))
-            for (name in listOf("mod", "step")) put(name, Function(name, 2, MATH))
-            for (name in listOf("clamp", "smoothstep")) put(name, Function(name, 3, MATH))
-        }
+                add(name to Function(name, 1, JAVA_MATH))
+            for (name in listOf("atan2", "pow", "min", "max")) add(name to Function(name, 2, JAVA_MATH))
+            add("sign" to Function("signum", 1, JAVA_MATH))
+            add("ln" to Function("log", 1, JAVA_MATH))
+            for (name in listOf("fract", "round", "rand")) add(name to Function(name, 1, MATH))
+            for (name in listOf("mod", "step", "norm", "hash")) add(name to Function(name, 2, MATH))
+            for (name in listOf("smoothstep", "ease_linear", "ease_in_out", "ease_out_back", "ease_in_elastic"))
+                add(name to Function(name, 3, MATH))
+            for (name in listOf("map_range", "remap")) add(name to Function(name, 5, MATH))
+            for (arity in 3..4) add("noise" to Function("noise", arity, MATH))
+            for (arity in 3..5) add("fbm" to Function("fbm", arity, MATH))
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, overloads) -> overloads.associateBy(Function::arity) }
 
         private fun unsupported(): Nothing = throw UnsupportedFormula()
         private fun constant(value: Double, shape: Shape = Shape.NUMBER): Value =

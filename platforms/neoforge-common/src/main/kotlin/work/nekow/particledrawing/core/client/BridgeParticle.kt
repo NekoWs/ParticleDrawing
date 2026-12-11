@@ -393,6 +393,9 @@ class BridgeParticle(
 
     internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
 
+    private fun strandDefinitelyInvisible(partialTick: Float): Boolean =
+        effects?.translucent != true && sampledAlpha(partialTick) <= PARTICLE_ALPHA_CUTOFF
+
     internal fun strandPosition(partialTick: Float) =
         CoreVec3(sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick))
 
@@ -442,7 +445,11 @@ class BridgeParticle(
     internal fun inFrustum(frustum: net.minecraft.client.renderer.culling.Frustum, partialTick: Float): Boolean {
         if (textureClock?.renderSuppressed == true) return false
         if (usesInstancePipeline()) return true
-        recipeStrand?.let { return it.bounds(this, partialTick, mitered = !additive)?.let(frustum::isVisible) == true }
+        recipeStrand?.let { strand ->
+            if (strand.isCenterline && strandDefinitelyInvisible(partialTick) &&
+                strand.next?.strandDefinitelyInvisible(partialTick) == true) return false
+            return strand.bounds(this, partialTick, mitered = !additive)?.let(frustum::isVisible) == true
+        }
         val visual = effects
         if (visual?.trail == null) return frustum.pointInFrustum(renderX(), renderY(), renderZ())
         val half = maxOf(sampledWidth(partialTick), sampledHeight(partialTick), 0.5f)
@@ -492,7 +499,7 @@ class BridgeParticle(
         }
         entry?.let { updateTextureRegion(it, partialTick) }
         if (!submitInstances && f <= 0f && effect == null && model == null) {
-            super.extract(state, camera, partialTick)
+            if (alpha > PARTICLE_ALPHA_CUTOFF) super.extract(state, camera, partialTick)
             return
         }
         val cr = rCol
@@ -507,7 +514,7 @@ class BridgeParticle(
         }
         alpha *= effect?.alpha(x, y, z, f) ?: 1f
         try {
-            if (!submitInstances && !hideHead && (alpha > 0f || effect == null)) super.extract(state, camera, partialTick)
+            if (!submitInstances && !hideHead && alpha > PARTICLE_ALPHA_CUTOFF) super.extract(state, camera, partialTick)
             if (trail != null && state is OrientedQuadRenderState) {
                 state.ribbonVertices(getLayer()).append(
                     trail, CoreVec3(sampledX(f), sampledY(f), sampledZ(f)),

@@ -44,6 +44,9 @@ internal object ClientParticleSources {
         val members = linkedMapOf<RecipeRuntime.Particle, Member>()
         val memberOrder = arrayListOf<Member>()
         val strandMembers = hashMapOf<Long, BridgeParticle>()
+        var strandLayoutDirty = true
+        var strandLength = 0
+        var pairedStrands = false
         val children = RecipeChildren(ClientParticleWorld)
         val childViews = linkedMapOf<RecipeRuntime, Entry>()
         var suspension = Suspension.ACTIVE
@@ -392,6 +395,7 @@ internal object ClientParticleSources {
                 }
                 member = Member(binding, x, y, z, color, scale, glow, light)
                 e.members[p] = member
+                e.strandLayoutDirty = true
                 order.add(member)
                 if (validPosition) engine.applyRecipeFrame(binding, position, color, scale, glow, light)
                 else binding.particle.formulaPositionHidden = true
@@ -429,6 +433,11 @@ internal object ClientParticleSources {
 
     private fun linkStrands(entry: Entry) {
         val length = entry.runtime.recipe.strandSamples
+        val paired = entry.runtime.recipe.strandEdgePairs
+        if (!entry.strandLayoutDirty && entry.strandLength == length && entry.pairedStrands == paired) return
+        entry.strandLayoutDirty = false
+        entry.strandLength = length
+        entry.pairedStrands = paired
         val byIndex = entry.strandMembers
         if (length == 0 && byIndex.isEmpty()) return
         byIndex.clear()
@@ -437,7 +446,6 @@ internal object ClientParticleSources {
             if (length == 0) bridge.recipeStrand = null else byIndex[particle.index] = bridge
         }
         if (length == 0) return
-        val paired = entry.runtime.recipe.strandEdgePairs
         for ((index, bridge) in byIndex) {
             val link = bridge.recipeStrand ?: RecipeStrand().also { bridge.recipeStrand = it }
             link.connect(byIndex, index, length, paired)
@@ -454,6 +462,7 @@ internal object ClientParticleSources {
             entry.members.remove(particle)?.let { particle to it }
         }
         if (dead.isNotEmpty()) {
+            entry.strandLayoutDirty = true
             val ids = dead.map { (_, member) -> member.id }.toTypedArray()
             if (keepTrails) engine.finishParticles(ids) else engine.destroyParticles(ids)
         }
@@ -481,6 +490,7 @@ internal object ClientParticleSources {
         e.members.clear()
         e.memberOrder.clear()
         e.strandMembers.clear()
+        e.strandLayoutDirty = true
         e.children.clear()
         e.childViews.clear()
         val elapsed = e.runtime.ticks
