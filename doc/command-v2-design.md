@@ -10,7 +10,7 @@
 | --- | --- |
 | `draw` | 快速绘图，支持形状的默认几何和有限寿命 |
 | `particle draw` | 使用显式几何绘制一组图元，默认无限寿命，可附带编排 |
-| `particle compose` | 用重复组、导轨和嵌套外观组织多条绘制语句，可在 `.mcfunction` 中使用大量 `let`，见[组合绘制](composed-drawing.md) |
+| `particle compose` | 用重复组、导轨和嵌套外观组织多条绘制语句。光带支持 `glow additive`、`glow normal` 和 `glow none`，各条 `draw` 独立选择标准或实例化爆发，见[组合绘制](composed-drawing.md) |
 | `particle emitter` | 定义发射器，可立即持续发射或爆发。需要分别编写出生、状态和画面时，使用[区块发射器](emitter-block.md) |
 | `particle template` / `particle use` | 保存发射器模板、覆盖字段后实例化 |
 | `particle start` / `particle burst` / `particle stop` | 控制已有发射器 |

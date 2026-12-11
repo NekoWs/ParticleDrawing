@@ -195,7 +195,7 @@ internal object EmitterCommands {
             when (field) {
                 "glow" -> {
                     put("glow", (value != "none").toString())
-                    if (value == "additive") put("additive", "true")
+                    if (value == "additive" && "additive" !in look) put("additive", "true")
                 }
                 "size" -> put("size_world", "$value,$value")
                 else -> put(field, value)

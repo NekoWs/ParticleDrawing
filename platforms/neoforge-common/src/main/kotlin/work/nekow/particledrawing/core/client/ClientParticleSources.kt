@@ -9,6 +9,7 @@ import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleRecipeMode
+import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.SubEmit
 import work.nekow.particledrawing.core.network.ParticleRecipeImpulsePayload
 import work.nekow.particledrawing.core.network.ParticleRecipePayload
@@ -50,6 +51,7 @@ internal object ClientParticleSources {
         var replacement: Replacement? = null
         var firstTickImpulses: MutableList<RecipeSegmentImpulse>? = null
         var attemptedFirstTick = false
+        var mayHaveOverRibbon = false
 
         fun particleIds(): List<UUID> = members.values.map { it.id } + childViews.values.flatMap(Entry::particleIds)
     }
@@ -57,6 +59,35 @@ internal object ClientParticleSources {
         var spawnEpoch: Long? = null
     }
     private val sources = linkedMapOf<UUID, Entry>()
+    private val translucentRibbons = hashSetOf<UUID>()
+
+    fun hasTranslucentRibbon(): Boolean = translucentRibbons.isNotEmpty()
+
+    private fun trackRibbon(entry: Entry) {
+        val recipe = entry.runtime.recipe
+        if (recipe.strandSamples == 0 || recipe.strandEdgePairs || entry.id in translucentRibbons) return
+        val visual = recipe.visual
+        if (!visual.additive) entry.mayHaveOverRibbon = true
+        if (!entry.mayHaveOverRibbon) return
+        val seeds = recipe.seeds
+        // Known opaque ribbons write depth before instances. Potentially translucent ribbons
+        // need to interleave their quads with other transparent particles in camera order.
+        // Keep the flag until the source ends, since a recipe update may leave older members alive.
+        if (visual.texture != null || visual.softFade > 0.0 || visual.sceneMaterial.depthFade > 0f ||
+            visual.sceneMaterial.distortion > 0f || recipe.lifeCurve != null ||
+            alphaOutput(recipe.birth) || alphaOutput(recipe.motion) || alphaOutput(recipe.phases?.frame.orEmpty()) ||
+            (seeds !is ProceduralSamples || seeds is ProceduralSamples.Curve) && seeds.any { it.color.a < 1f }
+        ) translucentRibbons.add(entry.id)
+    }
+
+    private fun alphaOutput(outputs: Map<String, String>): Boolean = "color.a" in outputs || "color" in outputs
+
+    private fun trackRibbonEdit(entry: Entry, outputs: Map<String, String>) {
+        val recipe = entry.runtime.recipe
+        if (entry.mayHaveOverRibbon && recipe.strandSamples != 0 && !recipe.strandEdgePairs && alphaOutput(outputs)) {
+            translucentRibbons.add(entry.id)
+        }
+    }
     private val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
 
     fun handle(p: ParticleRecipePayload) {
@@ -80,10 +111,15 @@ internal object ClientParticleSources {
                         runtime.startCurveAt(p.curveElapsed)
                         sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED).also {
                             if (replacing) it.replacement = Replacement(p.replacementTargets, p.predicate)
+                            trackRibbon(it)
                         }
                     }
                 }
-                RecipeOperation.UPDATE -> sources[p.id]?.runtime?.update(requireNotNull(p.recipe))
+                RecipeOperation.UPDATE -> sources[p.id]?.let {
+                    val recipe = requireNotNull(p.recipe)
+                    it.runtime.update(recipe)
+                    trackRibbon(it)
+                }
                 RecipeOperation.ANCHOR -> sources[p.id]?.anchor = requireNotNull(p.anchor)
                 RecipeOperation.VARIABLE -> sources[p.id]?.runtime?.let { it.update(it.recipe.copy(variables = it.recipe.variables + p.variables)) }
                 RecipeOperation.STOP -> {
@@ -100,11 +136,15 @@ internal object ClientParticleSources {
                 RecipeOperation.EDIT -> sources[p.id]?.let {
                     ParticleInstanceDraws.invalidate()
                     it.runtime.edit(p.predicate, p.changes, p.deleteSelected)
+                    trackRibbonEdit(it, p.changes)
                     if (it.suspension == Suspension.PRESERVED) {
                         ClientParticleEngine.instance()?.let { engine -> removeDead(engine, it, keepTrails = false) }
                     } else sync(it, emitChildren = false)
                 }
-                RecipeOperation.MOTION -> sources[p.id]?.runtime?.motionWhere(p.predicate, p.changes)
+                RecipeOperation.MOTION -> sources[p.id]?.let {
+                    it.runtime.motionWhere(p.predicate, p.changes)
+                    trackRibbonEdit(it, p.changes)
+                }
                 RecipeOperation.RESET_MOTION -> sources[p.id]?.runtime?.motionWhere(p.predicate, null)
             }
         } catch (e: RuntimeException) { remove(p.id); error(p.id, e) }
@@ -178,7 +218,10 @@ internal object ClientParticleSources {
                 for (child in e.children.active) sync(e.childViews.getOrPut(child) { Entry(e.id, child, e.anchor, e.instanced) }, allowCapacityDrop = true)
                 e.children.prune()
                 e.childViews.keys.retainAll(e.children.active)
-                if (e.runtime.finished && e.children.active.isEmpty()) sources.remove(id)
+                if (e.runtime.finished && e.children.active.isEmpty()) {
+                    sources.remove(id)
+                    translucentRibbons.remove(id)
+                }
             } catch (ex: RuntimeException) { remove(id); error(id, ex) }
         }
     }
@@ -452,13 +495,17 @@ internal object ClientParticleSources {
 
     private fun remove(id: UUID) {
         val e = sources.remove(id)
+        translucentRibbons.remove(id)
         ClientParticleEngine.instance()?.let {
             if (e != null) it.destroyParticles(e.particleIds().toTypedArray())
             it.clearDetachedTrails(id)
         }
     }
 
-    fun clear() = sources.clear()
+    fun clear() {
+        sources.clear()
+        translucentRibbons.clear()
+    }
 
     private const val CHILD_ATTEMPTS_PER_TICK = 65_536
 

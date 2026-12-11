@@ -15,6 +15,8 @@ object ParticleComposition {
     // Each draw is a burst that emits all its samples in one tick.
     const val MAX_SAMPLES = ParticleRecipe.MAX_RATE
 
+    private val staticLookFields = ParticleBlockLook.staticFields + "additive"
+
     data class Batch(
         val count: Int,
         val strand: Int,
@@ -275,7 +277,7 @@ object ParticleComposition {
             val lets = mutableListOf<Let>()
             val values = linkedMapOf<String, String>()
             while (!take("}")) {
-                suggest?.invoke(nextOffset(), (ParticleBlockLook.staticFields + ParticleBlockLook.dynamicFields + "let") - values.keys)
+                suggest?.invoke(nextOffset(), (staticLookFields + ParticleBlockLook.dynamicFields + "let") - values.keys)
                 val key = word()
                 if (key == "let") {
                     lets += declaration()
@@ -287,7 +289,7 @@ object ParticleComposition {
                         expect("=")
                         expression()
                     }
-                    in ParticleBlockLook.staticFields -> ParticleBlockLook.read(this, key)
+                    in staticLookFields -> ParticleBlockLook.read(this, key)
                     else -> fail("unknown look field '$key'")
                 }
             }
@@ -412,7 +414,6 @@ object ParticleComposition {
             }
             localLets(draw.body.filterIsInstance<Let>(), symbols)
             draw.body.filterIsInstance<Look>().singleOrNull()?.let { look(it, symbols) }
-            if (draw.ribbon && appearance["glow"] in setOf("normal", "none")) bad("ribbon requires 'glow additive'")
             val bodyRotations = draw.body.filterIsInstance<Transform>().singleOrNull()?.rotations.orEmpty()
             // A transform declared inside an individual path draw applies in its local path frame.
             val localPath = pathFrame?.takeIf { bodyRotations.isNotEmpty() }
@@ -505,6 +506,7 @@ object ParticleComposition {
         private fun look(look: Look, visible: Map<String, String>) {
             val lookSymbols = visible.toMutableMap()
             localLets(look.lets, lookSymbols)
+            if ("glow" in look.values) appearance.remove("additive")
             for ((field, value) in look.values) {
                 when (field) {
                     "color" -> {

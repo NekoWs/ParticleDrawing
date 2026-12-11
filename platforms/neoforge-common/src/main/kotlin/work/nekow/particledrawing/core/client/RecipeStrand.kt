@@ -2,6 +2,8 @@ package work.nekow.particledrawing.core.client
 
 import net.minecraft.world.phys.AABB
 import work.nekow.particledrawing.math.Vec3
+import work.nekow.particledrawing.render.ParticleOutput
+import kotlin.math.abs
 
 /** 一对相邻样本的柔边光带。节点的两侧使用同一个切向，段与段共享边。 */
 internal class RecipeStrand {
@@ -15,6 +17,7 @@ internal class RecipeStrand {
     private var rightEdge: BridgeParticle? = null
     private var section = 0
     private var sectionCount = 0
+    val isCenterline: Boolean get() = sectionCount == 0
 
     fun connectCenterline(before: BridgeParticle?, after: BridgeParticle?) {
         rightEdge = null
@@ -54,7 +57,7 @@ internal class RecipeStrand {
         return Endpoint(center, bridge.sampledHeight(partialTick), bridge.strandTint(partialTick, center), direction)
     }
 
-    fun bounds(start: BridgeParticle, partialTick: Float): AABB? {
+    fun bounds(start: BridgeParticle, partialTick: Float, mitered: Boolean): AABB? {
         val end = next ?: return null
         val a = start.strandPosition(partialTick)
         val b = end.strandPosition(partialTick)
@@ -66,14 +69,15 @@ internal class RecipeStrand {
             return AABB(minOf(a.x, b.x, c.x, d.x), minOf(a.y, b.y, c.y, d.y), minOf(a.z, b.z, c.z, d.z),
                 maxOf(a.x, b.x, c.x, d.x), maxOf(a.y, b.y, c.y, d.y), maxOf(a.z, b.z, c.z, d.z))
         }
+        if (mitered && (!ParticleOutput.position(a) || !ParticleOutput.position(b))) return null
         val width = maxOf(start.sampledHeight(partialTick), end.sampledHeight(partialTick), 0f).toDouble()
         return AABB(minOf(a.x, b.x), minOf(a.y, b.y), minOf(a.z, b.z),
-            maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z)).inflate(width)
+            maxOf(a.x, b.x), maxOf(a.y, b.y), maxOf(a.z, b.z)).inflate(if (mitered) width * 2.0 else width)
     }
 
     fun append(
         start: BridgeParticle, vertices: RibbonVertices, camera: Vec3, partialTick: Float,
-        u0: Float, u1: Float, v0: Float, v1: Float, light: Int,
+        u0: Float, u1: Float, v0: Float, v1: Float, light: Int, mitered: Boolean,
     ) {
         val end = next ?: return
         val startRight = rightEdge
@@ -100,26 +104,75 @@ internal class RecipeStrand {
         val a = start.strandPosition(partialTick)
         val b = end.strandPosition(partialTick)
         if (a.distanceToSqr(b) < 1.0E-8) return
-        val aColor = start.strandTint(partialTick, a)
-        val bColor = end.strandTint(partialTick, b)
-        if ((aColor ushr 24 == 0 && bColor ushr 24 == 0) || !ParticleGeometryBudget.reserve(1)) return
+        val aColor: Int
+        val bColor: Int
+        val axisA: Vec3
+        val axisB: Vec3
+        val endLight: Int
+        if (mitered) {
+            val alphaA = visibleAlpha(start, a, partialTick)
+            val alphaB = visibleAlpha(end, b, partialTick)
+            if (!(alphaA > ALPHA_CUTOFF && alphaB > ALPHA_CUTOFF) || !ParticleGeometryBudget.reserve(1)) return
+            aColor = start.strandTintAtAlpha(partialTick, alphaA)
+            bColor = end.strandTintAtAlpha(partialTick, alphaB)
+            val before = visiblePosition(previous, partialTick) ?: a
+            val after = visiblePosition(end.recipeStrand?.next, partialTick) ?: b
+            axisA = miterAxis(before, a, b, camera)
+            axisB = miterAxis(a, b, after, camera)
+            endLight = end.strandLight(partialTick)
+        } else {
+            aColor = start.strandTint(partialTick, a)
+            bColor = end.strandTint(partialTick, b)
+            if ((aColor ushr 24 == 0 && bColor ushr 24 == 0) || !ParticleGeometryBudget.reserve(1)) return
+            val before = previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: a
+            val after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
+            axisA = widthAxis(before, a, b, camera)
+            axisB = widthAxis(a, b, after, camera)
+            endLight = light
+        }
+        val widthA = axisA.scale(start.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
+        val widthB = axisB.scale(end.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
+        // Both segments at a node compute the same section, including its vertex light.
+        vertices.addVertex(a.subtract(widthA), camera, u, v0, aColor, light)
+        vertices.addVertex(a.add(widthA), camera, u, v1, aColor, light)
+        vertices.addVertex(b.add(widthB), camera, u, v1, bColor, endLight)
+        vertices.addVertex(b.subtract(widthB), camera, u, v0, bColor, endLight)
+    }
 
-        val before = previous?.takeUnless(BridgeParticle::formulaPositionHidden)?.strandPosition(partialTick) ?: a
-        val after = end.recipeStrand?.next?.strandPosition(partialTick) ?: b
-        val axisA = widthAxis(before, a, b, camera).scale(start.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
-        val axisB = widthAxis(a, b, after, camera).scale(end.sampledHeight(partialTick).coerceAtLeast(0f).toDouble())
-        // The side vector is tangent × view. Emit the front face toward the camera.
-        vertices.addVertex(a.subtract(axisA), camera, u, v0, aColor, light)
-        vertices.addVertex(a.add(axisA), camera, u, v1, aColor, light)
-        vertices.addVertex(b.add(axisB), camera, u, v1, bColor, light)
-        vertices.addVertex(b.subtract(axisB), camera, u, v0, bColor, light)
+    private fun visibleAlpha(bridge: BridgeParticle, position: Vec3, partialTick: Float): Float =
+        if (bridge.formulaPositionHidden() || !ParticleOutput.position(position)) 0f
+        else bridge.strandAlpha(partialTick, position)
+
+    private fun visiblePosition(bridge: BridgeParticle?, partialTick: Float): Vec3? {
+        val position = bridge?.strandPosition(partialTick) ?: return null
+        return position.takeIf { visibleAlpha(bridge, it, partialTick) > ALPHA_CUTOFF }
+    }
+
+    private fun miterAxis(before: Vec3, center: Vec3, after: Vec3, camera: Vec3): Vec3 {
+        val view = camera.subtract(center)
+        val incoming = miterSide(center.subtract(before), view)
+        val outgoing = miterSide(after.subtract(center), view)
+        if (incoming == Vec3.ZERO) return outgoing
+        if (outgoing == Vec3.ZERO) return incoming
+        val bisector = incoming.add(outgoing).normalize()
+        if (bisector == Vec3.ZERO) return incoming
+        return bisector.scale(1.0 / maxOf(0.5, bisector.dot(outgoing)))
+    }
+
+    private fun miterSide(tangent: Vec3, view: Vec3): Vec3 {
+        if (tangent.lengthSqr() < 1.0E-8) return Vec3.ZERO
+        val across = tangent.cross(view).normalize()
+        if (across != Vec3.ZERO) return across
+        val basis = if (abs(tangent.y) < abs(tangent.x)) UP else RIGHT
+        val fallback = tangent.cross(basis).normalize()
+        return if (fallback == Vec3.ZERO) tangent.cross(FORWARD).normalize() else fallback
     }
 
     private fun widthAxis(before: Vec3, center: Vec3, after: Vec3, camera: Vec3): Vec3 {
         val tangent = tangent(before, center, after)
         val across = tangent.cross(camera.subtract(center)).normalize()
         if (across.lengthSqr() > 0.0) return across
-        val basis = if (kotlin.math.abs(tangent.y) < kotlin.math.abs(tangent.x)) UP else RIGHT
+        val basis = if (abs(tangent.y) < abs(tangent.x)) UP else RIGHT
         return tangent.cross(basis).normalize()
     }
 
@@ -131,5 +184,7 @@ internal class RecipeStrand {
     companion object {
         private val UP = Vec3(0.0, 1.0, 0.0)
         private val RIGHT = Vec3(1.0, 0.0, 0.0)
+        private val FORWARD = Vec3(0.0, 0.0, 1.0)
+        private const val ALPHA_CUTOFF = 0.001f
     }
 }

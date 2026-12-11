@@ -64,14 +64,21 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
 /pdraw particle compose wave at ~ ~ ~ { draw curve vec3(sample.u * 4, sin(TAU * sample.u), 0) render ribbon samples 32 }
 ```
 
+以下组合让波形继承根部 `glow normal`，同时为下方直线指定 `glow additive`。
+
+```text
+/pdraw particle compose mixed_wave at ~ ~ ~ { look { glow normal; size 0.18; } draw curve vec3(sample.u * 4, sin(TAU * sample.u), 0) render ribbon samples 32 { look { alpha = 0.5; } } draw line from 0 -1 0 to 4 -1 0 render ribbon samples 2 { look { glow additive; } } burst instanced; }
+```
+
 - `repeat <数量> as <名> { ... }` 提供零起点的 `.index`、`.count` 和 `.u = index / max(1, count - 1)`。`along path count <数量> as <名> [phase (<表达式>)] { ... }` 在圆周均匀放置子形状，`.u = index / count`，不重复第一个位置。`phase` 给所有附着位置增加圈数，可用当前 `.u`、父层变量和时间，不改变 `.u` 本身。
 - `path circle [plane xy|xz|yz] radius <半径>` 声明导轨，默认平面是 `xz`。第一版导轨只支持圆；任意曲线可用作 `draw curve` 的形状，暂不能用作导轨。
 - `draw path at (<圈数>) render points samples 1` 在最近的 `path` 上放一个点。用 `draw path from (<起点>) to (<终点>) render ribbon samples <数量>` 画有方向的一段；不会自动取短弧，`from (0.98) to (1.02)` 穿过接缝，`to (0.80)` 则反向。该批的 `sample.u` 从起点的 0 到终点的 1，`path.u` 保留没折回 0～1 的圈数。可加 `offset local.radial/normal/tangent`，也可以在末尾的 `{ look { ... } }` 单独调整这个点或这条带的外观；未指定的字段保持继承。
 - `sample.index`、`sample.u` 和 `sample.count` 每条形状单独计算。`render points samples <数量>` 不连线；`render ribbon samples <数量>` 需要至少 2 点，只连接本形状相邻点。圆默认保留首尾重合的采样点，可写 `seam duplicate` 明示。
 - `offset local.x/y/z (...)` 沿当前作用域的坐标轴叠加位移。圆和 `draw path` 还可用 `local.radial/normal/tangent` 沿形状的径向、法向和前进切向偏移。置于 `along path` 内的图元连同局部偏移一起放到导轨上。先生成并偏移形状，再应用块的旋转和路径放置。同一 `transform` 内按书写顺序转动，角度用弧度。
 - 一块内的 `let` 按声明次序求值；下层可读取上层值。`look` 的 `let` 只在该外观块内使用。外观按字段继承，子层可只改 `alpha`、`color` 或 `scale`；`style` 与 `texture` 二选一。`color = rgb(...)` 可用 `mix(起色, 终色, 进度)` 混色。`time.ms` 和 `time.s` 是发射器时钟的毫秒和秒。 常用裸名如 `i`、`pos` 可作为局部变量，不影响 `sample.index` 等内置字段。数学常量可写 `math.pi` 等；`PI`、`E`、`TAU` 等固定常量名不能重新声明。
-- 点与光带都可以用 `look { emission 2 }` 添加泛光。场景材质字段与[普通外观](command-v2-design.md#32-外观-look)一致，支持 `emission`（0–8）、`depth_fade`（0–16）、`distortion`（0–32）、`dispersion` 和 `refraction_tint`（均为 0–1）。泛光独立于 `glow`，色散和染色随折射生效。子层可用 0 覆盖继承的值。启用了泛光、深度淡出或折射的批次使用标准渲染，其余批次保留实例化。
-- `life` 默认 80 刻，`burst instanced` 可省略。光带默认 `glow additive`；点也可选 `glow normal` 或 `glow none`。一次组合最多 1,048,576 个采样点，按所有 `draw` 的采样数乘各自的重复次数后求和。发射器按 `draw` 的书写顺序命名：组合名、组合名加 `.2`、`.3` 等，可用 `emitter inspect` 查看。
+- 点与光带都可以用 `look { emission 2 }` 添加泛光。场景材质字段与[普通外观](command-v2-design.md#32-外观-look)一致，支持 `emission`（0–8）、`depth_fade`（0–16）、`distortion`（0–32）、`dispersion` 和 `refraction_tint`（均为 0–1）。泛光独立于 `glow`，色散和染色随折射生效。子层可用 0 覆盖继承的值。启用了泛光、深度淡出或折射的批次使用标准渲染。
+- 光带继承外层 `look` 的 `glow` 和 `additive`，未指定时使用 `glow additive`。子层写 `glow` 可切换亮度和混合模式，`additive false` 可以只关闭加法混合。`glow normal` 是全亮的普通 Over 混合，`glow none` 使用同一种混合并接收方块光和天空光。普通条带的相邻段共用折角，遇到非有限位置或 `alpha <= 0.001` 的采样点时断开。
+- `life` 默认 80 刻，`burst instanced` 可省略。每条 `draw` 独立选择发射模式。符合实例化条件的加法光带用实例化爆发，普通光带用标准爆发，即使组合写了 `burst instanced` 也是如此。普通半透明条带与其它半透明粒子按相机深度从远到近合成。一次组合最多 1,048,576 个采样点，按所有 `draw` 的采样数乘各自的重复次数后求和。发射器按 `draw` 的书写顺序命名：组合名、组合名加 `.2`、`.3` 等，可用 `emitter inspect` 查看。
 - 在 `.mcfunction` 中使用上例的行尾反斜杠；`let` 和外观公式赋值保留分号，游戏合并换行后仍能区分下一句。聊天栏用单行版本并加前导 `/`。末尾加 `dryrun` 检查配方，不放置粒子。
 - `let` 和组合语句没有固定条数上限。大型组合可放入 `.mcfunction`。单条公式仍受表达式长度限制，联机配方受传输大小限制。`color` 与 `alpha` 的公式结果会限制到 0–1，与 ParticleViewer 预览一致。
 

@@ -326,6 +326,28 @@ object RuntimeSelfTest {
                 }
             }
 
+            check("组合光带逐条继承混合模式并选择爆发模式") {
+                val name = "ribbon_modes"
+                val default = "ribbon_default"
+                val direct = "ribbon_emitter"
+                val draw = "draw line from 0 0 0 to 1 0 0 render ribbon samples 3"
+                val mixed = "pdraw particle compose $name at 0 0 0 { look { glow normal; } " +
+                    "$draw; $draw { look { glow additive; } } $draw { look { glow none; } } burst instanced; }"
+                val defaulted = "pdraw particle compose $default at 0 0 0 { $draw; }"
+                val emitter = "pdraw particle emitter $direct at 0 0 0 sample count 3 strand 3 look glow normal burst"
+                val keys = listOf(name, "$name.2", "$name.3", default, direct)
+                try {
+                    if (run("$mixed dryrun") != 3 || run(mixed) != 3 || run(defaulted) != 1) return@check false
+                    if (run("$emitter instanced") != 0 || run(emitter) != 1) return@check false
+                    val drafts = keys.map { CommandParticleRecipes.get(dimension, it) }
+                    drafts.all { it.recipe.strandSamples == 3 && it.activeHandles().size == 1 } &&
+                        drafts.map { it.recipe.visual.glowing to it.recipe.visual.additive } ==
+                        listOf(true to false, true to true, false to false, true to true, true to false)
+                } finally {
+                    CommandParticleRecipes.remove(dimension, keys.filter { CommandParticleRecipes.find(dimension, it) != null })
+                }
+            }
+
             check("组合绘制与区块发射器使用同一套场景材质") {
                 val name = "material_check"
                 val emitter = "material_block"

@@ -349,6 +349,8 @@ class BridgeParticle(
 
     internal var recipeStrand: RecipeStrand? = null
 
+    private fun hasOverRibbon(): Boolean = !additive && recipeStrand?.isCenterline == true
+
     internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
 
     internal fun strandPosition(partialTick: Float) =
@@ -359,6 +361,22 @@ class BridgeParticle(
         val opacity = effects?.alpha(position.x, position.y, position.z, f) ?: 1f
         return RibbonVertices.color(blend.redAt(f), blend.greenAt(f), blend.blueAt(f), blend.alphaAt(f) * opacity)
     }
+
+    internal fun strandAlpha(partialTick: Float, position: CoreVec3): Float {
+        val f = frameFactor(partialTick)
+        return blend.alphaAt(f) * (effects?.alpha(position.x, position.y, position.z, f) ?: 1f)
+    }
+
+    internal fun strandTintAtAlpha(partialTick: Float, alpha: Float): Int {
+        val f = frameFactor(partialTick)
+        // The vertex format uses an alpha byte. Keep samples above the shader cutoff nonzero.
+        return RibbonVertices.color(blend.redAt(f), blend.greenAt(f), blend.blueAt(f), alpha.coerceAtLeast(1f / 255f))
+    }
+
+    internal fun strandLight(partialTick: Float): Int = getLightColor(frameFactor(partialTick))
+
+    private fun opaqueSample(partialTick: Float): Boolean =
+        sampledAlpha(partialTick) >= 1f && effects?.translucent != true
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
     fun sampledWidth(partialTick: Float): Float =
@@ -380,7 +398,7 @@ class BridgeParticle(
      * 并兜一个最小半边长，保证盒子始终合法。
      */
     override fun getRenderBoundingBox(partialTicks: Float): net.minecraft.world.phys.AABB {
-        recipeStrand?.bounds(this, partialTicks)?.let { return it }
+        recipeStrand?.bounds(this, partialTicks, mitered = !additive)?.let { return it }
         val half = maxOf(frameWidth(partialTicks), frameHeight(partialTicks), 0.5f, model?.fixedRadius ?: 0f)
         val px = sampledX(partialTicks)
         val py = sampledY(partialTicks)
@@ -422,14 +440,14 @@ class BridgeParticle(
 
     internal fun sceneOpaque(partialTick: Float): Boolean {
         refreshTextureIfStale()
-        return !additive && !throughBlocks && sampledAlpha(partialTick) >= 1f &&
-            effects?.translucent != true && !textureSamplesAlpha(partialTick)
+        return !additive && !throughBlocks && opaqueSample(partialTick) &&
+            (!hasOverRibbon() || recipeStrand?.next?.opaqueSample(partialTick) != false) && !textureSamplesAlpha(partialTick)
     }
 
     internal fun deferredSortedAlpha(partialTick: Float): Boolean =
-        !ShaderCompat.legacyPipelines() &&
-            (ShaderCompat.bloomNeedsSortedGeometry() || !usesInstancePipeline() && !ParticleOitPass.enabled()) &&
-            !sceneOpaque(partialTick)
+        !ShaderCompat.legacyPipelines() && (hasOverRibbon() ||
+            (ShaderCompat.needsSortedGeometry() || !usesInstancePipeline() && !ParticleOitPass.enabled()) &&
+            !sceneOpaque(partialTick))
 
     private fun usesInstancePipeline(): Boolean =
         instanced && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
@@ -447,7 +465,7 @@ class BridgeParticle(
             texEntry?.let { updateTextureRegion(it, partialTick) }
             ribbonVertices.clear()
             link.append(this, ribbonVertices, CoreVec3(cam.x, cam.y, cam.z), partialTick,
-                getU0(), getU1(), getV0(), getV1(), getLightColor(f))
+                getU0(), getU1(), getV0(), getV1(), strandLight(partialTick), mitered = !additive)
             ribbonVertices.writeTo(consumer)
             return
         }

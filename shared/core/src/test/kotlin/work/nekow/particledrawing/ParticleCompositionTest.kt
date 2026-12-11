@@ -203,10 +203,44 @@ class ParticleCompositionTest {
             "{ path circle radius 2 draw path at (0) render ribbon samples 2 }",
             "{ draw curve (vec3(1,2,3)) render points samples 1 seam duplicate }",
             "{ draw circle radius 3 render ribbon samples 1 }",
-            "{ look { glow normal }; draw line from 0 0 0 to 1 0 0 render ribbon samples 2 }",
-            "{ draw curve vec3(sample.u) render ribbon samples 2 { look { glow none } } }",
+            "{ look { additive maybe }; draw circle radius 3 render ribbon samples 2 }",
             "{ draw circle radius 3 render points samples 4 look { style line texture pd:test } }",
         )) assertFailsWith<IllegalArgumentException>(source) { ParticleComposition.parse(source) }
+    }
+
+    @Test
+    fun ribbonGlowInheritsAndOverridesAtEachDraw() {
+        val line = "draw line from 0 0 0 to 1 0 0 render ribbon samples 3"
+        fun blendModes(body: String): List<Pair<Boolean, Boolean>> {
+            val plan = ParticleComposition.parse(body)
+            return plan.batches.map { batch ->
+                val recipe = checkNotNull(batch.toRecipe(plan.lifetime, batch.resolveSeeds { error(it) }))
+                assertEquals(3, recipe.strandSamples)
+                recipe.visual.glowing to recipe.visual.additive
+            }
+        }
+
+        assertEquals(listOf(true to false, true to true, false to false), blendModes("""
+            { look { glow normal; }
+              $line;
+              $line { look { glow additive; } }
+              $line { look { glow none; } }
+              burst instanced;
+            }
+        """.trimIndent()))
+        assertEquals(listOf(true to true, true to false, true to false), blendModes("""
+            { $line;
+              $line { look { additive false; } }
+              $line { look { additive false; glow additive; } }
+            }
+        """.trimIndent()))
+        assertEquals(listOf(true to false, true to true, false to false), blendModes("""
+            { look { glow additive; additive false; }
+              $line;
+              $line { look { glow additive; } }
+              $line { look { glow none; } }
+            }
+        """.trimIndent()))
     }
 
     @Test

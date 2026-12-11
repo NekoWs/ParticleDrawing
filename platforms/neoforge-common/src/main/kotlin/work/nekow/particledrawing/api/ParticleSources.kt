@@ -3,6 +3,7 @@ package work.nekow.particledrawing.api
 import net.minecraft.server.level.ServerLevel
 import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
+import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -81,7 +82,9 @@ object ParticleSources {
     internal data class Replacement(val targets: Collection<ParticleSourceHandle>, val predicate: String)
 
     internal fun automaticMode(recipe: ParticleRecipe): ParticleRecipeMode =
-        if (recipe.visual.sceneMaterial.active) ParticleRecipeMode.STANDARD else ParticleRecipeMode.INSTANCED
+        if (recipe.visual.sceneMaterial.active || recipe.strandSamples != 0 && !ParticleRecipeExecution.canInstanceStrand(recipe))
+            ParticleRecipeMode.STANDARD
+        else ParticleRecipeMode.INSTANCED
 
     internal fun prepareValidatedStart(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,

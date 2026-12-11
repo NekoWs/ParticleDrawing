@@ -34,22 +34,24 @@ class BatchedQuadParticleGroup(
         val customPipelines = !ShaderCompat.legacyPipelines()
         val sceneMaterials = customPipelines && ParticleDrawingConfig.CLIENT.sceneMaterials.get()
         val distantTerrain = customPipelines && DistantTerrainDepth.enabled
-        val bloom = ShaderCompat.bloomNeedsSortedGeometry()
+        val sorted = ShaderCompat.needsSortedGeometry()
         for (particle in particles) {
             val bridge = particle as BridgeParticle
             if (bridge.inFrustum(frustum, partialTickTime)) {
                 try {
                     val material = if (sceneMaterials) bridge.sceneMaterial else ParticleSceneMaterial.NONE
-                    val opaque = (bloom || material.active || distantTerrain) &&
+                    val overRibbon = customPipelines && bridge.hasOverRibbon()
+                    val opaque = (sorted || overRibbon || material.active || distantTerrain) &&
                         !bridge.throughBlocks && bridge.opaqueWorld(partialTickTime)
-                    val inBloomOrder = bloom && (!opaque || material.active)
+                    val inSortedOrder = sorted && (!opaque || material.active)
                     val destination = when {
                         customPipelines && bridge.throughBlocks -> SceneParticleQuads.forMaterial(
                             material, throughBlocks = true,
                         )
                         material.active -> SceneParticleQuads.forMaterial(material,
                             opaque = opaque && material.depthFade == 0f && material.distortion == 0f)
-                        inBloomOrder -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
+                        overRibbon -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE, opaque = opaque)
+                        inSortedOrder -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
                         bridge.postShaderAdditive() -> SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
                         weighted != null && bridge.weightedAlpha(partialTickTime) -> weighted
                         distantTerrain && opaque -> SceneParticleQuads.opaqueWorld
@@ -57,7 +59,7 @@ class BatchedQuadParticleGroup(
                             SceneParticleQuads.forMaterial(ParticleSceneMaterial.NONE)
                         else -> renderState
                     }
-                    bridge.extractGeometry(destination, camera, partialTickTime, forceScene = inBloomOrder || material.active)
+                    bridge.extractGeometry(destination, camera, partialTickTime, forceScene = inSortedOrder || material.active)
                 } catch (t: Throwable) {
                     val report = CrashReport.forThrowable(t, "Rendering Particle")
                     val category = report.addCategory("Particle being rendered")

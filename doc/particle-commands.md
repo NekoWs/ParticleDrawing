@@ -294,7 +294,9 @@ pdraw particle emitter motion group scene set velocity vec3(0,0.2,0) where "age 
 宽度和颜色。纹理沿宽度采样中心截面，`style soft_dot` 提供柔边。滤掉或删除中间样本时，
 光带在缺口处断开。
 
-可用普通 `burst` 绘制光带。需要高帧率时，给光带加上 `glow additive`，并使用 `burst instanced`。GPU 在渲染帧中插值端点、按相机方向展开带面。位置、颜色和状态公式仍每刻在 CPU 求值。`look` 中的 `glow additive`、`glow normal` 和 `glow none` 分别表示全亮加法混合、全亮普通混合和受光照影响的普通混合。要投光再显式写 `light`。
+可用普通 `burst` 绘制光带。`look` 中的 `glow additive`、`glow normal` 和 `glow none` 分别表示全亮加法混合、全亮普通 Over 混合和接收方块光与天空光的 Over 混合。要投光再显式写 `light`。
+
+显式指定 `burst instanced` 的 `emitter ... strand` 需要满足实例化条件，其中包括 `glow additive`。GPU 在渲染帧中插值端点、按相机方向展开带面，位置、颜色和状态公式仍每刻在 CPU 求值。[组合绘制](composed-drawing.md)里的 `render ribbon` 逐条自动选择模式，因此可以在同一个 `compose` 中混用三种 `glow`。
 
 ```mcfunction
 pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 8 life 60 burst

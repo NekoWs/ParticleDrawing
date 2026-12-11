@@ -29,7 +29,7 @@ internal object ParticleRecipeExecution {
 
     fun validate(recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode) {
         val strand = recipe.strandSamples != 0
-        val instancedStrand = mode == ParticleRecipeMode.INSTANCED && !recipe.strandEdgePairs && gpuAppearance(recipe) && unlit(recipe)
+        val instancedStrand = strand && mode == ParticleRecipeMode.INSTANCED && canInstanceStrand(recipe)
         // A one-tick start keeps the source available to late viewers without cycling strand indices.
         val singleBatchStart = recipe.emitFromTick == 0 && recipe.emitUntilTick == 1 &&
             recipe.spacing == 0.0 && recipe.simulationRange == 0.0 &&
@@ -60,6 +60,9 @@ internal object ParticleRecipeExecution {
             translation("error.recipe.gpu_unsupported")
         }
     }
+
+    fun canInstanceStrand(recipe: ParticleRecipe): Boolean =
+        !recipe.strandEdgePairs && gpuAppearance(recipe) && unlit(recipe)
 
     private fun validateInstances(recipe: ParticleRecipe) {
         val v = recipe.visual

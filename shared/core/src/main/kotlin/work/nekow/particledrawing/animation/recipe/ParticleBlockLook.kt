@@ -18,9 +18,10 @@ internal object ParticleBlockLook {
         fields["texture"]?.let(::texture)
         fields["size"]?.toFloat()?.let { anisoWorld(it, it) }
         fields["glow"]?.let {
-            if (it == "additive") additive(true)
+            additive(it == "additive")
             glowing(it != "none")
         }
+        fields["additive"]?.let { additive(it.toBooleanStrict()) }
         if (fields.keys.any(sceneMaterialFields::containsKey)) {
             sceneMaterial = ParticleSceneMaterial(
                 fields["depth_fade"]?.toFloat() ?: 0f,
@@ -39,6 +40,7 @@ internal object ParticleBlockLook {
         val value = if (field == "texture" && peek().startsWith('"')) value()
             else word(if (numeric) Token.NUMBER else Token.VALUE)
         if (field == "glow" && value !in setOf("additive", "normal", "none")) failLocalized("error.block.glow_mode", start)
+        if (field == "additive" && value.toBooleanStrictOrNull() == null) fail("expected true or false for 'additive'", start)
         if (value.isEmpty() || value in setOf("}", "{", "(", ")", "=", ",")) fail("expected value for '$field'", start)
         if (material != null) {
             val amount = value.takeIf(decimal::matches)?.toDoubleOrNull()

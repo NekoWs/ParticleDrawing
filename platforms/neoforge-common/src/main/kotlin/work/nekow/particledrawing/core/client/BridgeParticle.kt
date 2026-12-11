@@ -389,6 +389,8 @@ class BridgeParticle(
     /** 本帧实际渲染的透明度（含相邻 tick 插值与曲线乘数），只读观察用。 */
     internal var recipeStrand: RecipeStrand? = null
 
+    internal fun hasOverRibbon(): Boolean = !additive && recipeStrand?.isCenterline == true
+
     internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
 
     internal fun strandPosition(partialTick: Float) =
@@ -399,6 +401,22 @@ class BridgeParticle(
         val opacity = effects?.alpha(position.x, position.y, position.z, f) ?: 1f
         return RibbonVertices.color(blend.redAt(f), blend.greenAt(f), blend.blueAt(f), blend.alphaAt(f) * opacity)
     }
+
+    internal fun strandAlpha(partialTick: Float, position: CoreVec3): Float {
+        val f = frameFactor(partialTick)
+        return blend.alphaAt(f) * (effects?.alpha(position.x, position.y, position.z, f) ?: 1f)
+    }
+
+    internal fun strandTintAtAlpha(partialTick: Float, alpha: Float): Int {
+        val f = frameFactor(partialTick)
+        // The vertex format uses an alpha byte. Keep samples above the shader cutoff nonzero.
+        return RibbonVertices.color(blend.redAt(f), blend.greenAt(f), blend.blueAt(f), alpha.coerceAtLeast(1f / 255f))
+    }
+
+    internal fun strandLight(partialTick: Float): Int = getLightCoords(frameFactor(partialTick))
+
+    private fun opaqueSample(partialTick: Float): Boolean =
+        sampledAlpha(partialTick) >= 1f && effects?.translucent != true
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
 
@@ -424,7 +442,7 @@ class BridgeParticle(
     internal fun inFrustum(frustum: net.minecraft.client.renderer.culling.Frustum, partialTick: Float): Boolean {
         if (textureClock?.renderSuppressed == true) return false
         if (usesInstancePipeline()) return true
-        recipeStrand?.let { return it.bounds(this, partialTick)?.let(frustum::isVisible) == true }
+        recipeStrand?.let { return it.bounds(this, partialTick, mitered = !additive)?.let(frustum::isVisible) == true }
         val visual = effects
         if (visual?.trail == null) return frustum.pointInFrustum(renderX(), renderY(), renderZ())
         val half = maxOf(sampledWidth(partialTick), sampledHeight(partialTick), 0.5f)
@@ -457,7 +475,7 @@ class BridgeParticle(
             texEntry?.let { updateTextureRegion(it, partialTick) }
             if (state is OrientedQuadRenderState) {
                 link.append(this, state.ribbonVertices(getLayer()), CoreVec3(cam.x, cam.y, cam.z), partialTick,
-                    getU0(), getU1(), getV0(), getV1(), getLightCoords(f))
+                    getU0(), getU1(), getV0(), getV1(), strandLight(partialTick), mitered = !additive)
             }
             return
         }
@@ -555,7 +573,8 @@ class BridgeParticle(
     internal fun weightedAlpha(partialTick: Float): Boolean {
         if (additive || usesInstancePipeline()) return false
         refreshTextureIfStale()
-        return sampledAlpha(partialTick) < 1f || effects?.translucent == true || textureSamplesAlpha(partialTick)
+        return !opaqueSample(partialTick) || hasOverRibbon() && recipeStrand?.next?.opaqueSample(partialTick) == false ||
+            textureSamplesAlpha(partialTick)
     }
 
     internal fun opaqueWorld(partialTick: Float): Boolean =

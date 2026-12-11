@@ -855,7 +855,7 @@
   "particledrawing.command.help.cmd.compose.summary": "重复局部形状，或沿导轨放置形状。",
   "particledrawing.command.help.cmd.compose.p1": "建立重复组，或沿圆形导轨放置子形状。大型组合可用 let 声明中间值，并放入 .mcfunction 文件。",
   "particledrawing.command.help.cmd.compose.p2": "每个图形用 render points samples N 设置点数，光带用 render ribbon samples N。包含所有重复后，一次组合最多采样 1,048,576 点。",
-  "particledrawing.command.help.cmd.compose.material": "给点和光带添加泛光。也可在 look 中设置深度淡出、折射、色散和折射染色。",
+  "particledrawing.command.help.cmd.compose.material": "光带继承 glow，默认使用 additive。glow normal 使用全亮普通混合，glow none 接收世界光照。用 emission 添加泛光。",
   "particledrawing.error.emitter.block": "发射器区块有误：%1$s",
   "particledrawing.error.recipe.frame_outputs": "frame 阶段只能写入渲染属性。",
   "particledrawing.error.recipe.synced_frame": "逐帧发射器需要在客户端求值，不能使用 synced 模式。",
