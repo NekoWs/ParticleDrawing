@@ -29,7 +29,7 @@ export function viewerScene() {
   function status(state) {
     clearTimeout(timeout)
     stage.dataset.state = state
-    if (state === 'loading') timeout = setTimeout(() => status('error'), 20000)
+    if (state === 'loading') timeout = setTimeout(() => status('error'), 60000)
   }
 
   function load() {
@@ -47,7 +47,7 @@ export function viewerScene() {
     const options = new URLSearchParams({
       preview: '1', timeline: '0', autoplay: '0', background: 'black', controller: location.origin, command: ''
     })
-    frame.src = new URL('?' + options, viewer).href
+    frame.src = new URL('draw.html?' + options, viewer).href
   }
 
   window.addEventListener('message', event => {
