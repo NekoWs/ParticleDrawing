@@ -62,7 +62,17 @@ pdraw particle compose orbit_marks at ~ ~7 ~ { \
 pdraw particle compose adaptive_wave at ~ ~ ~ { draw curve polar(1, TAU * sample.u * sample.u, time.s) render points max_gap 0.08; life 80; }
 ```
 
-`render points` 和 `render ribbon` 都支持 `max_gap`。采样布局在初始时刻根据局部曲线确定，所有重复副本及后续动画共用同一组参数。用于曲线位置的公式可引用 `sample.u`、时钟和满足同样条件的 `let`。偏移、变换和 `where` 筛选基于已确定的采样布局执行。筛选、外观和运动仍可读取原始 `sample.index`、`sample.count` 和实际的 `sample.u`。单条自适应绘制包含所有副本最多支持 65,536 点，超出采样上限时命令会报错。公式极窄的弯曲可能落在有限的探测点之间。
+`render points` 和 `render ribbon` 都支持 `max_gap`。采样布局在第 0 刻根据局部曲线确定，后续动画沿用此布局。用于曲线位置的公式及其 `let` 可引用 `sample.u`、时钟，以及外层 `repeat` 和 `along path` 的副本 `index`、`count`、`u`。采样阶段禁止 `random`、`rand`、`rand01`、`sample.index`、`sample.ordinal` 和 `sample.count`。
+
+曲线依赖副本变量时，`render points max_gap` 单独细分每个副本。例如下面的同心圆，外圈每圈可获得比内圈更多的点。`sample.index`、`sample.ordinal` 和 `sample.count` 都按当前副本计算，`i` 是整条绘制在 `where` 筛选前的扁平序号。
+
+```mcfunction
+pdraw particle compose rings at ~ ~ ~ { repeat 20 as ring { let r = 0.2 * (ring.index + 1); draw curve polar(r, TAU * sample.u, 0.3 * sin(r - 2 * time.s)) render points max_gap 0.15; }; life 80; }
+```
+
+`render ribbon max_gap` 在任一副本需要细分的区间同步细分，所有丝带共用一张参数表，每条丝带都有相同的顶点数。曲线不读取副本变量时也只计算一张表。偏移、变换和 `where` 筛选都使用既定的采样布局。`compose` 在筛选前最多可展开 1,048,576 个采样点。丝带和不依赖副本变量的自适应绘制仍沿用每条绘制 65,536 点的上限。公式极窄的弯曲可能落在有限的探测点之间。
+
+副本采样表使用 ParticleDrawing 协议 64。联机时服务端和客户端需使用同一协议版本。
 
 用 `bezier` 可直接按控制点定义曲线，`hsv(sample.u, 1, 1)` 可让颜色沿曲线循环一圈。见[贝塞尔光带示例](command-v2-design.md#43-公式与求值阶段)。
 

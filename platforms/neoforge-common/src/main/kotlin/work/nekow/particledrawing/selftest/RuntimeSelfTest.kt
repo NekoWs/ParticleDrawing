@@ -50,6 +50,10 @@ import work.nekow.particledrawing.light.LightMath
 import work.nekow.particledrawing.light.LightShape
 import work.nekow.particledrawing.runtime.EventFilter
 import java.util.Locale
+import net.minecraft.network.FriendlyByteBuf
+import work.nekow.particledrawing.core.network.ParticleRecipePayload
+import work.nekow.particledrawing.core.network.RecipeOperation
+import java.util.UUID
 
 /**
  * 服务端运行时自检：在真实 Minecraft 服务端上跑一遍对外 API 契约。
@@ -64,6 +68,15 @@ import java.util.Locale
  * FAIL，CI 依据该标记判定。
  */
 object RuntimeSelfTest {
+
+    private data class ComposeParityCase(
+        val raw: String,
+        val interpreterFallback: Long,
+        val strands: List<Int>,
+        val frames: List<ComposeParityFrame>,
+    )
+
+    private data class ComposeParityFrame(val tick: Int, val vertices: List<DoubleArray>)
 
     private const val MARK = "[PD-SELFTEST]"
     @JvmStatic
@@ -333,6 +346,81 @@ object RuntimeSelfTest {
                         CommandParticleRecipes.remove(dimension, listOf(name))
                     }
                 }
+            }
+
+            check("组合曲线上下文在命令入口中保留采样顺序、颜色和寿命") {
+                val fixture = requireNotNull(RuntimeSelfTest::class.java.getResource("/selftest/compose-context-parity.txt")).readText()
+                val (valid, invalid) = fixture.split("# reject")
+                fun commands(text: String) = text.trim().lineSequence().filter { it.isNotBlank() && !it.startsWith('#') }
+                for (raw in commands(invalid)) kotlin.check(run(raw) == 0) { "Accepted invalid command: $raw" }
+
+                val reportPath = System.getenv("PD_COMPOSE_PARITY_REPORT")
+                val report = arrayListOf<ComposeParityCase>()
+                for (raw in commands(valid)) {
+                    val name = raw.split(' ')[3]
+                    try {
+                        val feedback = arrayListOf<Component>()
+                        val batchCount = run(raw, capture(feedback))
+                        kotlin.check(batchCount > 0 && feedback.size == 1) { "$name: ${feedback.map { it.string }}" }
+                        val drafts = CommandParticleRecipes.snapshot(dimension).values.filter { it.composition == name }
+                        kotlin.check(drafts.size == batchCount)
+                        val life = if (name == "ctx_where") 3 else 20
+                        val counts = List(batchCount) { RecipeRuntime.FormulaExecutionCounts() }
+                        val runtimes = drafts.mapIndexed { i, draft ->
+                            kotlin.check(draft.recipe.lifetime == life && draft.anchor.position == CoreVec3(10.5, 20.0, 30.5))
+                            val recipe = if (name == "ctx_where") {
+                                val buffer = FriendlyByteBuf(Unpooled.buffer())
+                                try {
+                                    val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, draft.recipe, draft.anchor, burst = true)
+                                    ParticleRecipePayload.STREAM_CODEC.encode(buffer, payload)
+                                    val decoded = requireNotNull(ParticleRecipePayload.STREAM_CODEC.decode(buffer).recipe)
+                                    kotlin.check(buffer.readableBytes() == 0 && decoded.seeds == draft.recipe.seeds)
+                                    decoded
+                                } finally {
+                                    buffer.release()
+                                }
+                            } else draft.recipe
+                            RecipeRuntime(recipe, burst = true).also { it.formulaExecutionCounts = counts[i] }
+                        }
+                        val strands = drafts.flatMap { draft ->
+                            val size = draft.recipe.strandSamples
+                            if (size == 0) emptyList() else List(draft.recipe.seeds.size / size) { size }
+                        }
+                        if (name == "ctx_ribbon") {
+                            kotlin.check(strands.size == 4 && strands.toSet().size == 1)
+                        } else kotlin.check(strands.isEmpty())
+                        val frames = arrayListOf<ComposeParityFrame>()
+                        for (tick in 0..life) {
+                            runtimes.forEach { it.tick() }
+                            kotlin.check(runtimes.all { it.particles.isEmpty() == (tick == life) })
+                            if (reportPath != null) {
+                                val vertices = drafts.zip(runtimes).flatMap { (draft, runtime) ->
+                                    runtime.particles.map { p ->
+                                        val world = draft.anchor.position.add(p.position)
+                                        doubleArrayOf(
+                                            world.x, world.y, world.z,
+                                            p.value("color.r"), p.value("color.g"), p.value("color.b"), p.value("color.a"),
+                                            p.lifetime.toDouble(), p.age.toDouble(),
+                                        )
+                                    }
+                                }
+                                frames += ComposeParityFrame(tick, vertices)
+                            }
+                        }
+                        val interpreterFallback = counts.sumOf { it.interpretedBirths + it.interpretedUpdates }
+                        report += ComposeParityCase(raw, interpreterFallback, strands, frames)
+                    } finally {
+                        val snapshot = CommandParticleRecipes.snapshot(dimension)
+                        CommandParticleRecipes.remove(dimension, snapshot.filterValues { it.composition == name }.keys.toList())
+                    }
+                }
+                if (reportPath != null) java.io.File(reportPath).bufferedWriter().use { writer ->
+                    com.google.gson.Gson().toJson(report, writer)
+                }
+                kotlin.check(report.all { it.interpreterFallback == 0L }) {
+                    report.joinToString { "${it.raw.split(' ')[3]} interpreterFallback=${it.interpreterFallback}" }
+                }
+                true
             }
 
             check("公式标准库在平铺发射器和自适应贝塞尔光带中使用 JVM 编译路径") {

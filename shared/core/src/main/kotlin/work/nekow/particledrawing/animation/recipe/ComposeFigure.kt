@@ -25,11 +25,14 @@ class ComposeFigure private constructor(
     val pointset: String?,
     private val grid: ProceduralSamples.Grid? = null,
     private val parameters: List<Double>? = null,
+    private val copyParameters: List<DoubleArray>? = null,
 ) {
     internal val gridSize: Int? get() = grid?.size
-    internal val isAdaptiveCurve: Boolean get() = parameters != null
+    internal val isAdaptiveCurve: Boolean get() = parameters != null || copyParameters != null
+    internal val hasCopyParameters: Boolean get() = copyParameters != null
 
     fun seeds(samples: Int, count: Int, resolvePointSet: (String) -> List<Vec3>): List<ParticleSeed> {
+        copyParameters?.let { return ProceduralSamples.AdaptiveCopies(it) }
         require(count in 1..ParticleComposition.MAX_SAMPLES && samples in 1..count && count % samples == 0)
         parameters?.let { values ->
             require(samples == values.size)
@@ -164,6 +167,10 @@ class ComposeFigure private constructor(
     companion object {
         internal fun adaptiveCurve(shape: String, parameters: List<Double>): ComposeFigure = ComposeFigure(
             shape, Vec3.ZERO, Vec3.ZERO, emptyMap(), "xz", false, false, null, "south", null, parameters = parameters,
+        )
+
+        internal fun adaptiveCopies(shape: String, parameters: List<DoubleArray>): ComposeFigure = ComposeFigure(
+            shape, Vec3.ZERO, Vec3.ZERO, emptyMap(), "xz", false, false, null, "south", null, copyParameters = parameters,
         )
 
         val shapes = listOf("dot", "field", "line", "beam", "helix", "circle", "disc", "triangle", "hexagram",

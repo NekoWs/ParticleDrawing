@@ -47,6 +47,10 @@ internal class RecipeNumericCompiler(
         "i" to SAMPLE_DEPENDENCY, "u" to SAMPLE_DEPENDENCY, "life" to SAMPLE_DEPENDENCY,
         "seed.pos.x" to SAMPLE_DEPENDENCY, "seed.pos.y" to SAMPLE_DEPENDENCY, "seed.pos.z" to SAMPLE_DEPENDENCY,
     )
+    init {
+        RecipeNumericProgram.SAMPLE_METADATA.forEach { bindingDependencies[it.key] = SAMPLE_DEPENDENCY }
+    }
+
     private val expressionDependencies = java.util.IdentityHashMap<Node, Int>()
     private val frameValues = java.util.IdentityHashMap<Node, Value>()
     private val frameAngles = java.util.IdentityHashMap<Node, Pair<Operand, Operand>>()

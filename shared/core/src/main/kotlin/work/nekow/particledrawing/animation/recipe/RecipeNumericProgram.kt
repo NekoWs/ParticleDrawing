@@ -78,6 +78,10 @@ internal class RecipeNumericProgram(internal val kernel: RecipeNumericKernel, pr
             inputs[9] = position.y
             inputs[10] = position.z
         }
+        if (usesInput(SAMPLE_INDEX)) inputs[SAMPLE_INDEX] = particle.seed.localIndex.toDouble()
+        if (usesInput(SAMPLE_FACE)) inputs[SAMPLE_FACE] = particle.seed.face.toDouble()
+        if (usesInput(SAMPLE_AREA)) inputs[SAMPLE_AREA] = particle.seed.area
+        if (usesInput(SAMPLE_MEMBER)) inputs[SAMPLE_MEMBER] = particle.seed.member.toDouble()
         val registers = particle.regs
         var sample = particle.numericSample?.takeIf { it.owner === owner }?.values
         try {
@@ -111,7 +115,13 @@ internal class RecipeNumericProgram(internal val kernel: RecipeNumericKernel, pr
     private fun usesInput(index: Int): Boolean = kernel.inputMask and (1 shl index) != 0
 
     companion object {
-        val INPUTS = listOf("i", "n", "u", "t", "dt", "age", "life", "progress", "seed.pos.x", "seed.pos.y", "seed.pos.z")
+        private const val SAMPLE_INDEX = 11
+        private const val SAMPLE_FACE = 12
+        private const val SAMPLE_AREA = 13
+        private const val SAMPLE_MEMBER = 14
+        val SAMPLE_METADATA = listOf(RecipeInput.SAMPLE_INDEX, RecipeInput.SAMPLE_FACE, RecipeInput.SAMPLE_AREA, RecipeInput.SAMPLE_MEMBER)
+        val INPUTS = listOf("i", "n", "u", "t", "dt", "age", "life", "progress", "seed.pos.x", "seed.pos.y", "seed.pos.z") +
+            SAMPLE_METADATA.map { it.key }
         private val EMPTY = DoubleArray(0)
         private val CURVE_INPUTS = mapOf("u" to 0, "t" to 1)
         private const val AGE_INPUTS = 0b111 shl 5

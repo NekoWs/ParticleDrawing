@@ -83,6 +83,40 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
         }
     }
 
+    /** Parameter tables in copy order, preserving local indexing through filtered selections. */
+    class AdaptiveCopies(val parameters: List<DoubleArray>) : ProceduralSamples() {
+        private val starts = IntArray(parameters.size + 1).apply {
+            require(parameters.isNotEmpty() && parameters.size <= ParticleRecipe.MAX_RATE / 2)
+            for ((copy, row) in parameters.withIndex()) {
+                require(row.size in 2..(ParticleRecipe.MAX_RATE - this[copy]))
+                require(row.first() == 0.0 && row.last() == 1.0 && (1 until row.size).all { row[it - 1] < row[it] })
+                this[copy + 1] = this[copy] + row.size
+            }
+        }
+        override val size = starts.last()
+        private val owners = IntArray(size).apply {
+            for (copy in parameters.indices) fill(copy, starts[copy], starts[copy + 1])
+        }
+        override val descriptor: List<Any> get() = listOf(parameters.map { it.asList() })
+
+        override fun get(index: Int): ParticleSeed {
+            checkIndex(index)
+            val copy = owners[index]
+            val localIndex = index - starts[copy]
+            val values = parameters[copy]
+            return ParticleSeed(Vec3.ZERO, u = values[localIndex], localIndex = localIndex,
+                face = index, area = values.size.toDouble(), member = copy)
+        }
+    }
+
+    /** A bounded materialization of an adaptive selection used by an emission child. */
+    class AdaptiveSubset(private val seeds: List<ParticleSeed>) : ProceduralSamples() {
+        init { require(seeds.size in 1..RecipeEmission.MAX_CHILD_SEEDS) }
+        override val size: Int get() = seeds.size
+        override val descriptor: List<Any> get() = listOf(seeds)
+        override fun get(index: Int): ParticleSeed = seeds[index]
+    }
+
     /** One position table for all copies of a compose draw. */
     class Geometry(val points: List<Vec3>, val samples: Int, override val size: Int) : ProceduralSamples() {
         init {
@@ -117,8 +151,9 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
         constructor(source: ProceduralSamples, candidates: Int) : this(source, candidates, null, null)
 
         init {
-            require(source is Count || source is Geometry || source is Grid)
+            require(source is Count || source is Geometry || source is Grid || source is AdaptiveCopies)
             require(candidates in 1..ParticleRecipe.MAX_RATE && candidates % source.size == 0)
+            require(source !is AdaptiveCopies || candidates == source.size)
             if (ordinals != null) {
                 require(ordinals.isNotEmpty() && ordinals.size <= candidates)
                 var previous = -1
@@ -136,6 +171,7 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
             checkIndex(index)
             val ordinal = ordinals?.get(index) ?: index
             val seed = source[ordinal % source.size]
+            if (source is AdaptiveCopies) return seed
             return seed.copy(u = ordinal.toDouble() / maxOf(1, candidates - 1), localIndex = ordinal)
         }
 

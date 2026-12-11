@@ -132,6 +132,31 @@ class ParticleRecipeCodecTest {
         assertEquals(recipe.motion, decoded.motion)
     }
 
+    @Test fun adaptiveEmissionChildrenKeepOriginalMetadataWithoutSendingDiscardedCandidates() {
+        val row = DoubleArray(33) { it / 32.0 }
+        val source = ProceduralSamples.AdaptiveCopies(List(30_304) { row })
+        val mask = ByteArray(ProceduralSamples.Selection.maskSize(source.size))
+        val last = source.lastIndex
+        mask[last ushr 3] = (1 shl (last and 7)).toByte()
+        val sparse = ProceduralSamples.Selection.fromMask(source, source.size, 1, mask)
+        assertTrue(sparse.single().face > 1_000_000)
+        for (seeds in listOf(ProceduralSamples.AdaptiveCopies(listOf(row)), sparse)) {
+            val child = ParticleRecipe(seeds)
+            val recipe = ParticleRecipe(ParticleSampling.count(1), emissions = listOf(RecipeEmission(ParticleEvent.BIRTH, child)))
+            recipe.validate()
+            val buf = FriendlyByteBuf(Unpooled.buffer())
+            try {
+                val payload = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.UPDATE, recipe)
+                ParticleRecipePayload.STREAM_CODEC.encode(buf, payload)
+                assertTrue(buf.readableBytes() < 2_048)
+                val decoded = assertNotNull(ParticleRecipePayload.STREAM_CODEC.decode(buf).recipe)
+                assertEquals(0, buf.readableBytes())
+                decoded.validate()
+                assertEquals(seeds, decoded.emissions.single().child.seeds)
+            } finally { buf.release() }
+        }
+    }
+
     @Test fun largeComposeGeometrySendsOnePositionTableAndPreservesSeedIndices() {
         val batch = ParticleComposition.parse(
             "{ repeat 1024 as row { draw line from 0 0 0 to 2 0 0 render ribbon samples 1024 } }",

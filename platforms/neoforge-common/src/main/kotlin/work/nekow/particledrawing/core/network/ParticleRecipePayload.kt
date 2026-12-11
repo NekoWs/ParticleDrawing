@@ -9,6 +9,7 @@ import work.nekow.particledrawing.animation.recipe.ParticleProbe
 import work.nekow.particledrawing.animation.recipe.RecipeCollision
 import work.nekow.particledrawing.api.*
 import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.platform.toCore
 import work.nekow.particledrawing.platform.toMinecraft
 import java.util.UUID
@@ -111,7 +112,7 @@ data class ParticleRecipePayload(
 internal object RecipeCodec {
     fun write(buf: FriendlyByteBuf, r: ParticleRecipe) = writeLevel(buf, r, allowChildren = true)
 
-    private fun writeSeeds(buf: FriendlyByteBuf, seeds: List<ParticleSeed>) {
+    private fun writeSeeds(buf: FriendlyByteBuf, seeds: List<ParticleSeed>, allowChildren: Boolean) {
         when (seeds) {
             is ProceduralSamples.Count -> { buf.writeVarInt(COUNT_SEQUENCE); buf.writeVarInt(seeds.size); return }
             is ProceduralSamples.Range -> {
@@ -137,13 +138,31 @@ internal object RecipeCodec {
                 return
             }
             is ProceduralSamples.Selection -> {
+                if (!allowChildren && seeds.source is ProceduralSamples.AdaptiveCopies) {
+                    writeAdaptiveSubset(buf, seeds)
+                    return
+                }
                 buf.writeVarInt(SELECTION_SEQUENCE)
-                writeSeeds(buf, seeds.source)
+                writeSeeds(buf, seeds.source, allowChildren)
                 buf.writeVarInt(seeds.candidates)
                 buf.writeVarInt(seeds.size)
                 // An unfiltered/tiled source needs no mask. The bitset bounds even dense
                 // selections to one bit per candidate, leaving positions procedural.
                 if (seeds.size < seeds.candidates) buf.writeBytes(checkNotNull(seeds.mask()))
+                return
+            }
+            is ProceduralSamples.AdaptiveSubset -> {
+                writeAdaptiveSubset(buf, seeds)
+                return
+            }
+            is ProceduralSamples.AdaptiveCopies -> {
+                buf.writeVarInt(ADAPTIVE_COPY_SEQUENCE)
+                buf.writeVarInt(seeds.size)
+                buf.writeVarInt(seeds.parameters.size)
+                for (row in seeds.parameters) {
+                    buf.writeVarInt(row.size)
+                    row.forEach { buf.writeDouble(it) }
+                }
                 return
             }
             is ProceduralSamples.Geometry -> {
@@ -177,8 +196,20 @@ internal object RecipeCodec {
         }
     }
 
+    private fun writeAdaptiveSubset(buf: FriendlyByteBuf, seeds: List<ParticleSeed>) {
+        buf.writeVarInt(ADAPTIVE_SUBSET_SEQUENCE)
+        buf.writeVarInt(seeds.size)
+        for (seed in seeds) {
+            buf.writeDouble(seed.u)
+            buf.writeVarInt(seed.localIndex)
+            buf.writeVarInt(seed.area.toInt())
+            buf.writeVarInt(seed.face)
+            buf.writeVarInt(seed.member)
+        }
+    }
+
     private fun writeLevel(buf: FriendlyByteBuf, r: ParticleRecipe, allowChildren: Boolean) {
-        writeSeeds(buf, r.seeds)
+        writeSeeds(buf, r.seeds, allowChildren)
         buf.writeVarInt(r.rate); buf.writeVarInt(r.interval); buf.writeVarInt(r.lifetime); buf.writeVarInt(r.maxAlive)
         buf.writeVarInt(r.emitFromTick); buf.writeVarInt(r.emitUntilTick)
         buf.writeBoolean(r.follow)
@@ -243,7 +274,7 @@ internal object RecipeCodec {
     private fun readSeeds(buf: FriendlyByteBuf, allowChildren: Boolean, selectionSource: Boolean = false): List<ParticleSeed> {
         val kind = buf.readVarInt()
         if (selectionSource) requireLocalized(
-            kind == COUNT_SEQUENCE || kind == GRID_SEQUENCE || kind == GEOMETRY_SEQUENCE,
+            kind == COUNT_SEQUENCE || kind == GRID_SEQUENCE || kind == GEOMETRY_SEQUENCE || kind == ADAPTIVE_COPY_SEQUENCE,
         ) { translation("error.packet.recipe_size") }
         val max = if (allowChildren) ParticleRecipe.MAX_SEEDS else RecipeEmission.MAX_CHILD_SEEDS
         val sequence = when (kind) {
@@ -265,7 +296,10 @@ internal object RecipeCodec {
                 val source = readSeeds(buf, allowChildren, selectionSource = true) as ProceduralSamples
                 val candidates = count(buf, ParticleRecipe.MAX_RATE)
                 val size = count(buf, candidates)
-                requireLocalized(size > 0 && candidates % source.size == 0) { translation("error.packet.recipe_size") }
+                requireLocalized(size > 0 && candidates % source.size == 0 &&
+                    (source !is ProceduralSamples.AdaptiveCopies || candidates == source.size)) {
+                    translation("error.packet.recipe_size")
+                }
                 if (size == candidates) ProceduralSamples.Selection(source, candidates)
                 else {
                     val bytes = ProceduralSamples.Selection.maskSize(candidates)
@@ -274,6 +308,24 @@ internal object RecipeCodec {
                     buf.readBytes(mask)
                     ProceduralSamples.Selection.fromMask(source, candidates, size, mask)
                 }
+            }
+            ADAPTIVE_SUBSET_SEQUENCE -> readAdaptiveSubset(buf)
+            ADAPTIVE_COPY_SEQUENCE -> {
+                val size = count(buf, if (allowChildren) ParticleRecipe.MAX_RATE else max)
+                val copies = count(buf, minOf(size / 2, buf.readableBytes() / (1 + 2 * Double.SIZE_BYTES)))
+                requireLocalized(copies > 0) { translation("error.packet.recipe_size") }
+                var remaining = size
+                val parameters = List(copies) { copy ->
+                    val rowSize = count(buf, minOf(remaining - 2 * (copies - copy - 1), buf.readableBytes() / Double.SIZE_BYTES))
+                    requireLocalized(rowSize >= 2) { translation("error.packet.recipe_size") }
+                    remaining -= rowSize
+                    val row = DoubleArray(rowSize) { buf.readDouble() }
+                    requireLocalized(row.first() == 0.0 && row.last() == 1.0 &&
+                        (1 until rowSize).all { row[it - 1] < row[it] }) { translation("error.packet.recipe_size") }
+                    row
+                }
+                requireLocalized(remaining == 0) { translation("error.packet.recipe_size") }
+                ProceduralSamples.AdaptiveCopies(parameters)
             }
             GEOMETRY_SEQUENCE -> {
                 val size = count(buf, if (allowChildren) ParticleRecipe.MAX_RATE else max)
@@ -304,6 +356,24 @@ internal object RecipeCodec {
             val member = if (metadata and 16 != 0) buf.readVarInt() else -1
             ParticleSeed(position, color, u, normal, uv, localIndex, face, boundary, area, member)
         }
+    }
+
+    private fun readAdaptiveSubset(buf: FriendlyByteBuf): ProceduralSamples.AdaptiveSubset {
+        val size = count(buf, minOf(RecipeEmission.MAX_CHILD_SEEDS, buf.readableBytes() / (Double.SIZE_BYTES + 4)))
+        requireLocalized(size > 0) { translation("error.packet.recipe_size") }
+        var previous = -1
+        val seeds = List(size) {
+            val u = buf.readDouble()
+            val localIndex = count(buf, ParticleRecipe.MAX_RATE - 1)
+            val localCount = count(buf, ParticleRecipe.MAX_RATE)
+            val ordinal = count(buf, ParticleRecipe.MAX_RATE - 1)
+            val copy = count(buf, ParticleRecipe.MAX_RATE / 2 - 1)
+            requireLocalized(u in 0.0..1.0 && localCount >= 2 && localIndex < localCount &&
+                ordinal > previous && ordinal >= localIndex) { translation("error.packet.recipe_size") }
+            previous = ordinal
+            ParticleSeed(Vec3.ZERO, u = u, localIndex = localIndex, face = ordinal, area = localCount.toDouble(), member = copy)
+        }
+        return ProceduralSamples.AdaptiveSubset(seeds)
     }
 
     private fun readLevel(buf: FriendlyByteBuf, allowChildren: Boolean): ParticleRecipe {
@@ -433,6 +503,8 @@ internal object RecipeCodec {
     private const val CURVE_SEQUENCE = -4
     private const val GEOMETRY_SEQUENCE = -5
     private const val SELECTION_SEQUENCE = -6
+    private const val ADAPTIVE_COPY_SEQUENCE = -7
+    private const val ADAPTIVE_SUBSET_SEQUENCE = -8
 
     private fun count(buf: FriendlyByteBuf, max: Int) = buf.readVarInt().also { requireLocalized(it in 0..max) { translation("error.packet.recipe_size") } }
 }

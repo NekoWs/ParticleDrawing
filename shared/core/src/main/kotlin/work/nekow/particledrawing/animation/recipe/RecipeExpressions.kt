@@ -78,7 +78,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 dependencies = dependencies or (letDependencies[reference] ?: when (reference) {
                     "t" -> TIME_LET
                     "i", "u", "life", "seed.pos.x", "seed.pos.y", "seed.pos.z" -> SAMPLE_LET
-                    else -> LIVE_LET
+                    else -> if (RecipeInput.byKey[reference] in RecipeNumericProgram.SAMPLE_METADATA) SAMPLE_LET else LIVE_LET
                 })
             }
             letDependencies[binding] = dependencies
@@ -438,7 +438,8 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     internal val numeric: RecipeNumericProgram? by lazy(LazyThreadSafetyMode.NONE) {
         if (!preferFast || fast != null || recipe.phases != null || recipe.motion.isEmpty() ||
             recipe.birth != recipe.motion || recipe.where.trim() != "true" || recipe.kill.trim() != "false" ||
-            recipe.probes.isNotEmpty() || externalInputs.isNotEmpty() || recipe.emitterUpdate.isNotEmpty()) {
+            recipe.probes.isNotEmpty() || externalInputs.any { it !in RecipeNumericProgram.SAMPLE_METADATA } ||
+            recipe.emitterUpdate.isNotEmpty()) {
             null
         } else {
             RecipeNumericProgram.compile(particleLets.map {
@@ -695,22 +696,29 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     /** Pure birth-time predicate evaluated over candidates, not installed in the particle runtime. */
     internal class ComposePredicate(
-        definitions: Map<String, String>, predicate: String, position: String,
+        definitions: Map<String, String>, predicate: String, position: String, copyParameters: Boolean = false,
     ) {
         private val evaluation = ComposeEvaluation(
             definitions, predicate, "compose where",
-            COMPOSE_SEED.toSet() + COMPOSE_ORDINAL + COMPOSE_PARAMETER, position,
+            COMPOSE_SEED.toSet() + COMPOSE_ORDINAL + COMPOSE_PARAMETER +
+                if (copyParameters) COMPOSE_COPY_METADATA.values else emptyList(), timeVia = position,
         )
         private val ordinal = evaluation.slot(COMPOSE_ORDINAL)
         private val parameter = evaluation.slot(COMPOSE_PARAMETER)
         private val xyz = COMPOSE_SEED.map(evaluation::slot).toIntArray()
-        private val readsSeed = xyz.any { it >= 0 }
+        private val localIndex = evaluation.slot(COMPOSE_COPY_METADATA.getValue("sample.index"))
+        private val localCount = evaluation.slot(COMPOSE_COPY_METADATA.getValue("sample.area"))
+        private val copyOrdinal = evaluation.slot(COMPOSE_COPY_METADATA.getValue("sample.member"))
+        private val readsSeed = xyz.any { it >= 0 } || localIndex >= 0 || localCount >= 0 || copyOrdinal >= 0
 
         fun test(index: Int, source: List<ParticleSeed>): Boolean {
             evaluation.set(ordinal, index.toDouble())
             if (parameter >= 0 || readsSeed) {
                 val seed = source[index % source.size]
                 evaluation.set(parameter, seed.u)
+                evaluation.set(localIndex, seed.localIndex.toDouble())
+                evaluation.set(localCount, seed.area)
+                evaluation.set(copyOrdinal, seed.member.toDouble())
                 evaluation.set(xyz[0], seed.position.x)
                 evaluation.set(xyz[1], seed.position.y)
                 evaluation.set(xyz[2], seed.position.z)
@@ -727,18 +735,30 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
     }
 
     /** Evaluates the authored local curve before offsets and transforms at its initial clock. */
-    internal class ComposeCurveProbe(definitions: Map<String, String>, expression: String) {
+    internal class ComposeCurveProbe(
+        definitions: Map<String, String>, expression: String, counts: Map<String, Int> = emptyMap(),
+    ) {
         private val evaluation = ComposeEvaluation(
-            definitions, expression, "compose max_gap", setOf(COMPOSE_PARAMETER), vector = true,
+            definitions, expression, "compose max_gap", setOf(COMPOSE_PARAMETER, COMPOSE_COPY) + counts.keys, vector = true, curve = true,
         )
         internal val usesNumericProbe: Boolean get() = evaluation.usesNumeric
         private val parameter = evaluation.slot(COMPOSE_PARAMETER)
 
+        private val copy = evaluation.slot(COMPOSE_COPY)
+        val readsCopy: Boolean get() = copy >= 0
+        val copyDependent = readsCopy || counts.keys.any { evaluation.slot(it) >= 0 }
+
+        init {
+            for ((name, value) in counts) evaluation.set(evaluation.slot(name), value.toDouble())
+        }
+
+        fun selectCopy(ordinal: Int) = evaluation.set(copy, ordinal.toDouble())
+
         fun point(u: Double): work.nekow.particledrawing.math.Vec3 = formulaAt("compose max_gap") {
             evaluation.set(parameter, u)
             val value = evaluation.evaluate()
-            require(value is Vec3 && value.x.toFloat().isFinite() && value.y.toFloat().isFinite() && value.z.toFloat().isFinite()) {
-                "compose max_gap: curve must produce a finite vec3"
+            requireLocalized(value is Vec3 && value.x.toFloat().isFinite() && value.y.toFloat().isFinite() && value.z.toFloat().isFinite()) {
+                translation("error.compose.max_gap_vector")
             }
             work.nekow.particledrawing.math.Vec3(value.x, value.y, value.z)
         }
@@ -746,7 +766,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     private class ComposeEvaluation(
         definitions: Map<String, String>, source: String, field: String,
-        inputs: Set<String>, timeVia: String? = null, private val vector: Boolean = false,
+        inputs: Set<String>, timeVia: String? = null, private val vector: Boolean = false, curve: Boolean = false,
     ) {
         private val values = ExpressionValues()
         private val ctx = ScriptRuntime.ProcessCtx(0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, values.named)
@@ -763,10 +783,13 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             fun parse(expression: String): Pair<Node, Set<String>> {
                 val node = parseFormula(expression, emptyList())
                 val references = linkedSetOf<String>()
-                require(visitFormula(node, { it in definitions || it in inputs || it == "t" },
-                    references = references, bind = values::slot)) {
-                    "$field: unseeded randomness cannot be sampled"
-                }
+                val deterministic = visitFormula(node, { name ->
+                    requireLocalized(!curve || name !in setOf("sample.index", "i", "n")) {
+                        translation("error.compose.max_gap_sample")
+                    }
+                    name in definitions || name in inputs || name == "t"
+                }, references = references, bind = values::slot, forbidRandom = curve)
+                require(deterministic) { "$field: unseeded randomness cannot be sampled" }
                 return node to references
             }
             val root = formulaAt(field) {
@@ -830,6 +853,10 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     companion object {
         internal const val COMPOSE_ORDINAL = "__pdCandidate"
+        internal const val COMPOSE_COPY = "__pdProbeCopy"
+        internal val COMPOSE_COPY_METADATA = mapOf(
+            "sample.index" to "__pdLocalIndex", "sample.area" to "__pdLocalCount", "sample.member" to "__pdCopyOrdinal",
+        )
         internal const val COMPOSE_PARAMETER = "__pdParameter"
         internal val COMPOSE_SEED = listOf("__pdSeedX", "__pdSeedY", "__pdSeedZ")
         /** let 可以留向量/矩阵，给后面的公式按分量用；其它类型不能继续参与算术。 */
@@ -906,6 +933,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
             used: MutableSet<RecipeInput>? = null,
             references: MutableSet<String>? = null,
             bind: ((String) -> Int)? = null,
+            forbidRandom: Boolean = false,
         ): Boolean {
             var deterministic = true
             fun visit(node: Node) {
@@ -927,6 +955,9 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                     is CallNode -> {
                         val callee = node.callee as? VarNode
                         requireLocalized(callee != null) { translation("error.expression.math_call") }
+                        requireLocalized(!forbidRandom || callee.name !in setOf("random", "rand", "rand01")) {
+                            translation("error.compose.max_gap_random")
+                        }
                         requireLocalized(callee.name in FUNCTIONS) { translation("error.expression.unknown_function", callee.name) }
                         coordinateConstructorArityError(callee.name, node.args.size)?.let {
                             throw ScriptException(it, node.line, node.col)
@@ -934,7 +965,15 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                         if (callee.name == "random" || callee.name == "rand" && node.args.isEmpty()) deterministic = false
                         node.args.forEach(::visit)
                     }
-                    is MethodNode -> { requireLocalized(node.method in METHODS) { translation("error.expression.unsupported_method", node.method) }; visit(node.obj); node.args.forEach(::visit) }
+                    is MethodNode -> {
+                        requireLocalized(!forbidRandom || node.obj.memberPath() != "math" ||
+                            node.method !in setOf("random", "rand", "rand01")) {
+                            translation("error.compose.max_gap_random")
+                        }
+                        requireLocalized(node.method in METHODS) { translation("error.expression.unsupported_method", node.method) }
+                        visit(node.obj)
+                        node.args.forEach(::visit)
+                    }
                     else -> throw LocalizedArgumentException(translation("error.expression.math_only"))
                 }
             }

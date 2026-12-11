@@ -9,6 +9,8 @@ import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleSeed
 import work.nekow.particledrawing.api.ProceduralSamples
+import work.nekow.particledrawing.i18n.LocalizedArgumentException
+import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
 
 /** Authoring layer for grouped draws. The runtime receives ordinary sampled particle recipes. */
@@ -52,9 +54,13 @@ object ParticleComposition {
             val adaptive = figure?.isAdaptiveCurve == true
             if (adaptive) definitions.remove(RecipeExpressions.COMPOSE_PARAMETER)
             definitions[WHERE_POSITION] = selection.position
-            val matches = RecipeExpressions.ComposePredicate(definitions, selection.condition, WHERE_POSITION)
-            // Adaptive candidates store the original ordinal and exact parameter in seed metadata.
-            if (adaptive) return candidates.filterIndexed { index, _ -> selected(matches, index, candidates) }
+            val copyParameters = figure?.hasCopyParameters == true
+            if (copyParameters) {
+                definitions.replaceAll { _, expression -> RecipeExpressions.COMPOSE_COPY_METADATA[expression] ?: expression }
+            }
+            val matches = RecipeExpressions.ComposePredicate(definitions, selection.condition, WHERE_POSITION, copyParameters)
+            // Uniform adaptive candidates are explicit seeds. The per-copy table can retain its selection mask.
+            if (adaptive && !copyParameters) return candidates.filterIndexed { index, _ -> selected(matches, index, candidates) }
             val source = if (candidates is ProceduralSamples.Selection) candidates.source else candidates as ProceduralSamples
             val mask = ByteArray(ProceduralSamples.Selection.maskSize(count))
             var kept = 0
@@ -351,14 +357,13 @@ object ParticleComposition {
             for (statement in scopes.last().statements) {
                 when (statement) {
                     is Draw -> {
-                        val parameters = statement.maxGap?.let { gap ->
-                            adaptiveParameters(statement, scopes, copies, gap)
-                        }
-                        val draw = if (parameters == null) statement else statement.copy(samples = parameters.size)
-                        val count = product(copies, draw.samples)
+                        val adaptive = statement.maxGap?.let { gap -> adaptiveParameters(statement, scopes, copies, gap) }
+                        val draw = if (adaptive is AdaptiveParameters.Shared) statement.copy(samples = adaptive.values.size) else statement
+                        val count = if (adaptive is AdaptiveParameters.PerCopy) adaptive.values.sumOf { it.size }
+                            else product(copies, draw.samples)
                         total += count
                         if (total > MAX_SAMPLES) bad("total samples exceed $MAX_SAMPLES")
-                        batches += Lowering(draw).lower(scopes, count, parameters)
+                        batches += Lowering(draw).lower(scopes, count, copies, adaptive)
                     }
                     is Repeat -> visit(scopes + Scope(statement, statement.body), product(copies, statement.count))
                     else -> Unit
@@ -366,31 +371,69 @@ object ParticleComposition {
             }
         }
 
-        private fun adaptiveParameters(draw: Draw, scopes: List<Scope>, copies: Int, gap: Double): List<Double> {
-            val limit = minOf(ParticleRecipe.MAX_SEEDS, MAX_SAMPLES - total) / copies
-            if (limit < 2) bad("max_gap requires at least two samples per copy")
+        private fun adaptiveParameters(draw: Draw, scopes: List<Scope>, copies: Int, gap: Double): AdaptiveParameters {
             val parameter = RecipeExpressions.COMPOSE_PARAMETER
             val symbols = linkedMapOf("sample.u" to parameter, "time.deltaTicks" to "1")
             val definitions = linkedMapOf<String, String>()
-            fun bind(lets: List<Let>) {
-                for ((name, value) in lets) {
-                    val local = "__pdProbe${definitions.size}"
-                    definitions[local] = expr(value, symbols)
-                    symbols[name] = local
-                }
+            val counts = linkedMapOf<String, Int>()
+            fun bind(formula: String): String = "__pdProbe${definitions.size}".also { definitions[it] = formula }
+            fun bindLets(lets: List<Let>) {
+                for ((name, value) in lets) symbols[name] = bind(expr(value, symbols))
             }
+            var stride = copies
             for (scope in scopes) {
                 scope.repeat?.let { copy ->
-                    for (member in listOf("index", "u", "count")) symbols["${copy.name}.$member"] = "__pdCopy"
+                    stride /= copy.count
+                    val count = "__pdProbeCount${counts.size}".also { counts[it] = copy.count }
+                    copy.bindSymbols(symbols, RecipeExpressions.COMPOSE_COPY, stride, ::bind, count)
                 }
-                bind(scope.statements.filterIsInstance<Let>())
+                bindLets(scope.statements.filterIsInstance<Let>())
             }
-            bind(draw.body.filterIsInstance<Let>())
-            val probe = RecipeExpressions.ComposeCurveProbe(definitions, expr(draw.arguments.single(), symbols))
-            val cache = hashMapOf<Double, Vec3>()
+            bindLets(draw.body.filterIsInstance<Let>())
+            val probe = RecipeExpressions.ComposeCurveProbe(definitions, expr(draw.arguments.single(), symbols), counts)
+            val remaining = MAX_SAMPLES - total
+            if (probe.copyDependent && !draw.ribbon) {
+                if (remaining / copies < 2) bad("total samples exceed $MAX_SAMPLES")
+                var budget = remaining
+                return AdaptiveParameters.PerCopy(List(copies) { copy ->
+                    val limit = budget - 2 * (copies - copy - 1)
+                    probe.selectCopy(copy)
+                    uniformParameters(probe, limit, gap, composeBudget = true).toDoubleArray().also { budget -= it.size }
+                })
+            }
+
+            val limit = minOf(ParticleRecipe.MAX_SEEDS, remaining) / copies
+            if (limit < 2) throw LocalizedArgumentException(translation("error.compose.max_gap_minimum"))
+            if (!probe.readsCopy) return AdaptiveParameters.Shared(uniformParameters(probe, limit, gap))
+
+            val parameters = AdaptiveCurveParameters.initial(limit)
+            val caches = Array(copies) { HashMap<Double, Vec3>() }
+            val limited = AdaptiveCurveParameters.refineByLength(parameters, limit, gap) { lo, hi ->
+                var longest = 0.0
+                for (copy in 0 until copies) {
+                    probe.selectCopy(copy)
+                    val cache = caches[copy]
+                    longest = maxOf(longest, AdaptiveCurveParameters.estimateLength(lo, hi) { u ->
+                        cache.getOrPut(u) { probe.point(u) }
+                    })
+                }
+                longest
+            }
+            return AdaptiveParameters.Shared(finishParameters(parameters, limited, limit))
+        }
+
+        private fun uniformParameters(
+            probe: RecipeExpressions.ComposeCurveProbe, limit: Int, gap: Double, composeBudget: Boolean = false,
+        ): List<Double> {
+            val cache = HashMap<Double, Vec3>()
             val parameters = AdaptiveCurveParameters.initial(limit)
             val limited = AdaptiveCurveParameters.refine(parameters, limit, gap) { u -> cache.getOrPut(u) { probe.point(u) } }
-            if (limited) bad("max_gap cannot be met within $limit samples per copy")
+            if (limited && composeBudget) bad("total samples exceed $MAX_SAMPLES")
+            return finishParameters(parameters, limited, limit)
+        }
+
+        private fun finishParameters(parameters: MutableList<Double>, limited: Boolean, limit: Int): List<Double> {
+            if (limited) throw LocalizedArgumentException(translation("error.compose.max_gap_limit", limit))
             parameters.sort()
             return parameters
         }
@@ -401,6 +444,23 @@ object ParticleComposition {
         }
     }
 
+    private sealed interface AdaptiveParameters {
+        data class Shared(val values: List<Double>) : AdaptiveParameters
+        data class PerCopy(val values: List<DoubleArray>) : AdaptiveParameters
+    }
+
+    private fun Repeat.bindSymbols(
+        symbols: MutableMap<String, String>, copyOrdinal: String, stride: Int, bind: (String) -> String,
+        countExpression: String = count.toString(),
+    ): String {
+        val index = bind("mod(floor($copyOrdinal/$stride),$count)")
+        val progress = bind("$index/" + if (along) count else maxOf(1, count - 1))
+        symbols["$name.index"] = index
+        symbols["$name.u"] = progress
+        symbols["$name.count"] = countExpression
+        return progress
+    }
+
     private class Lowering(private val draw: Draw) {
         private val definitions = linkedMapOf<String, String>()
         private val outputs = linkedMapOf<String, String>()
@@ -409,15 +469,18 @@ object ParticleComposition {
         private val symbols = linkedMapOf("time.ms" to "t", "time.s" to "(t/1000)")
         private lateinit var u: String
 
-        fun lower(path: List<Scope>, count: Int, parameters: List<Double>?): Batch {
+        fun lower(path: List<Scope>, count: Int, copies: Int, parameters: AdaptiveParameters?): Batch {
+            val perCopy = parameters is AdaptiveParameters.PerCopy
             // A filtered draw schedules a compact list but its u metadata still encodes
             // the original draw-wide ordinal. Keep the runtime on the same numeric path.
             val ordinal = when {
+                perCopy -> temp("sample.face")
                 draw.where == null -> "i"
                 parameters != null -> temp("sample.index")
                 else -> temp("round(u*${maxOf(1, count - 1)})")
             }
-            val sample = temp("mod($ordinal," + draw.samples + ")")
+            val sample = if (perCopy) temp("sample.index") else temp("mod($ordinal,${draw.samples})")
+            if (perCopy) symbols["i"] = ordinal
             u = if (parameters == null) temp("$sample/" + maxOf(1, draw.samples - 1)) else {
                 symbols["time.deltaTicks"] = "1"
                 RecipeExpressions.COMPOSE_PARAMETER.also { definitions[it] = "u" }
@@ -425,19 +488,16 @@ object ParticleComposition {
             symbols["sample.index"] = sample
             symbols["sample.ordinal"] = sample
             symbols["sample.u"] = u
-            symbols["sample.count"] = draw.samples.toString()
-            var stride = count
+            symbols["sample.count"] = if (perCopy) temp("sample.area") else draw.samples.toString()
+            val copyOrdinal = if (perCopy) temp("sample.member") else ordinal
+            var stride = if (perCopy) copies else count
             var guide: Guide? = null
             val looks = mutableListOf<Pair<Look, Map<String, String>>>()
             for (scope in path) {
                 val copy = scope.repeat
                 val frame = if (copy != null) {
                     stride /= copy.count
-                    val idx = temp("mod(floor($ordinal/$stride)," + copy.count + ")")
-                    val progress = temp("$idx/" + if (copy.along) copy.count else maxOf(1, copy.count - 1))
-                    symbols[copy.name + ".index"] = idx
-                    symbols[copy.name + ".u"] = progress
-                    symbols[copy.name + ".count"] = copy.count.toString()
+                    val progress = copy.bindSymbols(symbols, copyOrdinal, stride, ::temp)
                     if (copy.along) {
                         val phase = copy.phase?.let { expr(it, symbols) }
                         Frame(guide ?: bad("'along path' requires an ancestor path declaration"),
@@ -510,7 +570,11 @@ object ParticleComposition {
             }
             outputs["pos"] = position
             outputs["color.a"]?.let { outputs["color.a"] = "clamp(${temp(it)},0,1)" }
-            val figure = if (parameters == null) draw.figure else ComposeFigure.adaptiveCurve(draw.kind, parameters)
+            val figure = when (parameters) {
+                is AdaptiveParameters.Shared -> ComposeFigure.adaptiveCurve(draw.kind, parameters.values)
+                is AdaptiveParameters.PerCopy -> ComposeFigure.adaptiveCopies(draw.kind, parameters.values)
+                null -> draw.figure
+            }
             return Batch(count, if (draw.ribbon) draw.samples else 0, definitions, outputs, appearance, figure, draw.samples, where)
         }
 

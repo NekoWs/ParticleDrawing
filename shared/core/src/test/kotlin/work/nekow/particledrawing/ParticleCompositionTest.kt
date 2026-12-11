@@ -405,7 +405,11 @@ class ParticleCompositionTest {
         for (gap in listOf("0", "-1", "1e999", "0x1p2", "NaN")) {
             assertFailsWith<IllegalArgumentException> { batch("{ draw curve vec3(0) render points max_gap $gap }") }
         }
-        for (term in listOf("sample.index", "sample.ordinal", "sample.count", "world.pos.x", "row.index", "random()")) {
+        val invalid = listOf(
+            "sample.index", "sample.ordinal", "sample.count", "world.pos.x",
+            "random()", "rand(1)", "rand01()", "math.random()", "math.rand(1)",
+        )
+        for (term in invalid) {
             assertFailsWith<IllegalArgumentException> {
                 batch("{ repeat 2 as row { let v = $term; draw curve vec3(v,0,0) render points max_gap 0.2 } }")
             }
@@ -421,6 +425,17 @@ class ParticleCompositionTest {
         val prefix = "{ draw curve vec3(0) render points "
         assertEquals(prefix.length to listOf("samples", "max_gap"), ParticleComposition.completion(prefix))
         assertEquals(prefix.length to listOf("max_gap"), ParticleComposition.completion(prefix + "ma"))
+    }
+
+    @Test
+    fun copyDependentAdaptivePointsCanExceedThePerCurveLimitInAggregate() {
+        val points = batch("{ repeat 2000 as row { draw curve vec3(row.count * 0, 0, 0) render points max_gap 1; } }")
+        val seeds = points.resolveSeeds { error("pointset not expected") }
+        assertEquals(66_000, seeds.size)
+        assertEquals(0.0, seeds[65_967].u)
+        assertEquals(1.0, seeds.last().u)
+        assertEquals(32, seeds.last().localIndex)
+        assertEquals(1999, seeds.last().member)
     }
 
     @Test
