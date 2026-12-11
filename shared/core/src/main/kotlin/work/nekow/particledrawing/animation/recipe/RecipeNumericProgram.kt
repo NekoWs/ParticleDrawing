@@ -25,6 +25,7 @@ internal class RecipeNumericKernel(
     val groupSize: Int,
     val groupStride: Int,
     val sampleSize: Int,
+    val scratchSize: Int,
     val inputMask: Int,
 )
 
@@ -33,7 +34,8 @@ internal class RecipeNumericProgram(internal val kernel: RecipeNumericKernel) {
     class Sample(val owner: Any, val values: DoubleArray)
 
     private val owner = Any()
-    private val inputs = DoubleArray(INPUTS.size).also { it[4] = 1.0 }
+    // Split update blocks can pass let values through the tail of the runtime's input array.
+    private val inputs = DoubleArray(INPUTS.size + kernel.scratchSize).also { it[4] = 1.0 }
     private val shared = DoubleArray(kernel.sharedSize)
     private val group = DoubleArray(kernel.groupSize)
     private var lastTime = Double.NaN

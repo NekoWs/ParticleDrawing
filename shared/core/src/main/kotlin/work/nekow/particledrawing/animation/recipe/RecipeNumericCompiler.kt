@@ -11,7 +11,7 @@ import java.lang.invoke.MethodHandles
 
 /**
  * Lowers the statically typed subset of recipe math to JVM instructions. A vector is three
- * double locals, so component extraction and vector arithmetic allocate no script objects.
+ * doubles, so component extraction and vector arithmetic allocate no script objects.
  * Unhandled expressions stay on the interpreter, with the same parser and validation.
  */
 internal class RecipeNumericCompiler(
@@ -25,6 +25,9 @@ internal class RecipeNumericCompiler(
     private fun interface Operand {
         fun load(code: MethodVisitor)
     }
+    private class Local(private val slot: Int) : Operand {
+        override fun load(code: MethodVisitor) = code.visitVarInsn(DLOAD, slot)
+    }
     private data class Value(val shape: Shape, val parts: List<Operand>) {
         fun load(code: MethodVisitor) = parts.single().load(code)
     }
@@ -37,6 +40,7 @@ internal class RecipeNumericCompiler(
     private var sharedSlots = 0
     private var groupSlots = 0
     private var sampleSlots = 0
+    private var scratchSlots = 0
     private var inputMask = 0
 
     fun compileCurve(node: Node): RecipeNumericStage? = compiling {
@@ -57,6 +61,14 @@ internal class RecipeNumericCompiler(
         }
         val bindingStrides = scopesBySampleIndex()
         val groupStride = bindingStrides.values.filter { it > 1 }.fold(0, ::gcd)
+        val updateLocals = linkedMapOf<String, Value>()
+        fun spillUpdateLocals() {
+            for ((name, value) in updateLocals) {
+                bindings[name] = update.save(value, INPUTS, RecipeNumericProgram.INPUTS.size + scratchSlots)
+                scratchSlots += value.shape.width
+            }
+            updateLocals.clear()
+        }
         for ((name, node, defaultScope) in lets) {
             val scope = if (groupStride > 1 && bindingStrides.getValue(name) > 1) Scope.GROUP else defaultScope
             val stage = when (scope) {
@@ -65,14 +77,18 @@ internal class RecipeNumericCompiler(
                 Scope.SAMPLE -> sample
                 Scope.UPDATE -> update
             }
+            stage.beginExpression(cost(node)) {
+                if (scope == Scope.UPDATE) spillUpdateLocals()
+            }
             val value = stage.expression(node)
             bindings[name] = when (scope) {
                 Scope.SHARED -> stage.save(value, SHARED, sharedSlots).also { sharedSlots += value.shape.width }
                 Scope.GROUP -> stage.save(value, GROUP, groupSlots).also { groupSlots += value.shape.width }
                 Scope.SAMPLE -> stage.save(value, SAMPLE, sampleSlots).also { sampleSlots += value.shape.width }
-                Scope.UPDATE -> value
+                Scope.UPDATE -> update.keepLocal(value).also { updateLocals[name] = it }
             }
         }
+        update.beginExpression(outputs.sumOf { cost(it.runner.node) }, ::spillUpdateLocals)
         val pending = ArrayList<Pair<Int, Operand>>()
         for (group in outputs) {
             val value = update.expression(group.runner.node)
@@ -88,7 +104,7 @@ internal class RecipeNumericCompiler(
         for ((register, part) in pending) update.store(OUTPUTS, register, part)
         RecipeNumericKernel(
             shared.finish(), group.finish(), sample.finish(), update.finish(),
-            sharedSlots, groupSlots, groupStride, sampleSlots, inputMask,
+            sharedSlots, groupSlots, groupStride, sampleSlots, scratchSlots, inputMask,
         )
     }
 
@@ -137,11 +153,25 @@ internal class RecipeNumericCompiler(
 
     private fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
 
+    // Limit the estimated locals and control flow in each method. A single indivisible
+    // expression can still exceed the host's bytecode budget and use the interpreter.
+    private fun cost(node: Node): Int = when (node) {
+        is UnaryNode -> 2 + cost(node.operand)
+        is BinaryNode -> 3 + cost(node.left) + cost(node.right)
+        is TernaryNode -> 8 + cost(node.cond) + cost(node.thenExpr) + cost(node.elseExpr)
+        is CompNode -> 1 + cost(node.target)
+        is CallNode -> 3 + node.args.sumOf(::cost)
+        is MethodNode -> 6 + cost(node.obj) + node.args.sumOf(::cost)
+        else -> 1
+    }
+
     private inner class Stage {
         private val writer = ClassWriter(ClassWriter.COMPUTE_FRAMES or ClassWriter.COMPUTE_MAXS)
         private var nextLocal = OUTPUTS + 1
         private var empty = true
-        private val code: MethodVisitor
+        private var blockCost = 0
+        private var blockCount = 0
+        private var code: MethodVisitor
 
         init {
             writer.visit(V21, ACC_FINAL or ACC_SUPER, KERNEL, null, "java/lang/Object", arrayOf(STAGE))
@@ -153,17 +183,41 @@ internal class RecipeNumericCompiler(
                 visitMaxs(0, 0)
                 visitEnd()
             }
-            code = writer.visitMethod(ACC_PUBLIC, "run", "([D[D[D[D[D)V", null, null)
-            code.visitCode()
+            code = openBlock()
+        }
+
+        fun beginExpression(cost: Int, beforeSplit: () -> Unit) {
+            if (blockCost > 0 && blockCost + cost > MAX_BLOCK_COST) {
+                beforeSplit()
+                endMethod(code)
+                code = openBlock()
+                nextLocal = OUTPUTS + 1
+                blockCost = 0
+            }
+            blockCost += cost
+        }
+
+        private fun openBlock(): MethodVisitor =
+            writer.visitMethod(ACC_PRIVATE or ACC_STATIC, "block${blockCount++}", RUN_DESCRIPTOR, null, null).also { it.visitCode() }
+
+        private fun endMethod(method: MethodVisitor) {
+            method.visitInsn(RETURN)
+            method.visitMaxs(0, 0)
+            method.visitEnd()
         }
 
         fun finish(): RecipeNumericStage {
             if (empty) return NO_STAGE
             val emissionStart = ParticlePerf.start()
             val bytecode = try {
-                code.visitInsn(RETURN)
-                code.visitMaxs(0, 0)
-                code.visitEnd()
+                endMethod(code)
+                val entry = writer.visitMethod(ACC_PUBLIC, "run", RUN_DESCRIPTOR, null, null)
+                entry.visitCode()
+                for (block in 0 until blockCount) {
+                    for (array in INPUTS..OUTPUTS) entry.visitVarInsn(ALOAD, array + 1)
+                    entry.visitMethodInsn(INVOKESTATIC, KERNEL, "block$block", RUN_DESCRIPTOR, false)
+                }
+                endMethod(entry)
                 writer.visitEnd()
                 writer.toByteArray()
             } finally {
@@ -189,6 +243,10 @@ internal class RecipeNumericCompiler(
         fun save(value: Value, array: Int, start: Int): Value = Value(value.shape, value.parts.mapIndexed { i, part ->
             store(array, start + i, part)
             arrayElement(array, start + i)
+        })
+
+        fun keepLocal(value: Value): Value = Value(value.shape, value.parts.map { part ->
+            if (part is Local) part else emitValue { part.load(code) }
         })
 
         fun expression(node: Node): Value = when (node) {
@@ -234,12 +292,7 @@ internal class RecipeNumericCompiler(
             val right = expression(node.right)
             val comparison = COMPARISONS[node.op]
             if (comparison != null) {
-                val equality = node.op == "==" || node.op == "!="
-                if (left.shape == Shape.VECTOR || left.shape != right.shape || !equality && left.shape != Shape.NUMBER) unsupported()
-                return truthValue(comparison) {
-                    left.load(code); right.load(code)
-                    code.visitInsn(if (node.op == "<" || node.op == "<=") DCMPG else DCMPL)
-                }
+                return truthValue(comparison.onTrue) { compare(comparison, left, right) }
             }
             if (left.shape == Shape.BOOLEAN || right.shape == Shape.BOOLEAN) unsupported()
             val vector = left.shape == Shape.VECTOR || right.shape == Shape.VECTOR
@@ -283,12 +336,25 @@ internal class RecipeNumericCompiler(
             return Value(Shape.BOOLEAN, listOf(saveTop()))
         }
 
+        private fun compare(comparison: Comparison, left: Value, right: Value) {
+            if (left.shape == Shape.VECTOR || left.shape != right.shape || !comparison.equality && left.shape != Shape.NUMBER) unsupported()
+            left.load(code)
+            right.load(code)
+            code.visitInsn(comparison.compare)
+        }
+
         private fun conditional(node: TernaryNode): Value {
-            val condition = expression(node.cond)
             val alternative = Label()
             val end = Label()
-            compareToZero(condition)
-            code.visitJumpInsn(IFEQ, alternative)
+            val condition = node.cond as? BinaryNode
+            val comparison = condition?.let { COMPARISONS[it.op] }
+            if (condition != null && comparison != null) {
+                compare(comparison, expression(condition.left), expression(condition.right))
+                code.visitJumpInsn(comparison.onFalse, alternative)
+            } else {
+                compareToZero(expression(node.cond))
+                code.visitJumpInsn(IFEQ, alternative)
+            }
             val chosen = expression(node.thenExpr)
             val slots = chosen.parts.map { part -> nextSlot().also { slot ->
                 part.load(code)
@@ -303,7 +369,7 @@ internal class RecipeNumericCompiler(
                 code.visitVarInsn(DSTORE, slots[i])
             }
             code.visitLabel(end)
-            return Value(chosen.shape, slots.map(::local))
+            return Value(chosen.shape, slots.map(::Local))
         }
 
         private fun truthValue(jump: Int, compare: () -> Unit): Value {
@@ -398,26 +464,33 @@ internal class RecipeNumericCompiler(
         private fun saveTop(): Operand {
             val slot = nextSlot()
             code.visitVarInsn(DSTORE, slot)
-            return local(slot)
+            return Local(slot)
         }
     }
 
     private class UnsupportedFormula : RuntimeException(null, null, false, false)
     private data class Function(val name: String, val arity: Int, val owner: String)
+    private data class Comparison(val onTrue: Int, val onFalse: Int, val compare: Int = DCMPL, val equality: Boolean = false)
 
     companion object {
-        private const val INPUTS = 1
-        private const val SHARED = 2
-        private const val GROUP = 3
-        private const val SAMPLE = 4
-        private const val OUTPUTS = 5
+        private const val INPUTS = 0
+        private const val SHARED = 1
+        private const val GROUP = 2
+        private const val SAMPLE = 3
+        private const val OUTPUTS = 4
+        private const val MAX_BLOCK_COST = 256
+        private const val RUN_DESCRIPTOR = "([D[D[D[D[D)V"
         private val STAGE = Type.getInternalName(RecipeNumericStage::class.java)
         private val MATH = Type.getInternalName(RecipeNumericMath::class.java)
         private const val JAVA_MATH = "java/lang/Math"
         private val KERNEL = STAGE + "Kernel"
         private val NO_STAGE = RecipeNumericStage { _, _, _, _, _ -> }
         private val VECTOR_OPERATORS = setOf("+", "-", "*")
-        private val COMPARISONS = mapOf("==" to IFEQ, "!=" to IFNE, "<" to IFLT, "<=" to IFLE, ">" to IFGT, ">=" to IFGE)
+        private val COMPARISONS = mapOf(
+            "==" to Comparison(IFEQ, IFNE, equality = true), "!=" to Comparison(IFNE, IFEQ, equality = true),
+            "<" to Comparison(IFLT, IFGE, DCMPG), "<=" to Comparison(IFLE, IFGT, DCMPG),
+            ">" to Comparison(IFGT, IFLE), ">=" to Comparison(IFGE, IFLT),
+        )
         private val FUNCTIONS = buildMap {
             for (name in listOf("sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "abs", "exp", "log", "floor", "ceil"))
                 put(name, Function(name, 1, JAVA_MATH))
@@ -430,7 +503,6 @@ internal class RecipeNumericCompiler(
         }
 
         private fun unsupported(): Nothing = throw UnsupportedFormula()
-        private fun local(slot: Int): Operand = Operand { it.visitVarInsn(DLOAD, slot) }
         private fun constant(value: Double, shape: Shape = Shape.NUMBER): Value =
             Value(shape, listOf(Operand { it.visitLdcInsn(value) }))
 

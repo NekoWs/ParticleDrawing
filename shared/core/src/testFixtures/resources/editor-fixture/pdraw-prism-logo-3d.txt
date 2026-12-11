@@ -1,0 +1,535 @@
+# ==============================================================================
+# ParticleDrawing (.pdraw) 官方旗舰开机演出 (Official Example: pdraw_logo_3d)
+# 适配版本：ParticleDrawing 1.21–26.4 (38b8c237+) & ParticleViewer (ad56497+)
+# 本体浑然一体雕塑（零裂缝严丝合缝设计）：
+#   - 高密无缝实体中轴脊骨（44 采样 55% 重叠方块底衬）+ 高重叠三维 L 型三轨倒角方块梁（两端 sin(PI*u) 斜切归零汇入同一顶点）
+#   - 八角同坐标熔接星钻节点 + 满幅嵌入式深邃暗晶玻璃面（与边框严丝合缝咬合）+ 双层高饱和同色系柔雾霓虹泛光
+#   - 旋转途中（3.75–5.18s）外壳保持完整一体蓄能微张、暗晶玻璃通透化，透出内部觉醒的反旋八面体与双螺旋晶核共振！
+# 离散粒子的四重目的性行为（Purposeful Discrete Particle Choreography）：
+#   1. [筑形聚拢 0.00–1.05s] 48 颗离散彩粉方块粒子从三维空间向心加速汇入八个顶点，交代「由粒成画」的诞生因果；
+#   2. [共振迸溅 1.24s / 5.18s] 棱柱整体熔接完成与内核谐振迸发瞬间，八角震落 28 颗带空气阻尼与微重力下坠的清脆星屑；
+#   3. [力场伴生 0.90–9.20s] 三档尺寸共 64 颗浮游像素微粒缓升呼吸，吃进相邻棱面溢色并随内核蓄能同步微幅受斥响应；
+#   4. [化粒升空 7.95–9.60s] 完整棱柱与右下角 42 粒 .pdraw 键帽逐粒剥离为上升像素星尘，汇入夜空消散。
+# ==============================================================================
+pdraw particle compose pdraw_logo_3d at ~ ~3.55 ~ { \
+  let sec = time.s; \
+  let turn = 2 * PI; \
+  let cube_r = 1.32; \
+  let bulge = 0.37; \
+  let txt_x0 = 1.36; \
+  let txt_y0 = -3.28; \
+  let txt_z0 = 1.25; \
+  let c_000 = rgb(0.600, 0.690, 0.910); \
+  let c_100 = rgb(0.420, 0.780, 0.665); \
+  let c_001 = rgb(0.635, 0.485, 0.885); \
+  let c_101 = rgb(0.445, 0.715, 0.995); \
+  let c_010 = rgb(0.990, 0.935, 0.565); \
+  let c_110 = rgb(0.445, 0.940, 0.510); \
+  let c_011 = rgb(0.955, 0.455, 0.505); \
+  let c_111 = rgb(0.990, 0.985, 0.996); \
+  let t_ignite = 0.38; \
+  let t_lock = 1.24; \
+  let t_snap = 5.18; \
+  let q_out = clamp((sec - 7.95) / 1.55, 0, 1); \
+  let exit_acc = pow(q_out, 2.25); \
+  let fade_out = 1 - smoothstep(0.30, 0.96, q_out); \
+  let s_lock1 = max(0, sec - t_lock); \
+  let recoil1 = 0.075 * exp(-7.5 * s_lock1) * sin(18.0 * s_lock1) * step(t_lock, sec); \
+  let s_snap = max(0, sec - t_snap); \
+  let recoil_snap = 0.068 * exp(-8.0 * s_snap) * sin(19.0 * s_snap) * step(t_snap, sec); \
+  let core_awake = smoothstep(3.75, 4.35, sec) * (1 - smoothstep(4.88, t_snap, sec)); \
+  let turn_p = smoothstep(2.65, 6.20, sec); \
+  let s_lock2 = max(0, sec - 6.20); \
+  let recoil2 = 0.055 * exp(-6.8 * s_lock2) * sin(15.0 * s_lock2) * step(6.20, sec); \
+  let idle_sway = 0.050 * sin(1.40 * sec) * (1 - smoothstep(2.40, 2.75, sec) + smoothstep(6.05, 6.40, sec)); \
+  let spin_ang = 0.7853982 + turn * turn_p + recoil2 + idle_sway + 3.0 * pow(q_out, 2.45); \
+  let cs_a = cos(spin_ang); \
+  let sn_a = sin(spin_ang); \
+  let scale_b = (1 + 0.060 * core_awake + recoil1 + recoil_snap) * (1 + 0.018 * sin(2.7 * sec) * smoothstep(1.3, 1.9, sec)); \
+  let bob = 0.060 * sin(2.1 * sec) * smoothstep(0.8, 1.5, sec); \
+  let pulse_cyc = fract(max(0, sec - t_lock) / 1.45); \
+  let prism_pulse = smoothstep(t_lock, t_lock + 0.20, sec) * (1 - smoothstep(7.75, 8.05, sec)); \
+  let lock_flash = smoothstep(t_lock - 0.04, t_lock + 0.02, sec) * (1 - smoothstep(t_lock + 0.06, t_lock + 0.42, sec)) + 0.85 * smoothstep(t_snap - 0.03, t_snap + 0.02, sec) * (1 - smoothstep(t_snap + 0.05, t_snap + 0.38, sec)); \
+  repeat 2 as gtier { \
+    let gti = gtier.index; \
+    let gi_id = sample.index + 24 * gti; \
+    let vi = mod(gi_id, 8); \
+    let tvx = (vi == 0 ? 1 : (vi == 1 ? -1 : (vi == 2 ? -1 : (vi == 3 ? 1 : (vi == 4 ? 1 : (vi == 5 ? 1 : (vi == 6 ? -1 : -1))))))); \
+    let tvy = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? 1 : (vi == 3 ? 1 : (vi == 4 ? -1 : (vi == 5 ? -1 : (vi == 6 ? -1 : -1))))))); \
+    let tvz = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? -1 : (vi == 3 ? -1 : (vi == 4 ? -1 : (vi == 5 ? 1 : (vi == 6 ? 1 : -1))))))); \
+    let t_delay = 0.011 * gi_id; \
+    let gp = clamp((sec - t_delay) / (0.42 + 0.20 * (vi > 0 ? 1 : 0)), 0, 1); \
+    let g_pull = pow(gp, 2.15); \
+    let ga0 = turn * rand(1100 + 31 * gi_id) + 1.35 * (1 - g_pull) * (mod(gi_id, 2) == 0 ? 1 : -1); \
+    let gr0 = 2.65 + 1.55 * rand(1200 + 37 * gi_id); \
+    let gy0 = (rand(1300 + 41 * gi_id) - 0.5) * 3.80; \
+    let sx_g = mix(gr0 * cos(ga0), tvx * cs_a - tvz * sn_a, g_pull); \
+    let sz_g = mix(gr0 * sin(ga0), tvx * sn_a + tvz * cs_a, g_pull); \
+    let sy_g = mix(gy0, tvy, g_pull); \
+    let gwx = sx_g * mix(1.0, cube_r, g_pull); \
+    let gwy = (sy_g * 0.8164966 - sz_g * 0.5773503) * mix(1.0, cube_r, g_pull) + bob; \
+    let gwz = (sy_g * 0.5773503 + sz_g * 0.8164966) * mix(1.0, cube_r, g_pull); \
+    draw curve vec3(gwx, gwy, gwz) render points samples 24 { \
+      look { \
+        let gid = sample.index + 24 * gti; \
+        let v_id = mod(gid, 8); \
+        let vi = v_id; \
+        let vx_c = (vi == 0 ? 1 : (vi == 1 ? -1 : (vi == 2 ? -1 : (vi == 3 ? 1 : (vi == 4 ? 1 : (vi == 5 ? 1 : (vi == 6 ? -1 : -1))))))); \
+        let vy_c = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? 1 : (vi == 3 ? 1 : (vi == 4 ? -1 : (vi == 5 ? -1 : (vi == 6 ? -1 : -1))))))); \
+        let vz_c = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? -1 : (vi == 3 ? -1 : (vi == 4 ? -1 : (vi == 5 ? 1 : (vi == 6 ? 1 : -1))))))); \
+        let ux = 0.5 * (vx_c + 1); \
+        let uy = 0.5 * (vy_c + 1); \
+        let uz = 0.5 * (vz_c + 1); \
+        let gc = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        let td = 0.011 * gid; \
+        let pr = clamp((sec - td) / (0.42 + 0.20 * (v_id > 0 ? 1 : 0)), 0, 1); \
+        color = mix(gc, c_111, 0.45 * pow(pr, 2.0)); \
+        alpha = clamp(0.92 * smoothstep(0.0, 0.12, pr) * (1 - smoothstep(0.84, 0.99, pr)), 0, 1); \
+        size 0.096; \
+        style square; \
+        glow normal; \
+        emission 0.58; \
+      } \
+    } \
+  } \
+  repeat 12 as edge { \
+    let ei = edge.index; \
+    let tier = step(2.5, ei) + step(8.5, ei); \
+    let t_start = t_ignite + 0.21 * tier + 0.015 * mod(ei, 3); \
+    let p_in = clamp((sec - t_start) / 0.40, 0, 1); \
+    let draw_p = 1 - pow(1 - p_in, 3); \
+    let vis_in = smoothstep(t_start, t_start + 0.05, sec); \
+    let ax0 = (ei == 0 ? 1 : (ei == 1 ? 1 : (ei == 2 ? 1 : (ei == 3 ? -1 : (ei == 4 ? 1 : (ei == 5 ? 1 : (ei == 6 ? 1 : (ei == 7 ? 1 : (ei == 8 ? -1 : (ei == 9 ? -1 : (ei == 10 ? 1 : -1))))))))))); \
+    let ay0 = (ei == 0 ? 1 : (ei == 1 ? 1 : (ei == 2 ? 1 : (ei == 3 ? 1 : (ei == 4 ? 1 : (ei == 5 ? 1 : (ei == 6 ? -1 : (ei == 7 ? -1 : (ei == 8 ? 1 : (ei == 9 ? 1 : (ei == 10 ? -1 : -1))))))))))); \
+    let az0 = (ei == 0 ? 1 : (ei == 1 ? 1 : (ei == 2 ? 1 : (ei == 3 ? 1 : (ei == 4 ? -1 : (ei == 5 ? -1 : (ei == 6 ? 1 : (ei == 7 ? 1 : (ei == 8 ? 1 : (ei == 9 ? -1 : (ei == 10 ? -1 : 1))))))))))); \
+    let bx0 = (ei == 0 ? -1 : (ei == 1 ? 1 : (ei == 2 ? 1 : (ei == 3 ? -1 : (ei == 4 ? -1 : (ei == 5 ? 1 : (ei == 6 ? 1 : (ei == 7 ? -1 : (ei == 8 ? -1 : (ei == 9 ? -1 : (ei == 10 ? -1 : -1))))))))))); \
+    let by0 = (ei == 0 ? 1 : (ei == 1 ? 1 : (ei == 2 ? -1 : (ei == 3 ? 1 : (ei == 4 ? 1 : (ei == 5 ? -1 : (ei == 6 ? -1 : (ei == 7 ? -1 : (ei == 8 ? -1 : (ei == 9 ? -1 : (ei == 10 ? -1 : -1))))))))))); \
+    let bz0 = (ei == 0 ? 1 : (ei == 1 ? -1 : (ei == 2 ? 1 : (ei == 3 ? -1 : (ei == 4 ? -1 : (ei == 5 ? -1 : (ei == 6 ? -1 : (ei == 7 ? 1 : (ei == 8 ? 1 : (ei == 9 ? -1 : (ei == 10 ? -1 : -1))))))))))); \
+    let mx0 = 0.5 * (ax0 + bx0); \
+    let my0 = 0.5 * (ay0 + by0); \
+    let mz0 = 0.5 * (az0 + bz0); \
+    let tx_e = 0.5 * (bx0 - ax0); \
+    let ty_e = 0.5 * (by0 - ay0); \
+    let tz_e = 0.5 * (bz0 - az0); \
+    let bnx = ty_e * mz0 - tz_e * my0; \
+    let bny = tz_e * mx0 - tx_e * mz0; \
+    let bnz = tx_e * my0 - ty_e * mx0; \
+    let eu_r = sample.u * draw_p; \
+    let cx_r = mix(ax0, bx0, eu_r); \
+    let cy_r = mix(ay0, by0, eu_r); \
+    let cz_r = mix(az0, bz0, eu_r); \
+    let cl_r = sqrt(cx_r * cx_r + cy_r * cy_r + cz_r * cz_r); \
+    let sp_s = ((1 - bulge) + bulge * (1.7320508 / max(cl_r, 0.001))) * scale_b; \
+    let js1 = rand(4010 + 31 * sample.index + 127 * ei); \
+    let js2 = rand(4020 + 37 * sample.index + 131 * ei) - 0.5; \
+    let sx_s = cx_r * sp_s + exit_acc * (0.85 * mx0 + 0.95 * js2); \
+    let sy_s = cy_r * sp_s + exit_acc * (0.45 * my0 + 1.55 * js1); \
+    let sz_s = cz_r * sp_s + exit_acc * (0.85 * mz0 + 0.95 * (rand(4030 + 41 * sample.index + 139 * ei) - 0.5)); \
+    let x1_s = sx_s * cs_a - sz_s * sn_a; \
+    let z1_s = sx_s * sn_a + sz_s * cs_a; \
+    let wx_s = x1_s * cube_r; \
+    let wy_s = (sy_s * 0.8164966 - z1_s * 0.5773503) * cube_r + bob + 0.70 * exit_acc; \
+    let wz_s = (sy_s * 0.5773503 + z1_s * 0.8164966) * cube_r; \
+    draw curve vec3(wx_s, wy_s, wz_s) render points samples 44 { \
+      look { \
+        let u_s = sample.u * draw_p; \
+        let lx = mix(ax0, bx0, u_s); \
+        let ly = mix(ay0, by0, u_s); \
+        let lz = mix(az0, bz0, u_s); \
+        let ux = pow(0.5 * (lx + 1), 1.35); \
+        let uy = pow(0.5 * (ly + 1), 1.35); \
+        let uz = pow(0.5 * (lz + 1), 1.35); \
+        let base_col = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        let z_mid = my0 * 0.5773503 + (mx0 * sn_a + mz0 * cs_a) * 0.8164966; \
+        let front_vis = mix(0.20, 1.0, smoothstep(-1.02, -0.25, z_mid)); \
+        color = mix(rgb(0.10, 0.13, 0.23), base_col, 0.86); \
+        alpha = clamp(0.97 * front_vis * vis_in * fade_out, 0, 1); \
+        size 0.152; \
+        style square; \
+        glow normal; \
+        emission 0.24; \
+      } \
+    } \
+    repeat 3 as rail { \
+      let ri = rail.index; \
+      let eu = sample.u * draw_p; \
+      let miter = sin(PI * eu); \
+      let f_off = 0.068 * miter; \
+      let dx_b = ri == 0 ? 0 : (ri == 1 ? -0.5 * (mx0 - bnx) * f_off : -0.5 * (mx0 + bnx) * f_off); \
+      let dy_b = ri == 0 ? 0 : (ri == 1 ? -0.5 * (my0 - bny) * f_off : -0.5 * (my0 + bny) * f_off); \
+      let dz_b = ri == 0 ? 0 : (ri == 1 ? -0.5 * (mz0 - bnz) * f_off : -0.5 * (mz0 + bnz) * f_off); \
+      let r_inset = ri == 0 ? 1.000 : (1.000 - 0.018 * miter); \
+      let cx = mix(ax0, bx0, eu) + dx_b; \
+      let cy = mix(ay0, by0, eu) + dy_b; \
+      let cz = mix(az0, bz0, eu) + dz_b; \
+      let clen = sqrt(cx * cx + cy * cy + cz * cz); \
+      let sph = ((1 - bulge) + bulge * (1.7320508 / max(clen, 0.001))) * scale_b * r_inset; \
+      let j1 = rand(4100 + 37 * sample.index + 131 * ei + 17 * ri); \
+      let j2 = rand(4200 + 41 * sample.index + 137 * ei + 23 * ri) - 0.5; \
+      let sx = cx * sph + exit_acc * (0.85 * mx0 + 1.05 * j2); \
+      let sy = cy * sph + exit_acc * (0.45 * my0 + 1.65 * j1); \
+      let sz = cz * sph + exit_acc * (0.85 * mz0 + 1.05 * (rand(4300 + 43 * sample.index + 149 * ei) - 0.5)); \
+      let x1 = sx * cs_a - sz * sn_a; \
+      let z1 = sx * sn_a + sz * cs_a; \
+      let wx = x1 * cube_r; \
+      let wy = (sy * 0.8164966 - z1 * 0.5773503) * cube_r + bob + 0.70 * exit_acc; \
+      let wz = (sy * 0.5773503 + z1 * 0.8164966) * cube_r; \
+      draw curve vec3(wx, wy, wz) render points samples 40 { \
+        look { \
+          let u_s = sample.u * draw_p; \
+          let lx = mix(ax0, bx0, u_s); \
+          let ly = mix(ay0, by0, u_s); \
+          let lz = mix(az0, bz0, u_s); \
+          let ux = pow(0.5 * (lx + 1), 1.35); \
+          let uy = pow(0.5 * (ly + 1), 1.35); \
+          let uz = pow(0.5 * (lz + 1), 1.35); \
+          let base_col = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+          let bevel_col = ri == 0 ? base_col : (ri == 1 ? mix(rgb(0.12, 0.16, 0.27), base_col, 0.76) : mix(rgb(0.08, 0.10, 0.20), base_col, 0.60)); \
+          let z_mid = my0 * 0.5773503 + (mx0 * sn_a + mz0 * cs_a) * 0.8164966; \
+          let front_vis = mix(0.18, 1.0, smoothstep(-1.02, -0.25, z_mid)); \
+          let dist_nexus = (tier * 0.5 + 0.5 * sample.u) / 1.5; \
+          let wave = exp(-26 * pow(dist_nexus - (-0.15 + 1.30 * pulse_cyc), 2)) * prism_pulse; \
+          let nib = smoothstep(0.82, 1.0, sample.u) * (1 - draw_p); \
+          color = mix(bevel_col, c_111, clamp(0.50 * nib + 0.22 * wave + 0.24 * lock_flash, 0, 1)); \
+          alpha = clamp((ri == 0 ? 0.99 : 0.94) * front_vis * vis_in * fade_out, 0, 1); \
+          size 0.150; \
+          style square; \
+          glow normal; \
+          emission 0.26; \
+        } \
+      } \
+    } \
+    let sp_r = ((1 - bulge) + bulge * (1.7320508 / max(cl_r, 0.001))) * scale_b * (1 - 0.25 * exit_acc); \
+    let sx_r = cx_r * sp_r; \
+    let sy_r = cy_r * sp_r; \
+    let sz_r = cz_r * sp_r; \
+    let x1_r = sx_r * cs_a - sz_r * sn_a; \
+    let z1_r = sx_r * sn_a + sz_r * cs_a; \
+    let wx_r = x1_r * cube_r; \
+    let wy_r = (sy_r * 0.8164966 - z1_r * 0.5773503) * cube_r + bob + 0.70 * exit_acc; \
+    let wz_r = (sy_r * 0.5773503 + z1_r * 0.8164966) * cube_r; \
+    draw curve vec3(wx_r, wy_r, wz_r) render ribbon samples 24 { \
+      look { \
+        let u_s = sample.u * draw_p; \
+        let lx = mix(ax0, bx0, u_s); \
+        let ly = mix(ay0, by0, u_s); \
+        let lz = mix(az0, bz0, u_s); \
+        let ux = pow(0.5 * (lx + 1), 1.45); \
+        let uy = pow(0.5 * (ly + 1), 1.45); \
+        let uz = pow(0.5 * (lz + 1), 1.45); \
+        let base_col = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        let z_mid = my0 * 0.5773503 + (mx0 * sn_a + mz0 * cs_a) * 0.8164966; \
+        let front_vis = mix(0.10, 1.0, smoothstep(-1.02, -0.25, z_mid)); \
+        let dist_nexus = (tier * 0.5 + 0.5 * sample.u) / 1.5; \
+        let wave = exp(-28 * pow(dist_nexus - (-0.15 + 1.30 * pulse_cyc), 2)) * prism_pulse; \
+        let nib = smoothstep(0.80, 1.0, sample.u) * (1 - draw_p); \
+        color = mix(base_col, c_111, clamp(0.20 + 0.55 * wave + 0.55 * nib + 0.30 * lock_flash, 0, 1)); \
+        alpha = clamp((0.24 + 0.44 * wave + 0.38 * nib) * front_vis * vis_in * (1 - smoothstep(0.12, 0.72, q_out)), 0, 1); \
+        size 0.060; \
+        glow additive; \
+        emission 0.75; \
+      } \
+    } \
+    draw curve vec3(wx_r, wy_r, wz_r) render points samples 14 { \
+      look { \
+        let u_s = sample.u * draw_p; \
+        let lx = mix(ax0, bx0, u_s); \
+        let ly = mix(ay0, by0, u_s); \
+        let lz = mix(az0, bz0, u_s); \
+        let ux = pow(0.5 * (lx + 1), 1.60); \
+        let uy = pow(0.5 * (ly + 1), 1.60); \
+        let uz = pow(0.5 * (lz + 1), 1.60); \
+        let sat_col = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_101, ux), uy), uz); \
+        let z_mid = my0 * 0.5773503 + (mx0 * sn_a + mz0 * cs_a) * 0.8164966; \
+        let front_vis = mix(0.06, 1.0, smoothstep(-1.02, -0.25, z_mid)); \
+        let dist_nexus = (tier * 0.5 + 0.5 * sample.u) / 1.5; \
+        let wave = exp(-24 * pow(dist_nexus - (-0.15 + 1.30 * pulse_cyc), 2)) * prism_pulse; \
+        color = sat_col; \
+        alpha = clamp((0.105 + 0.08 * wave + 0.06 * lock_flash) * front_vis * vis_in * (1 - smoothstep(0.15, 0.80, q_out)), 0, 1); \
+        size 0.440; \
+        texture particledrawing:builtin/soft_dot_hd; \
+        glow additive; \
+        emission 0.55; \
+      } \
+    } \
+    draw curve vec3(wx_r, wy_r, wz_r) render points samples 8 { \
+      look { \
+        let u_s = sample.u * draw_p; \
+        let lx = mix(ax0, bx0, u_s); \
+        let ly = mix(ay0, by0, u_s); \
+        let lz = mix(az0, bz0, u_s); \
+        let ux = pow(0.5 * (lx + 1), 1.60); \
+        let uy = pow(0.5 * (ly + 1), 1.60); \
+        let uz = pow(0.5 * (lz + 1), 1.60); \
+        let sat_col = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_101, ux), uy), uz); \
+        let z_mid = my0 * 0.5773503 + (mx0 * sn_a + mz0 * cs_a) * 0.8164966; \
+        let front_vis = mix(0.04, 1.0, smoothstep(-1.02, -0.25, z_mid)); \
+        color = sat_col; \
+        alpha = clamp((0.048 + 0.03 * lock_flash) * front_vis * vis_in * (1 - smoothstep(0.15, 0.80, q_out)), 0, 1); \
+        size 0.820; \
+        texture particledrawing:builtin/soft_dot_hd; \
+        glow additive; \
+        emission 0.34; \
+      } \
+    } \
+  } \
+  repeat 8 as vcap { \
+    let vi = vcap.index; \
+    let vx0 = (vi == 0 ? 1 : (vi == 1 ? -1 : (vi == 2 ? -1 : (vi == 3 ? 1 : (vi == 4 ? 1 : (vi == 5 ? 1 : (vi == 6 ? -1 : -1))))))); \
+    let vy0 = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? 1 : (vi == 3 ? 1 : (vi == 4 ? -1 : (vi == 5 ? -1 : (vi == 6 ? -1 : -1))))))); \
+    let vz0 = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? -1 : (vi == 3 ? -1 : (vi == 4 ? -1 : (vi == 5 ? 1 : (vi == 6 ? 1 : -1))))))); \
+    let vs_r = scale_b + 0.95 * exit_acc; \
+    let vx1 = (vx0 * cs_a - vz0 * sn_a) * vs_r; \
+    let vz1 = (vx0 * sn_a + vz0 * cs_a) * vs_r; \
+    let vy1 = vy0 * vs_r; \
+    let vwx = vx1 * cube_r; \
+    let vwy = (vy1 * 0.8164966 - vz1 * 0.5773503) * cube_r + bob + 0.75 * exit_acc; \
+    let vwz = (vy1 * 0.5773503 + vz1 * 0.8164966) * cube_r; \
+    draw curve vec3(vwx, vwy, vwz) render points samples 1 { \
+      look { \
+        let ux = 0.5 * (vx0 + 1); \
+        let uy = 0.5 * (vy0 + 1); \
+        let uz = 0.5 * (vz0 + 1); \
+        let vc = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        let zv = vy0 * 0.5773503 + (vx0 * sn_a + vz0 * cs_a) * 0.8164966; \
+        let v_vis = mix(0.18, 1.0, smoothstep(-1.02, -0.25, zv)); \
+        color = mix(vc, c_111, (vi == 0 ? 0.82 : 0.20) + 0.28 * lock_flash); \
+        alpha = clamp(0.99 * v_vis * smoothstep(0.38, 0.82, sec) * fade_out, 0, 1); \
+        size 0.168; \
+        style square; \
+        glow normal; \
+        emission 0.42; \
+      } \
+    } \
+    draw curve vec3(vwx, vwy, vwz) render points samples 1 { \
+      look { \
+        let ux = 0.5 * (vx0 + 1); \
+        let uy = 0.5 * (vy0 + 1); \
+        let uz = 0.5 * (vz0 + 1); \
+        let vc = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        let zv = vy0 * 0.5773503 + (vx0 * sn_a + vz0 * cs_a) * 0.8164966; \
+        let v_vis = mix(0.06, 1.0, smoothstep(-1.02, -0.25, zv)); \
+        color = vi == 0 ? mix(c_101, c_111, 0.45) : vc; \
+        alpha = clamp((vi == 0 ? 0.18 : 0.14) * v_vis * smoothstep(0.38, 0.82, sec) * (1 - smoothstep(0.15, 0.80, q_out)), 0, 1); \
+        size 0.500; \
+        texture particledrawing:builtin/soft_dot_hd; \
+        glow additive; \
+        emission 0.48; \
+      } \
+    } \
+  } \
+  repeat 12 as oct { \
+    let oi = oct.index; \
+    let ox0 = (oi == 0 ? 0 : (oi == 1 ? 0 : (oi == 2 ? 0 : (oi == 3 ? 0 : (oi == 4 ? 0 : (oi == 5 ? 0 : (oi == 6 ? 0 : (oi == 7 ? 0 : (oi == 8 ? 1 : (oi == 9 ? 0 : (oi == 10 ? -1 : 0))))))))))); \
+    let oy0 = (oi == 0 ? 1 : (oi == 1 ? 1 : (oi == 2 ? 1 : (oi == 3 ? 1 : (oi == 4 ? -1 : (oi == 5 ? -1 : (oi == 6 ? -1 : (oi == 7 ? -1 : (oi == 8 ? 0 : (oi == 9 ? 0 : (oi == 10 ? 0 : 0))))))))))); \
+    let oz0 = (oi == 0 ? 0 : (oi == 1 ? 0 : (oi == 2 ? 0 : (oi == 3 ? 0 : (oi == 4 ? 0 : (oi == 5 ? 0 : (oi == 6 ? 0 : (oi == 7 ? 0 : (oi == 8 ? 0 : (oi == 9 ? 1 : (oi == 10 ? 0 : -1))))))))))); \
+    let ox1 = (oi == 0 ? 1 : (oi == 1 ? 0 : (oi == 2 ? -1 : (oi == 3 ? 0 : (oi == 4 ? 1 : (oi == 5 ? 0 : (oi == 6 ? -1 : (oi == 7 ? 0 : (oi == 8 ? 0 : (oi == 9 ? -1 : (oi == 10 ? 0 : 1))))))))))); \
+    let oy1 = (oi == 0 ? 0 : (oi == 1 ? 0 : (oi == 2 ? 0 : (oi == 3 ? 0 : (oi == 4 ? 0 : (oi == 5 ? 0 : (oi == 6 ? 0 : (oi == 7 ? 0 : (oi == 8 ? 0 : (oi == 9 ? 0 : (oi == 10 ? 0 : 0))))))))))); \
+    let oz1 = (oi == 0 ? 0 : (oi == 1 ? 1 : (oi == 2 ? 0 : (oi == 3 ? -1 : (oi == 4 ? 0 : (oi == 5 ? 1 : (oi == 6 ? 0 : (oi == 7 ? -1 : (oi == 8 ? 1 : (oi == 9 ? 0 : (oi == 10 ? -1 : 0))))))))))); \
+    let ocx = mix(ox0, ox1, sample.u); \
+    let ocy = mix(oy0, oy1, sample.u); \
+    let ocz = mix(oz0, oz1, sample.u); \
+    let o_ang = -1.55 * sec - 3.6 * exit_acc; \
+    let o_cs = cos(o_ang); \
+    let o_sn = sin(o_ang); \
+    let or_scale = (0.44 + 0.26 * core_awake + 0.05 * sin(4.2 * sec)) * (1 - 0.88 * exit_acc); \
+    let orx = (ocx * o_cs - ocz * o_sn) * or_scale; \
+    let orz = (ocx * o_sn + ocz * o_cs) * or_scale; \
+    let ory = ocy * or_scale * 1.25; \
+    draw curve vec3(orx, (ory * 0.8164966 - orz * 0.5773503) + bob + 0.65 * exit_acc, ory * 0.5773503 + orz * 0.8164966) render ribbon samples 12 { \
+      look { \
+        let o_beat = exp(-16 * pow(pulse_cyc - 0.08, 2)) * prism_pulse; \
+        let oc_base = mix(c_101, mix(c_110, c_010, core_awake), 0.5 + 0.5 * sin(1.6 * sec + oi * 0.5)); \
+        color = mix(oc_base, c_111, clamp(0.30 + 0.40 * o_beat + 0.32 * core_awake, 0, 1)); \
+        alpha = clamp((0.36 + 0.48 * core_awake + 0.22 * o_beat) * smoothstep(1.05, 1.50, sec) * fade_out, 0, 1); \
+        size 0.058; \
+        glow additive; \
+        emission 0.82; \
+      } \
+    } \
+  } \
+  repeat 2 as dna { \
+    let di = dna.index; \
+    let du = sample.u; \
+    let d_ang = du * turn * 2.2 - 2.8 * sec + di * PI; \
+    let d_rad = (0.20 + 0.34 * core_awake) * sin(PI * du) * (1 - 0.85 * exit_acc); \
+    let dy_l = (du - 0.5) * (1.15 + 0.60 * core_awake) * (1 - 0.85 * exit_acc); \
+    draw curve vec3(d_rad * cos(d_ang), dy_l + bob + 0.65 * exit_acc, d_rad * sin(d_ang)) render ribbon samples 24 { \
+      look { \
+        color = mix(di == 0 ? c_011 : c_101, c_111, 0.45 * core_awake); \
+        alpha = clamp((0.20 + 0.62 * core_awake) * sin(PI * sample.u) * smoothstep(1.2, 1.7, sec) * fade_out, 0, 1); \
+        size 0.050; \
+        glow additive; \
+        emission 0.78; \
+      } \
+    } \
+  } \
+  repeat 6 as cface { \
+    let fi = cface.index; \
+    let fax = floor(fi / 2); \
+    let fsgn = mod(fi, 2) == 0 ? -1 : 1; \
+    let fu = ((mod(sample.index, 7) + 0.5) / 7) * 1.88 - 0.94; \
+    let fv = ((floor(sample.index / 7) + 0.5) / 7) * 1.88 - 0.94; \
+    let fx = fax == 0 ? fsgn * 0.97 : (fax == 1 ? fu : fv); \
+    let fy = fax == 1 ? fsgn * 0.97 : (fax == 0 ? fu : fv); \
+    let fz = fax == 2 ? fsgn * 0.97 : (fax == 0 ? fv : fu); \
+    let fl = sqrt(fx * fx + fy * fy + fz * fz); \
+    let fsp = ((1 - bulge) + bulge * (1.7320508 / max(fl, 0.001))) * scale_b; \
+    let fx1 = (fx * cs_a - fz * sn_a) * fsp; \
+    let fz1 = (fx * sn_a + fz * cs_a) * fsp; \
+    let fy1 = fy * fsp; \
+    let f_shr = 1 - 0.45 * exit_acc; \
+    let fwx = fx1 * cube_r * f_shr; \
+    let fwy = (fy1 * 0.8164966 - fz1 * 0.5773503) * cube_r * f_shr + bob + 0.6 * exit_acc; \
+    let fwz = (fy1 * 0.5773503 + fz1 * 0.8164966) * cube_r * f_shr; \
+    draw curve vec3(fwx, fwy, fwz) render points samples 49 { \
+      look { \
+        let u_f = ((mod(sample.index, 7) + 0.5) / 7) * 1.88 - 0.94; \
+        let v_f = ((floor(sample.index / 7) + 0.5) / 7) * 1.88 - 0.94; \
+        let lx = fax == 0 ? fsgn : (fax == 1 ? u_f : v_f); \
+        let ly = fax == 1 ? fsgn : (fax == 0 ? u_f : v_f); \
+        let lz = fax == 2 ? fsgn : (fax == 0 ? v_f : u_f); \
+        let ux = 0.5 * (lx + 1); \
+        let uy = 0.5 * (ly + 1); \
+        let uz = 0.5 * (lz + 1); \
+        let rim_d = max(abs(u_f), abs(v_f)); \
+        let f_tint = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        color = mix(rgb(0.062, 0.082, 0.155), f_tint, 0.14 + 0.18 * smoothstep(0.55, 0.94, rim_d)); \
+        alpha = (0.24 - 0.10 * core_awake) * smoothstep(0.55, 1.18, sec) * (1 - smoothstep(0.15, 0.72, q_out)); \
+        size 0.560; \
+        texture particledrawing:builtin/soft_dot_hd; \
+        glow normal; \
+      } \
+    } \
+  } \
+  repeat 2 as snap_burst { \
+    let sbi = snap_burst.index; \
+    let t_b0 = sbi == 0 ? t_lock : t_snap; \
+    let dt_b = max(0, sec - t_b0); \
+    let b_drag = (1 - exp(-4.8 * dt_b)) * (0.62 + 0.45 * rand(5100 + 29 * sample.index + 97 * sbi)); \
+    let vi = mod(sample.index, 8); \
+    let bvx = (vi == 0 ? 1 : (vi == 1 ? -1 : (vi == 2 ? -1 : (vi == 3 ? 1 : (vi == 4 ? 1 : (vi == 5 ? 1 : (vi == 6 ? -1 : -1))))))); \
+    let bvy = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? 1 : (vi == 3 ? 1 : (vi == 4 ? -1 : (vi == 5 ? -1 : (vi == 6 ? -1 : -1))))))); \
+    let bvz = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? -1 : (vi == 3 ? -1 : (vi == 4 ? -1 : (vi == 5 ? 1 : (vi == 6 ? 1 : -1))))))); \
+    let jx = (rand(5200 + 31 * sample.index + 83 * sbi) - 0.5) * 0.75; \
+    let jy = (rand(5300 + 37 * sample.index + 89 * sbi) - 0.35) * 0.75; \
+    let jz = (rand(5400 + 43 * sample.index + 101 * sbi) - 0.5) * 0.75; \
+    let px_l = bvx * (1.0 + 0.55 * b_drag) + jx * b_drag; \
+    let py_l = bvy * (1.0 + 0.55 * b_drag) + jy * b_drag - 0.32 * dt_b * dt_b; \
+    let pz_l = bvz * (1.0 + 0.55 * b_drag) + jz * b_drag; \
+    let bx1 = px_l * cs_a - pz_l * sn_a; \
+    let bz1 = px_l * sn_a + pz_l * cs_a; \
+    let bwx = bx1 * cube_r; \
+    let bwy = (py_l * 0.8164966 - bz1 * 0.5773503) * cube_r + bob; \
+    let bwz = (py_l * 0.5773503 + bz1 * 0.8164966) * cube_r; \
+    draw curve vec3(bwx, bwy, bwz) render points samples 28 { \
+      look { \
+        let vi = mod(sample.index, 8); \
+        let cvx = (vi == 0 ? 1 : (vi == 1 ? -1 : (vi == 2 ? -1 : (vi == 3 ? 1 : (vi == 4 ? 1 : (vi == 5 ? 1 : (vi == 6 ? -1 : -1))))))); \
+        let cvy = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? 1 : (vi == 3 ? 1 : (vi == 4 ? -1 : (vi == 5 ? -1 : (vi == 6 ? -1 : -1))))))); \
+        let cvz = (vi == 0 ? 1 : (vi == 1 ? 1 : (vi == 2 ? -1 : (vi == 3 ? -1 : (vi == 4 ? -1 : (vi == 5 ? 1 : (vi == 6 ? 1 : -1))))))); \
+        let ux = 0.5 * (cvx + 1); \
+        let uy = 0.5 * (cvy + 1); \
+        let uz = 0.5 * (cvz + 1); \
+        let bc = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+        let tb = sbi == 0 ? t_lock : t_snap; \
+        let bp = clamp((sec - tb) / 0.72, 0, 1); \
+        color = mix(c_111, bc, smoothstep(0.05, 0.45, bp)); \
+        alpha = clamp(0.95 * step(tb, sec) * (1 - smoothstep(0.32, 0.98, bp)), 0, 1); \
+        size 0.088; \
+        style square; \
+        glow normal; \
+        emission 0.65; \
+      } \
+    } \
+  } \
+  repeat 3 as mote_tier { \
+    let mti = mote_tier.index; \
+    let mid = sample.index + 24 * mti; \
+    let m_spd = 0.20 + 0.12 * rand(7050 + 19 * mid); \
+    let m_cyc = fract(m_spd * sec + rand(7100 + 29 * mid)); \
+    let m_ang0 = turn * rand(7200 + 31 * mid); \
+    let m_ang = m_ang0 + (0.18 - 0.08 * core_awake) * sin(1.3 * sec + mid) + 0.22 * sec + 1.8 * exit_acc; \
+    let m_r_base = 1.95 + 1.05 * pow(rand(7300 + 37 * mid), 0.85); \
+    let m_rad = m_r_base + 0.36 * core_awake * exp(-0.45 * (m_r_base - 1.95)) + 0.20 * recoil1 + 0.22 * recoil_snap + 0.85 * exit_acc; \
+    let m_y = -2.15 + 4.25 * m_cyc + 0.10 * sin(2.4 * sec + mid) * core_awake + bob + 1.55 * exit_acc; \
+    let mx_w = m_rad * cos(m_ang); \
+    let mz_w = m_rad * sin(m_ang); \
+    draw curve vec3(mx_w, m_y, mz_w) render points samples 18 { \
+      look { \
+        let mid_l = sample.index + 24 * mti; \
+        let msp = 0.20 + 0.12 * rand(7050 + 19 * mid_l); \
+        let mc_t = fract(msp * sec + rand(7100 + 29 * mid_l)); \
+        let ma = turn * rand(7200 + 31 * mid_l) + 0.22 * sec; \
+        let lx_n = clamp(cos(ma - spin_ang), -1, 1); \
+        let lz_n = clamp(sin(ma - spin_ang), -1, 1); \
+        let ly_n = clamp(mc_t * 2 - 1, -1, 1); \
+        let ux = 0.5 * (lx_n + 1); \
+        let uy = 0.5 * (ly_n + 1); \
+        let uz = 0.5 * (lz_n + 1); \
+        let spill_c = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_101, ux), uy), uz); \
+        let twinkle = 0.68 + 0.32 * sin(4.2 * sec + 2.7 * mid_l); \
+        let life_env = sin(PI * mc_t); \
+        color = mix(spill_c, c_111, 0.22 + 0.30 * core_awake + 0.30 * lock_flash); \
+        alpha = clamp((0.76 * twinkle + 0.18 * core_awake) * life_env * smoothstep(0.85, 1.50, sec) * fade_out, 0, 1); \
+        size 0.078; \
+        style square; \
+        glow normal; \
+        emission 0.42; \
+      } \
+    } \
+  } \
+  let h_id = sample.index; \
+  let h_cyc = fract(0.17 * sec + rand(7600 + 41 * h_id)); \
+  let h_ang = turn * rand(7700 + 43 * h_id) - 0.16 * sec + 1.5 * exit_acc; \
+  let h_rad = 2.08 + 0.95 * rand(7800 + 47 * h_id) + 0.40 * core_awake + 0.90 * exit_acc; \
+  let h_y = -1.95 + 3.90 * h_cyc + bob + 1.65 * exit_acc; \
+  draw curve vec3(h_rad * cos(h_ang), h_y, h_rad * sin(h_ang)) render points samples 10 { \
+    look { \
+      let hid = sample.index; \
+      let hct = fract(0.17 * sec + rand(7600 + 41 * hid)); \
+      let ha = turn * rand(7700 + 43 * hid) - 0.16 * sec; \
+      let ux = 0.5 * (cos(ha - spin_ang) + 1); \
+      let uy = hct; \
+      let uz = 0.5 * (sin(ha - spin_ang) + 1); \
+      let hc = mix(mix(mix(c_000, c_100, ux), mix(c_010, c_110, ux), uy), mix(mix(c_001, c_101, ux), mix(c_011, c_111, ux), uy), uz); \
+      color = mix(hc, c_111, 0.35 + 0.30 * core_awake); \
+      alpha = clamp(0.88 * sin(PI * hct) * smoothstep(1.05, 1.65, sec) * fade_out, 0, 1); \
+      size 0.114; \
+      style square; \
+      glow normal; \
+      emission 0.56; \
+    } \
+  } \
+  let t_col = mod(sample.index, 23); \
+  let t_appear = 1.18 + 0.024 * t_col; \
+  let p_key = clamp((sec - t_appear) / 0.24, 0, 1); \
+  let key_drop = (1 - (1 - pow(1 - p_key, 3))) * 0.34 - 0.05 * sin(PI * p_key); \
+  let q_t_out = clamp((sec - (7.85 + 0.018 * t_col)) / 1.28, 0, 1); \
+  let t_lift = pow(q_t_out, 2.2) * (1.55 + 0.85 * rand(8100 + 19 * sample.index)); \
+  let t_drift = pow(q_t_out, 2.1) * 0.60 * (rand(8200 + 23 * sample.index) - 0.5); \
+  draw grid from 0.0 0.0 0.0 to 2.40625 0.65625 0.0 step 0.109375 \
+    offset local.x (txt_x0 + t_drift) \
+    offset local.y (txt_y0 + key_drop + 0.45 * bob + t_lift) \
+    offset local.z (txt_z0) \
+    where (mod(floor((round(sample.pos.y / 0.109375) == 0 ? 4 : (round(sample.pos.y / 0.109375) == 1 ? 3794397 : (round(sample.pos.y / 0.109375) == 2 ? 5547348 : (round(sample.pos.y / 0.109375) == 3 ? 4517340 : 256)))) / pow(2, round(sample.pos.x / 0.109375))), 2) >= 1) \
+    render points { \
+      look { \
+        let col_x = mod(sample.index, 23); \
+        let u_x = col_x / 22; \
+        let t_type = 1.18 + 0.024 * col_x; \
+        let type_in = smoothstep(t_type, t_type + 0.08, sec); \
+        let q_txt = clamp((sec - (7.85 + 0.018 * col_x)) / 1.28, 0, 1); \
+        let txt_fade = 1 - smoothstep(0.28, 0.95, q_txt); \
+        let sheen = exp(-22 * pow(u_x - (-0.15 + 1.30 * pulse_cyc), 2)) * prism_pulse; \
+        let rain1 = mix(mix(c_011, c_010, clamp(u_x * 2, 0, 1)), mix(c_110, c_101, clamp(u_x * 2 - 1, 0, 1)), step(0.5, u_x)); \
+        color = mix(rgb(0.965, 0.975, 0.995), rain1, 0.58 * sheen); \
+        alpha = clamp(0.98 * type_in * txt_fade, 0, 1); \
+        size 0.084; \
+        style square; \
+        glow normal; \
+        emission 0.28; \
+      } \
+    } \
+  life 208; \
+}

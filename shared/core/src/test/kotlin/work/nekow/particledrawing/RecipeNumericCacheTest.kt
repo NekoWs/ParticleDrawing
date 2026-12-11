@@ -6,15 +6,20 @@ import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
 import work.nekow.particledrawing.animation.recipe.RecipeNumericProgram
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.script.ScriptRuntime
+import work.nekow.particledrawing.animation.script.Vec3
 import work.nekow.particledrawing.animation.script.parseExpression
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
+import java.lang.reflect.Modifier
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class RecipeNumericCacheTest {
     @Test
@@ -48,7 +53,7 @@ class RecipeNumericCacheTest {
     }
 
     @Test
-    fun oversizedNumericStagesFallBackToTheInterpreter() {
+    fun branchHeavyBindingsCompileAcrossNumericStageChunks() {
         fun recipe(steps: Int): ParticleRecipe {
             val source = buildString {
                 append("{ let v0 = time.ms + sample.u;")
@@ -66,21 +71,65 @@ class RecipeNumericCacheTest {
             return checkNotNull(batch.toRecipe(plan.lifetime, batch.resolveSeeds { error(it) }))
         }
 
-        assertNotNull(RecipeExpressions(recipe(4)).numeric)
-        // With ASM 9.11 these stages exceed the operation and allocation limits, respectively.
-        for (steps in listOf(24, 48)) {
-            val large = recipe(steps)
-            val fallback = RecipeRuntime(large, burst = true)
-            val interpreter = RecipeRuntime(large, burst = true, preferFast = false)
+        for (steps in listOf(4, 24, 48)) {
+            val recipe = recipe(steps)
+            assertNotNull(RecipeExpressions(recipe).numeric, "$steps chained bindings must compile")
+            val numeric = RecipeRuntime(recipe, burst = true)
+            val interpreter = RecipeRuntime(recipe, burst = true, preferFast = false)
             repeat(3) { tick ->
-                fallback.tick()
+                numeric.tick()
                 interpreter.tick()
-                assertEquals(listOf(50.0 * tick + 2 * steps, 50.0 * tick + 3 * steps + 0.5,
-                    50.0 * tick + 4 * steps + 1), fallback.particles.map { it.x })
-                assertEquals(interpreter.particles.map { it.position }, fallback.particles.map { it.position })
+                val time = 50.0 * tick
+                val expectedX = listOf(time + 2 * steps, time + 3 * steps + 0.5, time + 4 * steps + 1)
+                assertEquals(expectedX, numeric.particles.map { it.x })
+                assertEquals(interpreter.particles.map { it.position }, numeric.particles.map { it.position })
             }
-            assertNull(RecipeExpressions(large).numeric)
         }
+    }
+
+    @Test
+    fun aSingleOversizedCurveStillDeclinesNumericCompilation() {
+        // There are no binding boundaries at which to split this balanced expression.
+        var branches = "(t>u?t:u)"
+        repeat(10) { branches = "($branches+$branches)" }
+        val node = parseExpression("vec3($branches,u,0)")
+        assertNull(RecipeNumericProgram.compileCurve(node))
+
+        val inputs = hashMapOf<String, Any?>("t" to 0.5, "u" to 0.25)
+        val context = ScriptRuntime.ProcessCtx(0.5, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, inputs)
+        assertEquals(Vec3(512.0, 0.25, 0.0), ScriptRuntime.ExpressionRunner(node).evalAny(context))
+    }
+
+    @Test
+    fun splitUpdateKeepsRelationalBranchesLazyAndCommitsOutputsAtomically() {
+        val bindings = linkedMapOf("v0" to "t + u", "bad" to "sqrt(-1)")
+        for (step in 1..40) bindings["v$step"] = "v${step - 1} + (i < $step ? 1 : 2)"
+        val outputs = linkedMapOf(
+            "pos" to "vec3(v40, bad < 0 ? 1 / (t - t) : 2, bad > 0 ? 1 / (t - t) : 3)",
+            "color.g" to "0.25",
+            "color.r" to "t == 100 ? 1 / (t - 100) : 0.75",
+        )
+        val recipe = ParticleRecipe(ParticleSampling.count(1), lets = bindings, birth = outputs, motion = outputs)
+        val compiled = assertNotNull(RecipeExpressions(recipe).numeric)
+        val privateStaticBlocks = compiled.kernel.updateStage.javaClass.declaredMethods.count {
+            Modifier.isPrivate(it.modifiers) && Modifier.isStatic(it.modifiers)
+        }
+        assertTrue(privateStaticBlocks > 1, "the update should use more than one private static block")
+
+        val runtime = RecipeRuntime(recipe, burst = true, preferFast = false)
+        runtime.tick()
+        val particle = runtime.particles.single()
+        assertTrue(compiled.write(particle, 1, 50.0))
+        assertEquals(listOf(90.0, 2.0, 3.0), listOf(particle.x, particle.y, particle.z))
+
+        val initial = particle.regs.copyOf()
+        assertFalse(compiled.write(particle, 1, 100.0))
+        assertContentEquals(initial, particle.regs)
+
+        assertTrue(compiled.write(particle, 1, 150.0))
+        assertEquals(listOf(190.0, 2.0, 3.0), listOf(particle.x, particle.y, particle.z))
+        assertEquals(0.75, particle.value("color.r"))
+        assertEquals(0.25, particle.value("color.g"))
     }
 
     @Test
