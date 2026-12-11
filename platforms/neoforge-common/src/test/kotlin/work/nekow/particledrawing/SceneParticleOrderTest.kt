@@ -5,8 +5,40 @@ import work.nekow.particledrawing.core.client.SceneParticleOrder.Range
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 class SceneParticleOrderTest {
+    @Test fun `compact draws reuse indices across count and draw changes`() {
+        val order = SceneParticleOrder()
+        order.reset(0.0, 0.0, 1.0)
+        val draw = order.addDraw(reuseIndices = true)
+        for (depth in 0 until 64) order.addQuad(draw, depth.toDouble())
+
+        assertEquals(listOf(Range(draw, 0, 64)), order.sort())
+        assertContentEquals(IntArray(64) { 63 - it }, order.indices(draw).copyOf(order.quadCount(draw)))
+
+        order.reset(0.0, 0.0, 1.0)
+        order.addDraw(reuseIndices = true)
+        val staged = order.addDraw()
+        order.addQuad(draw, 1.0)
+        order.addQuad(staged, 2.0)
+        order.addQuad(draw, 3.0)
+        assertEquals(listOf(Range(draw, 0, 1), Range(staged, 0, 1), Range(draw, 1, 1)), order.sort())
+        val indices = order.indices(draw)
+        assertContentEquals(intArrayOf(1, 0), indices.copyOf(order.quadCount(draw)))
+        assertContentEquals(intArrayOf(0), order.indices(staged))
+
+        order.reset(0.0, 0.0, 1.0)
+        order.addDraw(reuseIndices = true)
+        order.addDraw()
+        order.addQuad(draw, 2.0)
+        assertEquals(listOf(Range(draw, 0, 1)), order.sort())
+        assertSame(indices, order.indices(draw))
+        assertEquals(0, order.indices(draw)[0])
+        assertEquals(1, order.quadCount(draw))
+        assertContentEquals(intArrayOf(), order.indices(staged))
+    }
+
     @Test fun `scene material layers interleave in camera order and retain one index sequence per draw`() {
         val order = SceneParticleOrder()
         order.reset(0.0, 0.0, -1.0)

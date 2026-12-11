@@ -13,14 +13,15 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
     private var count = 0
     private var size = 0
     private var material = 0
-    private var textureSlot = 0
-    private var textureSlots = IntArray(64)
+    private var flags = 0
+    private var quadFlags = IntArray(64)
     private var vertex = 0
     private var rawRecord = 0
     private var corner = 0
     private var order: SceneParticleOrder? = null
     private var draw = 0
     private val buffers = arrayListOf<SceneGpuBuffer>()
+    private val bufferViews = arrayListOf<SceneGpuBufferSlice>()
 
     override fun begin(order: SceneParticleOrder, draw: Int) {
         count = 0
@@ -30,9 +31,9 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
         this.draw = draw
     }
 
-    override fun material(material: ParticleSceneMaterial, textureSlot: Int) {
+    override fun material(material: ParticleSceneMaterial, textureSlot: Int, additive: Boolean) {
         this.material = packSceneMaterial(material)
-        this.textureSlot = textureSlot
+        flags = (textureSlot shl 16) or (if (additive) Int.MIN_VALUE else 0)
     }
 
     private fun reserve(length: Int): Int {
@@ -40,10 +41,10 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
         if (count == starts.size) {
             starts = starts.copyOf(count * 2)
             materials = materials.copyOf(count * 2)
-            textureSlots = textureSlots.copyOf(count * 2)
+            quadFlags = quadFlags.copyOf(count * 2)
         }
         materials[count] = material
-        textureSlots[count] = textureSlot
+        quadFlags[count] = flags
         starts[count++] = size
         return size.also { size += length }
     }
@@ -121,12 +122,13 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
 
     private var scratch = MemoryUtil.memAllocInt(0)
 
-    override fun upload(indices: IntArray): List<SceneGpuBufferSlice> {
-        if (indices.isEmpty()) return emptyList()
-        check(count == indices.size && corner == 0)
+    override fun upload(indices: IntArray, count: Int) {
+        check(this.count == count && corner == 0)
+        if (count == 0) return
         val device = RenderSystem.getDevice()
         val encoder = device.createCommandEncoder()
-        return List((count + SCENE_QUAD_PAGE_CAPACITY - 1) / SCENE_QUAD_PAGE_CAPACITY) { page ->
+        val pageCount = (count + SCENE_QUAD_PAGE_CAPACITY - 1) / SCENE_QUAD_PAGE_CAPACITY
+        for (page in 0 until pageCount) {
             val first = page * SCENE_QUAD_PAGE_CAPACITY
             val end = minOf(first + SCENE_QUAD_PAGE_CAPACITY, count)
             val headers = ((end - first) * 2 + 3) and -4
@@ -138,7 +140,7 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
                 val source = starts[index]
                 val length = (if (index + 1 == count) size else starts[index + 1]) - source
                 val header = (i - first) * 2
-                scratch.put(header, at / 4 or (textureSlots[index] shl 16))
+                scratch.put(header, at / 4 or quadFlags[index])
                 scratch.put(header + 1, materials[index])
                 scratch.put(at, words, source, length)
                 at += length
@@ -149,18 +151,26 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
                 previous?.close()
                 val capacity = maxOf(4096L, java.lang.Long.highestOneBit(bytes - 1) * 2)
                 device.createBuffer({ "Particle scene instances" }, sceneQuadBufferUsage(), capacity).also {
-                    if (previous == null) buffers += it else buffers[page] = it
+                    if (previous == null) {
+                        buffers += it
+                        bufferViews += it.slice()
+                    } else {
+                        buffers[page] = it
+                        bufferViews[page] = it.slice()
+                    }
                 }
             }
             val data = MemoryUtil.memByteBuffer(MemoryUtil.memAddress(scratch), bytes.toInt())
             encoder.writeToBuffer(buffer.slice(0, bytes), data)
-            buffer.slice()
         }
     }
+
+    override fun page(index: Int): SceneGpuBufferSlice = bufferViews[index]
 
     override fun close() {
         buffers.forEach(SceneGpuBuffer::close)
         buffers.clear()
+        bufferViews.clear()
         MemoryUtil.memFree(scratch)
     }
 }

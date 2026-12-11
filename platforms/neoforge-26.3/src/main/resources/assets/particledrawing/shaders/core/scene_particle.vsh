@@ -47,6 +47,9 @@ vec3 ribbonAxis(vec3 incoming, vec3 outgoing, vec3 center, bool mitered) {
 }
 
 layout(location = 6) flat out uint textureSlot;
+#if PD_SCENE_PREMULTIPLIED
+layout(location = 7) flat out uint addFlag;
+#endif
 
 const int quadCorners[6] = int[6](0, 1, 2, 2, 3, 0);
 #else
@@ -72,7 +75,10 @@ void main() {
     int corner = quadCorners[gl_VertexIndex % 6];
     uint descriptor = quadWord(quad * 2);
     int record = int(descriptor & 65535u);
-    textureSlot = descriptor >> 16u;
+    textureSlot = (descriptor >> 16u) & 3u;
+#if PD_SCENE_PREMULTIPLIED
+    addFlag = descriptor >> 31u;
+#endif
     uvec4 head = texelFetch(PDSceneQuads, record);
     vec3 Position;
     vec2 UV0;

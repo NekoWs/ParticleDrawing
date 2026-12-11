@@ -7,7 +7,6 @@ internal object SceneParticleQuads {
     data class Batch(val material: ParticleSceneMaterial, val throughBlocks: Boolean, val opaque: Boolean)
 
     val batches = linkedMapOf<Batch, OrientedQuadRenderState>()
-    var preferIndexed = false
     private val texelInstances get() = SceneParticlePass.supportsSceneTexels
     val opaqueWorld = OrientedQuadRenderState()
     private val spare = ArrayDeque<OrientedQuadRenderState>()
@@ -15,7 +14,7 @@ internal object SceneParticleQuads {
 
     fun forMaterial(material: ParticleSceneMaterial, throughBlocks: Boolean = false, opaque: Boolean = false): OrientedQuadRenderState =
         batches.getOrPut(Batch(material, throughBlocks, opaque)) {
-            val compact = texelInstances && !opaque && !preferIndexed
+            val compact = texelInstances && !opaque
             val pool = if (compact) spareCompact else spare
             pool.removeFirstOrNull() ?: OrientedQuadRenderState(compact)
         }
