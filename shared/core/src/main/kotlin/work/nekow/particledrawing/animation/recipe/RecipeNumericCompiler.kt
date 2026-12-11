@@ -98,6 +98,11 @@ internal class RecipeNumericCompiler(
         null
     } catch (_: org.objectweb.asm.MethodTooLargeException) {
         null
+    } catch (failure: RuntimeException) {
+        // ASM 9.11 can reject frame computation before writing the method. Older hosts
+        // lack that exception class, so identify it without adding a linkage dependency.
+        if (failure.javaClass.name != "org.objectweb.asm.LimitExceededException") throw failure
+        null
     }
 
     /**

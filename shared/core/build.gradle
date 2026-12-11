@@ -23,7 +23,8 @@ dependencies {
     // Minecraft loaders already supply ASM. The ordinary interpreter also works without it.
     compileOnly 'org.ow2.asm:asm:9.8'
     testImplementation 'com.google.code.gson:gson:2.10.1'
-    testRuntimeOnly 'org.ow2.asm:asm:9.8'
+    // Match current Minecraft hosts while keeping the older compile-time ABI.
+    testRuntimeOnly 'org.ow2.asm:asm:9.11'
     testImplementation 'org.jetbrains.kotlin:kotlin-test'
 }
 

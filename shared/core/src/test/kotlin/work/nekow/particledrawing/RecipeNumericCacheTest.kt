@@ -1,5 +1,6 @@
 package work.nekow.particledrawing
 
+import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
 import work.nekow.particledrawing.animation.recipe.RecipeNumericProgram
@@ -43,6 +44,42 @@ class RecipeNumericCacheTest {
             slowB.tick()
             assertEquals(slowA.particles.map { it.position }, fastA.particles.map { it.position })
             assertEquals(slowB.particles.map { it.position }, fastB.particles.map { it.position })
+        }
+    }
+
+    @Test
+    fun oversizedNumericStagesFallBackToTheInterpreter() {
+        fun recipe(steps: Int): ParticleRecipe {
+            val source = buildString {
+                append("{ let v0 = time.ms + sample.u;")
+                for (step in 1..steps) {
+                    val previous = "v" + (step - 1)
+                    val branch = (0 until 8).fold("$previous + 1") { fallback, sample ->
+                        "(sample.index == $sample ? $previous + ${sample + 2} : $fallback)"
+                    }
+                    append(" let v$step = $branch;")
+                }
+                append(" draw curve vec3(v$steps, sample.u, 0) render points samples 3; }")
+            }
+            val plan = ParticleComposition.parse(source)
+            val batch = plan.batches.single()
+            return checkNotNull(batch.toRecipe(plan.lifetime, batch.resolveSeeds { error(it) }))
+        }
+
+        assertNotNull(RecipeExpressions(recipe(4)).numeric)
+        // With ASM 9.11 these stages exceed the operation and allocation limits, respectively.
+        for (steps in listOf(24, 48)) {
+            val large = recipe(steps)
+            val fallback = RecipeRuntime(large, burst = true)
+            val interpreter = RecipeRuntime(large, burst = true, preferFast = false)
+            repeat(3) { tick ->
+                fallback.tick()
+                interpreter.tick()
+                assertEquals(listOf(50.0 * tick + 2 * steps, 50.0 * tick + 3 * steps + 0.5,
+                    50.0 * tick + 4 * steps + 1), fallback.particles.map { it.x })
+                assertEquals(interpreter.particles.map { it.position }, fallback.particles.map { it.position })
+            }
+            assertNull(RecipeExpressions(large).numeric)
         }
     }
 
