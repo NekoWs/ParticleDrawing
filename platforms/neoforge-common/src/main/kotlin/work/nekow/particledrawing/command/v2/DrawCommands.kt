@@ -2,9 +2,11 @@ package work.nekow.particledrawing.command.v2
 
 import work.nekow.particledrawing.render.ParticleOutput
 
+import com.mojang.brigadier.StringReader
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.arguments.coordinates.Coordinates
 import net.minecraft.commands.arguments.coordinates.LocalCoordinates
+import net.minecraft.commands.arguments.coordinates.Vec3Argument
 import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.command.CommandPlatform
@@ -41,14 +43,14 @@ internal object DrawCommands {
         val edgeGap: Int?, val entrance: ParticleLifeCurve?, val pointSet: String?, val textFacing: String,
     )
 
-    /** 省略坐标时沿水平朝向绘图，使用命令源的 feet / eyes 锚点。 */
+    /** 仅快捷线段的默认端点沿水平朝向偏移。 */
     private class HorizontalOffset(private val local: LocalCoordinates) : Coordinates by local {
         override fun getPosition(source: CommandSourceStack): Vec3 =
             local.getPosition(source.withRotation(Vec2(0f, source.rotation.y)))
     }
 
-    private val lowCenter = HorizontalOffset(CommandPlatform.localCoordinates(0.0, 0.3, 4.0))
-    private val raisedCenter = HorizontalOffset(CommandPlatform.localCoordinates(0.0, 1.6, 4.0))
+    // 与显式相对坐标共用原版解析和执行上下文。null 专用于 field at anchor。
+    private val here = Vec3Argument.vec3().parse(StringReader("~ ~ ~"))
     private val lineStart = HorizontalOffset(CommandPlatform.localCoordinates(1.5, 1.0, 4.0))
     private val lineEnd = HorizontalOffset(CommandPlatform.localCoordinates(-1.5, 1.0, 4.0))
 
@@ -67,7 +69,7 @@ internal object DrawCommands {
         val dimension = ParticleUtils.dimensionUUID(source.level)
         val name = if (input.take("as")) input.name(CommandParticleGroups.names(dimension)) else null
         val anchor = if (input.take("group_pivot")) input.coordinates() else null
-        val figures = figures(input, shape, quick)
+        val figures = figures(input, shape, if (quick) Mode.QUICK else Mode.DRAW)
         val program = ProgramCommands.chain(input)
         val dryrun = input.end()
         return {
@@ -92,14 +94,17 @@ internal object DrawCommands {
         }
     }
 
-    private fun figures(input: CommandInput, shape: String, quick: Boolean = false): List<Figure> = buildList {
-        add(figure(input, shape, quick))
+    private enum class Mode { QUICK, DRAW, APPEND }
+
+    private fun figures(input: CommandInput, shape: String, mode: Mode): List<Figure> = buildList {
+        add(figure(input, shape, mode))
         while (input.take("also")) {
-            add(figure(input, input.choice(shapes), quick))
+            add(figure(input, input.choice(shapes), mode))
         }
     }
 
-    private fun figure(input: CommandInput, shape: String, quick: Boolean): Figure {
+    private fun figure(input: CommandInput, shape: String, mode: Mode): Figure {
+        val quick = mode == Mode.QUICK
         val segment = shape in setOf("line", "beam")
         // 点集图元先读名字，`at` 决定这套相对坐标落在哪里。
         val pointSet = if (shape == "pointset") {
@@ -107,12 +112,16 @@ internal object DrawCommands {
             input.name(dimension?.let { PointSets.names(it) }.orEmpty())
         } else null
         fun geometryField(key: String): Boolean {
-            if (quick) return input.take(key)
+            if (quick || (key == "at" && mode == Mode.DRAW)) return input.take(key)
             input.expect(key)
             return true
         }
-        val hasStart = geometryField(if (segment) "from" else "at")
-        val start = if (hasStart && !(shape == "field" && input.take("anchor"))) input.coordinates() else null
+        val start = when {
+            segment -> if (geometryField("from")) input.coordinates() else lineStart
+            !geometryField("at") -> here
+            shape == "field" && input.take("anchor") -> null
+            else -> input.coordinates()
+        }
         val end = if (segment) {
             if (geometryField("to")) input.coordinates() else lineEnd
         } else null
@@ -230,14 +239,7 @@ internal object DrawCommands {
         val entrance = if (input.take("enter")) entrance(input) else null
         val appearance = if (quick && "glow" !in look) look + ("glow" to "true") else look
         if (input.suggesting) CommandLook.options(appearance, options)
-        val origin = when {
-            hasStart -> start
-            segment -> lineStart
-            options["axis"] in setOf("xy", "yz") -> raisedCenter
-            shape in setOf("sphere", "cuboid", "helix", "text") -> raisedCenter
-            else -> lowCenter
-        }
-        return Figure(shape, origin, end, numbers, text, formula, appearance, options, life, stagger, velocity, force, forceTicks,
+        return Figure(shape, start, end, numbers, text, formula, appearance, options, life, stagger, velocity, force, forceTicks,
             edgeGap, entrance, pointSet, textFacing)
     }
 
@@ -363,7 +365,7 @@ internal object DrawCommands {
                 }
             }
             "append" -> {
-                val figures = figures(input, input.choice(shapes))
+                val figures = figures(input, input.choice(shapes), Mode.APPEND)
                 val dryrun = input.end()
                 command {
                     val entry = entry(dimension, name, source)

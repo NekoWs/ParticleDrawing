@@ -37,7 +37,9 @@
 
 ## 3. 一次性绘制
 
-`/pdraw draw` 面向即时试画。默认落点、全亮和朝向命令源的文字让预览容易看清，100 刻寿命让粒子自动消失。`/pdraw particle draw` 面向命令方块和数据包中的完整声明，坐标和必填几何由作者给出，文字默认朝南，粒子默认无限寿命，可以用编排或清理命令决定效果何时结束。两种入口都可以在聊天栏、命令方块和函数中使用，所需权限相同。
+`/pdraw draw` 面向即时试画，默认全亮，文字朝向命令源，粒子在 100 刻后消失。`/pdraw particle draw` 面向命令方块和数据包中的完整声明，需要给出必填几何参数，文字默认朝南，粒子默认无限寿命。两种入口都可以在聊天栏、命令方块和函数中使用，所需权限相同。
+
+两种入口的每个图元（包括 `also`）省略 `at` 时都等价于 `at ~ ~ ~`，取命令源的精确位置。玩家在聊天栏执行时取脚下位置，`execute positioned` 会改变这个位置。`group_pivot` 只指定轴心。要沿视线向前 4 格，显式写 `at ^ ^ ^4`。
 
 ### 快捷绘图 `/pdraw draw`
 
@@ -50,16 +52,9 @@
 
 第一条命令生成匿名圆环。第二条把半径 2 格的青色圆环放在执行位置上方一格，命名为 `ring`，可用 `/pdraw particle delete group ring` 删除。
 
-省略坐标时，从执行锚点（默认为脚）沿水平朝向向前 4 格。低头和仰视时，默认落点的高度相同。显式写出的 `at`、`from` 和 `to` 均使用原版坐标，例如 `at ^ ^ ^4` 会沿当前视线方向定位。
+`line` 和 `beam` 用 `from` 和 `to` 指定端点。快捷绘图中，两端默认位于执行锚点水平前方 4 格、上方 1 格，起点向左 1.5 格，终点向右 1.5 格。
 
-| 图元 | 默认落点相对执行锚点的高度 |
-| --- | --- |
-| `dot` / `field` / `expr` / `curve` / `pointset` | 上方 0.3 格 |
-| 平面图元（含 `sin`） | `axis xz` 为上方 0.3 格，`axis xy` 和 `axis yz` 为上方 1.6 格；`sin` 默认 `xy`，其他默认 `xz` |
-| `sphere` / `cuboid` / `helix` / `text` | 上方 1.6 格 |
-| `line` / `beam` | 两端都在上方 1 格，起点向左 1.5 格，终点向右 1.5 格 |
-
-平面图元的 `axis` 按世界轴解释。每个图元默认全亮、寿命 100 刻，用 `look glow none` 或 `life <刻>` 可分别覆盖。全亮控制粒子自身的亮度。
+平面图元的 `axis` 按世界轴解释，`sin` 默认 `xy`，其他默认 `xz`。每个图元默认全亮、寿命 100 刻，用 `look glow none` 或 `life <刻>` 可分别覆盖。全亮控制粒子自身的亮度。
 
 | 形状 | 省略几何参数时采用的值 |
 | --- | --- |
@@ -94,23 +89,23 @@
 
 | 形状 | 几何 | 形状选项 |
 | --- | --- | --- |
-| `dot` | `at <坐标>` | — |
-| `field` | `at <坐标> count <数量>` 或 `at anchor count <数量>` | `[velocity <向量>] [force <向量> [force_ticks <刻>]]` |
+| `dot` | `[at <坐标>]` | — |
+| `field` | `[at <坐标>] count <数量>` 或 `at anchor count <数量>` | `[velocity <向量>] [force <向量> [force_ticks <刻>]]` |
 | `line` | `from <坐标> to <坐标> count <数量>` | `[taper [true/false]]` |
 | `beam` | `from <坐标> to <坐标>` | `[thickness <数>] [taper [true/false]]` |
-| `helix` | `at <坐标> radius <数> height <数> turns <数> count <数量>` | `[taper [true/false]]` |
-| `circle` | `at <坐标> radius <数> count <数量>` | `[axis <平面>]` |
-| `disc` | `at <坐标> radius <数> perimeter <数量> layers <数量>` | `[axis <平面>]` |
-| `triangle` / `hexagram` | `at <坐标> radius <数> segments <数量>` | `[axis <平面>]` |
-| `rect` | `at <坐标> width <数> height <数> density <数量>` | `[axis <平面>] [hollow [true/false]]` |
-| `sphere` | `at <坐标> radius <数> count <数量>` | — |
-| `cuboid` | `at <坐标> width <数> height <数> depth <数> density <数量>` | `[hollow [true/false] \| edges [edge_gap <刻>]]` |
-| `text` | `at <坐标> text <文字> [size <字高>] [count <数量>]` | `[facing source\|north\|south\|east\|west]` |
-| `sin` | `at <坐标> width <数> height <数> cycles <数> count <数量>` | `[axis <平面>]` |
-| `expr` | `at <坐标> count <数量> <vec3 公式>` | — |
-| `curve` | `at <坐标> count <数量> <vec3 公式>` | — |
-| `path` | `at <坐标> radius <半径> from <起始圈数> to <终止圈数> count <数量>` | `[axis <平面>]` |
-| `pointset` | `<名称> at <坐标>` | — |
+| `helix` | `[at <坐标>] radius <数> height <数> turns <数> count <数量>` | `[taper [true/false]]` |
+| `circle` | `[at <坐标>] radius <数> count <数量>` | `[axis <平面>]` |
+| `disc` | `[at <坐标>] radius <数> perimeter <数量> layers <数量>` | `[axis <平面>]` |
+| `triangle` / `hexagram` | `[at <坐标>] radius <数> segments <数量>` | `[axis <平面>]` |
+| `rect` | `[at <坐标>] width <数> height <数> density <数量>` | `[axis <平面>] [hollow [true/false]]` |
+| `sphere` | `[at <坐标>] radius <数> count <数量>` | — |
+| `cuboid` | `[at <坐标>] width <数> height <数> depth <数> density <数量>` | `[hollow [true/false] \| edges [edge_gap <刻>]]` |
+| `text` | `[at <坐标>] text <文字> [size <字高>] [count <数量>]` | `[facing source\|north\|south\|east\|west]` |
+| `sin` | `[at <坐标>] width <数> height <数> cycles <数> count <数量>` | `[axis <平面>]` |
+| `expr` | `[at <坐标>] count <数量> <vec3 公式>` | — |
+| `curve` | `[at <坐标>] count <数量> <vec3 公式>` | — |
+| `path` | `[at <坐标>] radius <半径> from <起始圈数> to <终止圈数> count <数量>` | `[axis <平面>]` |
+| `pointset` | `<名称> [at <坐标>]` | — |
 
 `pointset` 读取[第 6 节](#6-控制命令与对象生命周期)定义的点集，点序原样保留，`at` 是点集相对坐标的落点。点集为空或超过 65,536 点时在准备阶段报错。
 
@@ -624,7 +619,7 @@ with on clear
 /pdraw particle group <组名> morph reset
 ```
 
-- `create` 仅创建空组，同名时报错。`reset` 覆盖成指定轴心的空组。`append` 仅允许尚未录制程序的组，保留轴心、已有成员及形变草稿。已有组可通过第 6 节清理。`clear_all` 删除当前维度由命令创建的组及其状态。
+- `create` 仅创建空组，同名时报错。`reset` 覆盖成指定轴心的空组。`append` 仅允许尚未录制程序的组，保留轴心、已有成员及形变草稿。追加图元时必须显式指定 `at` 或线段的 `from` 和 `to`。已有组可通过第 6 节清理。`clear_all` 删除当前维度由命令创建的组及其状态。
 - `program` 默认 `append`，要求已有成员或正在等待已登记的成员。首个下发前，连续编排共用预备游标。已有程序下发后，追加链从当前播放时刻开始，`delay` 为相对此次追加的偏移。`replace` 只允许替换尚未下发的编排，重置游标和未下发绑定。已下发的组要重做整段表演，使用同名 `draw` 重建。
 - `morph configure` 保存完整形变草稿，`start` 以 `program append` 的时钟开始形变。`inspect` 查询草稿，`reset` 删除草稿。草稿和已经下发的形变各自独立。`then morph slots` 直接携带定义，可在同一条时间线中写多次。`target` 草稿里的文字、图片与模型在 `start` 时重新采样，`group` 与 `pointset` 也在这时才取快照；`inspect` 显示目标类型、点数与坐标系。
 

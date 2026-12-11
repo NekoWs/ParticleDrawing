@@ -44,7 +44,7 @@ Both loaders support the Minecraft versions above. See [building by version](doc
 
 ## Commands
 
-Face an open area and paste this command into chat. A horizontal ring appears four blocks ahead at ankle height and lasts about five seconds.
+Paste this command into chat to draw a horizontal ring around your feet for five seconds. Both draw commands default to `at ~ ~ ~`, the command's execution position.
 
 ```text
 /pdraw draw circle

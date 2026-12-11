@@ -781,36 +781,67 @@ object RuntimeSelfTest {
                     run("pdraw draw circle as forbidden", visitor) == 0 &&
                     CommandParticleGroups.get(dimension, "forbidden") == null
             }
-            check("快捷绘图沿水平朝向生成，支持覆盖和逐图元寿命") {
+            check("快捷绘图默认在执行位置生成，支持覆盖和逐图元寿命") {
                 val groupName = "quick_circle"
                 val draw = "pdraw draw circle as $groupName"
                 val engine = manager.getEngine()
-                val tilted = source.withPosition(Vec3(10.0, 70.0, 20.0)).withRotation(Vec2(65f, 90f))
+                val tilted = source.withPosition(Vec3(10.25, 70.5, -20.75)).withRotation(Vec2(65f, 90f))
                 fun group() = requireNotNull(CommandParticleGroups.get(dimension, groupName)).group
                 fun particles() = requireNotNull(engine.getGroup(group().id)).memberIds().map { requireNotNull(engine.getParticle(it)) }
                 try {
                     if (run(draw, tilted) != 48) return@check false
-                    val center = Vec3(6.0, 70.3, 20.0)
+                    val center = tilted.position
+                    val ring = particles().map { it.position() }
                     if (!particles().all { p ->
                             p.lifetime() == 100 && p.glowing() && kotlin.math.abs(p.position().y - center.y) < 1e-5 &&
                                 kotlin.math.abs(p.position().distanceTo(center) - 1.5) < 1e-5
                         }) return@check false
-                    if (run("$draw axis yz", tilted) != 48 ||
-                        group().pivot.distanceTo(Vec3(6.0, 71.6, 20.0)) > 1e-5
+                    if (group().pivot != center || run("$draw at ~ ~ ~", tilted) != 48 ||
+                        particles().map { it.position() } != ring ||
+                        run("$draw axis yz", tilted) != 48 || group().pivot != center
                     ) return@check false
                     if (run("$draw at ^ ^ ^4", tilted) != 48 ||
                         group().pivot != CommandPlatform.localCoordinates(0.0, 0.0, 4.0).getPosition(tilted)
                     ) return@check false
                     if (run("$draw at ~ ~1 ~ count 7 look color red glow false life 12 also dot", tilted) != 8 ||
-                        group().pivot != Vec3(10.0, 71.0, 20.0)
+                        group().pivot != center.add(0.0, 1.0, 0.0)
                     ) return@check false
                     val result = particles()
                     result.count { it.lifetime() == 12 && !it.glowing() } == 7 &&
-                        result.count { it.lifetime() == 100 && it.glowing() } == 1 &&
+                        result.count { it.lifetime() == 100 && it.glowing() && it.position() == center } == 1 &&
                         run("$draw count 0") == 0 && particles().size == 8 &&
                         run("pdraw particle draw circle as $groupName at ~ ~ ~ radius 1") == 0 &&
                         run("pdraw particle draw dot as $groupName at ~ ~ ~") == 1 &&
                         particles().single().lifetime() == -1
+                } finally {
+                    run("pdraw particle delete group $groupName")
+                }
+            }
+            check("完整绘图的缺省 at 与命令源一致，独立于组轴心") {
+                val groupName = "origin_default"
+                val here = Vec3(10.25, 70.5, -20.75)
+                val context = source.withPosition(here).withRotation(Vec2(65f, 90f))
+                val pivot = here.add(9.0, 8.0, 7.0)
+                val draw = "pdraw particle draw dot as $groupName group_pivot ~9 ~8 ~7"
+                val last = " life 30 also dot at ~1 ~2 ~3 life 30"
+                val engine = manager.getEngine()
+                fun matches(command: String, expected: List<Vec3>): Boolean {
+                    if (run(command, context) != expected.size) return false
+                    val group = requireNotNull(CommandParticleGroups.get(dimension, groupName)).group
+                    val ids = requireNotNull(engine.getGroup(group.id)).memberIds()
+                    return group.pivot == pivot && ids.map { requireNotNull(engine.getParticle(it)).position() } == expected
+                }
+                try {
+                    val expected = listOf(here, here, here.add(1.0, 2.0, 3.0))
+                    matches("$draw life 30 also field count 1$last", expected) &&
+                        matches("$draw at ~ ~ ~ life 30 also field at ~ ~ ~ count 1$last", expected) &&
+                        matches("pdraw particle draw field as $groupName group_pivot ~9 ~8 ~7 at anchor count 1", listOf(pivot)) &&
+                        run("pdraw particle group $groupName append dot", context) == 0 &&
+                        run("pdraw particle draw line count 2", context) == 0 &&
+                        run("pdraw particle draw beam from ~ ~ ~", context) == 0 &&
+                        run("pdraw particle draw circle count 2", context) == 0 &&
+                        run("pdraw particle draw circle at ~ ~", context) == 0 &&
+                        suggest("pdraw particle draw circle ").containsAll(listOf("at", "radius"))
                 } finally {
                     run("pdraw particle delete group $groupName")
                 }

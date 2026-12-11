@@ -41,7 +41,7 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 
 ## 命令
 
-面向空地，把这条命令粘进聊天栏并回车。前方 4 格会出现一个水平圆环，约 5 秒后消失。
+把这条命令粘进聊天栏并回车，脚下会出现一个持续约 5 秒的水平圆环。两种绘图命令省略 `at` 时都使用执行位置（`~ ~ ~`）。
 
 ```text
 /pdraw draw circle
