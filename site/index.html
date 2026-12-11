@@ -112,7 +112,7 @@
       <h2><span data-en="Particle Showcase">粒子展示</span></h2>
       <div class="stage" data-state="loading">
         <iframe id="preview" title="ParticleViewer" tabindex="-1"></iframe>
-        <span class="live">ParticleViewer</span>
+        <span class="live">ParticleViewer<span class="orbit-hint" data-en="Drag to rotate">拖动旋转</span></span>
         <div class="status" role="status">
           <span data-en="Loading preview…">正在载入预览…</span>
           <button type="button" id="retry" data-en="Preview unavailable · Retry">预览加载失败 · 重试</button>
@@ -121,9 +121,9 @@
           <svg><use href="#pause"/></svg>
         </button>
         <div class="shapes" role="group" aria-label="粒子造型" data-label="Particle shapes">
-          <button type="button" data-shape="cube" data-en="Prism" aria-pressed="true">棱彩方块</button>
-          <button type="button" data-shape="knot" data-en="Torus knot" aria-pressed="false">星轨纽结</button>
-          <button type="button" data-shape="helix" data-en="Double helix" aria-pressed="false">双螺旋</button>
+          <button type="button" data-shape="ring" data-en="Iris ring" aria-pressed="true">虹彩光环</button>
+          <button type="button" data-shape="star" data-en="Star pulse" aria-pressed="false">脉冲星阵</button>
+          <button type="button" data-shape="sphere" data-en="Spiral orb" aria-pressed="false">流光星球</button>
         </div>
       </div>
       <div class="tools">
@@ -141,10 +141,10 @@
         <a class="button" href="https://github.com/NekoWs/ParticleDrawing/releases"><svg><use href="#github"/></svg>GitHub Releases</a>
       </div>
       <div class="install">
-        <p data-en="Choose the JAR for your game version and loader, then place it in mods/. Fabric also requires Fabric API. Use the same build on the server and all clients.">下载与游戏版本和加载器匹配的 JAR，放入 mods/ 目录。Fabric 还需安装 Fabric API。联机时，服务端和所有客户端请使用同一构建。</p>
-        <p data-en="With commands enabled, face an open area and paste this into chat. A ring of 48 particles will appear four blocks ahead.">开启命令权限，面向空地，在聊天栏输入下方指令。前方四格处就会出现由 48 颗粒子组成的圆环。</p>
+        <p data-en="Place the JAR in mods/. Fabric needs Fabric API. Match client and server versions.">将对应版本的 JAR 放入 mods/。Fabric 需装 Fabric API，联机请保持两端版本一致。</p>
+        <p data-en="Enable commands and paste this into chat to draw a ring at your feet.">开启命令后，将下方指令粘贴到聊天栏，即可在脚下画圆。</p>
         <div class="command">
-          <code>/pdraw draw circle</code>
+          <code>/pdraw draw circle at ~ ~ ~</code>
           <button type="button" id="copy-command"><svg><use href="#copy"/></svg><span data-en="Copy" aria-live="polite">复制</span></button>
         </div>
       </div>

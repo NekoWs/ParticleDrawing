@@ -1,8 +1,9 @@
 // TODO 下次发版时改用新版本支持的 hsv() 等公式，复验 ParticleViewer 和发布版客户端。
+// Each command fits in chat. At tick 240 the phases, spin and pulse all return to their start.
 export const commands = {
-  cube: '/pdraw draw cuboid at ^ ^2 ^6 size 3 density 40 edges look color expr vec3(0.7+0.3*cos(u*6),0.7+0.3*cos(u*6-2),0.7+0.3*cos(u*6-4)) size 0.065 glow additive emission 1.4 life 240 then spin 0.16 1 0.08 1.5',
-  knot: '/pdraw draw expr at ^ ^2 ^6 count 480 "vec3((1.4+0.6*cos(6*PI*u))*cos(4*PI*u),(1.4+0.6*cos(6*PI*u))*sin(4*PI*u),0.8*sin(6*PI*u))" look gradient #ff84cb #66efff size 0.08 glow additive emission 1.4 life 240 then spin 0 1 0 1.5',
-  helix: '/pdraw draw expr at ^ ^2 ^6 count 640 "vec3(5*u-2.5,0.9*cos(8*PI*u+PI*i),0.9*sin(8*PI*u+PI*i))" look color expr vec3(0.4+0.6*(i%2),1-0.6*(i%2),0.95) size 0.065 glow additive emission 1.4 life 240 then spin 1 0 0 3',
+  ring: '/pdraw draw field at ^ ^2 ^6 count 960 look size .07 emission 2 life 240 then expression local 240 "u=TAU*5*sample.u;k=PI*time.s;v=5.2*u+k;d=2+.5*cos(v);pos=vec3(d*cos(u),d*sin(u),.6*sin(v));u+=k/3;color=color(.6+.4*cos(u),.6+.4*cos(u+2),.6+.4*cos(u-2),1)"',
+  star: '/pdraw draw hexagram at ^ ^2 ^6 segments 32 axis xy look gradient #ff58bb gold size .07 emission 2 life 240 also circle at ^ ^2 ^6 radius 1.8 count 96 axis xy look gradient aqua #a178ff size .07 emission 2 life 240 then spin 0 0 1 1.5 then pulse 1.15 30',
+  sphere: '/pdraw draw field at ^ ^2 ^6 count 960 look size .07 emission 1.5 life 240 then expression local 240 "u=TAU*sample.u;k=PI*time.s/2;v=13*u+k+sin(4*u+k);pos=vec3(2*cos(v)*sin(u),2*cos(u),2*sin(v)*sin(u));color=color(.55+.45*cos(v),.55+.45*sin(3*u+k),1,1)"',
 }
 
 export function viewerScene() {
@@ -11,7 +12,7 @@ export function viewerScene() {
   const editor = document.querySelector('#viewer-link')
   const viewer = new URL(editor.href)
   const shapes = document.querySelectorAll('[data-shape]')
-  let command = commands.cube
+  let command = commands.ring
   let paused = matchMedia('(prefers-reduced-motion: reduce)').matches
   let ready = false
   let visible = false

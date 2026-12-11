@@ -6,6 +6,7 @@ const nav = document.querySelector('#nav')
 const language = document.querySelector('#language')
 const hero = heroScene(document.querySelector('#particles'))
 const preview = viewerScene()
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const motion = [
   [document.querySelector('#motion'), hero],
   [document.querySelector('#preview-motion'), preview]
@@ -54,12 +55,21 @@ for (const [button, animation] of motion) {
   })
 }
 
-matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', event => {
+reduceMotion.addEventListener('change', event => {
   for (const [button, animation] of motion) {
     animation.setPaused(event.matches)
     describeMotion(button, animation)
   }
 })
+
+for (const element of document.querySelectorAll('.primary, .feature')) {
+  element.addEventListener('pointermove', event => {
+    if (event.pointerType === 'touch' || reduceMotion.matches) return
+    const bounds = element.getBoundingClientRect()
+    element.style.setProperty('--light-x', (event.clientX - bounds.left) + 'px')
+    element.style.setProperty('--light-y', (event.clientY - bounds.top) + 'px')
+  })
+}
 
 const translations = [...document.querySelectorAll('[data-en]')]
 const labels = [...document.querySelectorAll('[data-label]')]

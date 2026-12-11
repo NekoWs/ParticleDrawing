@@ -53,18 +53,22 @@ header {
   grid-template-columns: 1fr auto 1fr;
 }
 .brand { gap: 13px; font-size: 26px; justify-self: start; width: fit-content; }
-.brand img { filter: drop-shadow(0 0 8px #9bbaff29); }
+.brand img { filter: drop-shadow(0 0 8px #9bbaff29); transition: transform .3s; }
+.brand:hover img { transform: rotate(-12deg) scale(1.09); }
 nav { gap: clamp(29px, 3vw, 60px); height: 100%; }
 nav a { position: relative; font-size: 19px; display: grid; align-items: center; height: 100%; }
 nav a[aria-current] { color: var(--mint); }
-nav a[aria-current]::after {
+nav a::after {
   content: "";
   position: absolute;
   inset: auto 0 0;
   height: 3px;
   background: var(--mint);
   box-shadow: 0 0 14px #a0ffdd60;
+  transform: scaleX(0);
+  transition: transform .2s;
 }
+nav a:is([aria-current], :hover, :focus-visible)::after { transform: scaleX(1); }
 .utilities { gap: 25px; justify-self: end; font-size: 24px; }
 #language {
   height: 36px;
@@ -152,6 +156,30 @@ h1 img {
   box-shadow: 0 5px 0 #66657d, 0 0 24px #bbcdff38;
 }
 .button:active { transform: translateY(3px); box-shadow: none; }
+.primary, .feature { position: relative; isolation: isolate; }
+.primary::before, .feature::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0;
+  transition: opacity .28s;
+}
+.primary::before {
+  background:
+    radial-gradient(ellipse 72px 55px at var(--light-x, 50%) var(--light-y, 50%), #ffffffa6, transparent),
+    linear-gradient(90deg, #ff98bc, #ffdd99 10%, #9cfcc5 20%, #83e1ff 30%, #c2a5ff 40%, #ff98bc 50%,
+      #ffdd99 60%, #9cfcc5 70%, #83e1ff 80%, #c2a5ff 90%, #ff98bc);
+  background-size: auto, 200% 100%;
+}
+.primary:is(:hover, :focus-visible)::before, .feature:is(:hover, :focus-visible)::before { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .primary:is(:hover, :focus-visible)::before { animation: flowing-color 2.7s linear infinite; }
+  .primary:hover svg { animation: download-bob .9s ease-in-out infinite; }
+}
+@keyframes flowing-color { to { background-position: 0 0, 100% 0; } }
+@keyframes download-bob { 50% { transform: translateY(3px); } }
 .loaders { gap: 19px; font-size: 18px; color: #d1cedb; margin-top: 35px; text-shadow: 0 1px 5px #000; }
 .loaders span { gap: 7px; }
 .loaders span + span::before { content: ""; width: 2px; height: 14px; background: #848193; margin-right: 12px; }
@@ -206,8 +234,13 @@ h2::after { transform: scale(-1); filter: hue-rotate(190deg); }
 }
 .feature:nth-child(2) { --accent: #a4f1db; }
 .feature:nth-child(3) { --accent: #b8bcff; }
+.feature::before {
+  background: radial-gradient(215px circle at var(--light-x, 50%) var(--light-y, 50%),
+    color-mix(in srgb, var(--accent) 16%, transparent), transparent);
+}
 .feature:hover { transform: translateY(-4px); border-color: var(--accent); }
-.feature > svg { font-size: 44px; color: var(--accent); filter: drop-shadow(0 0 10px #ffffff18); }
+.feature > svg { font-size: 44px; color: var(--accent); filter: drop-shadow(0 0 10px #ffffff18); transition: transform .25s; }
+.feature:hover > svg { transform: scale(1.1) rotate(-5deg); }
 h3 { font-size: 26px; font-weight: 400; margin: 24px 0 16px; }
 .feature p, .install p { color: #c3c1d0; font: 16px/1.9 "Segoe UI", "Microsoft YaHei", sans-serif; }
 .feature p { margin-bottom: 26px; }
@@ -245,17 +278,33 @@ a:hover > .more svg, .more:hover svg, .tools a:hover svg { transform: translate(
   left: 30px;
   font-size: 18px;
   text-shadow: 0 2px 4px #090917;
+  pointer-events: none;
+}
+.orbit-hint { display: none; margin-left: 14px; color: var(--mint); }
+@media (hover: hover) and (pointer: fine) {
+  .stage[data-state="loaded"] #preview { pointer-events: auto; }
+  .stage[data-state="loaded"] .orbit-hint { display: inline; opacity: 0; transition: opacity .18s; }
+  .stage:hover[data-state="loaded"] .orbit-hint { opacity: 1; }
 }
 .live::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; background: var(--mint); }
 .shapes { position: absolute; inset: auto 0 32px; gap: 12px; }
-.shapes button { color: #eeeef8; background: #0e0d18cf; border: 1px solid #fff7; padding: 12px 20px; font-size: 18px; }
+.shapes button {
+  color: #eeeef8;
+  background: #0e0d18cf;
+  border: 1px solid #fff7;
+  padding: 12px 20px;
+  font-size: 18px;
+  transition: transform .2s, background .2s, box-shadow .2s;
+}
+.shapes button:hover { transform: translateY(-3px); box-shadow: 0 0 16px #9ef3dc30; }
 .shapes button[aria-pressed="true"], .shapes button:hover { color: var(--mint); border-color: var(--mint); background: #0b1a21e6; }
 .tools { gap: 36px; margin-top: 30px; flex-wrap: wrap; color: #d6d4e8; }
 #download { text-align: center; padding-bottom: 100px; }
 #download h2 { margin-bottom: 24px; }
 .versions { color: #cecce1; font-size: 20px; text-wrap: balance; }
-.install { max-width: 700px; margin: 46px auto 30px; text-align: left; }
-.install p + p { margin-top: 16px; }
+.install { max-width: 660px; margin: 38px auto 28px; }
+.install p { text-wrap: pretty; }
+.install p + p { margin-top: 8px; }
 .command {
   justify-content: space-between;
   border: 1px solid var(--edge);
@@ -264,8 +313,8 @@ a:hover > .more svg, .more:hover svg, .tools a:hover svg { transform: translate(
   padding: 12px 20px;
   font-size: 19px;
 }
-code { font: inherit; color: var(--mint); }
-#copy-command { gap: 8px; min-height: 36px; }
+code { font: inherit; color: var(--mint); text-align: left; }
+#copy-command { gap: 8px; margin-left: 12px; flex: none; min-height: 36px; }
 footer {
   padding: 32px 4%;
   border-top: 1px solid #26262e;
@@ -306,7 +355,7 @@ footer .brand { color: #ecebf2; font-size: 20px; }
   }
   nav.open { display: block; }
   nav a { min-height: 48px; }
-  nav a[aria-current]::after { display: none; }
+  nav a::after { display: none; }
   .features { grid-template-columns: 1fr; }
   .feature { padding: 28px; }
   .feature > svg { font-size: 38px; }
@@ -348,15 +397,19 @@ footer .brand { color: #ecebf2; font-size: 20px; }
   :lang(en) h2::before, :lang(en) h2::after { width: 8vw; }
   #download .button { padding: 0 13px; }
   .command { padding: 9px 14px; font-size: 17px; }
+  .install p { text-align: left; }
 }
 @media (max-width: 410px) {
   .utilities a { display: none; }
   .button { font-size: 16px; padding: 0 12px; gap: 7px; }
   .shapes button { padding: 11px 7px; font-size: 15px; }
   #download .button { font-size: 15px; padding: 0 9px; }
+  .command { padding-inline: 10px; font-size: 15px; }
   .hero-content p { font-size: 17px; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
-  * { transition: none !important; }
+  *, *::before, *::after { transition: none !important; }
+  .brand:hover img, .button:hover, .feature:hover, .feature:hover > svg,
+  .shapes button:hover, a:hover > .more svg, .more:hover svg, .tools a:hover svg { transform: none; }
 }
