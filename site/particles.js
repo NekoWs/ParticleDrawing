@@ -47,38 +47,37 @@ const streams = [0, 1].map(() => Array.from({ length: 500 }, () => ({
 })))
 
 function displace(p, x, y, field, dt) {
-  if (!dt || (!field.active && !field.wave && !p.light)) return
+  if (!dt || (!field.length2 && !field.bursts.length && !p.light)) return
   let tx = 0, ty = 0, light = 0
-  const dx = x - field.x, dy = y - field.y
-  const r = field.radius
-  const falloff = 1 - (dx * dx + dy * dy) / (r * r)
-  if (field.active && falloff > 0) {
-    // Curl the stream around the pointer. Movement pulls the near layer further.
-    const weight = falloff ** 3
-    const turn = weight * (p.faint ? 1.4 + p.depth * .3 : .9 + p.depth * .32)
-    const cos = Math.cos(turn), sin = Math.sin(turn)
-    const pull = 1 - weight * .16
-    let px = dx, py = dy
-    if (p.faint) {
-      // The smallest grains gather in a narrow, inclined sheet.
-      const normal = dx * field.nx + dy * field.ny
-      const squeeze = normal * .93 * (1 - (1 - falloff) ** 3)
-      px -= squeeze * field.nx
-      py -= squeeze * field.ny
+  if (field.length2) {
+    // Measure from the stroke so a fast swipe can't skip over particles.
+    const rx = x - field.x, ry = y - field.y
+    const u = clamp((rx * field.dx + ry * field.dy) / field.length2)
+    const ax = rx - u * field.dx, ay = ry - u * field.dy
+    const d2 = ax * ax + ay * ay
+    const radius = field.radius * (.7 + .3 * p.depth)
+    if (d2 < radius * radius) {
+      // Individual sideways kicks, with no attraction to a resting cursor.
+      const weight = (1 - d2 / (radius * radius)) ** 2
+      const flick = weight * field.kick * (.5 + .55 * p.depth)
+      const spread = 4 + 6 * p.depth
+      const sx = ax + Math.cos(p.phase) * spread
+      const sy = ay + Math.sin(p.phase) * spread
+      const scale = 960 * flick / Math.max(4, Math.sqrt(sx * sx + sy * sy))
+      p.vx += sx * scale
+      p.vy += sy * scale
+      light = Math.min(1, flick * 2.6)
+      p.light = Math.max(p.light, light)
     }
-    tx = (px * cos - py * sin) * pull - dx + field.dragX * weight
-    ty = (px * sin + py * cos) * pull - dy + field.dragY * weight
-    light = falloff ** 2 * (.58 + p.depth * .42)
   }
-  // A click sends a single soft wave through whatever particles it reaches.
-  const wave = field.wave
-  if (wave) {
+  // Each click retains its own expanding front, even during rapid clicks.
+  for (const wave of field.bursts) {
     const ax = x - wave.x, ay = y - wave.y
     const distance = Math.sqrt(ax * ax + ay * ay)
-    const offset = (distance - wave.radius) / (r * .48)
+    const offset = (distance - wave.radius) / wave.width
     if (Math.abs(offset) < 1) {
       const envelope = (1 - offset * offset) ** 3 * wave.strength
-      const push = envelope * (offset + .2) * r * .47 / Math.max(1, distance)
+      const push = envelope * (offset + .34) * wave.width / Math.max(1, distance)
       tx += ax * push
       ty += ay * push
       light += envelope
@@ -91,7 +90,7 @@ function displace(p, x, y, field, dt) {
     return
   }
   // Integrate a critically damped spring with the actual frame interval.
-  const speed = 13 + 12 * p.depth
+  const speed = 24 + 12 * p.depth
   const decay = Math.exp(-speed * dt)
   const sx = (p.vx + (p.x - tx) * speed) * dt
   const sy = (p.vy + (p.y - ty) * speed) * dt
@@ -107,8 +106,8 @@ function drawHero(ctx, w, h, time, field, dt) {
   const count = Math.min(dust.length, ambientCount + Math.round(w * h / 690))
   for (let i = 0; i < count; i++) {
     const p = dust[i]
-    const x = p.u * w + Math.sin(p.phase + time * .28) * 15 + p.depth * field.panX
-    const y = ((p.v + 1 - time * (.004 + .014 * p.depth) % 1) % 1) * h + p.depth * field.panY
+    const x = p.u * w + Math.sin(p.phase + time * .28) * 15
+    const y = ((p.v + 1 - time * (.004 + .014 * p.depth) % 1) % 1) * h
     displace(p, x, y, field, dt)
     const light = .62 + .38 * Math.sin(p.phase + time * .87)
     const edge = Math.min(1, Math.abs(x / w - .5) * 2.6 + .1)
@@ -147,6 +146,32 @@ function drawHero(ctx, w, h, time, field, dt) {
   }
 }
 
+// Give immediate feedback before the click wave reaches the streams.
+function burst(x, y, start, width) {
+  const count = width < 700 ? 12 : 18
+  const phase = tau * Math.random()
+  const sparks = Array.from({ length: count }, (_, i) => {
+    const angle = phase + tau * (i + Math.random() * .65) / count
+    const range = (35 + 65 * Math.random()) * Math.min(1, width / 600 + .28)
+    return {
+      dx: Math.cos(angle) * range, dy: Math.sin(angle) * range,
+      life: .25 + .24 * Math.random(), size: 2.4 + Math.random() * 2.8,
+      color: Math.floor(i * colors.length / count),
+    }
+  })
+  return { x, y, start, sparks, width: Math.min(94, Math.max(58, width * .066)) }
+}
+
+function drawSparks(ctx, wave, time) {
+  for (const spark of wave.sparks) {
+    const t = (time - wave.start) / spark.life
+    if (t >= 1) continue
+    const travel = 1 - (1 - t) ** 2.6
+    dot(ctx, wave.x + spark.dx * travel, wave.y + spark.dy * travel + 9 * t * t,
+      spark.size * (1 - .62 * t), spark.color, (1 - t) ** 1.5)
+  }
+}
+
 // Freeze the current frame when offscreen, paused, or in a background tab.
 export function heroScene(canvas) {
   const ctx = canvas.getContext('2d')
@@ -156,19 +181,17 @@ export function heroScene(canvas) {
   let frame, last, elapsed = 0
   let w, h
   const home = canvas.parentElement
-  const field = { x: 0, y: 0, dragX: 0, dragY: 0, panX: 0, panY: 0, active: false, wave: null }
-  const pointer = { x: 0, y: 0, inside: false }
+  const field = { length2: 0, bursts: [] }
+  let pointer, previous, activeUntil = 0
 
   home.addEventListener('pointermove', event => {
     if (paused || event.pointerType === 'touch') return
-    pointer.x = event.clientX
-    pointer.y = event.clientY
-    pointer.inside = true
+    pointer = { x: event.clientX, y: event.clientY }
+    previous ??= pointer
   })
   function leave() {
-    pointer.inside = false
-    field.active = false
-    field.dragX = field.dragY = 0
+    previous = pointer = undefined
+    field.length2 = 0
   }
   home.addEventListener('pointerleave', leave)
   home.addEventListener('pointercancel', leave)
@@ -176,39 +199,34 @@ export function heroScene(canvas) {
   home.addEventListener('click', event => {
     if (paused || event.target.closest('a, button')) return
     const rect = canvas.getBoundingClientRect()
-    field.wave = { x: event.clientX - rect.left, y: event.clientY - rect.top, start: elapsed }
+    if (field.bursts.length === 3) field.bursts.shift()
+    field.bursts.push(burst(event.clientX - rect.left, event.clientY - rect.top, elapsed, w))
   })
 
   function advance(dt) {
-    const decay = Math.exp(-10 * dt)
-    field.dragX *= decay
-    field.dragY *= decay
-    if (pointer.inside) {
+    field.length2 = 0
+    if (pointer && pointer !== previous) {
       const rect = canvas.getBoundingClientRect()
-      const x = pointer.x - rect.left, y = pointer.y - rect.top
-      if (field.active) {
-        field.dragX += (x - field.x) * .48
-        field.dragY += (y - field.y) * .48
-        const limit = Math.max(1, Math.hypot(field.dragX, field.dragY) / 54)
-        field.dragX /= limit
-        field.dragY /= limit
-      }
-      field.x = x
-      field.y = y
+      field.x = previous.x - rect.left
+      field.y = previous.y - rect.top
+      field.dx = pointer.x - previous.x
+      field.dy = pointer.y - previous.y
+      field.length2 = field.dx ** 2 + field.dy ** 2
+      // Scale a velocity-based impulse by elapsed time for high refresh displays.
+      const seconds = Math.min(dt, 1 / 36)
+      field.kick = (1 - Math.exp(-Math.sqrt(field.length2) / (1080 * seconds))) * 60 * seconds
+      activeUntil = elapsed + .32
+      previous = pointer
     }
-    field.active = pointer.inside
-    const ease = 1 - Math.exp(-4 * dt)
-    field.panX += ((field.active ? (field.x / w - .5) * 24 : 0) - field.panX) * ease
-    field.panY += ((field.active ? (field.y / h - .5) * 16 : 0) - field.panY) * ease
-    const tilt = -1.05 + .38 * Math.sin(elapsed * .94) + field.dragY * .006
-    field.nx = -Math.sin(tilt)
-    field.ny = Math.cos(tilt)
-    const wave = field.wave
-    if (wave) {
-      const age = (elapsed - wave.start) / 1.35
+    for (let i = field.bursts.length - 1; i >= 0; i--) {
+      const wave = field.bursts[i]
+      const age = (elapsed - wave.start) / 1.12
+      if (age >= 1) {
+        field.bursts.splice(i, 1)
+        continue
+      }
       wave.radius = Math.min(860, w * .65) * (1 - (1 - age) ** 2)
-      wave.strength = clamp((1 - age) * 1.45)
-      if (age >= 1) field.wave = null
+      wave.strength = clamp((1 - age) * 1.55)
     }
   }
 
@@ -216,12 +234,13 @@ export function heroScene(canvas) {
     ctx.clearRect(0, 0, w, h)
     ctx.globalCompositeOperation = 'lighter'
     drawHero(ctx, w, h, elapsed, field, dt)
+    for (const wave of field.bursts) drawSparks(ctx, wave, elapsed)
   }
 
   function step(now) {
-    const active = pointer.inside || field.wave
+    const active = pointer !== previous || elapsed < activeUntil || field.bursts.length
     // Use the display cadence during gestures, with a lower idle rate.
-    if (now - last >= (active ? 8 : 25)) {
+    if (now > last && (active || now - last >= 25)) {
       const dt = Math.min((now - last) / 1000, .08)
       elapsed += dt
       last = now
@@ -248,7 +267,8 @@ export function heroScene(canvas) {
     const ratio = Math.min(window.devicePixelRatio, 1.5)
     w = canvas.clientWidth
     h = canvas.clientHeight
-    field.radius = Math.min(235, Math.max(115, w * .16))
+    field.radius = Math.min(110, Math.max(76, w * .075))
+    leave()
     canvas.width = Math.round(w * ratio)
     canvas.height = Math.round(h * ratio)
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
