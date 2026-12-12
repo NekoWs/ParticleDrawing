@@ -111,7 +111,7 @@
     <section class="wrap" id="showcase">
       <h2><span data-en="Particle Showcase">粒子展示</span></h2>
       <div class="stage" data-state="loading">
-        <iframe id="preview" title="ParticleViewer" tabindex="-1"></iframe>
+        <div id="preview" role="img" aria-label="粒子特效预览" data-label="Particle effect preview"></div>
         <span class="live">ParticleViewer<span class="orbit-hint" data-en="Drag to rotate">拖动旋转</span></span>
         <div class="status" role="status">
           <span data-en="Loading preview…">正在载入预览…</span>
@@ -121,9 +121,10 @@
           <svg><use href="#pause"/></svg>
         </button>
         <div class="shapes" role="group" aria-label="粒子造型" data-label="Particle shapes">
-          <button type="button" data-shape="ring" data-en="Iris ring" aria-pressed="true">虹彩光环</button>
-          <button type="button" data-shape="star" data-en="Star pulse" aria-pressed="false">脉冲星阵</button>
-          <button type="button" data-shape="sphere" data-en="Spiral orb" aria-pressed="false">流光星球</button>
+          <button type="button" data-shape="wing" data-en="Wings" aria-pressed="true">幻蝶</button>
+          <button type="button" data-shape="orbit" data-en="Orbit" aria-pressed="false">星环</button>
+          <button type="button" data-shape="wave" data-en="Tide" aria-pressed="false">潮汐</button>
+          <button type="button" data-shape="lotus" data-en="Lotus" aria-pressed="false">绯莲</button>
         </div>
       </div>
       <div class="tools">

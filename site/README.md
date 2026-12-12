@@ -33,7 +33,9 @@ npm run preview
 
 ## ParticleViewer
 
-文档通过 `package.json` 和锁文件固定 [ParticleViewer](https://github.com/NekoWs/ParticleViewer) 的提交。`guide/playground.js` 挂载 PV 的独立编辑器，`guide/player.js` 按需加载视口、时间轴及绘制或场景运行时。编辑、预览、复制和打开完整编辑器共用同一份命令。首页展示区使用线上 PV 的 `draw.html`，三条命令在 `showcase.js`。
+首页和文档通过 `package.json` 和锁文件固定 [ParticleViewer](https://github.com/NekoWs/ParticleViewer) 的提交。`guide/playground.js` 挂载 PV 的独立编辑器，`guide/player.js` 按需加载视口、时间轴及绘制或场景运行时。编辑、预览、复制和打开完整编辑器共用同一份命令。
+
+首页展示区接近视口时才加载 `showcase-player.js`。四组特效按 `index.html` 中的按钮顺序轮播，每组 10 秒。切换时，网页按粒子序号在两组之间做形变。复制到游戏的单条指令只播放所选特效。修改 `showcase.js` 中的公式时，保持各组粒子数相同、首尾姿态一致，取景参数在 `showcase-player.js` 的 `shots` 中。
 
 升级时先确认 PV 提交已推送，再在本目录更新依赖，将 `<commit>` 换成完整提交号。`.npmrc` 允许 npm 12 获取这里直接声明的源码包。锁文件应包含公开下载地址和完整性校验值。
 

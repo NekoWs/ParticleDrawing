@@ -27,9 +27,24 @@ const signature = new Map()
 const { module: { checkPreview } } = await runnerImport('./guide/verify.mjs', {
   configFile: false, ssr: { noExternal: true },
 })
+let members
 for (const [name, code] of Object.entries(commands)) {
   assert(code.length <= 256, `showcase: ${name} exceeds chat limit`)
-  checkPreview(code, name)
+  const model = checkPreview(code, name)
+  const first = model.frame(0).points
+  members ??= first.length
+  assert(members > 0 && first.length === members, `showcase: ${name} cannot morph by index`)
+  for (let tick = 1; tick < model.duration; tick++) {
+    const frame = model.frame(tick)
+    assert(frame.points.length === members && !frame.nonFinite, `showcase: ${name} breaks at tick ${tick}`)
+  }
+  // The player interpolates the final tick back to the first.
+  const last = model.frame(model.duration - 1e-6).points
+  for (const [i, p] of first.entries()) {
+    for (const key of ['position', 'color']) {
+      assert(p[key].every((v, j) => Math.abs(v - last[i][key][j]) < 1e-5), `showcase: ${name} jumps at loop`)
+    }
+  }
 }
 
 function read(lang, id) {
@@ -111,7 +126,10 @@ await build({
   base: './',
   build: {
     outDir: 'build/docs/pv',
-    lib: { entry: 'guide/playground.js', formats: ['es'], fileName: () => 'playground.js', cssFileName: 'editor' },
+    lib: {
+      entry: { playground: 'guide/playground.js', 'showcase-player': 'showcase-player.js' },
+      formats: ['es'], fileName: (format, name) => name + '.js', cssFileName: 'editor',
+    },
     minify: true,
     license: { fileName: 'dependencies.txt' },
   },
@@ -124,7 +142,7 @@ assert.match(revision, /^[0-9a-f]{40}$/, 'Use a pinned ParticleViewer commit')
 writeFileSync('build/docs/pv/NOTICE.txt', [
   'ParticleViewer • GPL-3.0 • see LICENSE.txt',
   'https://github.com/NekoWs/ParticleViewer/tree/' + revision,
-  'ParticleDrawing documentation integration',
+  'ParticleDrawing homepage and documentation integration',
   'https://github.com/NekoWs/ParticleDrawing/tree/master/site',
   'Unifont • see unifont-license.txt',
   'JetBrains Mono • see mono-license.txt',

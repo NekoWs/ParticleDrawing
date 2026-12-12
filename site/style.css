@@ -289,12 +289,23 @@ a:hover > .more svg, .more:hover svg, .tools a:hover svg { transform: translate(
 .live::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 10px; background: var(--mint); }
 .shapes { position: absolute; inset: auto 0 32px; gap: 12px; }
 .shapes button {
+  position: relative;
+  min-width: 6em;
   color: #eeeef8;
   background: #0e0d18cf;
   border: 1px solid #fff7;
   padding: 12px 20px;
   font-size: 18px;
   transition: transform .2s, background .2s, box-shadow .2s;
+}
+.shapes button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: currentColor;
+  transform: scaleX(var(--progress, 0));
+  transform-origin: left;
 }
 .shapes button:hover { transform: translateY(-3px); box-shadow: 0 0 16px #9ef3dc30; }
 .shapes button[aria-pressed="true"], .shapes button:hover { color: var(--mint); border-color: var(--mint); background: #0b1a21e6; }
@@ -385,10 +396,11 @@ footer .brand { color: #ecebf2; font-size: 20px; }
   h2::before, h2::after { width: 42px; }
   .wrap { padding-block: 32px; }
   .stage { height: 390px; }
+  #preview { position: relative; top: 48px; height: calc(100% - 122px); }
   .live { top: 22px; left: 18px; font-size: 16px; }
   .stage .motion { right: 15px; top: 15px; }
   .shapes { gap: 8px; bottom: 22px; }
-  .shapes button { padding: 11px 12px; font-size: 16px; }
+  .shapes button { min-width: min(4.6em, 19vw); padding: 11px 7px; font-size: 16px; }
   .tools { gap: 18px; }
   .tools a, #copy-scene { font-size: 17px; }
   .versions { font-size: 17px; line-height: 1.6; }

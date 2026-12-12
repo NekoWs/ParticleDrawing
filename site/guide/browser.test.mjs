@@ -2,6 +2,7 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium, webkit } from 'playwright'
 import { preview } from 'vite'
+import { commands } from '../showcase.js'
 
 let server
 let root = process.env.SITE_URL
@@ -14,15 +15,57 @@ after(() => server?.close())
 
 for (const browserType of [chromium, webkit]) {
   const desktop = browserType === chromium
-  test(browserType.name() + ' — edit, render, copy, search and navigate', async t => {
+  async function openPage(t, options = {}) {
     const browser = await browserType.launch()
     t.after(() => browser.close())
     const page = await browser.newPage({
       viewport: desktop ? { width: 1366, height: 768 } : { width: 320, height: 700 },
       ...(desktop ? { permissions: ['clipboard-read', 'clipboard-write'] } : { hasTouch: true }),
+      ...options,
     })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
+    t.after(() => assert.deepEqual(errors, []))
+    return page
+  }
+
+  test(browserType.name() + ' — showcase playback, commands and reduced motion', async t => {
+    const page = await openPage(t, { reducedMotion: 'reduce' })
+    await page.goto(root + '#showcase')
+    await page.locator('.stage').scrollIntoViewIfNeeded()
+    await page.locator('.stage[data-state=loaded] #preview canvas').waitFor()
+    const active = page.locator('[data-shape][aria-pressed=true]')
+    const selected = () => active.getAttribute('data-shape')
+    const progress = () => active.evaluate(el => Number(el.style.getPropertyValue('--progress')))
+    const link = async () => new URL(await page.locator('#viewer-link').getAttribute('href')).searchParams.get('command')
+    const motion = page.locator('#preview-motion')
+    const order = await page.locator('[data-shape]').evaluateAll(items => items.map(item => item.dataset.shape))
+    assert.deepEqual(order, Object.keys(commands))
+    assert.equal(await selected(), order[0])
+    assert.equal(await progress(), 0)
+    for (const name of order) {
+      await page.locator(`[data-shape="${name}"]`).click()
+      assert.equal(await selected(), name)
+      assert.equal(await link(), commands[name])
+      if (desktop) {
+        await page.locator('#copy-scene').click()
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commands[name])
+      }
+    }
+    await page.locator('#language').click()
+    assert.equal(await selected(), order.at(-1))
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0)
+    await motion.click()
+    await page.locator(`[data-shape="${order[0]}"][aria-pressed=true]`).waitFor()
+    assert.equal(await link(), commands[order[0]])
+    await motion.click()
+    const pausedAt = await progress()
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.equal(await progress(), pausedAt)
+  })
+
+  test(browserType.name() + ' — edit, render, copy, search and navigate', async t => {
+    const page = await openPage(t)
     await page.goto(root + 'docs/')
     const sample = page.locator('[data-playground]').first()
     const editor = sample.locator('.cm-content')
@@ -72,6 +115,5 @@ for (const browserType of [chromium, webkit]) {
     await sample.locator('.viewport[data-renderer] canvas').waitFor()
     await page.waitForFunction(() => document.querySelector('.seek').max > 0)
     assert.equal(await sample.locator('.issue').isVisible(), false)
-    assert.deepEqual(errors, [])
   })
 }

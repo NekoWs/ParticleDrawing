@@ -8,7 +8,7 @@ export function checkPreview(source, label) {
   const preview = createPreview(command)
   for (const tick of [0, 1, 10, preview.duration / 2]) {
     const frame = preview.frame(tick)
-    if (frame.count || frame.segments.length) return
+    if (frame.count || frame.segments.length) return preview
   }
   throw Error(`${label}: empty preview\n${source}`)
 }
