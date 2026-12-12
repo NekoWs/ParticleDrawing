@@ -23,7 +23,7 @@ orientation, additive blending, and dynamic lighting.
 ## Web tools
 
 - Preview `/pdraw` commands and `.mcfunction` snippets in 3D with [ParticleViewer](https://nekows.github.io/ParticleViewer/).
-- Edit particle animations on a timeline and export `.pdrawc` files for in-game playback with [ParticleEditor](https://viewer.nekow.work/).
+- Edit particle animations on a timeline and export `.pdrawc` files for in-game playback with [ParticleEditor](https://nekows.github.io/ParticleEditor/).
 
 ## Installation
 

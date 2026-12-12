@@ -20,7 +20,7 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 ## 网页工具
 
 - 在浏览器中以 3D 预览 `/pdraw` 命令和 `.mcfunction` 片段，可打开 [ParticleViewer](https://nekows.github.io/ParticleViewer/)。
-- 用时间轴编辑粒子动画并导出供游戏播放的 `.pdrawc` 文件，可打开 [ParticleEditor](https://viewer.nekow.work/)。
+- 用时间轴编辑粒子动画并导出供游戏播放的 `.pdrawc` 文件，可打开 [ParticleEditor](https://nekows.github.io/ParticleEditor/)。
 
 ## 安装
 
