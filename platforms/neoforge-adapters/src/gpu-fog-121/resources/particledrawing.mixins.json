@@ -14,7 +14,6 @@
     "CommandSuggestionsMixin",
     "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
-    "IrisFinalPassMixin",
     "fabric.GpuFogBufferAccessor",
     "BackgroundMouseMixin"
   ],

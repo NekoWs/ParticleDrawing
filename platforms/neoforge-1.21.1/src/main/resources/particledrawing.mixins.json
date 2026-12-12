@@ -15,7 +15,6 @@
     "ParticleAdmissionMixin",
     "ParticleFrustumInvoker",
     "SceneParticlePassMixin",
-    "IrisFinalPassMixin",
     "BackgroundMouseMixin"
   ],
   "injectors": {

@@ -10,7 +10,7 @@ import work.nekow.particledrawing.core.client.IrisFinalParticles;
 @Pseudo
 @Mixin(targets = "net.irisshaders.iris.pipeline.FinalPassRenderer", remap = false)
 abstract class IrisFinalPassMixin {
-    @Inject(method = "renderFinalPass()V", at = @At("HEAD"), require = 0)
+    @Inject(method = "renderFinalPass()V", at = @At("HEAD"))
     private void pd$drawBeforeLens(CallbackInfo ci) {
         IrisFinalParticles.beforeFinal(this);
     }
