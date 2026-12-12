@@ -57,7 +57,7 @@ internal object ParticleInstanceDraws {
     class Block(val capacity: Int = CAPACITY) : AutoCloseable {
         private var data = MemoryUtil.memCalloc(BLOCK_BYTES)
         private var uploadView = data.duplicate().order(data.order())
-        private var address = MemoryUtil.memAddress(data)
+        private var address = MemoryUtil.memAddress(data, 0)
         val texels get() = capacity > CAPACITY
         var revision = 0L
             private set
@@ -70,7 +70,8 @@ internal object ParticleInstanceDraws {
             check(count < capacity)
             if (data.remaining() >= RECORD_BYTES) return
             data = MemoryUtil.memRealloc(data, minOf(capacity * RECORD_BYTES, data.capacity() * 2))
-            address = MemoryUtil.memAddress(data)
+            // memRealloc 保留写入位置。append 和 appendRecord 各自从缓冲区起点计算偏移。
+            address = MemoryUtil.memAddress(data, 0)
             uploadView = data.duplicate().order(data.order())
         }
 
