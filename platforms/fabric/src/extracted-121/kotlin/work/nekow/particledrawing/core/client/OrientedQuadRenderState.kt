@@ -16,7 +16,14 @@ import org.joml.Vector3f
 import work.nekow.particledrawing.platform.writeExtractedParticleTransform
 
 /** 同一份四边形数据可交给原版提交，也可在场景合成阶段逐层读取。 */
-class OrientedQuadRenderState : QuadParticleRenderState() {
+class OrientedQuadRenderState internal constructor(internal val compactScene: Boolean) : QuadParticleRenderState() {
+    constructor() : this(false)
+
+    init {
+        // 1.21.9–1.21.11 的场景管线只接收展开顶点，共享批次池必须选择普通布局。
+        require(!compactScene)
+    }
+
     private class Quads {
         var floats = FloatArray(128 * STRIDE)
         var colors = IntArray(128)
