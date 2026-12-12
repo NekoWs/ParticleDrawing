@@ -42,7 +42,7 @@
       <a href="#home" aria-current="location" data-en="Home">首页</a>
       <a href="#features" data-en="Features">特性</a>
       <a href="#showcase" data-en="Showcase">展示</a>
-      <a href="https://github.com/NekoWs/ParticleDrawing/tree/master/doc" data-en="Docs">文档</a>
+      <a href="docs/" data-en="Docs">文档</a>
       <a href="https://github.com/NekoWs/ParticleDrawing/releases" data-en="Changelog">更新日志</a>
       <a href="#download" data-en="Download">下载</a>
     </nav>
@@ -87,19 +87,19 @@
     <section class="wrap" id="features">
       <h2><span data-en="Mod Features">模组特性</span></h2>
       <div class="features">
-        <a class="feature" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md">
+        <a class="feature" href="docs/commands/">
           <svg viewBox="0 0 32 32"><path d="M1 6h30v21H1V6Zm2 2v17h26V8Zm4 4h3v2H7zm3 2h3v2h-3zm3 2h3v2h-3zm-3 2h3v2h-3zm-3 2h3v2H7zm10 0h8v2h-8z" fill-rule="evenodd"/></svg>
           <h3 data-en="Draw with commands">指令绘图</h3>
           <p data-en="Start with /pdraw in chat. Draw a circle, write in midair, or build a scene in a data pack.">在聊天栏输入 /pdraw，画出圆环、螺旋或悬空文字。把多条指令写进数据包，就能搭建完整场景。</p>
           <span class="more"><span data-en="Command guide">指令指南</span><svg><use href="#arrow"/></svg></span>
         </a>
-        <a class="feature" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md">
+        <a class="feature" href="docs/motion/">
           <svg viewBox="0 0 32 32"><use href="#spark" x="9" y="1" width="22" height="22"/><use href="#spark" x="1" y="17" width="14" height="14"/><path d="M3 4h3v3H3zm21 21h4v4h-4z"/></svg>
           <h3 data-en="Animate particles">动画编排</h3>
           <p data-en="Spin a particle group, morph text into a ring, then fade it out. Set the timing of each step on a shared timeline.">让一行文字变成旋转的圆环，再逐渐淡出。把动作串在同一条时间轴上，分别控制每一步的时长。</p>
           <span class="more"><span data-en="Animation guide">动画指南</span><svg><use href="#arrow"/></svg></span>
         </a>
-        <a class="feature" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md">
+        <a class="feature" href="docs/api/">
           <svg viewBox="0 0 32 32"><path d="M8 8h3v3H8zm-3 3h3v3H5zm-3 3h3v4H2zm3 4h3v3H5zm3 3h3v3H8zm13-13h3v3h-3zm3 3h3v3h-3zm3 3h3v4h-3zm-3 4h3v3h-3zm-3 3h3v3h-3zM17 4h3v6h-3zm-2 6h3v6h-3zm-2 6h3v6h-3zm-2 6h3v6h-3z"/></svg>
           <h3 data-en="Kotlin &amp; Java API">模组开发 API</h3>
           <p data-en="Attach emitters to entities with Kotlin or Java. The server sends the setup and each client renders the motion.">用 Kotlin 或 Java 把发射器绑定到实体。服务端下发动画配置，客户端逐帧计算并渲染。</p>
@@ -144,11 +144,11 @@
         <p data-en="Place the JAR in mods/. Fabric needs Fabric API. Match client and server versions.">将对应版本的 JAR 放入 mods/。Fabric 需装 Fabric API，联机请保持两端版本一致。</p>
         <p data-en="Enable commands and paste this into chat to draw a ring at your feet.">开启命令后，将下方指令粘贴到聊天栏，即可在脚下画圆。</p>
         <div class="command">
-          <code>/pdraw draw circle at ~ ~ ~</code>
+          <code>/pdraw draw circle</code>
           <button type="button" id="copy-command"><svg><use href="#copy"/></svg><span data-en="Copy" aria-live="polite">复制</span></button>
         </div>
       </div>
-      <a class="more" href="https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md"><span data-en="Getting started">快速开始</span><svg><use href="#arrow"/></svg></a>
+      <a class="more" href="docs/"><span data-en="Getting started">快速开始</span><svg><use href="#arrow"/></svg></a>
     </section>
   </main>
   <footer>

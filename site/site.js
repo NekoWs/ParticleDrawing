@@ -72,6 +72,8 @@ for (const element of document.querySelectorAll('.primary, .feature')) {
 }
 
 const translations = [...document.querySelectorAll('[data-en]')]
+const guides = [...document.querySelectorAll('a[href^="docs/"]')]
+for (const link of guides) link.dataset.guide = link.getAttribute('href').slice('docs/'.length)
 const labels = [...document.querySelectorAll('[data-label]')]
 for (const el of translations) el.dataset.zh = el.textContent
 for (const el of labels) el.dataset.zhLabel = el.getAttribute('aria-label')
@@ -83,6 +85,7 @@ function setEnglish(value) {
   language.textContent = english ? '中' : 'EN'
   language.lang = english ? 'zh-CN' : 'en'
   language.setAttribute('aria-label', english ? '简体中文' : 'English')
+  for (const link of guides) link.href = (english ? 'docs/en/' : 'docs/') + link.dataset.guide
   for (const el of translations) el.textContent = english ? el.dataset.en : el.dataset.zh
   for (const el of labels) el.setAttribute('aria-label', english ? el.dataset.label : el.dataset.zhLabel)
   for (const pair of motion) describeMotion(...pair)

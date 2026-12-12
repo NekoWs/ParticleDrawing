@@ -1,0 +1,69 @@
+# Mod API quickstart
+
+Add ParticleDrawing to an existing mod, then draw a ring from a server event.
+
+## Add a Gradle dependency
+
+NeoForge uses Maven Central. This Kotlin DSL example targets Minecraft 26.3. Replace `<version>` with a release for your Minecraft version. Wire `localRuntime` into your development runtime. If you ship ParticleDrawing as a separate dependency, your users also need the matching build.
+
+```kotlin
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    compileOnly("work.nekow:particledrawing-neoforge-26.3:<version>")
+    localRuntime("work.nekow:particledrawing-neoforge-26.3:<version>")
+}
+```
+
+Declare the dependency in `META-INF/neoforge.mods.toml`. Replace `my_mod` with your mod ID.
+
+```toml
+[[dependencies.my_mod]]
+modId = "particledrawing"
+type = "required"
+ordering = "AFTER"
+side = "BOTH"
+```
+
+On Fabric, place the matching JAR in `libs/`. Use `modImplementation(files("libs/<Fabric JAR>"))` with Loom on 1.21, or `implementation(files("libs/<Fabric JAR>"))` on 26.x. Add `"particledrawing": "*"` to `depends` in `fabric.mod.json`.
+
+## Draw a ring in Kotlin
+
+Pass a server world and a world position near the player from your existing server command, item, or event callback. Call the function once. The ring lasts 80 game ticks.
+
+```kotlin
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.ParticleGroup
+import work.nekow.particledrawing.api.ParticleManager
+
+fun drawRing(level: ServerLevel, center: Vec3): ParticleGroup =
+    Draw.circle(ParticleManager.of(level), center, radius = 1.5, count = 32, lifetime = 80)
+```
+
+## Draw a ring in Java
+
+Java’s four-argument overload uses the default lifetime. Schedule removal with `destroyAfter(80)`. If the callback provides only a `Level`, use `instanceof ServerLevel` and call the method on the server thread.
+
+```java
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
+import work.nekow.particledrawing.api.Draw;
+import work.nekow.particledrawing.api.ParticleGroup;
+import work.nekow.particledrawing.api.ParticleManager;
+
+public final class RingEffect {
+    public static ParticleGroup drawRing(ServerLevel level, Vec3 center) {
+        ParticleGroup ring = Draw.circle(ParticleManager.of(level), center, 1.5, 32);
+        ring.destroyAfter(80);
+        return ring;
+    }
+}
+```
+
+## Embedded library mode
+
+NeoForge Jar-in-Jar and Fabric Loom `include` automatically use library mode for embedded builds. The particle API, networking, rendering, and runtime events are available. A standalone installation supplies chat commands, client command completion, automatic animation directory sync, and the block placement function tag. API playback sends animation data on demand. Continue with [particles and groups](groups.md) and [animation in code](effects.md).

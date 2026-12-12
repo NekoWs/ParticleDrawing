@@ -1,0 +1,32 @@
+# 安装与联机
+
+下载时先选 Minecraft Java 版的游戏版本，再选加载器。两项都要和启动器中的实例一致。
+
+## 选择文件
+
+| Minecraft | Java | 加载器 |
+| --- | --- | --- |
+| 1.21 至 1.21.11 | 21 | NeoForge 或 Fabric |
+| 26.2、26.3、26.4 | 25 | NeoForge 或 Fabric |
+
+从 [Modrinth 版本列表](https://modrinth.com/mod/particledrawing/versions) 按游戏版本和加载器筛选。也可打开 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases) 的附件，选择名称含游戏版本和加载器的主 JAR。跳过以 `-sources.jar` 结尾的源码包。
+
+## 装入实例
+
+1. 关闭游戏，在启动器里打开这个实例的游戏目录。
+2. 把 JAR 放进 `mods/`。升级时移出旧版，避免同时加载两份。如果用 Fabric，还要装同游戏版本的 [Fabric API](https://modrinth.com/mod/fabric-api)。
+3. 启动对应实例。测试时选一个允许命令的单人世界，输入下面的命令。看到入门帮助就可以[开始画圆](start.md)了。
+
+```chat
+/pdraw
+```
+
+## 多人服务器
+
+服主把相同版本的模组放进服务端 `mods/`，按加载器补齐依赖并重启。每位玩家在自己的游戏实例完成同样的安装。切换版本时两边一起换。
+
+服务端负责创建效果，客户端负责显示。只有执行绘图的账号需要相应的命令权限。想让其他玩家触发预设效果，可以由服主提供[数据包函数](datapacks.md)。
+
+## 检查安装
+
+聊天栏输入 `/pdraw ` 后按 Tab。看不到提示时，先查账号权限和服务端 `logs/latest.log`，再确认装的是独立模组。其他模组内嵌的 [API 库](api.md) 可能只提供绘图能力。

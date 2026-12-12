@@ -1,9 +1,8 @@
-// TODO 下次发版时改用新版本支持的 hsv() 等公式，复验 ParticleViewer 和发布版客户端。
 // Each command fits in chat. At tick 240 the phases, spin and pulse all return to their start.
 export const commands = {
-  ring: '/pdraw draw field at ^ ^2 ^6 count 960 look size .07 emission 2 life 240 then expression local 240 "u=TAU*5*sample.u;k=PI*time.s;v=5.2*u+k;d=2+.5*cos(v);pos=vec3(d*cos(u),d*sin(u),.6*sin(v));u+=k/3;color=color(.6+.4*cos(u),.6+.4*cos(u+2),.6+.4*cos(u-2),1)"',
+  ring: '/pdraw draw field at ^ ^2 ^6 count 960 look size .07 emission 2 life 240 then expression local 240 "u=TAU*5*sample.u;k=PI*time.s;v=5.2*u+k;d=2+.5*cos(v);pos=vec3(d*cos(u),d*sin(u),.6*sin(v));color=hsv((u+k/3)/TAU,.8,1)"',
   star: '/pdraw draw hexagram at ^ ^2 ^6 segments 32 axis xy look gradient #ff58bb gold size .07 emission 2 life 240 also circle at ^ ^2 ^6 radius 1.8 count 96 axis xy look gradient aqua #a178ff size .07 emission 2 life 240 then spin 0 0 1 1.5 then pulse 1.15 30',
-  sphere: '/pdraw draw field at ^ ^2 ^6 count 960 look size .07 emission 1.5 life 240 then expression local 240 "u=TAU*sample.u;k=PI*time.s/2;v=13*u+k+sin(4*u+k);pos=vec3(2*cos(v)*sin(u),2*cos(u),2*sin(v)*sin(u));color=color(.55+.45*cos(v),.55+.45*sin(3*u+k),1,1)"',
+  sphere: '/pdraw draw field at ^ ^2 ^6 count 960 look size .07 emission 1.5 life 240 then expression local 240 "u=TAU*sample.u;k=PI*time.s/2;v=13*u+k+sin(4*u+k);pos=spherical(2,v,PI/2-u);color=hsv(.68+.16*cos(v),.64+.24*sin(3*u+k),1)"',
 }
 
 export function viewerScene() {

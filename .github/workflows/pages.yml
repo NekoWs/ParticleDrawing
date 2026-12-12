@@ -1,4 +1,4 @@
-name: ParticleDrawing homepage
+name: ParticleDrawing website
 
 on:
   push:
@@ -25,9 +25,17 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: site
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build homepage and bilingual docs
+        working-directory: site
+        run: |
+          npm ci --ignore-scripts
+          npm run build
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          path: site/build
 
   deploy:
     needs: package
