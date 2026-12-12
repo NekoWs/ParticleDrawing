@@ -50,6 +50,8 @@
 | 调用 | 参数与返回值 |
 | --- | --- |
 | `ParticleManager.of(level: ServerLevel): ParticleManager` | Kotlin 与 Java 均可直接静态调用 |
+| `ParticleManager.of(level: Level, namespace: String, budget: ParticleBudget)` | 传入服务端关卡和模组命名空间。同一维度的同名管理器共用额度，重复登记不同上限会抛出 `IllegalArgumentException`。关卡卸载后需重新获取 |
+| `ParticleBudget(maxParticles: Int, maxEmitters: Int, maxEmitterParticles: Int)` | 依次限制常规粒子与绘制预订的总数、已登记发射器数、每个客户端上这些发射器生成的存活粒子总数。三项均可为零 |
 | `manager.create(): ParticleHandle.Builder` | 用 `position(Vec3)`、`color(Color)`、`scale(Float)`、`lifetime(Int)`、`visual(ParticleVisual)`、`delay(Int)` 配置出生。累计达到维度容量时，`spawn(): ParticleHandle?` 返回空值 |
 | `handle.move(target: Vec3, durationTicks: Int, easing: EasingType)` | 移动单颗到绝对坐标。`moveInstant(target)` 立即到位。`position(): Vec3?` 读取仍可用的位置。`EasingType` 位于 `work.nekow.particledrawing.core.easing` |
 | `handle.setVelocity(velocity: Vec3)` / `handle.applyForce(acceleration: Vec3, ticks: Int)` | 设置格/刻速度，或施加格/刻²的加速度。力的 `ticks = -1` 表示持续施力 |
@@ -72,7 +74,7 @@
 | `batch.add(handle)` / `batch.remove(handle)` / `batch.clear()` | 加入句柄、从批次移出已出生的粒子、销毁批次成员。移出待出生的成员会取消排程。批次控制各成员，适合不断补充的粒子流 |
 | `ParticleManager.registerTexture(name: String, pngBytes: ByteArray): Boolean` | 登记并同步内嵌 PNG。相同名称沿用第一次登记。返回值表示登记是否成功，实际纹理由客户端解码 |
 
-[更多形状与尺寸参数](guide.md#绘制形状) · [动画组](guide.md#编排式动画) · [批量生成](guide.md#批量生成与粒子集)
+[按命名空间限制粒子](guide.md#按命名空间限制粒子) · [更多形状与尺寸参数](guide.md#绘制形状) · [动画组](guide.md#编排式动画) · [批量生成](guide.md#批量生成与粒子集)
 
 ## 外观与光照
 
@@ -80,6 +82,7 @@
 | --- | --- |
 | `ParticleVisual`、`ParticleStyle`、`ParticleTextures` | 设置尺寸、朝向、混合、贴图、换帧、速度拉丝、软化距离与丝带长度。`glowing` 只让片元免光照；向外投光用 `emitsLight` / `lightLevel`（默认 0），两者互不隐式联动 |
 | `ParticleVisual.throughBlocks(Boolean)` | 开启后忽略场景深度和表面淡出。粒子生成、批量生成、发射器和配方均可设置，默认关闭 |
+| `ParticleVisual.orderedAlpha(Boolean)` | 默认关闭。开启后该材质的普通 Alpha 四边形按视图深度从远到近混合，即使全局开启 OIT 也生效。加色优先，穿墙和场景材质仍遵守各自的深度规则。DSL 可写 `particleVisual { orderedAlpha = true }` |
 | `ParticleTrailStyle` | 设置尾端与头部的宽度倍率、RGBA 和停留刻数。命令与配方使用 `ParticleVisual.trailStyle`，独立动画粒子与函数对象使用 `ParticleRenderOptions.trailStyle` |
 | `ParticleTrailGeometry` | 通过 `ParticleTrailStyle.geometry` 指定截面、尾端累计扭转角、路径最大格数和是否隐藏粒子头部。长度 0 取完整的刻级历史 |
 | `ParticleTrailProfile`、`ParticleTrailProfile.Point` | 有序的横截面顶点。开放截面沿顶点顺序连边，闭合截面再连接首尾。坐标以拖尾半宽为单位，纹理按轮廓弧长分配 |

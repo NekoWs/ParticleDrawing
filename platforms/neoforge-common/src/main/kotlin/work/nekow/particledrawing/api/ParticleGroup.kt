@@ -268,9 +268,11 @@ class ParticleGroup(
         if (handle.data() != null) {
             // 既有粒子：同步服务端 groupId 与玩家组计数，后续可见性/销毁才会按新组处理。
             engine.reassignGroup(handle.id, id)
-        } else {
+        } else if (handle.isPending()) {
             // 延迟生成/尚未落地：先记下预挂组，出生包直接带这个组。
-            engine.associatePending(handle.id, id)
+            engine.associatePending(handle.id, id, handle.budget)
+        } else {
+            return
         }
         refreshProgramAfterMemberChange()
     }

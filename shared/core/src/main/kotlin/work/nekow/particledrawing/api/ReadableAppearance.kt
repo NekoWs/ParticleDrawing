@@ -82,6 +82,7 @@ class ParticleVisualBuilder {
     var fullBright: Boolean = false
     var light: Light = Light.none()
     var blend: Blend = Blend.ALPHA
+    var orderedAlpha: Boolean = false
     var throughBlocks: Boolean = false
     var facing: Facing = Facing.BILLBOARD
     var spin: Angle = Angle.radians(0.0)
@@ -163,6 +164,8 @@ class ParticleVisualBuilder {
         return this
     }
 
+    fun orderedAlpha(enabled: Boolean): ParticleVisualBuilder = apply { orderedAlpha = enabled }
+
     fun throughBlocks(enabled: Boolean): ParticleVisualBuilder = apply { throughBlocks = enabled }
 
     fun facing(facing: Facing): ParticleVisualBuilder {
@@ -194,6 +197,7 @@ class ParticleVisualBuilder {
         visual.lightOnly = light.only
         visual.lightShape = light.shape
         visual.additive = blend == Blend.ADDITIVE
+        visual.orderedAlpha = orderedAlpha
         visual.throughBlocks = throughBlocks
         visual.billboard = facing == Facing.BILLBOARD
         visual.spinXDeg = 0.0

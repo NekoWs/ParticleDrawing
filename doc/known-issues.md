@@ -8,6 +8,7 @@
 
 ## 顺序无关透明（OIT）
 
+- `ParticleVisual.orderedAlpha(true)` 可单独把普通 Alpha 粒子送入按深度排序的场景批次。该批次与 OIT、水面、玻璃及其他模组的半透明几何分别合成，彼此之间没有统一排序。标记的实例粒子按四边形提交，排序会增加 CPU 开销。`forceLegacyPipelines` 调试回退会跳过自定义排序。
 - Fabric 及 NeoForge 1.21 系列、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
   为 ParticleDrawing 的普通半透明粒子启用加权 OIT。场景深度仍遮挡粒子，重叠粒子的颜色按不透明度混合。
   这是合成近似，颜色可能与逐层排序略有差异。

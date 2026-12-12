@@ -20,6 +20,7 @@ class ParticleGroupData(
 
     private val memberIds: MutableList<UUID> = CopyOnWriteArrayList()
     internal var handle: ParticleGroup? = null
+    internal val budget get() = handle?.manager?.budget
 
     fun memberIds(): List<UUID> = Collections.unmodifiableList(memberIds)
     fun size(): Int = memberIds.size

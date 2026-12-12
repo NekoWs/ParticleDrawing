@@ -99,7 +99,7 @@ class ClientParticleEngine {
                       lightOnly: Boolean = false, lightShape: LightShape? = null) {
         if (!canSpawn()) return
         addParticle(id, Vec3(x, y, z), Color.of(r, g, b, a), scale, lifetimeTicks, groupId, glowing, lightLevel,
-            uv, billboard, spin, spinLocal, additive, scaleArray, lifeCurve, prev, lightIntensity, emitsLight, lightOnly, lightShape)
+            uv, billboard, spin, spinLocal, additive, scaleArray, lifeCurve, prev, lightIntensity, emitsLight, lightOnly, lightShape, orderedAlpha = false)
     }
 
     private fun canSpawn(): Boolean {
@@ -112,7 +112,8 @@ class ClientParticleEngine {
                             lifetimeTicks: Int, groupId: UUID?, glowing: Boolean, lightLevel: Int,
                             uv: UvData?, billboard: Boolean, spin: DoubleArray, spinLocal: Boolean,
                             additive: Boolean, scaleArray: FloatArray?, lifeCurve: ParticleLifeCurve?, prev: Vec3?,
-                            lightIntensity: Float, emitsLight: Boolean, lightOnly: Boolean, lightShape: LightShape?) {
+                            lightIntensity: Float, emitsLight: Boolean, lightOnly: Boolean, lightShape: LightShape?,
+                            orderedAlpha: Boolean) {
         // 同一个 id 重新 spawn（服务端重发、迟到同步）：先把旧的整条状态摘掉
         if (particles.containsKey(id)) removeOne(id)
 
@@ -135,7 +136,7 @@ class ClientParticleEngine {
             // 于是 xo/x 是一对「上一 tick → 本 tick」的端点，原版渲染按 partialTick 扫掠
             val start = prev ?: position
             val bp = BridgeParticle(id, level, start.x, start.y, start.z,
-                color, scale, glowing, uv, additive, rp, lightOnly)
+                color, scale, glowing, uv, additive, rp, lightOnly, orderedAlpha)
             if (scaleArray != null) bp.syncScaleArray(scaleArray)
             bp.syncOrientation(billboard, spin, spinLocal)
             if (prev != null) bp.syncPosition(position.x, position.y, position.z, snap = false)
@@ -188,7 +189,7 @@ class ClientParticleEngine {
             id, position, color, scale, lifetimeTicks, groupId, glowing, lightLevel,
             visual.uv, visual.billboard, visual.spin, visual.spinLocal, visual.additive,
             visual.scaleArray, lifeCurve, prev, visual.lightIntensity, visual.emitsLight,
-            visual.lightOnly, visual.lightShape,
+            visual.lightOnly, visual.lightShape, visual.orderedAlpha,
         )
         val bridge = bridges[id]
         if (bridge != null) {
@@ -231,10 +232,12 @@ class ClientParticleEngine {
         x: Double, y: Double, z: Double, velocity: CoreVec3, r: Float, g: Float, b: Float, a: Float, scale: Float,
         lifetime: Int, glowing: Boolean, lightLevel: Int, visual: ResolvedVisual,
         lifeCurve: ParticleLifeCurve?, partialTick: Float,
+        population: EmitterPopulation? = null,
     ): Boolean {
         val id = UUID.randomUUID()
         spawnParticle(id, x, y, z, r, g, b, a, scale, lifetime, null, glowing, lightLevel, visual, lifeCurve)
-        if (!containsParticle(id)) return false
+        val particle = particles[id] ?: return false
+        population?.attach(particle)
         markSpawnedDuringRender(id, partialTick)
         if (velocity != CoreVec3.ZERO) setVelocity(id, velocity.x, velocity.y, velocity.z)
         return true
@@ -530,6 +533,7 @@ class ClientParticleEngine {
      */
     private fun removeOne(id: UUID, keepTrail: Boolean = false, elapsedTicks: ((Float) -> Float)? = null) {
         particles.remove(id)?.let { particle ->
+            particle.emitterPopulation?.detach(particle)
             particleVersion++
             val slot = particle.curveSlot
             if (slot >= 0) {
@@ -850,6 +854,7 @@ class ClientParticleEngine {
         ClientGpuParticles.clear()
         ClientParticleFields.clear()
         particleVersion++
+        for (particle in particles.values) particle.emitterPopulation?.detach(particle)
         particles.clear()
         pendingBridges.clear()
         bridges.clear()

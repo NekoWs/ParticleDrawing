@@ -38,6 +38,7 @@ class BridgeParticle(
     private val textureClock: RenderParticle? = null,
     /** 只发光不画外观：不提交任何顶点，粒子本身仍在引擎里走时钟与光照收集。 */
     private val lightOnly: Boolean = false,
+    orderedAlpha: Boolean = false,
 ) : ParticleBridgeBase(level, x, y, z, defaultSprite()) {
 
     // 贴图解析结果（贴图已注册时才非 null）：Identifier + 尺寸
@@ -576,21 +577,23 @@ class BridgeParticle(
     private var layerTranslucent = false
     private var layerCustomBlend = false
 
+    internal val usesOrderedAlpha: Boolean = orderedAlpha && !additive
+
     private fun usesInstancePipeline(): Boolean =
-        instanced && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
+        instanced && !usesOrderedAlpha && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
 
     internal fun postShaderAdditive(): Boolean = additive && ShaderCompat.postShaderParticles() &&
         ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !usesInstancePipeline()
 
     internal fun weightedAlpha(partialTick: Float): Boolean {
-        if (additive || usesInstancePipeline()) return false
+        if (additive || usesOrderedAlpha || usesInstancePipeline()) return false
         refreshTextureIfStale()
         return !opaqueSample(partialTick) || hasOverRibbon() && recipeStrand?.next?.opaqueSample(partialTick) == false ||
             textureSamplesAlpha(partialTick)
     }
 
     internal fun opaqueWorld(partialTick: Float): Boolean =
-        !weightedAlpha(partialTick) && !getLayer().translucent()
+        !usesOrderedAlpha && !weightedAlpha(partialTick) && !getLayer().translucent()
 
     internal fun sortedAlpha(partialTick: Float): Boolean =
         !usesInstancePipeline() && (additive || weightedAlpha(partialTick))

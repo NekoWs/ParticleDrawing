@@ -43,7 +43,8 @@ class BatchedQuadParticleGroup(
                     val overRibbon = customPipelines && bridge.hasOverRibbon()
                     val opaque = (sorted || overRibbon || material.active || distantTerrain) &&
                         !bridge.throughBlocks && bridge.opaqueWorld(partialTickTime)
-                    val inSortedOrder = sorted && (!opaque || material.active)
+                    val inSortedOrder = (customPipelines && bridge.usesOrderedAlpha) ||
+                        (sorted && (!opaque || material.active))
                     val destination = when {
                         customPipelines && bridge.throughBlocks -> SceneParticleQuads.forMaterial(
                             material, throughBlocks = true,

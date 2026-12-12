@@ -110,6 +110,7 @@ class RenderParticle(
     private var lightShape: LightShape? = null,
 ) {
     internal var frameBridge: BridgeParticle? = null
+    internal var emitterPopulation: EmitterPopulation? = null
     internal var curveSlot = -1
     internal var scaleEaseSlot = -1
 

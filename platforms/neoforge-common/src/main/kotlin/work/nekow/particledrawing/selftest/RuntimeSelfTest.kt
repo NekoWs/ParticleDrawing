@@ -102,6 +102,10 @@ object RuntimeSelfTest {
             work.nekow.particledrawing.core.runtime.RuntimeServer.onServerStarted(server)
             val level = server.overworld()
             val manager = ParticleManager.of(level)
+            check("命名空间预算独立计入组、预订、延迟出生和发射器") {
+                verifyParticleBudgets(level)
+                true
+            }
 
             val lamp = manager.create()
                 .position(0.0, level.seaLevel + 4.0, 0.0)

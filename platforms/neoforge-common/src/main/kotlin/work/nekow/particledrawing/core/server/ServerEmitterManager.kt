@@ -7,6 +7,7 @@ import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EmitMode
 import work.nekow.particledrawing.core.network.EmitterParams
+import work.nekow.particledrawing.core.network.EmitterLimit
 import work.nekow.particledrawing.core.network.EmitterSpawnPayload
 import work.nekow.particledrawing.core.network.EmitterStopPayload
 import work.nekow.particledrawing.core.network.EmitterUpdatePayload
@@ -30,11 +31,13 @@ object ServerEmitterManager {
         val emitterId: UUID,
         var anchor: Anchor,
         var params: EmitterParams,
+        val budget: NamespaceBudget?,
     ) {
+        private val limit = budget?.let { EmitterLimit(it.namespace, it.limits.maxEmitterParticles) }
         /** 已收到声明的玩家；未收到的不发更新/停止，也顺带不泄露坐标。 */
         val sent: MutableSet<UUID> = HashSet()
 
-        fun declaration(): EmitterSpawnPayload = EmitterSpawnPayload(emitterId, anchor, params)
+        fun declaration(): EmitterSpawnPayload = EmitterSpawnPayload(emitterId, anchor, params, limit)
 
         fun anchorUpdate(): EmitterUpdatePayload = EmitterUpdatePayload(emitterId, anchor = anchor)
 
@@ -58,9 +61,13 @@ object ServerEmitterManager {
 
     /** 登记发射器并向维度内可见玩家下发声明，直到显式停止或关卡卸载。 */
     fun start(dimensionId: UUID, anchor: Anchor, params: EmitterParams,
-              players: Collection<ServerPlayer>): UUID {
+              players: Collection<ServerPlayer>): UUID = start(dimensionId, anchor, params, players, null)
+
+    internal fun start(dimensionId: UUID, anchor: Anchor, params: EmitterParams,
+                       players: Collection<ServerPlayer>, budget: NamespaceBudget?): UUID {
         val emitterId = UUID.randomUUID()
-        val record = Record(dimensionId, emitterId, anchor, params)
+        if (budget != null && !budget.startEmitter()) return emitterId
+        val record = Record(dimensionId, emitterId, anchor, params, budget)
         records[emitterId] = record
         for (player in players) {
             if (!isWithinRange(player, anchor)) continue
@@ -113,6 +120,7 @@ object ServerEmitterManager {
     /** 停掉发射器：已生成的粒子不受影响，各自走完寿命。 */
     fun stop(emitterId: UUID, players: Collection<ServerPlayer>) {
         val record = records.remove(emitterId) ?: return
+        record.budget?.stopEmitter()
         val payload = EmitterStopPayload(record.emitterId)
         for (player in players) {
             if (player.uuid in record.sent) LoaderPlatform.sendToPlayer(player, payload)
@@ -131,6 +139,7 @@ object ServerEmitterManager {
         while (it.hasNext()) {
             val (_, record) = it.next()
             if (record.dimensionId != dimensionId) continue
+            record.budget?.stopEmitter()
             val payload = EmitterStopPayload(record.emitterId)
             for (player in players) {
                 if (player.uuid in record.sent) LoaderPlatform.sendToPlayer(player, payload)
@@ -144,13 +153,17 @@ object ServerEmitterManager {
      * 客户端换维度会重建渲染层，旧的发射器随之消失，需要重发。
      */
     fun syncToPlayer(player: ServerPlayer) {
-        val level = player.level()
-        val dim = ParticleUtils.dimensionUUID(level)
+        syncToPlayer(ParticleUtils.dimensionUUID(player.level()), player.uuid,
+            { isWithinRange(player, it) }, { LoaderPlatform.sendToPlayer(player, it) })
+    }
+
+    internal fun syncToPlayer(dim: UUID, playerId: UUID, visible: (Anchor) -> Boolean, send: (EmitterSpawnPayload) -> Unit) {
         for (record in records.values) {
-            if (record.dimensionId != dim) continue
-            if (!isWithinRange(player, record.anchor)) continue
-            if (record.sent.add(player.uuid)) {
-                LoaderPlatform.sendToPlayer(player, record.declaration())
+            if (record.dimensionId != dim) {
+                // 客户端已卸载旧维度。下次回来时需要完整声明，不能只发增量更新。
+                record.sent.remove(playerId)
+            } else if (visible(record.anchor) && record.sent.add(playerId)) {
+                send(record.declaration())
             }
         }
     }

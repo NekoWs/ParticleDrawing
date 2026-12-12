@@ -7,6 +7,9 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EmitMode
+import work.nekow.particledrawing.api.ParticleBudget
+import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleVisual
 import java.util.UUID
@@ -102,6 +105,14 @@ internal object EmitterParamsCodec {
         )
 }
 
+/** 随声明和迟到补发下发，后续锚点、参数更新不改变归属。 */
+data class EmitterLimit(val namespace: String, val maxParticles: Int) {
+    init {
+        ParticleBudget.validateNamespace(namespace)
+        requireLocalized(maxParticles >= 0) { translation("error.manager.negative_budget") }
+    }
+}
+
 /**
  * 声明一个运行时发射器：服务端下发一次声明，客户端按渲染帧沿锚点推进时间或里程并生成粒子（见 [EmitterHandle]）。
  */
@@ -109,6 +120,7 @@ data class EmitterSpawnPayload(
     val emitterId: UUID,
     val anchor: Anchor,
     val params: EmitterParams,
+    val limit: EmitterLimit? = null,
 ) : CustomPacketPayload {
 
     companion object {
@@ -125,12 +137,20 @@ data class EmitterSpawnPayload(
                         StreamCodecs.UUID_CODEC.decode(buf),
                         StreamCodecs.readAnchor(buf),
                         EmitterParamsCodec.read(buf),
+                        if (buf.readBoolean()) EmitterLimit(
+                            buf.readUtf(ParticleBudget.MAX_NAMESPACE_LENGTH), buf.readVarInt(),
+                        ) else null,
                     )
 
                 override fun encode(buf: FriendlyByteBuf, p: EmitterSpawnPayload) {
                     StreamCodecs.UUID_CODEC.encode(buf, p.emitterId)
                     StreamCodecs.writeAnchor(buf, p.anchor)
                     EmitterParamsCodec.write(buf, p.params)
+                    buf.writeBoolean(p.limit != null)
+                    p.limit?.let {
+                        buf.writeUtf(it.namespace, ParticleBudget.MAX_NAMESPACE_LENGTH)
+                        buf.writeVarInt(it.maxParticles)
+                    }
                 }
             }
     }

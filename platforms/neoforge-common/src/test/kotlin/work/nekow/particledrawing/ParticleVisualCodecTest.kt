@@ -33,6 +33,19 @@ class ParticleVisualCodecTest {
 
     private val seq = AtomicInteger()
 
+    @Test
+    fun orderedAlphaIsSynchronizedIndependentlyOfOtherFlags() {
+        val visual = ParticleVisual().orderedAlpha(true)
+        val decoded = assertNotNull(roundTrip(visual).visual)
+        assertTrue(decoded.orderedAlpha)
+        assertFalse(decoded.additive)
+        assertFalse(decoded.throughBlocks)
+        val additive = assertNotNull(roundTrip(visual.additive(true)).visual)
+        assertTrue(additive.orderedAlpha)
+        assertTrue(additive.additive)
+        assertFalse(assertNotNull(roundTrip(visual.orderedAlpha(false)).visual).orderedAlpha)
+    }
+
     private fun buf() = FriendlyByteBuf(Unpooled.buffer())
 
     private fun payload(visual: ParticleVisual?) = ParticleSpawnPayload(

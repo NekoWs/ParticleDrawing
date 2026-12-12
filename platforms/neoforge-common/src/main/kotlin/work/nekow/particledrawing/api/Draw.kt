@@ -11,7 +11,6 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
-import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import work.nekow.particledrawing.core.server.ServerParticleEngine
@@ -615,8 +614,7 @@ object Draw {
     @JvmOverloads
     fun availableCapacity(manager: ParticleManager, replacing: ParticleGroup? = null): Int {
         require(replacing == null || replacing.manager.dimensionId == manager.dimensionId)
-        return ServerParticleEngine.get(manager.dimensionId)?.availableDrawCapacity(replacing?.id)
-            ?: ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
+        return manager.getEngine().availableDrawCapacity(replacing?.id, manager.budget)
     }
 
     @JvmStatic

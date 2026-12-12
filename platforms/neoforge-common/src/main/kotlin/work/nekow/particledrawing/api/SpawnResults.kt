@@ -11,6 +11,6 @@ data class SpawnResult(
 
 /** 容量拒绝原因；后续新增原因时保持枚举追加。 */
 enum class SpawnRejection {
-    /** 超过维度/每玩家粒子上限。 */
+    /** 超过维度或命名空间的粒子上限。 */
     CAPACITY,
 }

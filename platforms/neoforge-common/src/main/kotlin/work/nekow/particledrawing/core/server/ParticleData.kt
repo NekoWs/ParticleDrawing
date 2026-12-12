@@ -29,6 +29,8 @@ class ParticleData(
     var groupId: UUID? = initialGroupId
         internal set
 
+    internal var budget: NamespaceBudget? = null
+
     private var velocity: Vec3 = Vec3.ZERO
 
     // 加速度（力）：accelTicks >0 = 还有这么多 tick；<0 = 无限；0 = 无

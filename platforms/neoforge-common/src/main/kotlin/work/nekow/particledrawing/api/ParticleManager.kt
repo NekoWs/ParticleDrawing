@@ -9,24 +9,28 @@ import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.client.ClientTextureSyncManager
 import work.nekow.particledrawing.core.network.EmitterParams
 import work.nekow.particledrawing.core.server.ServerEmitterManager
+import work.nekow.particledrawing.core.server.NamespaceBudget
 import work.nekow.particledrawing.core.server.ServerParticleEngine
 import work.nekow.particledrawing.core.server.TextureSyncService
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.*
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
+import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /**
  * 创建和管理粒子的入口点。
  */
 @Suppress("unused")
-class ParticleManager private constructor(val level: ServerLevel) {
+class ParticleManager private constructor(
+    val level: ServerLevel,
+    namespace: String? = null, limits: ParticleBudget? = null,
+) {
 
     val dimensionId: UUID = ParticleUtils.dimensionUUID(level)
 
-    init {
-        ServerParticleEngine.getOrCreate(dimensionId)
-    }
+    private val registeredEngine = ServerParticleEngine.getOrCreate(dimensionId)
+    internal val budget: NamespaceBudget? = namespace?.let { registeredEngine.budget(it, requireNotNull(limits)) }
 
     /**
      * 创建一个新的粒子构建器。
@@ -62,7 +66,7 @@ class ParticleManager private constructor(val level: ServerLevel) {
     fun spawnAllDetailed(specs: List<ParticleSpawnSpec>): List<SpawnResult> {
         if (specs.isEmpty()) return emptyList()
         val players = getPlayers()
-        val created = getEngine().spawnParticles(specs, players)
+        val created = getEngine().spawnParticles(budget, specs, players)
         val handles = created.map { data -> data?.let { ParticleHandle(it.id, this) } }
 
         // 出生运动与原始规格按成功项配对；每次只发一个批量载荷，不逐颗发。
@@ -98,8 +102,7 @@ class ParticleManager private constructor(val level: ServerLevel) {
     // 发射器的服务端登记，由 ParticleEmitter / EmitterHandle 调用
 
     internal fun startEmitter(emitter: ParticleEmitter, anchor: Anchor, params: EmitterParams): EmitterHandle {
-        // 达到上限时服务端拒绝登记并打 ERROR，句柄仍可用，但 isActive() 为 false
-        val id = ServerEmitterManager.start(dimensionId, anchor, params, getPlayers())
+        val id = ServerEmitterManager.start(getEngine().dimensionId, anchor, params, getPlayers(), budget)
         return EmitterHandle(id, this, emitter).init(anchor)
     }
 
@@ -145,10 +148,15 @@ class ParticleManager private constructor(val level: ServerLevel) {
     fun getGroup(groupId: UUID): ParticleGroup? {
         val engine = getEngine()
         val groupData = engine.getGroup(groupId) ?: return null
+        if (groupData.budget !== budget) return null
         return groupData.handle ?: ParticleGroup(groupId, groupData.pivot(), this).also { groupData.handle = it }
     }
 
-    fun getEngine() = ServerParticleEngine.getOrCreate(dimensionId)
+    fun getEngine(): ServerParticleEngine {
+        if (budget == null) return ServerParticleEngine.getOrCreate(dimensionId)
+        checkLocalized(ServerParticleEngine.get(dimensionId) === registeredEngine) { translation("error.manager.unloaded") }
+        return registeredEngine
+    }
 
     /**
      * 批量直设位置（无缓动）：一个包覆盖多颗粒子，语义与 [ParticleHandle.track] 相同，
@@ -211,6 +219,18 @@ class ParticleManager private constructor(val level: ServerLevel) {
                 throw LocalizedArgumentException(translation("error.manager.server_level"))
             }
             return ParticleManager(level)
+        }
+
+        /**
+         * 使用本维度内 [namespace] 的共享预算。重复获取时 [budget] 须相同，维度卸载后解除登记。
+         * 只限制通过此入口创建的常规粒子与发射器。不同命名空间的粒子不能编入同一组。
+         */
+        @JvmStatic
+        fun of(level: Level, namespace: String, budget: ParticleBudget): ParticleManager {
+            if (level !is ServerLevel) {
+                throw LocalizedArgumentException(translation("error.manager.server_level"))
+            }
+            return ParticleManager(level, namespace, budget)
         }
 
         /**

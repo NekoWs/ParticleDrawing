@@ -1,0 +1,82 @@
+package work.nekow.particledrawing.selftest
+
+import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.Ease
+import work.nekow.particledrawing.api.ParticleBudget
+import work.nekow.particledrawing.api.ParticleManager
+import work.nekow.particledrawing.api.ParticleSpawnSpec
+import work.nekow.particledrawing.api.SpawnRejection
+import work.nekow.particledrawing.api.ticks
+import work.nekow.particledrawing.config.ParticleDrawingConfig
+import work.nekow.particledrawing.core.server.AnimationScheduler
+
+/** 在已加载服务端配置的真实关卡中检查公开入口与额度回收。 */
+internal fun verifyParticleBudgets(level: ServerLevel) {
+    val config = ParticleDrawingConfig.SERVER
+    val global = config.maxParticlesPerDimension.get() to config.maxParticlesPerPlayer.get()
+    val limits = ParticleBudget(maxParticles = 3, maxEmitters = 1, maxEmitterParticles = 2)
+    val a = ParticleManager.of(level, "pd_test_a", limits)
+    val same = ParticleManager.of(level, "pd_test_a", limits.copy())
+    val b = ParticleManager.of(level, "pd_test_b", limits.copy(maxParticles = 1))
+    val plain = ParticleManager.of(level)
+    val group = a.createGroup(Vec3.ZERO)
+    val other = b.createGroup(Vec3.ZERO)
+    val emitter = a.emitter(0, 0, 0).interval(1).spawn()
+    val second = b.emitter(0, 0, 0).interval(1).spawn()
+    try {
+        check(emitter.isActive() && second.isActive())
+        check(!same.emitter(0, 0, 0).spawn().isActive())
+        emitter.stop()
+        val replacement = same.emitter(0, 0, 0).spawn()
+        check(replacement.isActive())
+        replacement.stop()
+        check(same.getGroup(group.id) === group && b.getGroup(group.id) == null)
+        Draw.place(group, listOf(Draw.Placement(Vec3.ZERO, delay = 2)))
+        check(Draw.availableCapacity(same) == 2)
+        val batch = same.spawnAllDetailed(List(3) { ParticleSpawnSpec() })
+        check(batch.map { it.success } == listOf(true, true, false))
+        check(batch.last().rejection == SpawnRejection.CAPACITY)
+        batch.forEach { group.add(it.handle) }
+        check(Draw.availableCapacity(a, group) == 3 && Draw.availableCapacity(a) == 0)
+        check(a.create().spawn() == null)
+        check(runCatching { other.add(batch.first().handle) }.exceptionOrNull() is IllegalArgumentException)
+        check(runCatching { plain.create().group(group.id).spawn() }.exceptionOrNull() is IllegalArgumentException)
+        checkNotNull(b.create().group(other.id).spawn())
+        check(b.create().spawn() == null)
+        checkNotNull(plain.create().spawn()).remove()
+        val delayed = checkNotNull(a.create().delay(1).spawn())
+        group.add(delayed)
+        AnimationScheduler.tick()
+        check(delayed.data() == null && group.size() == 2)
+        AnimationScheduler.tick()
+        check(group.size() == 3 && Draw.pendingCount(group) == 0)
+        group.shrinkAndRemove(6.ticks, Ease.IN_OUT)
+        check(a.create().spawn() == null)
+        repeat(46) { AnimationScheduler.tick() }
+        check(a.getGroup(group.id) == null && Draw.availableCapacity(a) == 3)
+        check(other.size() == 1 && Draw.availableCapacity(b) == 0)
+        checkNotNull(a.create().lifetime(1).spawn())
+        a.getEngine().tick(emptyList())
+        check(Draw.availableCapacity(a) == 3)
+        val staggered = Draw.line(a, Vec3.ZERO, Vec3(1.0, 0.0, 0.0), count = 2, stagger = 3, lifetime = 1)
+        repeat(3) {
+            a.getEngine().tick(emptyList())
+            AnimationScheduler.tick()
+        }
+        check(staggered.size() == 1 && Draw.availableCapacity(a) == 2)
+        staggered.remove()
+        val cancelled = a.createGroup(Vec3.ZERO)
+        Draw.place(cancelled, List(3) { Draw.Placement(Vec3.ZERO, delay = 1) })
+        cancelled.remove()
+        AnimationScheduler.tick()
+        check(Draw.availableCapacity(a) == 3)
+        check(global == (config.maxParticlesPerDimension.get() to config.maxParticlesPerPlayer.get()))
+    } finally {
+        emitter.stop()
+        second.stop()
+        group.remove()
+        other.remove()
+    }
+}

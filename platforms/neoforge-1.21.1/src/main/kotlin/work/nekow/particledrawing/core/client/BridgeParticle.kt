@@ -43,6 +43,7 @@ class BridgeParticle(
     private val textureClock: RenderParticle? = null,
     /** 只发光不画外观：不提交任何顶点，粒子本身仍在引擎里走时钟与光照收集。 */
     private val lightOnly: Boolean = false,
+    orderedAlpha: Boolean = false,
 ) : LegacyParticleBridge(level, x, y, z) {
 
     // 贴图解析结果（贴图已注册时才非 null）：Identifier + 尺寸
@@ -444,23 +445,25 @@ class BridgeParticle(
     internal fun deferredDistantDepth(): Boolean = deferredLegacyDistantDepth() && !usesInstancePipeline()
 
     internal fun weightedAlpha(partialTick: Float): Boolean {
-        if (additive || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
+        if (additive || usesOrderedAlpha || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
         return !sceneOpaque(partialTick)
     }
 
     internal fun sceneOpaque(partialTick: Float): Boolean {
         refreshTextureIfStale()
-        return !additive && !throughBlocks && opaqueSample(partialTick) &&
+        return !additive && !usesOrderedAlpha && !throughBlocks && opaqueSample(partialTick) &&
             (!hasOverRibbon() || recipeStrand?.next?.opaqueSample(partialTick) != false) && !textureSamplesAlpha(partialTick)
     }
 
     internal fun deferredSortedAlpha(partialTick: Float): Boolean =
-        !ShaderCompat.legacyPipelines() && (hasOverRibbon() ||
+        !ShaderCompat.legacyPipelines() && (usesOrderedAlpha || hasOverRibbon() ||
             (ShaderCompat.needsSortedGeometry() || !usesInstancePipeline() && !ParticleOitPass.enabled()) &&
             !sceneOpaque(partialTick))
 
+    internal val usesOrderedAlpha: Boolean = orderedAlpha && !additive
+
     private fun usesInstancePipeline(): Boolean =
-        instanced && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
+        instanced && !usesOrderedAlpha && effects?.hideLiveHead != true && !ShaderCompat.legacyPipelines()
 
     internal fun renderGeometry(consumer: VertexConsumer, camera: Camera, partialTick: Float, scenePass: Boolean = false, forceScene: Boolean = false) {
         if (!isAlive || lightOnly || textureClock?.renderSuppressed == true || effects?.trailPaused == true) return

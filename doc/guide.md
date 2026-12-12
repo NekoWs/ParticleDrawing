@@ -6,7 +6,7 @@
 本页的 `Vec3` 默认指 `net.minecraft.world.phys.Vec3`，配方和点集的核心坐标会另外注明。
 类型的包名、签名和生命周期见 [API 参考](api-reference.md)。
 
-- [绘制形状](#绘制形状)
+- [按命名空间限制粒子](#按命名空间限制粒子) · [绘制形状](#绘制形状)
 - [编排式动画](#编排式动画)
 - [单粒子](#单粒子)
 - [批量生成与粒子集](#批量生成与粒子集)
@@ -14,7 +14,37 @@
 - [单位、表达式与退场](#单位表达式与退场)
 - [动画文件与轨道](animation.md) · [动态光照](lighting.md) · [游戏命令](particle-commands.md)
 
+## 按命名空间限制粒子
+
+在服务端主线程为自己的模组获取管理器。所有使用同一维度和命名空间的调用共享三个上限。
+
+```kotlin
+val limits = ParticleBudget(maxParticles = 1200, maxEmitters = 8, maxEmitterParticles = 400)
+val fx = ParticleManager.of(level, "examplemod", limits)
+val glass = particleVisual { orderedAlpha = true }
+val ring = Draw.circle(fx, center, radius = 1.5, count = 48,
+    colorFn = ColorSource.of(Color.WHITE.withAlpha(0.5f)), visual = glass)
+val sparks = fx.emitter(Anchor.Fixed(center)).interval(1).life(12).maxAlive(24).spawn()
+
+// 效果结束时
+sparks.stop()
+ring.shrinkAndRemove(6.ticks, Ease.IN_OUT)
+```
+
+Java 可用 `ParticleManager.of(level, "examplemod", new ParticleBudget(1200, 8, 400))`。
+命名空间由 1 至 256 个小写英文字母、数字、下划线、点或连字符组成。关卡存续期间保持同一份限额。
+组与成员必须属于同一命名空间，跨命名空间调用 `getGroup` 返回空值。
+
+- 单颗、粒子组和批量生成共享 `maxParticles`。已满时 `spawn()` 返回空值，`spawnAllDetailed` 对应条目标为 `CAPACITY`。普通延迟出生到点检查，`Draw.place` 预订整批，可用 `Draw.availableCapacity(fx)` 预查。退场中的成员保留额度直到回收。
+- `maxEmitters` 限制服务端声明数。超额时返回的句柄 `isActive()` 为假。停止后可立即登记新发射器。
+- 各客户端同时执行单台 `maxAlive` 和共享的 `maxEmitterParticles`。已停发的尾粒子直到自然回收才释放额度，满额期间跳过的出生不会积压。
+
+这些上限与整合包的维度、每玩家和客户端渲染上限同时生效。它们不会改写全局配置或预留全局资源。
+旧入口 `ParticleManager.of(level)` 沿用全局规则。配方、动画和 `ParticleRuntime.configureBudget` 管理的运行时资源分别按其自身规则计数。
+
 ## 场景材质与带面
+
+需要让前层遮住后层时，可单独给材质设置 `ParticleVisual().orderedAlpha(true)`。只有选中的非加色粒子进入从远到近的排序批次。其他材质继续遵循客户端的透明度设置。排序范围和调试回退见[透明度限制](known-issues.md#顺序无关透明oit)。
 
 `look distortion 12 dispersion 0.5 refraction_tint 0.25` 让背景沿贴图 RG 指定的方向偏移。A 控制覆盖率，粒子色可另作染色。可用 `depth_fade` 让材质与场景交界处淡出。
 `look emission 2` 让可见片元产生泛光。可同时用 `glow` 控制全亮，或用点光与射灯给地形着色。

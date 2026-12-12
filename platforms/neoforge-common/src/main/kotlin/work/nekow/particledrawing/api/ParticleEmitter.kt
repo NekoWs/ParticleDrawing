@@ -218,7 +218,7 @@ class ParticleEmitter internal constructor(
         shrinkEasing = easing
     }
 
-    /** 单个发射器同时存活的粒子上限；默认 4096。 */
+    /** 单个发射器的存活粒子上限，默认不限。命名空间和客户端上限同时生效。 */
     fun maxAlive(count: Int): ParticleEmitter = apply { this.maxAlive = count.coerceAtLeast(1) }
 
     /**
@@ -236,7 +236,7 @@ class ParticleEmitter internal constructor(
      */
     fun offsetAlong(blocks: Double): ParticleEmitter = apply { this.offsetAlongBlocks = blocks }
 
-    /** 下发声明并返回句柄；后续改动通过句柄下发，构建器上的改动不会发包。 */
+    /** 下发声明并返回句柄。命名空间已满时不发包，返回的句柄 isActive() 为 false。 */
     fun spawn(): EmitterHandle = manager.startEmitter(this, anchor, toParams())
 
     /** 当前发射口径（口径变更只发这一段）。 */

@@ -41,6 +41,7 @@ internal class ResolvedVisual(
     val sceneMaterial: ParticleSceneMaterial = ParticleSceneMaterial.NONE,
     val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
     val throughBlocks: Boolean = false,
+    val orderedAlpha: Boolean = false,
 ) {
     val renderOptions = if (alignVelocity || softFade > 0.0 || trailTicks > 0)
         ParticleRenderOptions(alignVelocity, stretch, softFade, trailTicks, trailSides, trailStyle) else ParticleRenderOptions.DEFAULT
@@ -81,6 +82,7 @@ internal class ResolvedVisual(
                 sceneMaterial,
                 visual.trailStyle,
                 visual.throughBlocks,
+                visual.orderedAlpha,
             )
         }
     }

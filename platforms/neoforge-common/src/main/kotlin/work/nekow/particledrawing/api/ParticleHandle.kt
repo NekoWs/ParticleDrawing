@@ -30,6 +30,7 @@ class ParticleHandle(
     // 延迟生成的到点 tick（Builder.delay）：到点前这颗粒子在 PD 侧还不存在
     @Volatile
     private var pendingDueTick: Long = 0
+    internal val budget get() = manager.budget
 
     /** 是否处在已登记延迟、还没真正生成的窗口里。到点之后按普通粒子处理。 */
     fun isPending(): Boolean = pendingDueTick > 0 && AnimationScheduler.currentTick() < pendingDueTick
@@ -45,6 +46,7 @@ class ParticleHandle(
     fun cancelPending(): Boolean {
         if (pendingDueTick <= 0 || !isPending()) return false
         AnimationScheduler.cancelOwned(id)
+        manager.getEngine().cancelPending(id)
         pendingDueTick = 0
         return true
     }
@@ -699,15 +701,19 @@ class ParticleHandle(
             val curve = resolvedLifeCurve()
 
             if (delayTicks > 0) {
+                val target = groupId
+                if (target != null && engine.getGroup(target) != null) {
+                    engine.associatePending(id, target, manager.budget)
+                }
                 val due = AnimationScheduler.currentTick() + delayTicks.coerceAtLeast(1)
                 AnimationScheduler.scheduleOwned(manager.dimensionId, delayTicks, id) {
-                    engine.spawnParticle(id, position, color, scale, lifetime,
-                        groupId, glowing, lightLevel, offsetFromPivot, players, spec, curve, null)
+                    engine.spawnParticle(manager.budget, id, position, color, scale, lifetime,
+                        target, glowing, lightLevel, offsetFromPivot, players, spec, curve, null)
                 }
                 return ParticleHandle(id, manager).also { it.markPending(due) }
             }
 
-            engine.spawnParticle(id, position, color, scale, lifetime,
+            engine.spawnParticle(manager.budget, id, position, color, scale, lifetime,
                 groupId, glowing, lightLevel, offsetFromPivot, players, spec, curve, prevPosition) ?: return null
             return ParticleHandle(id, manager)
         }

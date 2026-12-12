@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.core.client
 
-import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
@@ -11,11 +10,40 @@ import work.nekow.particledrawing.animation.emitter.TimeAdvance
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EmitMode
 import work.nekow.particledrawing.core.network.EmitterParams
+import work.nekow.particledrawing.core.network.EmitterLimit
 import work.nekow.particledrawing.core.network.EmitterSpawnPayload
 import work.nekow.particledrawing.core.network.EmitterUpdatePayload
 import work.nekow.particledrawing.platform.toCore
 import java.util.UUID
 import kotlin.math.sqrt
+
+/** 停发只移走发射器。尾粒子保留计数器，直到引擎真正回收，包括曲线的零末帧。 */
+internal class EmitterPopulation(private val shared: Shared?) {
+    class Shared(val limit: EmitterLimit) {
+        var alive = 0
+    }
+
+    private var alive = 0
+
+    fun available(maxAlive: Int): Int {
+        val local = (maxAlive - alive).coerceAtLeast(0)
+        return if (shared == null) local else minOf(local, shared.limit.maxParticles - shared.alive)
+    }
+
+    fun attach(particle: RenderParticle) {
+        check(particle.emitterPopulation == null && available(Int.MAX_VALUE) > 0)
+        particle.emitterPopulation = this
+        alive++
+        if (shared != null) shared.alive++
+    }
+
+    fun detach(particle: RenderParticle) {
+        check(particle.emitterPopulation === this)
+        particle.emitterPopulation = null
+        alive--
+        if (shared != null) shared.alive--
+    }
+}
 
 // 客户端发射器运行时：服务端声明一次锚点、口径与粒子外观，之后由这里按渲染帧推进里程/时间并就地生成粒子，
 // 锚点位置取相邻两个服务器样本的插值。
@@ -33,6 +61,7 @@ internal object ClientEmitterManager {
         var params: EmitterParams,
         var visual: ResolvedVisual,
         var anchor: Anchor,
+        val population: EmitterPopulation,
     ) {
         var distance: DistanceAdvance? = null
         var time: TimeAdvance? = null
@@ -52,13 +81,11 @@ internal object ClientEmitterManager {
 
         /** 已发射的颗数，逐颗抖动的确定性哈希用它。 */
         var emissionIndex: Long = 0L
-
-        /** 已发射粒子各自的到期引擎 tick，用于 maxAlive 上限；与寿命同一时钟，暂停时不流逝。 */
-        val alive = LongArrayFIFOQueue()
     }
 
     // 生命周期消息已排入客户端线程。UUID 索引只在消息入口使用。
     private val emitters = ArrayList<Active>()
+    private val populations = HashMap<String, EmitterPopulation.Shared>()
     private val emitterSlots = Object2IntOpenHashMap<UUID>().apply { defaultReturnValue(-1) }
     private var anchorPosition = DoubleArray(3)
     private val offset = DoubleArray(3)
@@ -67,17 +94,21 @@ internal object ClientEmitterManager {
 
     fun spawn(payload: EmitterSpawnPayload) {
         val p = payload.params
+        val slot = emitterSlots.getInt(payload.emitterId)
+        val shared = payload.limit?.let { limit ->
+            populations.getOrPut(limit.namespace) { EmitterPopulation.Shared(limit) }
+        }
         val active = Active(
             payload.emitterId,
             EmitterSampling.seedOf(payload.emitterId),
             p,
             ResolvedVisual.of(p.visual, p.scale),
             payload.anchor,
+            if (slot >= 0) emitters[slot].population else EmitterPopulation(shared),
         )
         (payload.anchor as? Anchor.Movable)?.let {
             active.samples.onSample(it.pos, System.nanoTime())
         }
-        val slot = emitterSlots.getInt(active.id)
         if (slot >= 0) {
             emitters[slot] = active
         } else {
@@ -132,6 +163,7 @@ internal object ClientEmitterManager {
     /** 维度卸载 / 断线：全部清掉；已生成的粒子由粒子引擎自己走完寿命。 */
     fun clearAll() {
         emitters.clear()
+        populations.clear()
         emitterSlots.clear()
         lastFrameNanos = 0L
     }
@@ -173,9 +205,7 @@ internal object ClientEmitterManager {
             return
         }
 
-        val nowTick = ClientParticleEngine.tickSequence()
-        while (!active.alive.isEmpty && active.alive.firstLong() <= nowTick) active.alive.dequeueLong()
-        val available = (active.params.maxAlive - active.alive.size()).coerceAtLeast(0)
+        val available = active.population.available(active.params.maxAlive)
         updateDirection(active, pos, prev)
         if (active.params.mode == EmitMode.DISTANCE) {
             val advance = active.distance
@@ -185,13 +215,13 @@ internal object ClientEmitterManager {
             val count = advance.advanceInto(prev, pos, points, limit)
             for (i in 0 until count) {
                 val at = i * 3
-                emitOne(active, engine, points[at], points[at + 1], points[at + 2], partialTick, nowTick)
+                emitOne(active, engine, points[at], points[at + 1], points[at + 2], partialTick)
             }
         } else {
             val advance = active.time
                 ?: TimeAdvance(active.params.intervalMs.toDouble(), Int.MAX_VALUE).also { active.time = it }
             val count = minOf(advance.advance(deltaMs), available)
-            for (i in 0 until count) emitOne(active, engine, pos[0], pos[1], pos[2], partialTick, nowTick)
+            for (i in 0 until count) emitOne(active, engine, pos[0], pos[1], pos[2], partialTick)
         }
     }
 
@@ -238,7 +268,6 @@ internal object ClientEmitterManager {
         y: Double,
         z: Double,
         partialTick: Float,
-        nowTick: Long,
     ) {
         val p = active.params
 
@@ -247,13 +276,10 @@ internal object ClientEmitterManager {
         val ox = offset[0]; val oy = offset[1]; val oz = offset[2]
         val moved = ox * ox + oy * oy + oz * oz != 0.0
 
-        if (engine.spawnLocalEmitterParticle(
-                if (moved) x + ox else x, if (moved) y + oy else y, if (moved) z + oz else z,
-                active.velocity, p.r, p.g, p.b, p.a, p.scale, p.lifetimeTicks,
-                p.glowing, p.lightLevel, active.visual, p.lifeCurve, partialTick,
-            )
-        ) {
-            active.alive.enqueue(nowTick + p.lifetimeTicks)
-        }
+        engine.spawnLocalEmitterParticle(
+            if (moved) x + ox else x, if (moved) y + oy else y, if (moved) z + oz else z,
+            active.velocity, p.r, p.g, p.b, p.a, p.scale, p.lifetimeTicks,
+            p.glowing, p.lightLevel, active.visual, p.lifeCurve, partialTick, active.population,
+        )
     }
 }

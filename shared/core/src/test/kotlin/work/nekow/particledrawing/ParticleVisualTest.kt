@@ -3,6 +3,7 @@ package work.nekow.particledrawing
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.particleVisual
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.util.VisualMath
 import kotlin.test.Test
@@ -15,6 +16,15 @@ import kotlin.test.assertTrue
  * 逐粒子外观规格：贴图/UV 解析、各向异性（含世界格口径）、朝向、复制语义。
  */
 class ParticleVisualTest {
+
+    @Test
+    fun orderedAlphaIsOptInAndSurvivesCopy() {
+        val ordered = particleVisual { orderedAlpha = true }
+        assertTrue(ordered.orderedAlpha)
+        assertTrue(ordered.copy().orderedAlpha)
+        assertFalse(ordered.isPristine())
+        assertTrue(ordered.orderedAlpha(false).isPristine())
+    }
 
     @Test
     fun `默认外观是「什么都没设」`() {
