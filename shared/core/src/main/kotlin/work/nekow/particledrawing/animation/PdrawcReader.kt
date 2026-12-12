@@ -4,6 +4,8 @@ import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailGeometry
+import work.nekow.particledrawing.api.ParticleTrailProfile
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.math.ResourceId
@@ -38,7 +40,7 @@ object PdrawcReader {
     private val MAGIC = byteArrayOf(0x50, 0x44, 0x43, 0x31) // "PDC1"
     private const val MIN_VERSION = 18
     private const val SCRIPT_MEMBER_VERSION = 22
-    private const val VERSION = 23
+    private const val VERSION = 24
     private const val PUB_LEN = 32
     private const val SIG_LEN = 64
 
@@ -394,12 +396,12 @@ object PdrawcReader {
 
     private fun readRenderOptions(r: Reader, version: Int): ParticleRenderOptions {
         val fields = r.u8()
-        val mask = when (version) { 19 -> 7; 20 -> 15; 21, 22 -> 31; else -> 127 }
+        val mask = when (version) { 19 -> 7; 20 -> 15; 21, 22 -> 31; 23 -> 127; else -> 255 }
         requireLocalized(fields in 0..mask) {
             translation("error.file.render_options", fields)
         }
         if (fields == 0) return ParticleRenderOptions.DEFAULT
-        return ParticleRenderOptions(
+        val options = ParticleRenderOptions(
             alignVelocity = fields and 1 != 0,
             stretch = if (fields and 1 != 0) r.f32().toDouble() else ParticleRenderOptions.DEFAULT.stretch,
             softFade = if (fields and 2 != 0) r.f32().toDouble() else 0.0,
@@ -411,6 +413,25 @@ object PdrawcReader {
             ) else ParticleSceneMaterial.NONE,
             model = if (fields and 64 != 0) ResourceId.parse(r.str()) else null,
         )
+        if (fields and 128 == 0) return options
+        val flags = r.u8()
+        val hasProfile = flags and 2 != 0
+        val closed = flags and 4 != 0
+        requireLocalized(options.trailTicks > 0 && flags in 0..7 && (!closed || hasProfile)) {
+            translation("error.file.render_options", flags)
+        }
+        val twist = r.f32()
+        val length = r.f32()
+        val profile = if (hasProfile) {
+            val count = r.u8()
+            val min = if (closed) 3 else 2
+            requireLocalized(count in min..ParticleTrailProfile.MAX_POINTS) {
+                translation("error.visual.trail_profile_count", min, ParticleTrailProfile.MAX_POINTS)
+            }
+            ParticleTrailProfile(List(count) { ParticleTrailProfile.Point(r.f32(), r.f32()) }, closed)
+        } else null
+        val geometry = ParticleTrailGeometry(profile, twist, length, hideHead = flags and 1 != 0)
+        return options.copy(trailStyle = options.trailStyle.copy(geometry = geometry))
     }
 
     private fun readTrailStyle(r: Reader): ParticleTrailStyle {

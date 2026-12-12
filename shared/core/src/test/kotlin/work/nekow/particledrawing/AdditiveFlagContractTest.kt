@@ -5,6 +5,8 @@ import work.nekow.particledrawing.animation.ClientAnimationPlayer
 import work.nekow.particledrawing.animation.timelineLength
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailGeometry
+import work.nekow.particledrawing.api.ParticleTrailProfile
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.math.ResourceId
@@ -28,7 +30,11 @@ class AdditiveFlagContractTest {
         val anim = PdrawcReader.parse(bytes)
         assertEquals(1, anim.functions.size, "夹具应恰好一个函数对象，additive 挂在它的 flags 上")
         assertTrue(anim.functions[0].additive, "flags bit7 应映射为 additive=true")
-        val style = ParticleTrailStyle(140, 0.25f, 1.5f, Color.of(1f, 0.5f, 0f, 0f), Color.of(0f, 0.25f, 1f, 1f))
+        val profile = ParticleTrailProfile(listOf(
+            ParticleTrailProfile.Point(-1f, 0f), ParticleTrailProfile.Point(0f, 0.5f), ParticleTrailProfile.Point(1f, 0f),
+        ))
+        val style = ParticleTrailStyle(140, 0.25f, 1.5f, Color.of(1f, 0.5f, 0f, 0f), Color.of(0f, 0.25f, 1f, 1f),
+            ParticleTrailGeometry(profile, -270f, 6.5f, hideHead = true))
         val options = ParticleRenderOptions(true, 1.25, 0.5, 12, 6, style,
             ParticleSceneMaterial(0.25f, 12f, 0.5f, 0.25f, 2f), ResourceId.parse("particledrawing:builtin/cube"))
         assertEquals(options, anim.functions.single().renderOptions)

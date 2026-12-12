@@ -3,6 +3,8 @@ package work.nekow.particledrawing
 import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.animation.TrackPr
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleTrailGeometry
+import work.nekow.particledrawing.api.ParticleTrailProfile
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import java.io.ByteArrayOutputStream
 import java.security.KeyPairGenerator
@@ -84,6 +86,47 @@ class PdrawcReaderV18Test {
         assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(4); f32(9f) } }
         assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(8); repeat(4) { f32(2f) } } }
         assertFailsWith<IllegalArgumentException> { particleOptions(21) { u8(16); u8(16); f32(1f) } }
+    }
+
+    @Test
+    fun `v24 几何可独立于端点样式并保留开放截面`() {
+        for (v in 22..23) {
+            assertEquals(ParticleRenderOptions(trailTicks = 8), particleOptions(v) { u8(4); u8(8) })
+        }
+        val style = particleOptions(24) {
+            u8(132); u8(8); u8(2); f32(3600f); f32(0f); u8(2)
+            f32(-1f); f32(2f); f32(3f); f32(-4f)
+        }.trailStyle
+        val profile = ParticleTrailProfile(listOf(
+            ParticleTrailProfile.Point(-1f, 2f), ParticleTrailProfile.Point(3f, -4f),
+        ), closed = false)
+        assertEquals(ParticleTrailStyle(geometry = ParticleTrailGeometry(profile, 3600f)), style)
+        assertEquals(ParticleTrailGeometry(hideHead = true), particleOptions(24) {
+            u8(132); u8(8); u8(1); f32(0f); f32(0f)
+        }.trailStyle.geometry)
+    }
+
+    @Test
+    fun `拒绝无拖尾的几何与非法截面`() {
+        fun bad(version: Int = 24, ticks: Int = 8, flags: Int = 0, twist: Float = 0f, length: Float = 0f,
+                extra: BodyWriter.() -> Unit = {}) {
+            assertFailsWith<IllegalArgumentException> {
+                particleOptions(version) {
+                    u8(132); u8(ticks); u8(flags); f32(twist); f32(length); extra()
+                }
+            }
+        }
+        bad(version = 23)
+        bad(ticks = 0)
+        bad(flags = 8)
+        bad(flags = 4)
+        bad(twist = 3601f)
+        bad(length = Float.NaN)
+        bad(length = -1f)
+        bad(flags = 2) { u8(17) }
+        bad(flags = 6) { u8(2); f32(0f); f32(1f); f32(1f); f32(0f) }
+        bad(flags = 6) { u8(3); repeat(3) { f32((it % 2).toFloat()); f32(0f) } }
+        bad(flags = 2) { u8(2); f32(5f); f32(0f); f32(0f); f32(0f) }
     }
 
     private fun particleOptions(version: Int, options: BodyWriter.() -> Unit): ParticleRenderOptions {
