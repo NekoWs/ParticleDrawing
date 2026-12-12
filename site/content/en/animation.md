@@ -4,7 +4,7 @@ Install an exported `.pdrawc` and use in-game commands to play, adjust, and diag
 
 ## Install and play
 
-Export a signed `.pdrawc` such as `magic_circle.pdrawc` from [ParticleEditor](https://viewer.nekow.work/). Place it in `animations/` in the game instance or dedicated server working directory. With command permissions, use chat to check that the file appears and play it.
+Export a signed `.pdrawc` such as `magic_circle.pdrawc` from [ParticleEditor](https://nekows.github.io/ParticleEditor/). Place it in `animations/` in the game instance or dedicated server working directory. With command permissions, use chat to check that the file appears and play it.
 
 ```chat
 /pdraw animation list

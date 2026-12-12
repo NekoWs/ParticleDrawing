@@ -20,4 +20,4 @@
 
 浏览器适合核对几何、时序和颜色。真实的实体选择器、方块碰撞、光照和服务端权限要在目标世界确认。文字字形与资源包也可能影响结果。
 
-做带音轨或摄像机的时间轴动画时，用 [ParticleEditor](https://viewer.nekow.work/) 导出 [`.pdrawc`](animation.md)。
+做带音轨或摄像机的时间轴动画时，用 [ParticleEditor](https://nekows.github.io/ParticleEditor/) 导出 [`.pdrawc`](animation.md)。

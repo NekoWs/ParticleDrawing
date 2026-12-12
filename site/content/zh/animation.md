@@ -4,7 +4,7 @@
 
 ## 安装与播放
 
-从 [ParticleEditor](https://viewer.nekow.work/) 导出已签名的 `.pdrawc`，例如 `magic_circle.pdrawc`。放到游戏实例或专服工作目录的 `animations/`，再在有权限的聊天栏中依次检查文件并播放。
+从 [ParticleEditor](https://nekows.github.io/ParticleEditor/) 导出已签名的 `.pdrawc`，例如 `magic_circle.pdrawc`。放到游戏实例或专服工作目录的 `animations/`，再在有权限的聊天栏中依次检查文件并播放。
 
 ```chat
 /pdraw animation list

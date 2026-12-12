@@ -20,4 +20,4 @@ Drag to orbit. Change `turns 2` to `turns 4`, then double `count` and compare th
 
 Check geometry, timing and color in the browser. Verify actual entity selectors, block collisions, lighting and permissions in the target world. Fonts and resource packs can also affect the result.
 
-For a timeline with audio or cameras, use [ParticleEditor](https://viewer.nekow.work/) to export a [`.pdrawc` file](animation.md).
+For a timeline with audio or cameras, use [ParticleEditor](https://nekows.github.io/ParticleEditor/) to export a [`.pdrawc` file](animation.md).
