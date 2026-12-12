@@ -53,6 +53,17 @@ def upload_missing(tag, release, files):
         gh("release", "upload", tag, *missing)
 
 
+def release_notes(tag):
+    # A failed platform build leaves a tag without a release. Include its changes next time.
+    published = {row["tagName"] for row in json.loads(gh(
+        "release", "list", "--exclude-drafts", "--limit", "100", "--json", "tagName"
+    ))}
+    history = git("tag", "--merged", f"{tag}^", "--sort=-version:refname", "--list", "v*")
+    previous = next((name for name in history.splitlines() if name in published), None)
+    revisions = [f"{previous}..{tag}"] if previous else ["-20", tag]
+    return git("log", "--no-merges", "--pretty=format:- %s", *revisions) + "\n"
+
+
 def publish(tag, assets):
     mod = properties(Path("gradle.properties"))
     check_tag(tag, mod)
@@ -67,10 +78,7 @@ def publish(tag, assets):
     sums = assets / "SHA256SUMS"
     sums.write_text("".join(f"{digest(assets / name)}  {name}\n" for name in expected), encoding="utf-8")
     notes = assets / "changelog.md"
-    previous = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--exclude", tag, f"{tag}^"],
-                              capture_output=True, text=True).stdout.strip()
-    revision_range = [f"{previous}..{tag}"] if previous else ["-20", tag]
-    notes.write_text(git("log", "--no-merges", "--pretty=format:- %s", *revision_range) + "\n", encoding="utf-8")
+    notes.write_text(release_notes(tag), encoding="utf-8")
 
     view = ["release", "view", tag, "--json", "url,body,isDraft,assets"]
     released = subprocess.run(["gh", *view],
