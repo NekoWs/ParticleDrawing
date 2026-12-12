@@ -25,6 +25,9 @@ FOOJAY_MARKER_UNRESOLVED = re.compile(
     r"'org\.gradle\.toolchains\.foojay-resolver-convention:"
     r"org\.gradle\.toolchains\.foojay-resolver-convention\.gradle\.plugin:[^']+'\)"
 )
+LOOM_CLASSPATH = re.compile(
+    r"^\s*buildscript of root project '[^']+' > net\.fabricmc\.fabric-loom:"
+)
 GAME_TEST_PASSED = re.compile(r"\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed")
 DETERMINISTIC_FAILURE = re.compile(
     r"Compilation (?:error|failed)|There were failing tests"
@@ -38,23 +41,32 @@ def build(command, run=None):
     for attempt in range(3):
         retryable = False
         marker_unresolved = False
+        missing_dependency = False
+        loom_classpath = False
         deterministic = False
 
         def record(line):
-            nonlocal retryable, marker_unresolved, deterministic
+            nonlocal retryable, marker_unresolved, missing_dependency, loom_classpath, deterministic
             retryable |= bool(TRANSIENT_DOWNLOAD.search(line))
             marker_unresolved |= bool(FOOJAY_MARKER_UNRESOLVED.match(line))
+            missing_dependency |= line.lstrip().startswith("> Could not find ")
+            loom_classpath |= bool(LOOM_CLASSPATH.match(line))
             deterministic |= bool(DETERMINISTIC_FAILURE.search(line))
 
         attempt_command = [*command, "--refresh-dependencies"] if refresh_dependencies else command
         result = (run or run_build)(attempt_command, record)
-        if not result or deterministic or not (retryable or marker_unresolved) or attempt == 2:
+        recheck_metadata = marker_unresolved or (missing_dependency and loom_classpath)
+        if not result or deterministic or not (retryable or recheck_metadata) or attempt == 2:
             return result
-        # Gradle can report a missing plugin marker without the underlying HTTP error.
-        # Recheck repository metadata instead of reusing a cached missing result.
-        refresh_dependencies |= marker_unresolved
+        # Gradle can report dependencies as missing without showing the HTTP error.
+        refresh_dependencies |= recheck_metadata
         delay = 15 * (attempt + 1) + random.randint(0, 10)
-        reason = "Could not resolve the Foojay plugin marker" if marker_unresolved else "Transient dependency download error"
+        if marker_unresolved:
+            reason = "Could not resolve the Foojay plugin marker"
+        elif recheck_metadata:
+            reason = "Could not resolve a Fabric Loom buildscript dependency"
+        else:
+            reason = "Transient dependency download error"
         print(f"::warning::{reason}. Retrying in {delay}s.", flush=True)
         sleep(delay)
 

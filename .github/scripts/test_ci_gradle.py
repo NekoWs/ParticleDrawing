@@ -74,6 +74,31 @@ class CiGradleTest(unittest.TestCase):
             self.assertEqual(build(command), 7)
             self.assertEqual(pause.call_count, 2)
 
+    def test_refreshes_dependencies_when_gradle_reports_a_missing_loom_classpath_pom(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python(
+                "import sys\n"
+                "if '--refresh-dependencies' not in sys.argv[1:]:\n"
+                "    print(\"> Could not resolve all artifacts for configuration 'classpath'.\")\n"
+                "    print('   > Could not find com.google.code.gson:gson:2.14.0.')\n"
+                "    print('     Required by:')\n"
+                "    print(\"         buildscript of root project 'ParticleDrawing-Fabric' > \"\n"
+                "          'net.fabricmc.fabric-loom:net.fabricmc.fabric-loom.gradle.plugin:1.19.7 > '\n"
+                "          'net.fabricmc:fabric-loom:1.19.7')\n"
+                "    sys.exit(1)\n"
+            )
+            self.assertEqual(build(command), 0)
+            pause.assert_called_once()
+
+    def test_does_not_retry_an_unrelated_missing_classpath_dependency(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python(
+                "import sys; print('   > Could not find example:missing:1.0.'); "
+                "print(\"         buildscript of root project 'Example' > example:plugin:1.0\"); sys.exit(7)"
+            )
+            self.assertEqual(build(command), 7)
+            pause.assert_not_called()
+
     def test_does_not_retry_an_unrelated_missing_plugin_marker(self):
         with patch("ci_gradle.sleep") as pause:
             diagnostic = "- Plugin Repositories (could not resolve plugin artifact 'example:example.gradle.plugin:1.0')"

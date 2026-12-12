@@ -142,7 +142,7 @@ Iris 最终合成钩子由客户端 Mixin 插件按目标类和方法签名注�
 - 改动核心、共享代码或构建规则时，运行独立核心与全平台矩阵。普通标签或无法确定基线的提交也跑全矩阵。
 - 推送发布标签时，Build 检查独立核心，GitHub Release 的打包任务同时运行各平台的服务端自检。
 
-构建遇到 HTTP 429、部分 5xx 或连接超时等临时下载错误时，CI 最多重试两次。Gradle 仅报告 Foojay 插件标记无法解析时，CI 也会在同一任务内重试，重试时强制重新检查依赖元数据。NeoForm 从 NeoForge 官方仓库解析。服务端自检通过且世界保存完成后，CI 会清理迟迟未退出的进程。GameTest 目标还须报告 GameTest 通过。
+构建遇到 HTTP 429、部分 5xx 或连接超时等临时下载错误时，CI 最多重试两次。Gradle 仅报告找不到 Foojay 插件标记或 Fabric Loom 构建脚本依赖时，CI 会在同一任务内重新检查依赖元数据并重试。NeoForm 从 NeoForge 官方仓库解析。服务端自检通过且世界保存完成后，CI 会清理迟迟未退出的进程。GameTest 目标还须报告 GameTest 通过。
 
 ## 发布
 
@@ -156,4 +156,5 @@ Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>
 
 一个 `v<version>` 标签对应所有目标。GitHub Release 复用各平台通过构建和服务端自检的同批产物，汇集 NeoForge 与 Fabric 的主 JAR、源码 JAR 和 `SHA256SUMS`。
 Modrinth 校验 GitHub Release 的主 JAR 后，按加载器和游戏版本发布。Maven Central 发布 NeoForge 制品。
+推送标签后，构建、自检和三个渠道的发布都自动执行，结果记录在 **Full build and release**。
 已有 GitHub Release 的标签可从 Actions 的 **Publish to Modrinth** 按加载器补发。
