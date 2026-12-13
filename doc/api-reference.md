@@ -180,6 +180,24 @@
 
 ## 动画与特效
 
+### 程序化场景
+
+`api.procedural` 的公开数据使用核心 `Vec3` 和 `ResourceId`，客户端入口从主线程调用。 [使用指南](procedural-scenes.md)
+
+| 入口 | 用途 |
+| --- | --- |
+| `ClientProceduralScenes.play(clip, limits, quality, draw): ProceduralPlayResult` | 启动客户端本地场景，使用 `playback` 或读取拒绝原因 |
+| `ClientProceduralScenes.capabilities()` / `registerMaterial(id, material, fallback)` | 查询后端能力，登记只读材质和已登记的回退键 |
+| `ProceduralClip(effect, instance, origin, seed, durationTicks, startGameTick, cues)` | 场景身份、空间原点、随机种子和游戏时间，`cues` 默认为空 |
+| `ProceduralFrame.local` / `layer` | 建立嵌套局部变换、声明样式和图层预算优先级 |
+| `ProceduralCanvas.point` / `triangle` / `quad` / `line` / `surface` | 写入本帧几何，颜色为非预乘 ARGB |
+| `ProceduralCanvas.ribbon` / `pathPoints` | 按变换后的世界弧长提交飘带和沿途方片 |
+| `ProceduralPlayback.at` / `pause` / `resume` / `seek` / `speed` / `stop` | 注册一次性标记、控制播放进度和场景生命期 |
+| `ProceduralPlayback.attach` / `follow` / `own` / `stats` | 登记表面绑定、接管本地动画或释放回调、读取逐层统计 |
+| `ClientParticleTerrain.snapshot(level, origin, yaw, reach, below, above)` | 在已加载区块捕获碰撞盒，返回可独立执行 `peak` 和 `floorAt` 的快照 |
+
+### 时间轴动画与运行时
+
 | 类型 | 用途 |
 | --- | --- |
 | `Animation` | 用 Kotlin DSL 或 Java Builder 构建动画，也可用 `fileNames()` / `loadFile(name)` 列出和读取签名文件。调用 `play(level, origin)` 向当前维度的玩家下发 |

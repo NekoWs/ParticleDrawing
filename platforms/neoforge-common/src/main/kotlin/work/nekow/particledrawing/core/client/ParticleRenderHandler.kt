@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.client
 
 import work.nekow.particledrawing.platform.PlatformCompat
 import net.minecraft.client.Minecraft
+import work.nekow.particledrawing.api.procedural.ClientProceduralScenes
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.lighting.DynamicLightManager
 
@@ -90,6 +91,7 @@ object ParticleRenderHandler {
         val engine = ClientParticleEngine.instance() ?: return
         val t0 = System.nanoTime()
         engine.frameUpdate()
+        ClientProceduralScenes.tick(level)
         // 单刻推进超时就留一行：巨量粒子卡顿时，这行直接指到引擎推进而不是渲染
         val ms = (System.nanoTime() - t0) / 1_000_000.0
         if (ParticleDrawingConfig.CLIENT.debugLogFps.get() && ms > 50.0) {
@@ -181,6 +183,7 @@ object ParticleRenderHandler {
     fun onClientLevelUnload() {
         // 换关卡后 gameTime 从新世界重新计，旧值留着会误判成本 tick 没走
         particleClock.reset()
+        ClientProceduralScenes.clear()
         ClientAnimationManager.onClientLevelUnload()
         ClientParticleKeyframes.clear()
         // 发射器声明随旧关卡一起作废，服务端会在新维度补发

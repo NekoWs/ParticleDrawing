@@ -1,5 +1,7 @@
 # Kotlin 与 Java 使用指南
 
+客户端自行计算动态几何时，可通过[程序化场景](procedural-scenes.md)提交面片、方粒与飘带，并为一次性视觉动作登记播放标记。
+
 在服务端主线程用代码创建粒子、编排粒子组和运行发射器。先复制[完整的 Kotlin 或 Java 入口](getting-started.md#在模组中调用-api)，
 再按任务添加下列操作。`level` 是 `net.minecraft.server.level.ServerLevel`，`m` 或 `manager` 是 `ParticleManager.of(level)`，
 `center`、`pos`、`a/b/c/d` 和 `start/end` 是调用方选定的 Minecraft 世界坐标。

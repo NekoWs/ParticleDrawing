@@ -149,6 +149,7 @@ OGG/WAV 音频和带脚本的函数对象。
 ## 文档
 
 - [文档索引](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md)
+- [客户端程序化场景](doc/procedural-scenes.md)
 - [快速开始](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md)
 - [编写数据包](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
 - [粒子命令](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)

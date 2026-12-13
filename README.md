@@ -154,6 +154,7 @@ update variables, or stop playback. [Animation playback](https://github.com/Neko
 ## Documentation
 
 - [Documentation index](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/README.md)
+- [Client-side procedural geometry and particles](doc/procedural-scenes.md)
 - [Getting started](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/getting-started.md)
 - [Build a data pack](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/datapacks.md)
 - [Particle commands](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/particle-commands.md)
