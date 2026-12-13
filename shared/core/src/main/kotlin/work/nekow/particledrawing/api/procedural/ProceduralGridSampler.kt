@@ -8,6 +8,11 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+internal fun interface ProceduralGridPoint {
+    fun emit(x: Double, y: Double, z: Double, diameter: Double, argb: Int)
+    fun prepare(pointCount: Int) {}
+}
+
 internal class ProceduralGridSampler(
     camera: ProceduralCamera,
     transform: ProceduralTransform,
@@ -23,27 +28,44 @@ internal class ProceduralGridSampler(
     private val vertical = if (grid.plane == ProceduralGridPlane.VIEW) normal.cross(horizontal)
         else horizontal.cross(normal)
 
-    class Result(val candidates: Int, val peakCells: Int, val limits: Set<ProceduralLimit>)
-    private data class Sample(val point: Vec3, val depth: Double, val argb: Int)
-    private class Vertex(val point: Vec3, val x: Double, val y: Double)
-    private class Bounds(val x0: Int, val x1: Int, val y0: Int, val y1: Int) {
-        fun work(): Long = max(0L, x1.toLong() - x0 + 1) * max(0L, y1.toLong() - y0 + 1)
-    }
+    class Result(val candidates: Int, val peakCellBytes: Int, val limits: Set<ProceduralLimit>)
 
     fun sample(
-        mesh: List<GridTriangle>, multiplier: Double, workLimit: Int, cellLimit: Int,
-        emit: (Double, Double, Double, Double, Int) -> Unit,
+        mesh: List<GridTriangle>, multiplier: Double, workLimit: Int, cellLimit: Int, emit: ProceduralGridPoint,
+    ): Result {
+        val work = scratch.get()
+        val coordinates = work.coordinates(mesh.size * COORDINATES_PER_TRIANGLE)
+        val cells = work.cells ?: ProceduralGridCells()
+        // The emitter can invoke another sampler. Only the outer sampling call keeps this workspace.
+        work.cells = null
+        try {
+            for (i in mesh.indices) {
+                val source = mesh[i]
+                val offset = i * COORDINATES_PER_TRIANGLE
+                project(source.a, coordinates, offset)
+                project(source.b, coordinates, offset + 2)
+                project(source.c, coordinates, offset + 4)
+            }
+            return rasterize(mesh, coordinates, cells, multiplier, workLimit, cellLimit, emit)
+        } finally {
+            if (cells.allocatedBytes <= MAX_RETAINED_CELL_BYTES) work.cells = cells
+        }
+    }
+
+    private fun rasterize(
+        mesh: List<GridTriangle>, coordinates: DoubleArray, cells: ProceduralGridCells,
+        multiplier: Double, workLimit: Int, cellLimit: Int, emit: ProceduralGridPoint,
     ): Result {
         var pitch = grid.pitch * multiplier
         var candidates = 0
-        var peakCells = 0
+        var peakCellBytes = 0
         val limits = linkedSetOf<ProceduralLimit>()
-        val samples = HashMap<Long, Sample>()
+        val tri = Projected()
         for (attempt in 0 until 24) {
             var estimated = 0L
-            for (triangle in mesh) {
-                val tri = Projected(triangle, pitch)
-                estimated += tri.bounds.work() + if (grid.keepThinLines) tri.edgeSteps else 0
+            for (i in mesh.indices) {
+                tri.load(coordinates, i * COORDINATES_PER_TRIANGLE, pitch, grid.keepThinLines)
+                estimated += tri.work + tri.edgeSteps
                 if (estimated > workLimit - candidates) break
             }
             if (estimated > workLimit - candidates) {
@@ -51,139 +73,192 @@ internal class ProceduralGridSampler(
                 pitch *= 2.0
                 continue
             }
-            samples.clear()
+            cells.begin(cellLimit)
             var overflow = false
-            for (triangle in mesh) {
-                val tri = Projected(triangle, pitch)
+            for (i in mesh.indices) {
+                tri.load(coordinates, i * COORDINATES_PER_TRIANGLE, pitch, grid.keepThinLines)
+                val source = mesh[i]
                 var hits = 0
-                val bounds = tri.bounds
-                if (abs(tri.area) > 1e-12 && bounds.work() > 0L) {
-                    for (y in bounds.y0..bounds.y1) for (x in bounds.x0..bounds.x1) {
-                        candidates++
-                        val uv = tri.weights(x.toDouble(), y.toDouble())
-                        val u = uv.first
-                        val v = uv.second
-                        if (u < -1e-9 || v < -1e-9 || u + v > 1.0 + 1e-9) continue
-                        hits++
-                        if (!insert(samples, cellLimit, x, y, tri.point(u, v), tri.color(u, v))) overflow = true
+                if (abs(tri.area) > 1e-12 && tri.work > 0L) {
+                    candidates += tri.work.toInt()
+                    for (y in tri.y0..tri.y1) {
+                        val dy = y - tri.ay
+                        val rowU = dy * tri.vx
+                        val rowV = tri.ux * dy
+                        for (x in tri.x0..tri.x1) {
+                            val dx = x - tri.ax
+                            val u = (dx * tri.vy - rowU) / tri.area
+                            val v = (rowV - tri.uy * dx) / tri.area
+                            if (u < -1e-9 || v < -1e-9 || u + v > 1.0 + 1e-9) continue
+                            hits++
+                            if (!offer(cells, source, x, y, u, v)) overflow = true
+                        }
                     }
                 }
-                if (grid.keepThinLines && (hits == 0 || abs(tri.area) < 1.4)) {
-                    val (start, end) = tri.longest
-                    for (i in 0 until tri.edgeSteps) {
-                        candidates++
-                        val t = i.toDouble() / tri.edgeSteps
-                        val x = (start.x + (end.x - start.x) * t).roundToInt()
-                        val y = (start.y + (end.y - start.y) * t).roundToInt()
-                        val u = tri.vertexWeight(start, end, tri.b, t)
-                        val v = tri.vertexWeight(start, end, tri.c, t)
-                        if (!insert(samples, cellLimit, x, y, tri.point(u, v), tri.color(u, v))) overflow = true
+                if (tri.edgeSteps > 0 && (hits == 0 || abs(tri.area) < 1.4)) {
+                    candidates += tri.edgeSteps
+                    for (step in 0 until tri.edgeSteps) {
+                        val t = step.toDouble() / tri.edgeSteps
+                        val x = (tri.edgeX + tri.edgeDx * t).roundToInt()
+                        val y = (tri.edgeY + tri.edgeDy * t).roundToInt()
+                        val u = when (tri.edge) {
+                            0 -> t
+                            1 -> 0.0
+                            else -> 1.0 - t
+                        }
+                        val v = if (tri.edge == 0) 0.0 else t
+                        if (!offer(cells, source, x, y, u, v)) overflow = true
                     }
                 }
                 if (overflow) break
             }
-            peakCells = max(peakCells, samples.size)
             if (!overflow) {
-                for ((key, sample) in samples.toSortedMap()) {
-                    val shift = pitch * grid.jitterCells
-                    val h = (random(key xor seed) - 0.5) * 2.0 * shift
-                    val v = (random(key xor seed xor -7046029254386353131L) - 0.5) * 2.0 * shift
-                    val p = sample.point.add(horizontal.scale(h)).add(vertical.scale(v))
-                    emit(p.x, p.y, p.z, pitch * grid.diameterRatio, sample.argb)
-                }
-                return Result(candidates, peakCells, limits)
+                emit.prepare(cells.size)
+                emitCells(cells, pitch, emit)
+                return Result(candidates, max(peakCellBytes, cells.allocatedBytes.toInt()), limits)
             }
+            peakCellBytes = max(peakCellBytes, cells.allocatedBytes.toInt())
             limits += ProceduralLimit.POINTS
             pitch *= 1.6
         }
-        return Result(candidates, peakCells, limits)
+        return Result(candidates, peakCellBytes, limits)
     }
 
-    private fun insert(
-        samples: MutableMap<Long, Sample>, limit: Int, x: Int, y: Int, point: Vec3, argb: Int,
-    ): Boolean {
+    private fun offer(cells: ProceduralGridCells, tri: GridTriangle, x: Int, y: Int, u: Double, v: Double): Boolean {
+        val ca = tri.ca
+        val cb = tri.cb
+        val cc = tri.cc
+        val argb = if (ca == cb && cb == cc) ca else
+            (channel(ca, cb, cc, 24, u, v) shl 24) or
+                (channel(ca, cb, cc, 16, u, v) shl 16) or
+                (channel(ca, cb, cc, 8, u, v) shl 8) or channel(ca, cb, cc, 0, u, v)
         if (argb ushr 24 == 0) return true
         val key = (x.toLong() shl 32) or (y.toLong() and 0xffffffffL)
-        val depth = point.subtract(center).dot(front)
-        val previous = samples[key]
-        if (previous == null && samples.size >= limit) return false
-        if (previous == null || depth < previous.depth ||
-            depth == previous.depth && tieBreak(point, argb, previous)) {
-            samples[key] = Sample(point, depth, argb)
+        val a = tri.a
+        val b = tri.b
+        val c = tri.c
+        val px = a.x + (b.x - a.x) * u + (c.x - a.x) * v
+        val py = a.y + (b.y - a.y) * u + (c.y - a.y) * v
+        val pz = a.z + (b.z - a.z) * u + (c.z - a.z) * v
+        val depth = (px - center.x) * front.x + (py - center.y) * front.y + (pz - center.z) * front.z
+        return cells.offer(key, px, py, pz, depth, argb)
+    }
+
+    private fun channel(ca: Int, cb: Int, cc: Int, shift: Int, u: Double, v: Double): Int {
+        val a = ca ushr shift and 255
+        val b = cb ushr shift and 255
+        val c = cc ushr shift and 255
+        return (a + (b - a) * u + (c - a) * v).roundToInt().coerceIn(0, 255)
+    }
+
+    private fun emitCells(cells: ProceduralGridCells, pitch: Double, emit: ProceduralGridPoint) {
+        val shift = pitch * grid.jitterCells
+        val diameter = pitch * grid.diameterRatio
+        if (shift == 0.0) {
+            cells.forEachSorted { _, x, y, z, argb -> emit.emit(x, y, z, diameter, argb) }
+            return
         }
-        return true
+        cells.forEachSorted { key, x, y, z, argb ->
+            val h = (random(key xor seed) - 0.5) * 2.0 * shift
+            val v = (random(key xor seed xor -7046029254386353131L) - 0.5) * 2.0 * shift
+            emit.emit(x + horizontal.x * h + vertical.x * v, y + horizontal.y * h + vertical.y * v,
+                z + horizontal.z * h + vertical.z * v, diameter, argb)
+        }
     }
 
-    private fun tieBreak(p: Vec3, argb: Int, previous: Sample): Boolean {
-        val q = previous.point
-        if (p.x != q.x) return p.x < q.x
-        if (p.y != q.y) return p.y < q.y
-        if (p.z != q.z) return p.z < q.z
-        return Integer.compareUnsigned(argb, previous.argb) < 0
+    private fun project(p: Vec3, coordinates: DoubleArray, offset: Int) {
+        val x = p.x - center.x
+        val y = p.y - center.y
+        val z = p.z - center.z
+        coordinates[offset] = x * horizontal.x + y * horizontal.y + z * horizontal.z
+        coordinates[offset + 1] = x * vertical.x + y * vertical.y + z * vertical.z
     }
 
-    private inner class Projected(val triangle: GridTriangle, pitch: Double) {
-        val a = project(triangle.a, pitch)
-        val b = project(triangle.b, pitch)
-        val c = project(triangle.c, pitch)
-        private val ux = b.x - a.x
-        private val uy = b.y - a.y
-        private val vx = c.x - a.x
-        private val vy = c.y - a.y
-        val area = ux * vy - uy * vx
-        val bounds = Bounds(
-            ceil(minOf(a.x, b.x, c.x)).coerceIn(-1e9, 1e9).toInt(),
-            floor(maxOf(a.x, b.x, c.x)).coerceIn(-1e9, 1e9).toInt(),
-            ceil(minOf(a.y, b.y, c.y)).coerceIn(-1e9, 1e9).toInt(),
-            floor(maxOf(a.y, b.y, c.y)).coerceIn(-1e9, 1e9).toInt(),
-        )
-        val longest: Pair<Vertex, Vertex>
-        val edgeSteps: Int
+    private class Projected {
+        var ax = 0.0
+        var ay = 0.0
+        var ux = 0.0
+        var uy = 0.0
+        var vx = 0.0
+        var vy = 0.0
+        var area = 0.0
+        var x0 = 0
+        var x1 = 0
+        var y0 = 0
+        var y1 = 0
+        var work = 0L
+        var edge = 0
+        var edgeX = 0.0
+        var edgeY = 0.0
+        var edgeDx = 0.0
+        var edgeDy = 0.0
+        var edgeSteps = 0
 
-        init {
+        fun load(coordinates: DoubleArray, offset: Int, pitch: Double, keepThinLines: Boolean) {
+            ax = coordinates[offset] / pitch
+            ay = coordinates[offset + 1] / pitch
+            val bx = coordinates[offset + 2] / pitch
+            val by = coordinates[offset + 3] / pitch
+            val cx = coordinates[offset + 4] / pitch
+            val cy = coordinates[offset + 5] / pitch
+            ux = bx - ax
+            uy = by - ay
+            vx = cx - ax
+            vy = cy - ay
+            area = ux * vy - uy * vx
+            x0 = ceil(minOf(ax, bx, cx)).coerceIn(-1e9, 1e9).toInt()
+            x1 = floor(maxOf(ax, bx, cx)).coerceIn(-1e9, 1e9).toInt()
+            y0 = ceil(minOf(ay, by, cy)).coerceIn(-1e9, 1e9).toInt()
+            y1 = floor(maxOf(ay, by, cy)).coerceIn(-1e9, 1e9).toInt()
+            work = max(0L, x1.toLong() - x0 + 1) * max(0L, y1.toLong() - y0 + 1)
+            if (!keepThinLines) {
+                edgeSteps = 0
+                return
+            }
             val ab = ux * ux + uy * uy
             val ac = vx * vx + vy * vy
-            val dx = c.x - b.x
-            val dy = c.y - b.y
+            val dx = cx - bx
+            val dy = cy - by
             val bc = dx * dx + dy * dy
-            longest = when (maxOf(ab, ac, bc)) {
-                ab -> a to b
-                ac -> a to c
-                else -> b to c
+            val longest = maxOf(ab, ac, bc)
+            edge = if (longest == ab) 0 else if (longest == ac) 1 else 2
+            edgeX = if (edge == 2) bx else ax
+            edgeY = if (edge == 2) by else ay
+            edgeDx = when (edge) {
+                0 -> ux
+                1 -> vx
+                else -> dx
             }
-            edgeSteps = ceil(sqrt(maxOf(ab, ac, bc))).coerceIn(0.0, 1e9).toInt()
-        }
-
-        fun weights(x: Double, y: Double): Pair<Double, Double> {
-            val dx = x - a.x
-            val dy = y - a.y
-            return (dx * vy - dy * vx) / area to (ux * dy - uy * dx) / area
-        }
-
-        fun vertexWeight(start: Vertex, end: Vertex, vertex: Vertex, t: Double) =
-            if (start === vertex) 1.0 - t else if (end === vertex) t else 0.0
-
-        fun point(u: Double, v: Double) = a.point.add(b.point.subtract(a.point).scale(u)).add(c.point.subtract(a.point).scale(v))
-
-        fun color(u: Double, v: Double): Int {
-            fun channel(shift: Int): Int {
-                val a = triangle.ca ushr shift and 255
-                val b = triangle.cb ushr shift and 255
-                val c = triangle.cc ushr shift and 255
-                return (a + (b - a) * u + (c - a) * v).roundToInt().coerceIn(0, 255)
+            edgeDy = when (edge) {
+                0 -> uy
+                1 -> vy
+                else -> dy
             }
-            return (channel(24) shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
+            edgeSteps = ceil(sqrt(longest)).coerceIn(0.0, 1e9).toInt()
         }
     }
 
-    private fun project(p: Vec3, pitch: Double): Vertex {
-        val relative = p.subtract(center)
-        return Vertex(p, relative.dot(horizontal) / pitch, relative.dot(vertical) / pitch)
+    private class Scratch {
+        var cells: ProceduralGridCells? = ProceduralGridCells()
+        private var projection = DoubleArray(0)
+
+        fun coordinates(size: Int): DoubleArray {
+            if (size > MAX_RETAINED_TRIANGLES * COORDINATES_PER_TRIANGLE || cells == null) return DoubleArray(size)
+            if (size > projection.size) projection = DoubleArray(size)
+            return projection
+        }
     }
 
-    private fun random(seed: Long): Double {
-        var n = (seed xor (seed ushr 30)) * -4658895280553007687L
-        n = (n xor (n ushr 27)) * -7723592293110705685L
-        return ((n xor (n ushr 31)) ushr 11) / 9007199254740992.0
+    private companion object {
+        const val COORDINATES_PER_TRIANGLE = 6
+        const val MAX_RETAINED_TRIANGLES = 4_096
+        const val MAX_RETAINED_CELL_BYTES = 512 * 1024
+        val scratch = ThreadLocal.withInitial(::Scratch)
+
+        fun random(seed: Long): Double {
+            var n = (seed xor (seed ushr 30)) * -4658895280553007687L
+            n = (n xor (n ushr 27)) * -7723592293110705685L
+            return ((n xor (n ushr 31)) ushr 11) / 9007199254740992.0
+        }
     }
 }

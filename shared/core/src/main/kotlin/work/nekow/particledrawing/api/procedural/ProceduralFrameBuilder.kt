@@ -348,12 +348,18 @@ internal class ProceduralLayerBuilder(
         scratchBytes += scratch
         val raster = ProceduralGridSampler(camera, layer.transform, grid, plan.seed xor layer.id.hashCode().toLong())
         try {
-            val result = raster.sample(mesh, pitchMultiplier, budget.gridCandidates, remainingPoints) { x, y, z, diameter, argb ->
-                if (pointWorld(x, y, z, diameter, argb)) gridPoints++
-            }
+            val result = raster.sample(mesh, pitchMultiplier, budget.gridCandidates, remainingPoints, object : ProceduralGridPoint {
+                override fun prepare(pointCount: Int) {
+                    if (pointCount > 0) reserve(pointCount * 6)
+                }
+
+                override fun emit(x: Double, y: Double, z: Double, diameter: Double, argb: Int) {
+                    if (pointWorld(x, y, z, diameter, argb)) gridPoints++
+                }
+            })
             candidates = result.candidates
             limits += result.limits
-            highWaterBytes = max(highWaterBytes, vertices.data.size * Int.SIZE_BYTES + scratchBytes - scratch + result.peakCells * GRID_CELL_BYTES)
+            highWaterBytes = max(highWaterBytes, vertices.data.size * Int.SIZE_BYTES + scratchBytes - scratch + result.peakCellBytes)
         } finally {
             scratchBytes -= scratch
         }
@@ -417,6 +423,7 @@ internal class ProceduralLayerBuilder(
     }
 
     private companion object {
+        // Includes the six projected coordinates stored alongside each grid triangle.
         const val TRIANGLE_BYTES = 208
         const val GRID_CELL_BYTES = 160
         const val VERTEX_BYTES = 16
