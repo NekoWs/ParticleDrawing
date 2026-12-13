@@ -43,6 +43,7 @@ data class ProceduralLimits @JvmOverloads constructor(
     val vertices: Int = 84_000,
     val triangles: Int = 24_000,
     val gridCandidates: Int = 240_000,
+    /** Estimated retained vertex capacity plus the current layer's working memory. */
     val temporaryBytes: Int = 10 * 1024 * 1024,
 ) {
     init {
@@ -61,6 +62,22 @@ data class ProceduralLimits @JvmOverloads constructor(
         internal val MAX_NAMESPACE = ProceduralLimits(128, 32_000, 220_000, 55_000, 650_000, 32 * 1024 * 1024)
     }
 }
+
+/** Optional ceilings local to a layer. Direct points do not count toward [maxGridPoints]. */
+data class ProceduralLayerLimits @JvmOverloads constructor(
+    val maxGridPoints: Int = Int.MAX_VALUE,
+    val limits: ProceduralLimits? = null,
+) {
+    init { require(maxGridPoints >= 0) }
+
+    companion object { @JvmField val DEFAULT = ProceduralLayerLimits() }
+}
+
+/** Remaining capacity at the end of a view, including its still-retained vertex arrays. */
+data class ProceduralBudgetSnapshot(val view: Long, val remaining: ProceduralLimits, val retainedVertexBytes: Int)
+
+/** Estimated workspace peak and the backing vertex array held for subsequent upload. */
+data class ProceduralLayerMemory(val scratchPeakBytes: Int, val retainedVertexBytes: Int)
 
 /** A fixed pitch multiplier, or distance bands with hysteresis per playback. */
 data class ProceduralQuality @JvmOverloads constructor(
@@ -94,6 +111,8 @@ interface ProceduralFrame {
     val cameraWorld: Vec3
     val cameraLocal: Vec3
     val lod: Int
+    /** Grid pitch multiplier after quality settings and distance LOD. */
+    val qualityScale: Double get() = (1 shl lod).toDouble()
 
     fun local(translation: Vec3, draw: ProceduralFrameDraw) =
         local(translation, 0.0, 0.0, UNIT_SCALE, draw)
@@ -104,9 +123,22 @@ interface ProceduralFrame {
         layer(id, style, ProceduralPriority.BODY, draw)
 
     fun layer(id: String, style: ProceduralStyle, priority: ProceduralPriority, draw: ProceduralCanvasDraw)
+
+    fun layer(id: String, style: ProceduralStyle, limits: ProceduralLayerLimits, draw: ProceduralCanvasDraw) =
+        layer(id, style, ProceduralPriority.BODY, limits, draw)
+
+    fun layer(
+        id: String, style: ProceduralStyle, priority: ProceduralPriority, limits: ProceduralLayerLimits, draw: ProceduralCanvasDraw,
+    ) {
+        require(limits == ProceduralLayerLimits.DEFAULT) { "This frame does not support layer limits" }
+        layer(id, style, priority, draw)
+    }
 }
 
 interface ProceduralCanvas {
+    /** Current layer allowance. A queued mesh is sampled after this callback returns. */
+    fun remainingBudget(): ProceduralLimits? = null
+
     /** A camera-facing square with a world-space diameter. */
     fun point(x: Double, y: Double, z: Double, diameter: Double, argb: Int)
     fun triangle(a: Vec3, b: Vec3, c: Vec3, ca: Int, cb: Int, cc: Int)
@@ -129,7 +161,7 @@ interface ProceduralCanvas {
     ): PathSampling
 }
 
-enum class ProceduralLimit { LAYERS, POINTS, VERTICES, TRIANGLES, GRID_CANDIDATES, PATH, TEMPORARY_BYTES, INVALID_GEOMETRY, CALLBACK, MATERIAL }
+enum class ProceduralLimit { LAYERS, POINTS, VERTICES, TRIANGLES, GRID_CANDIDATES, PATH, TEMPORARY_BYTES, INVALID_GEOMETRY, CALLBACK, MATERIAL, GRID_POINTS }
 
 data class ProceduralFrameStats(
     val view: Long,

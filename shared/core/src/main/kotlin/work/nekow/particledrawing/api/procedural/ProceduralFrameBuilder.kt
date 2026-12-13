@@ -24,37 +24,40 @@ internal class ProceduralFrameBudget(private val limits: ProceduralLimits) {
     private var vertices = 0
     private var triangles = 0
     private var gridCandidates = 0
-    private var bytes = 0
+    private var retainedVertexBytes = 0
 
     fun remaining() = ProceduralLimits(
         limits.layers - layers, limits.points - points, limits.vertices - vertices,
-        limits.triangles - triangles, limits.gridCandidates - gridCandidates, limits.temporaryBytes - bytes,
+        limits.triangles - triangles, limits.gridCandidates - gridCandidates, limits.temporaryBytes - retainedVertexBytes,
     )
 
-    fun add(stats: ProceduralFrameStats) {
+    fun snapshot(view: Long) = ProceduralBudgetSnapshot(view, remaining(), retainedVertexBytes)
+
+    fun add(stats: ProceduralFrameStats, memory: ProceduralLayerMemory) {
         layers++
         points += stats.directPoints + stats.gridPoints
         vertices += stats.vertices
         triangles += stats.triangles
         gridCandidates += stats.gridCandidates
-        bytes += stats.temporaryBytes
+        retainedVertexBytes += memory.retainedVertexBytes
     }
 
-    fun discardOutput(stats: ProceduralFrameStats) {
+    fun discardOutput(stats: ProceduralFrameStats, memory: ProceduralLayerMemory) {
         layers--
         points -= stats.directPoints + stats.gridPoints
         vertices -= stats.vertices
-        bytes -= stats.temporaryBytes
+        retainedVertexBytes -= memory.retainedVertexBytes
     }
 }
 
-internal class ProceduralFramePlan(
+internal class ProceduralFramePlan @JvmOverloads constructor(
     val age: Double,
     val seed: Long,
     val camera: ProceduralCamera,
     val lod: Int,
     origin: Vec3,
     private val layerLimit: Int,
+    val qualityScale: Double = (1 shl lod).toDouble(),
 ) {
     val layers = ArrayList<Layer>()
     var layerLimitHit = false
@@ -69,6 +72,7 @@ internal class ProceduralFramePlan(
         val priority: ProceduralPriority,
         val transform: ProceduralTransform,
         val draw: ProceduralCanvasDraw,
+        val limits: ProceduralLayerLimits = ProceduralLayerLimits.DEFAULT,
     )
 
     fun close() { open = false }
@@ -79,6 +83,7 @@ internal class ProceduralFramePlan(
         override val cameraWorld get() = camera.position
         override val cameraLocal get() = transform.local(camera.position)
         override val lod get() = this@ProceduralFramePlan.lod
+        override val qualityScale get() = this@ProceduralFramePlan.qualityScale
 
         override fun local(translation: Vec3, yaw: Double, pitch: Double, scale: Vec3, draw: ProceduralFrameDraw) {
             check(open)
@@ -86,9 +91,15 @@ internal class ProceduralFramePlan(
             draw.draw(Frame(transform.child(translation, yaw, pitch, scale), depth + 1))
         }
 
-        override fun layer(id: String, style: ProceduralStyle, priority: ProceduralPriority, draw: ProceduralCanvasDraw) {
+        override fun layer(id: String, style: ProceduralStyle, priority: ProceduralPriority, draw: ProceduralCanvasDraw) =
+            layer(id, style, priority, ProceduralLayerLimits.DEFAULT, draw)
+
+        override fun layer(
+            id: String, style: ProceduralStyle, priority: ProceduralPriority, limits: ProceduralLayerLimits, draw: ProceduralCanvasDraw,
+        ) {
             check(open)
             require(id.isNotBlank() && id.length <= 128 && id !in ids) { "Invalid or duplicate layer: $id" }
+            if (limits.limits?.layers == 0) return
             if (layers.size == layerLimit) {
                 layerLimitHit = true
                 val worst = layers.maxOfOrNull { it.priority }
@@ -97,7 +108,7 @@ internal class ProceduralFramePlan(
                 ids.remove(layers.removeAt(drop).id)
             }
             ids.add(id)
-            layers.add(Layer(id, style, priority, transform, draw))
+            layers.add(Layer(id, style, priority, transform, draw, limits))
         }
     }
 }
@@ -106,23 +117,27 @@ internal data class ProceduralLayerResult(
     val layer: ProceduralLayer?,
     val stats: ProceduralFrameStats,
     val error: Exception?,
+    val memory: ProceduralLayerMemory,
 )
 
 internal class ProceduralLayerBuilder(
     private val plan: ProceduralFramePlan,
     private val layer: ProceduralFramePlan.Layer,
-    private val budget: ProceduralLimits,
+    limits: ProceduralLimits,
     private val pitchMultiplier: Double,
 ) : ProceduralCanvas {
+    private val budget = layer.limits.limits?.let(limits::capped) ?: limits
     private val camera = plan.camera
     private val viewRight = camera.right.unit(Vec3(1.0, 0.0, 0.0))
     private val viewUp = camera.up.subtract(viewRight.scale(camera.up.dot(viewRight))).unit(Vec3(0.0, 1.0, 0.0))
     private val grid = layer.style.grid
+    private val gridDisabled = grid != null && layer.limits.maxGridPoints == 0
     private val mesh = ArrayList<GridTriangle>()
     private val vertices = VertexBuffer(camera.position, budget.vertices)
     private val limits = linkedSetOf<ProceduralLimit>()
     private var scratchBytes = 0
     private var highWaterBytes = 0
+    private var scratchPeakBytes = 0
     private var triangles = 0
     private var directPoints = 0
     private var gridPoints = 0
@@ -150,7 +165,19 @@ internal class ProceduralLayerBuilder(
             completed?.vertexCount ?: 0, if (completed == null) 0 else 1, System.nanoTime() - start,
             (completed?.vertexCount ?: 0) * VERTEX_BYTES, highWaterBytes, limits.toSet(),
         )
-        return ProceduralLayerResult(completed, stats, error)
+        val memory = ProceduralLayerMemory(scratchPeakBytes, if (completed == null) 0 else vertices.bytes)
+        return ProceduralLayerResult(completed, stats, error, memory)
+    }
+
+    override fun remainingBudget(): ProceduralLimits {
+        check(open)
+        return budget.copy(
+            points = budget.points - directPoints - gridPoints,
+            vertices = budget.vertices - vertices.count,
+            triangles = budget.triangles - triangles,
+            gridCandidates = budget.gridCandidates - candidates,
+            temporaryBytes = availableBytes(),
+        )
     }
 
     override fun point(x: Double, y: Double, z: Double, diameter: Double, argb: Int) {
@@ -192,12 +219,14 @@ internal class ProceduralLayerBuilder(
 
     override fun triangle(a: Vec3, b: Vec3, c: Vec3, ca: Int, cb: Int, cc: Int) {
         check(open)
+        if (skipGridGeometry()) return
         val transform = layer.transform
         triangleWorld(transform.position(a), transform.position(b), transform.position(c), ca, cb, cc)
     }
 
     override fun quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3, ca: Int, cb: Int, cc: Int, cd: Int) {
         check(open)
+        if (skipGridGeometry()) return
         val transform = layer.transform
         quadWorld(transform.position(a), transform.position(b), transform.position(c), transform.position(d), ca, cb, cc, cd)
     }
@@ -238,6 +267,7 @@ internal class ProceduralLayerBuilder(
 
     override fun line(a: Vec3, b: Vec3, width: Double, start: Int, endWidth: Double, end: Int) {
         check(open)
+        if (skipGridGeometry()) return
         if (!width.isFinite() || !endWidth.isFinite() || width < 0.0 || endWidth < 0.0) return invalid()
         if (width == 0.0 && endWidth == 0.0) return
         val p = layer.transform.position(a)
@@ -253,6 +283,7 @@ internal class ProceduralLayerBuilder(
 
     override fun surface(uSteps: Int, vSteps: Int, at: ProceduralSurface, color: ProceduralSurfaceColor) {
         check(open)
+        if (skipGridGeometry()) return
         if (uSteps <= 0 || vSteps <= 0) return invalid()
         val cells = uSteps.toLong() * vSteps
         if (cells > (budget.triangles - triangles) / 2 || !roomForTriangles((cells * 2).toInt())) {
@@ -293,12 +324,16 @@ internal class ProceduralLayerBuilder(
     override fun ribbon(
         path: ProceduralPath, maxGap: Double, limit: Int, reveal: Double,
         width: ProceduralPathValue, twistRad: ProceduralPathValue, color: ProceduralPathColor,
-    ): PathSampling = samplePath(path) { world ->
-        val maximumSegments = (budget.triangles - triangles) / 2
-        val sections = minOf(limit, maximumSegments + if (path.closed && reveal == 1.0) 0 else 1)
-        if (sections < 2) PathSampling(0, true)
-        else world.ribbon(maxGap, sections, reveal, width::at, twistRad::at, color::argb) { a, b ->
-            quadWorld(a.left, a.right, b.right, b.left, a.argb, a.argb, b.argb, b.argb)
+    ): PathSampling {
+        check(open)
+        if (skipGridGeometry()) return PathSampling(0, true)
+        return samplePath(path) { world ->
+            val maximumSegments = (budget.triangles - triangles) / 2
+            val sections = minOf(limit, maximumSegments + if (path.closed && reveal == 1.0) 0 else 1)
+            if (sections < 2) PathSampling(0, true)
+            else world.ribbon(maxGap, sections, reveal, width::at, twistRad::at, color::argb) { a, b ->
+                quadWorld(a.left, a.right, b.right, b.left, a.argb, a.argb, b.argb, b.argb)
+            }
         }
     }
 
@@ -332,24 +367,32 @@ internal class ProceduralLayerBuilder(
     }
 
     private fun rasterize(grid: ProceduralGrid) {
-        val remainingPoints = minOf(
-            budget.points - directPoints, (budget.vertices - vertices.count) / 6, availableBytes() / (GRID_CELL_BYTES + 6 * VERTEX_BYTES),
+        val pointRoom = budget.points - directPoints
+        val vertexRoom = (budget.vertices - vertices.count) / 6
+        val memoryRoom = max(
+            minOf(vertices.spare / 6, availableBytes() / GRID_CELL_BYTES),
+            (availableBytes() - vertices.count * VERTEX_BYTES) / (GRID_CELL_BYTES + 6 * VERTEX_BYTES),
         )
+        val maxGridPoints = layer.limits.maxGridPoints
+        val remainingPoints = minOf(pointRoom, vertexRoom, memoryRoom, maxGridPoints)
+        val densityLimit = when (remainingPoints) {
+            maxGridPoints -> ProceduralLimit.GRID_POINTS
+            pointRoom -> ProceduralLimit.POINTS
+            vertexRoom -> ProceduralLimit.VERTICES
+            else -> ProceduralLimit.TEMPORARY_BYTES
+        }
         if (remainingPoints <= 0 || budget.gridCandidates == 0) {
-            when {
-                budget.gridCandidates == 0 -> limits += ProceduralLimit.GRID_CANDIDATES
-                budget.points <= directPoints -> limits += ProceduralLimit.POINTS
-                budget.vertices - vertices.count < 6 -> limits += ProceduralLimit.VERTICES
-                else -> limits += ProceduralLimit.TEMPORARY_BYTES
-            }
+            limits += if (budget.gridCandidates == 0) ProceduralLimit.GRID_CANDIDATES else densityLimit
             return
         }
-        val scratch = remainingPoints * GRID_CELL_BYTES
-        scratchBytes += scratch
+        val baseScratch = scratchBytes
+        val baseVertexBytes = vertices.bytes
         val raster = ProceduralGridSampler(camera, layer.transform, grid, plan.seed xor layer.id.hashCode().toLong())
         try {
             val result = raster.sample(mesh, pitchMultiplier, budget.gridCandidates, remainingPoints, object : ProceduralGridPoint {
-                override fun prepare(pointCount: Int) {
+                override fun prepare(pointCount: Int, cellBytes: Int) {
+                    scratchBytes = baseScratch + cellBytes
+                    measureBytes()
                     if (pointCount > 0) reserve(pointCount * 6)
                 }
 
@@ -358,27 +401,41 @@ internal class ProceduralLayerBuilder(
                 }
             })
             candidates = result.candidates
-            limits += result.limits
-            highWaterBytes = max(highWaterBytes, vertices.data.size * Int.SIZE_BYTES + scratchBytes - scratch + result.peakCellBytes)
+            for (reason in result.limits) {
+                limits += if (reason == ProceduralLimit.POINTS) densityLimit else reason
+            }
+            val samplingPeak = baseScratch + result.peakCellBytes
+            scratchPeakBytes = max(scratchPeakBytes, samplingPeak)
+            highWaterBytes = max(highWaterBytes, baseVertexBytes + samplingPeak)
         } finally {
-            scratchBytes -= scratch
+            scratchBytes = baseScratch
         }
     }
 
+    private fun skipGridGeometry(): Boolean {
+        if (!gridDisabled) return false
+        limits += ProceduralLimit.GRID_POINTS
+        return true
+    }
+
     private fun invalid() { limits += ProceduralLimit.INVALID_GEOMETRY }
-    private fun availableBytes() = budget.temporaryBytes - scratchBytes - vertices.data.size * Int.SIZE_BYTES
-    private fun measureBytes() { highWaterBytes = max(highWaterBytes, scratchBytes + vertices.data.size * Int.SIZE_BYTES) }
+    private fun availableBytes() = budget.temporaryBytes - scratchBytes - vertices.bytes
+    private fun measureBytes(replacedVertexBytes: Int = 0) {
+        scratchPeakBytes = max(scratchPeakBytes, scratchBytes)
+        highWaterBytes = max(highWaterBytes, scratchBytes + vertices.bytes + replacedVertexBytes)
+    }
 
     private fun reserve(count: Int): Boolean {
         if (count > budget.vertices - vertices.count) {
             limits += ProceduralLimit.VERTICES
             return false
         }
+        val oldBytes = vertices.bytes
         if (!vertices.reserve(count, budget.temporaryBytes - scratchBytes)) {
             limits += ProceduralLimit.TEMPORARY_BYTES
             return false
         }
-        measureBytes()
+        measureBytes(if (vertices.bytes == oldBytes) 0 else oldBytes)
         return true
     }
 
@@ -387,6 +444,8 @@ internal class ProceduralLayerBuilder(
             private set
         var count = 0
             private set
+        val bytes get() = data.size * Int.SIZE_BYTES
+        val spare get() = data.size / 4 - count
         private var sumX = 0.0
         private var sumY = 0.0
         private var sumZ = 0.0
@@ -398,7 +457,7 @@ internal class ProceduralLayerBuilder(
         fun reserve(add: Int, byteLimit: Int): Boolean {
             val needed = count + add
             if (needed <= data.size / 4) return true
-            val maxVertices = minOf(capacity, byteLimit / VERTEX_BYTES)
+            val maxVertices = minOf(capacity, (byteLimit - bytes) / VERTEX_BYTES)
             if (needed > maxVertices) return false
             val desired = maxOf(needed, 96, (data.size / 4) * 3 / 2)
             data = data.copyOf(minOf(desired, maxVertices) * 4)

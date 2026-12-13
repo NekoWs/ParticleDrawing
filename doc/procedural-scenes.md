@@ -50,6 +50,8 @@ var scene = result.getPlayback();
 
 自然到期后的碎片可以走完寿命，`stop` 和关卡卸载会清理场景与它拥有的资源。帧与画布仅在回调内使用，提取应为只读计算。
 
+场景回调先声明图层，画布回调随后按预算优先级执行。在声明图层时读取本帧时间和局部相机坐标，将这些值传给画布回调。
+
 ## 深度、能力和预算
 
 | 通道 | 混合 | 默认写深度 |
@@ -60,7 +62,13 @@ var scene = result.getPlayback();
 
 三种通道都测试深度，在原版不透明阶段结束后按表中顺序提交。排序单位是程序化图层，原版透明物体在自己的阶段绘制。当前桥接使用顶点色和全亮。环境光、深度淡出、折射和独立泛光请求回退到基础颜色，并在图层统计和诊断中报告。`registerMaterial` 可预登记只读材质和回退键，`capabilities` 可查询后端能力。
 
-`ProceduralLimits` 可收紧每实例的图层、点、三角形、候选格、顶点和临时字节上限。默认每实例 32 层、12,000 点、84,000 顶点，客户端另执行世界、命名空间及视图上限。图层可用 `BODY`、`OUTLINE`、`DETAIL` 声明预算优先级。格点过密时整体增大间距。`ProceduralQuality` 可启用带滞回的距离分档或使用固定倍率。`playback.stats()` 返回最近视图的逐层计数、采样用时、顶点上传字节与受限原因。
+`ProceduralLimits` 可收紧每实例的图层、点、三角形、候选格、顶点和内存上限。默认每实例 32 层、12,000 点、84,000 顶点，客户端另执行世界、命名空间及视图上限。图层可用 `BODY`、`OUTLINE`、`DETAIL` 声明预算优先级。`layer(id, style, priority, ProceduralLayerLimits(maxGridPoints = 800), draw)` 单独限制本层投影点，过密时整体增大网格间距。本层的直接点仍使用总点数额度。画布回调内可用 `remainingBudget()` 查询当前额度，排队的网格在回调结束后采样。
+
+内存上限覆盖当前图层的工作区和等待上传的顶点数组。已结束图层的工作区可由后续图层复用。`playback.memoryStats(layer)` 分别给出估算的工作区峰值和保留的顶点数组容量。原有 `stats(layer).temporaryBytes` 给出本层构建时两者同时占用的估算峰值，包含顶点数组扩容时的重叠。实际顶点数据量由 `uploadBytes` 给出。
+
+`ClientProceduralScenes.budgetStats()` 和 `budgetStats(namespace)` 返回最近完成视图的共享预算快照，`view` 标识该视图。第一视图完成前、全部场景停止后，以及最近视图没有该命名空间时返回空值。画布内查询本层实际可用额度时使用 `remainingBudget()`。
+
+`ProceduralQuality` 可启用带滞回的距离分档或使用固定倍率。客户端逻辑刻可用 `playback.updateQuality` 和 `updateLimits` 调整下一次视图提取，播放进度连续。调用方可根据并发数调节质量，场次减少后恢复原档。`frame.qualityScale` 是网格实际使用的间距倍率，可一并用于路径间距、独立粒点密度和细分数量。
 
 ## 已加载地形
 

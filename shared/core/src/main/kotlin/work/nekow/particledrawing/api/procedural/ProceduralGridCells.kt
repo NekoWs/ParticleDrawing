@@ -64,9 +64,13 @@ internal class ProceduralGridCells {
         return true
     }
 
+    fun prepareEmission() {
+        if (sortedKeys.size < size) sortedKeys = LongArray(keys.size)
+    }
+
     inline fun forEachSorted(emit: (Long, Double, Double, Double, Int) -> Unit) {
         if (size == 0) return
-        if (sortedKeys.size < size) sortedKeys = LongArray(keys.size)
+        prepareEmission()
         keys.copyInto(sortedKeys, endIndex = size)
         Arrays.sort(sortedKeys, 0, size)
         for (i in 0 until size) {

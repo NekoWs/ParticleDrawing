@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 
 internal fun interface ProceduralGridPoint {
     fun emit(x: Double, y: Double, z: Double, diameter: Double, argb: Int)
-    fun prepare(pointCount: Int) {}
+    fun prepare(pointCount: Int, cellBytes: Int) {}
 }
 
 internal class ProceduralGridSampler(
@@ -113,7 +113,8 @@ internal class ProceduralGridSampler(
                 if (overflow) break
             }
             if (!overflow) {
-                emit.prepare(cells.size)
+                cells.prepareEmission()
+                emit.prepare(cells.size, cells.allocatedBytes.toInt())
                 emitCells(cells, pitch, emit)
                 return Result(candidates, max(peakCellBytes, cells.allocatedBytes.toInt()), limits)
             }

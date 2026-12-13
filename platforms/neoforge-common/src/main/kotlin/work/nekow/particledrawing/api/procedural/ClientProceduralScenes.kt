@@ -25,6 +25,8 @@ object ClientProceduralScenes {
         val playback: ProceduralPlayback, val plan: ProceduralFramePlan, val layer: ProceduralFramePlan.Layer, val order: Int,
     )
     private data class Submission(val layer: ProceduralLayer, val order: Int)
+    private data class Charge(val stats: ProceduralFrameStats, val memory: ProceduralLayerMemory)
+    private class ViewBudgets(val world: ProceduralBudgetSnapshot, val namespaces: Map<String, ProceduralBudgetSnapshot>)
 
     private val entries = LinkedHashMap<SceneKey, ProceduralPlayback>()
     private val materials = LinkedHashMap<ProceduralMaterialKey, Material>()
@@ -33,6 +35,7 @@ object ClientProceduralScenes {
     private var extracting = false
     private var clearing = false
     private var backend = ProceduralCapabilities(emptySet(), false, false, false, emptySet(), 0)
+    private var latestBudgets: ViewBudgets? = null
 
     @JvmStatic
     fun capabilities(): ProceduralCapabilities = backend
@@ -41,6 +44,12 @@ object ClientProceduralScenes {
     @JvmOverloads
     fun activeCount(namespace: String? = null): Int =
         if (namespace == null) entries.size else entries.keys.count { it.effect.namespace == namespace }
+
+    /** Snapshot of the last completed view. Pass null for the shared view budget. */
+    @JvmStatic
+    @JvmOverloads
+    fun budgetStats(namespace: String? = null): ProceduralBudgetSnapshot? =
+        if (namespace == null) latestBudgets?.world else latestBudgets?.namespaces?.get(namespace)
 
     @JvmStatic
     @JvmOverloads
@@ -105,12 +114,16 @@ object ClientProceduralScenes {
     private fun extractView(level: ClientLevel, camera: ProceduralCamera, partialTick: Float): List<ProceduralLayer> {
         val viewId = ++view
         val work = ArrayList<Pending>()
+        val namespaceBudgets = HashMap<String, ProceduralFrameBudget>()
         for (playback in entries.values) {
             playback.latest.clear()
+            playback.latestMemory.clear()
             val age = playback.clock.frame(level.gameTime, partialTick)
             if (age < 0.0 || age >= playback.clip.durationTicks) continue
+            namespaceBudgets.getOrPut(playback.clip.effect.namespace) { ProceduralFrameBudget(ProceduralLimits.MAX_NAMESPACE) }
             val lod = playback.selectLod(camera.position.distanceTo(playback.clip.origin))
-            val plan = ProceduralFramePlan(age, playback.clip.seed, camera, lod, playback.clip.origin, playback.limits.layers)
+            val scale = playback.quality.pitchMultiplier * (1 shl lod)
+            val plan = ProceduralFramePlan(age, playback.clip.seed, camera, lod, playback.clip.origin, playback.limits.layers, scale)
             try {
                 playback.draw?.draw(plan.frame)
                 for (layer in plan.layers) work.add(Pending(playback, plan, layer, work.size))
@@ -122,14 +135,13 @@ object ClientProceduralScenes {
             }
         }
         val worldBudget = ProceduralFrameBudget(ProceduralLimits.MAX_VIEW)
-        val namespaceBudgets = HashMap<String, ProceduralFrameBudget>()
         val sceneBudgets = HashMap<ProceduralPlayback, ProceduralFrameBudget>()
         val failed = HashSet<ProceduralPlayback>()
         val output = LinkedHashMap<ProceduralPlayback, MutableList<Submission>>()
-        val recorded = HashMap<ProceduralPlayback, MutableList<ProceduralFrameStats>>()
+        val recorded = HashMap<ProceduralPlayback, MutableList<Charge>>()
         for ((playback, plan, layer, order) in work.sortedBy { it.layer.priority }) {
             if (playback in failed) continue
-            val namespace = namespaceBudgets.getOrPut(playback.clip.effect.namespace) { ProceduralFrameBudget(ProceduralLimits.MAX_NAMESPACE) }
+            val namespace = namespaceBudgets.getValue(playback.clip.effect.namespace)
             val scene = sceneBudgets.getOrPut(playback) { ProceduralFrameBudget(playback.limits) }
             val allowed = worldBudget.remaining().capped(namespace.remaining()).capped(scene.remaining())
             if (allowed.layers == 0) {
@@ -137,31 +149,35 @@ object ClientProceduralScenes {
                 continue
             }
             val material = resolveStyle(layer.style)
-            val configured = ProceduralFramePlan.Layer(layer.id, material.first, layer.priority, layer.transform, layer.draw)
-            val result = ProceduralLayerBuilder(plan, configured, allowed, playback.quality.pitchMultiplier * (1 shl plan.lod)).build(viewId)
+            val configured = ProceduralFramePlan.Layer(layer.id, material.first, layer.priority, layer.transform, layer.draw, layer.limits)
+            val result = ProceduralLayerBuilder(plan, configured, allowed, plan.qualityScale).build(viewId)
             val stats = if (material.second) result.stats.copy(limits = result.stats.limits + ProceduralLimit.MATERIAL) else result.stats
-            worldBudget.add(stats)
-            namespace.add(stats)
-            scene.add(stats)
+            worldBudget.add(stats, result.memory)
+            namespace.add(stats, result.memory)
+            scene.add(stats, result.memory)
             val charged = recorded.getOrPut(playback, ::ArrayList)
-            charged.add(stats)
+            charged.add(Charge(stats, result.memory))
+            playback.latestMemory[layer.id] = result.memory
             playback.note(layer.id, stats, result.error)
             if (result.error != null) {
                 failed.add(playback)
                 output.remove(playback)
                 for (previous in charged) {
-                    worldBudget.discardOutput(previous)
-                    namespace.discardOutput(previous)
-                    scene.discardOutput(previous)
+                    worldBudget.discardOutput(previous.stats, previous.memory)
+                    namespace.discardOutput(previous.stats, previous.memory)
+                    scene.discardOutput(previous.stats, previous.memory)
                 }
                 playback.latest.replaceAll { _, stats -> stats.copy(vertices = 0, batches = 0, uploadBytes = 0) }
+                playback.latestMemory.replaceAll { _, memory -> memory.copy(retainedVertexBytes = 0) }
             } else if (result.layer != null) {
                 output.getOrPut(playback, ::ArrayList).add(Submission(result.layer, order))
             }
         }
-        return output.values.flatten().sortedWith(compareBy<Submission> { it.layer.style.pass }
+        val layers = output.values.flatten().sortedWith(compareBy<Submission> { it.layer.style.pass }
             .thenByDescending { if (it.layer.style.pass == ProceduralPass.ALPHA) it.layer.depth else 0.0 }
             .thenBy { it.order }).map { it.layer }
+        latestBudgets = ViewBudgets(worldBudget.snapshot(viewId), namespaceBudgets.mapValues { it.value.snapshot(viewId) })
+        return layers
     }
 
     private fun resolveStyle(style: ProceduralStyle): Pair<ProceduralStyle, Boolean> {
@@ -205,6 +221,7 @@ object ClientProceduralScenes {
         clearing = true
         try {
             world = null
+            latestBudgets = null
             val old = entries.values.toList()
             entries.clear()
             for (playback in old) playback.finish(false)
@@ -216,6 +233,7 @@ object ClientProceduralScenes {
 
     internal fun finish(playback: ProceduralPlayback, natural: Boolean) {
         entries.remove(SceneKey(playback.clip.effect, playback.clip.instance), playback)
+        if (entries.isEmpty()) latestBudgets = null
         playback.finish(natural)
     }
 
@@ -233,13 +251,18 @@ object ClientProceduralScenes {
 
 class ProceduralPlayback internal constructor(
     val clip: ProceduralClip,
-    internal val limits: ProceduralLimits,
-    internal val quality: ProceduralQuality,
+    limits: ProceduralLimits,
+    quality: ProceduralQuality,
     internal var draw: ProceduralFrameDraw?,
     gameTick: Long,
 ) {
     internal val clock = ProceduralClock(clip.startGameTick, gameTick)
     internal val latest = LinkedHashMap<String, ProceduralFrameStats>()
+    internal val latestMemory = LinkedHashMap<String, ProceduralLayerMemory>()
+    internal var limits = limits
+        private set
+    internal var quality = quality
+        private set
     private val cues = LinkedHashMap<String, ProceduralCueAction>()
     private val owned = ArrayList<ProceduralStopAction>()
     private val animations = LinkedHashSet<ClientEffectHandle>()
@@ -276,6 +299,22 @@ class ProceduralPlayback internal constructor(
     /** The most recently extracted stats, keyed by layer ID. Scene errors use the empty key. */
     fun stats(layer: String): ProceduralFrameStats? = latest[layer]
     fun stats(): Map<String, ProceduralFrameStats> = latest.toMap()
+
+    fun memoryStats(layer: String): ProceduralLayerMemory? = latestMemory[layer]
+
+    /** Replace the instance ceilings for the next view. Shared ceilings continue to apply. */
+    fun updateLimits(limits: ProceduralLimits) {
+        ClientProceduralScenes.checkMutable()
+        if (active) this.limits = limits.capped(ProceduralLimits.MAX_NAMESPACE)
+    }
+
+    /** Update the next view's quality without restarting the scene clock. */
+    fun updateQuality(quality: ProceduralQuality) {
+        ClientProceduralScenes.checkMutable()
+        if (!active) return
+        if (this.quality.lodDistance != quality.lodDistance || this.quality.hysteresis != quality.hysteresis) lod = 0
+        this.quality = quality
+    }
 
     fun stop() {
         ClientProceduralScenes.checkMutable()
