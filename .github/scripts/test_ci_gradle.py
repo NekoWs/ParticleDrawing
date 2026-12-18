@@ -50,6 +50,29 @@ class CiGradleTest(unittest.TestCase):
             self.assertEqual(build(command), 8)
             pause.assert_not_called()
 
+    def test_loom_can_recover_from_a_closed_channel_downloading_the_manifest(self):
+        calls = []
+
+        def run(command, record):
+            calls.append(command)
+            if len(calls) == 1:
+                record(" > Failed to download https://piston-meta.mojang.com/mc/game/version_manifest_v2.json "
+                       "after 3 attempts: java.nio.channels.ClosedChannelException")
+                return 1
+            return 0
+
+        with patch("ci_gradle.sleep") as pause:
+            self.assertEqual(build(["gradlew"], run), 0)
+            pause.assert_called_once()
+        self.assertEqual(calls, [["gradlew"], ["gradlew"]])
+
+    def test_loom_http_404_is_not_a_transient_download(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python("import sys; print('Failed to download https://example.invalid/mappings "
+                             "after 3 attempts: Received status code 404'); sys.exit(1)")
+            self.assertEqual(build(command), 1)
+            pause.assert_not_called()
+
     def test_kotlin_error_wins_over_an_earlier_transient_http_error(self):
         with patch("ci_gradle.sleep") as pause:
             command = python("import sys; print('Received status code 503 from server'); "

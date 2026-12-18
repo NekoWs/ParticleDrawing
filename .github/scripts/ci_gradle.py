@@ -15,6 +15,8 @@ from time import monotonic, sleep
 
 TRANSIENT_DOWNLOAD = re.compile(
     r"(?:Received status code|HTTP response code:|HTTP status code[: ]*) (?:408|429|5\d\d)\b"
+    r"|Failed to download https?://\S+ after \d+ attempts?: "
+    r"java\.(?:nio\.channels\.ClosedChannel|net\.(?:Connect|SocketTimeout|UnknownHost)|net\.http\.HttpTimeout)Exception\b"
     r"|(?:Could not (?:GET|HEAD)|Caused by:|java\.(?:net|io)\.).*"
     r"(?:timed out|Connection reset|Connection refused|UnknownHostException|Temporary failure in name resolution"
     r"|Remote host terminated the handshake|Unexpected end of file from server|No route to host)",
