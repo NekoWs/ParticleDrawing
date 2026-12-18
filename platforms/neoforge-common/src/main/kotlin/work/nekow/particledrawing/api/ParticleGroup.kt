@@ -7,6 +7,7 @@ import work.nekow.particledrawing.animation.morph.MorphSlotFormulas
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.animation.program.AnimInstruction
 import work.nekow.particledrawing.animation.program.InstructionTime
+import work.nekow.particledrawing.animation.program.ProgramReplay
 import work.nekow.particledrawing.animation.script.GroupFormulaInputs
 import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.program.EntityBinding
@@ -156,8 +157,19 @@ class ParticleGroup(
         batch.clear()
     }
 
-    /** 已下发程序的完整指令快照，供迟到玩家补发全量。 */
-    private val deliveredInstructions = ArrayList<AnimInstruction>()
+    /** 迟到重放与在线增量分开维护，不能压缩已经排队、等待网络编码的包。 */
+    private val deliveredInstructions = ProgramReplay()
+
+    internal fun maintainReplay() {
+        if (armed) deliveredInstructions.maintain(clock.elapsedMs(manager.level.gameTime))
+    }
+
+    internal fun releaseReplay() {
+        deliveredInstructions.clear()
+        deliveryMembers = emptyList()
+        liveUpdates = null
+        lastAnchor = null
+    }
 
     /** 迟到补发用的程序基准；全量下发时更新。 */
     private var deliveryMembers: List<UUID> = emptyList()
@@ -581,7 +593,7 @@ class ParticleGroup(
                 translation("error.group.size_limit", id, members.size, MAX_MEMBERS_PER_PROGRAM)
             }
             deliveredInstructions.clear()
-            deliveredInstructions.addAll(instructions)
+            deliveredInstructions.append(instructions, 0L)
             instructions.clear()
             pendingActions = 0
             deliveryMembers = members
@@ -594,7 +606,7 @@ class ParticleGroup(
         } else if (instructions.isNotEmpty()) {
             val batch = instructions.toList()
             instructions.clear()
-            deliveredInstructions.addAll(batch)
+            deliveredInstructions.append(batch, clock.elapsedMs(nowTick))
             val queued = commandAppends
             if (queued == null) {
                 ServerProgramDelivery.sendAppendToSent(id, manager.getPlayers()) { player -> sendAppends(batch, listOf(player)) }
@@ -607,7 +619,8 @@ class ParticleGroup(
 
     /** 给单个玩家补发完整程序（含已下发的追加段），用于迟到可见成员。 */
     private fun sendFullProgram(player: net.minecraft.server.level.ServerPlayer) {
-        val head = AnimationProgramCodecs.instructionChunks(deliveredInstructions).firstOrNull().orEmpty()
+        val replay = deliveredInstructions.snapshot(clock.elapsedMs(manager.level.gameTime))
+        val head = AnimationProgramCodecs.instructionChunks(replay).firstOrNull().orEmpty()
         LoaderPlatform.sendToPlayer(
             player,
             AnimationProgramPayload(
@@ -621,7 +634,7 @@ class ParticleGroup(
                 head,
             ),
         )
-        val rest = deliveredInstructions.subList(head.size, deliveredInstructions.size)
+        val rest = replay.subList(head.size, replay.size)
         if (rest.isNotEmpty()) sendAppends(rest, listOf(player))
         lastAnchor?.let { LoaderPlatform.sendToPlayer(player, it) }
         liveUpdates?.replay(id, manager.level.gameTime) { LoaderPlatform.sendToPlayer(player, it) }
@@ -995,6 +1008,7 @@ class ParticleGroup(
     fun setVariable(name: String, value: Double): ParticleGroup {
         requireLocalized(name !in entityBindings) { translation("error.group.variable_handle_conflict", name) }
         if (name !in vars) validateProgramDeclarations(entityBindings.size, vars.size + 1)
+        liveUpdates?.checkName(name, vars)
         vars[name] = value
         liveUpdates?.clear(name)
         if (varEaseEndTicks.remove(name) != null) ledgerChanged()
@@ -1068,8 +1082,9 @@ class ParticleGroup(
     fun setVariableLive(name: String, value: String) {
         commandAppends?.let(::sendCommandAppends)
         validateFormula(value)
-        if (varEaseEndTicks.remove(name) != null) ledgerChanged()
         val updates = liveUpdates ?: ProgramUpdates().also { liveUpdates = it }
+        updates.checkName(name, vars)
+        if (varEaseEndTicks.remove(name) != null) ledgerChanged()
         updates.record(name, value, manager.level.gameTime, vars[name])
         sendUpdate(SetProgramVarPayload(id, name, value))
     }
@@ -1093,6 +1108,8 @@ class ParticleGroup(
     ): ParticleGroup {
         requireLocalized(ticks >= 0) { translation("error.group.variable_duration") }
         validateFormula(value)
+        val updates = liveUpdates ?: ProgramUpdates().also { liveUpdates = it }
+        updates.checkName(name, vars)
         // 账本：同名重定向直接替换旧终点；0 tick 等于立即赋值，不留终点
         val wasEasing = if (ticks > 0) {
             varEaseEndTicks[name] = manager.level.gameTime + ticks
@@ -1103,7 +1120,6 @@ class ParticleGroup(
         // 重定向与取消都要替换兜底，否则会按老时刻提前收走这个组。
         if (wasEasing) ledgerChanged()
         commandAppends?.let(::sendCommandAppends)
-        val updates = liveUpdates ?: ProgramUpdates().also { liveUpdates = it }
         updates.record(name, value, manager.level.gameTime, vars[name], ticks, easing)
         sendUpdate(SetProgramVarEasePayload(id, name, value, (ticks * 50L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), easing))
         return this

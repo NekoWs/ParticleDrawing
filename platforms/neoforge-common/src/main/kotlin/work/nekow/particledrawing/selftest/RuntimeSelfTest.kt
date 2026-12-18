@@ -1937,6 +1937,38 @@ object RuntimeSelfTest {
             CommandParticleGroups.clearPrepared(dimension)
             CommandParticleRecipes.discard(dimension)
             ServerParticleSources.discard(dimension)
+            check("配方来源：停止、更新和自然回收保持来源计数") {
+                val baseline = ServerParticleSources.activeCount()
+                val recipe = ParticleRecipe(seeds = ParticleSampling.count(1), rate = 1, lifetime = 2, maxAlive = 2)
+                val anchor = work.nekow.particledrawing.api.RecipeAnchor(CoreVec3(0.5, 64.0, 0.5))
+                val sources = work.nekow.particledrawing.api.ParticleSources
+                val finite = sources.start(level, recipe, anchor)
+                val infinite = sources.start(level, recipe.copy(lifetime = -1), anchor)
+                val synced = sources.startSynced(level, recipe, anchor)
+                try {
+                    if (ServerParticleSources.activeCount() != baseline + 3) return@check false
+                    infinite.stop()
+                    infinite.stop()
+                    finite.stop()
+                    if (ServerParticleSources.activeCount() != baseline + 2) return@check false
+                    synced.remove()
+                    synced.remove()
+                    if (ServerParticleSources.activeCount() != baseline + 1) return@check false
+                    // 持续配方停发后，即使仍有高频 update/stop，也必须在原退场期限内释放。
+                    repeat(8) {
+                        if (finite.isActive()) {
+                            finite.update(recipe)
+                            finite.stop()
+                        }
+                        ServerParticleSources.tick(server)
+                    }
+                    !finite.isActive() && !infinite.isActive() && ServerParticleSources.activeCount() == baseline
+                } finally {
+                    finite.remove()
+                    infinite.remove()
+                    synced.remove()
+                }
+            }
             PointSets.discard(dimension)
             work.nekow.particledrawing.command.v2.ProgramTemplates.discard(dimension)
             work.nekow.particledrawing.command.v2.EmitterCommands.discard(dimension)

@@ -439,6 +439,8 @@ class ClientParticleEngine {
      * 某 tick 没收到新位置时端点原地保持，见 [TrackBuffer]。
      */
     fun trackParticle(id: UUID, x: Double, y: Double, z: Double) {
+        // 未装载或已回收的粒子没有插值端点（例如出生包因客户端容量被拒绝）。
+        if (!particles.containsKey(id)) return
         trackBuffers.computeIfAbsent(id) { TrackBuffer() }.offer(Vec3(x, y, z))
     }
 
@@ -655,28 +657,32 @@ class ClientParticleEngine {
         val it = trackBuffers.entries.iterator()
         while (it.hasNext()) {
             val entry = it.next()
+            val rp = particles[entry.key]
+            if (rp == null) {
+                it.remove()
+                takeover.clear(entry.key)
+                continue
+            }
             val buffer = entry.value
             if (buffer.advance()) {
                 val pos = buffer.current ?: continue
-                applyTrackPosition(entry.key, pos, snap = false)
+                applyTrackPosition(rp, pos, snap = false)
             } else {
                 val pos = buffer.current ?: continue
-                applyTrackPosition(entry.key, pos, snap = true)
+                applyTrackPosition(rp, pos, snap = true)
             }
         }
     }
 
     /** 把 track 位置写进渲染粒子与桥接粒子：直接定位，跳过缓动轮转与运动积分。 */
-    private fun applyTrackPosition(id: UUID, pos: Vec3, snap: Boolean) {
+    private fun applyTrackPosition(rp: RenderParticle, pos: Vec3, snap: Boolean) {
+        val id = rp.id()
         takeover.markPosition(id)
         motionIds.remove(id)
         attachments.remove(id)
-        val rp = particles[id]
-        if (rp != null) {
-            // 位置接管：丢掉速度与力，否则下一 tick 又会自己走
-            rp.clearMotion()
-            rp.setPositionDirect(pos)
-        }
+        // 位置接管：丢掉速度与力，否则下一 tick 又会自己走
+        rp.clearMotion()
+        rp.setPositionDirect(pos)
         bridges[id]?.syncPosition(pos.x, pos.y, pos.z, snap)
     }
 

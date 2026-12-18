@@ -135,6 +135,7 @@ data class EventDispatchReport(
  */
 class EventChannel(private val maxSubscriptions: Int = MAX_SUBSCRIPTIONS) {
     private val subscriptions = LinkedHashMap<UUID, EventSubscription>()
+    private var orderedSubscriptions: List<EventSubscription>? = null
     private val pending = ArrayDeque<WorldEvent>()
     private var sequence = 0L
     private var dispatching = false
@@ -151,24 +152,33 @@ class EventChannel(private val maxSubscriptions: Int = MAX_SUBSCRIPTIONS) {
         if (subscriptions.size >= maxSubscriptions) return null
         val id = UUID.randomUUID()
         subscriptions[id] = EventSubscription(id, filter, once, priority, label, sequence++, handler)
+        orderedSubscriptions = null
         return id
     }
 
     /** 取消订阅；返回是否真的移除了一个订阅。 */
-    fun unsubscribe(id: UUID): Boolean = subscriptions.remove(id) != null
+    fun unsubscribe(id: UUID): Boolean {
+        if (subscriptions.remove(id) == null) return false
+        orderedSubscriptions = null
+        return true
+    }
 
     /** 按标签前缀批量取消（实例/所有者结束时清理由此管理）。 */
     fun unsubscribeLabel(prefix: String): Int {
         val removed = subscriptions.values.filter { it.label.startsWith(prefix) }.map { it.id }
-        removed.forEach { subscriptions.remove(it) }
+        removed.forEach(::unsubscribe)
         return removed.size
     }
 
-    fun subscriptions(): List<EventSubscription> =
-        subscriptions.values.sortedWith(compareByDescending<EventSubscription> { it.priority }.thenBy { it.sequence })
+    fun subscriptions(): List<EventSubscription> = ordered().toList()
+
+    private fun ordered(): List<EventSubscription> = orderedSubscriptions ?: subscriptions.values
+        .sortedWith(compareByDescending<EventSubscription> { it.priority }.thenBy { it.sequence })
+        .also { orderedSubscriptions = it }
 
     fun clear() {
         subscriptions.clear()
+        orderedSubscriptions = null
         pending.clear()
         sequence = 0
     }
@@ -184,14 +194,23 @@ class EventChannel(private val maxSubscriptions: Int = MAX_SUBSCRIPTIONS) {
         }
         dispatching = true
         try {
-            var report = dispatchOne(event)
+            var matched = 0
+            var delivered = 0
+            var removed = 0
+            val errors = ArrayList<EventDispatchError>()
+            var current = event
             var queueDepth = 0
-            while (pending.isNotEmpty()) {
-                val next = pending.removeFirst()
+            while (true) {
+                val report = dispatchOne(current)
+                matched += report.matched
+                delivered += report.delivered
+                removed += report.removed
+                errors.addAll(report.errors)
+                if (pending.isEmpty()) break
+                current = pending.removeFirst()
                 queueDepth++
-                report = mergeReports(report, dispatchOne(next))
             }
-            return report.copy(queued = queueDepth)
+            return EventDispatchReport(matched, delivered, removed, errors, queueDepth)
         } finally {
             dispatching = false
             pending.clear()
@@ -199,15 +218,13 @@ class EventChannel(private val maxSubscriptions: Int = MAX_SUBSCRIPTIONS) {
     }
 
     private fun dispatchOne(event: WorldEvent): EventDispatchReport {
-        val ordered = subscriptions.values
-            .filter { it.active && it.filter.matches(event) }
-            .sortedWith(compareByDescending<EventSubscription> { it.priority }.thenBy { it.sequence })
+        val ordered = ordered().filter { it.active && it.filter.matches(event) }
         if (ordered.isEmpty()) return EventDispatchReport()
         val errors = ArrayList<EventDispatchError>()
         var delivered = 0
         var removed = 0
         for (subscription in ordered) {
-            if (subscription !in subscriptions.values) continue
+            if (subscriptions[subscription.id] !== subscription) continue
             val condition = subscription.filter.condition
             if (condition != null) {
                 val input = LinkedHashMap<String, Any?>(RuntimeInputs.ofEvent(event))
@@ -223,7 +240,7 @@ class EventChannel(private val maxSubscriptions: Int = MAX_SUBSCRIPTIONS) {
                 if (!pass) continue
             }
             if (subscription.once) {
-                subscriptions.remove(subscription.id)
+                unsubscribe(subscription.id)
                 removed++
             }
             delivered++
@@ -237,14 +254,6 @@ class EventChannel(private val maxSubscriptions: Int = MAX_SUBSCRIPTIONS) {
         }
         return EventDispatchReport(matched = ordered.size, delivered = delivered, removed = removed, errors = errors)
     }
-
-    private fun mergeReports(first: EventDispatchReport, second: EventDispatchReport) = EventDispatchReport(
-        matched = first.matched + second.matched,
-        delivered = first.delivered + second.delivered,
-        removed = first.removed + second.removed,
-        errors = first.errors + second.errors,
-        queued = first.queued + second.queued,
-    )
 
     companion object {
         const val MAX_SUBSCRIPTIONS = 4096

@@ -616,6 +616,7 @@ class ServerParticleEngine(
         ServerProgramDelivery.clear(groupId)
         AnimationScheduler.cancelOwned(groupId)
         val group = groups.remove(groupId) ?: return
+        group.handle?.releaseReplay()
         val reserved = drawReservations.remove(groupId) ?: 0
         reservedDrawCount -= reserved
         group.budget?.release(reserved)
@@ -696,12 +697,15 @@ class ServerParticleEngine(
 
     internal fun pruneEmptyGroups() {
         // 普通错峰图元不预订容量，前一批可能在下一批出生前就已到期。
+        val maintain = AnimationScheduler.currentTick() % 20L == 0L
         groups.entries.removeIf { (id, group) ->
             if (!group.isEmpty() || id in drawReservations || (group.handle?.ticksUntilDrawReady() ?: 0L) > 0L) {
+                if (maintain) group.handle?.maintainReplay()
                 return@removeIf false
             }
             // 自然到期不会经过 destroyGroup。全量投递闭包不能继续持有已回收的组。
             ServerProgramDelivery.clear(id)
+            group.handle?.releaseReplay()
             true
         }
     }
@@ -748,6 +752,7 @@ class ServerParticleEngine(
         for (budget in budgets.values) budget.clearParticles()
         AnimationScheduler.cancelOwned(pendingGroups.keys)
         AnimationScheduler.cancelOwned(groups.keys)
+        for (group in groups.values) group.handle?.releaseReplay()
         groups.clear()
         drawReservations.clear()
         reservedDrawCount = 0

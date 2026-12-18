@@ -10,7 +10,7 @@ import java.util.UUID
 /** 组的全量包只保存初始变量。为重新进入视距的玩家保留每个变量最后一条更新。 */
 internal class ProgramUpdates {
     private class Update(
-        val value: String, val tick: Long, val duration: Int, val easing: EasingType, val from: Double?,
+        val value: String, val tick: Long, val duration: Int, val easing: EasingType, val from: Double?, val dynamic: Boolean,
     ) {
         fun at(now: Long): Double? {
             val target = value.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
@@ -23,14 +23,26 @@ internal class ProgramUpdates {
 
     private val latest = LinkedHashMap<String, Update>()
 
-    fun clear(name: String) { latest.remove(name) }
+    private var dynamicNames = 0
+
+    fun checkName(name: String, declarations: Map<String, Double>) {
+        if (name !in declarations && name !in latest) {
+            AnimationProgramCodecs.checkDeclarations(0, declarations.size + dynamicNames + 1)
+        }
+    }
+
+    fun clear(name: String) {
+        if (latest.remove(name)?.dynamic == true) dynamicNames--
+    }
 
     fun record(name: String, value: String, tick: Long, initial: Double?, duration: Int = 0, easing: EasingType = EasingType.LINEAR) {
         // 最后写入的变量排在最后，使引用其他变量的公式按更新顺序重算。
         val previous = latest.remove(name)
         if (latest.size >= AnimationProgramCodecs.MAX_VARS) return
         val from = if (duration == 0) null else if (previous != null) previous.at(tick) else initial
-        latest[name] = Update(value, tick, duration, easing, from)
+        val dynamic = previous?.dynamic ?: (initial == null)
+        if (dynamic && previous == null) dynamicNames++
+        latest[name] = Update(value, tick, duration, easing, from, dynamic)
     }
 
     fun replay(id: UUID, now: Long, send: (CustomPacketPayload) -> Unit) {

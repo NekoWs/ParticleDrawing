@@ -50,6 +50,7 @@ object ClientAnimationManager {
         // 渲染帧 process 时刻的单调游标（防止 partialTick 与播放头口径不一致时往回跳）
         val processClock: ProcessClock = ProcessClock(),
     ) {
+        val textureNames = animationTextureNames(animation)
         var resetAtTick = false
         var resetAtFrame = false
         var lastFrameMs = Double.NaN
@@ -172,15 +173,13 @@ object ClientAnimationManager {
         // 服务端在维度切换/重生/重连后会重发同一播放：先清理旧条目与其粒子，再重建
         if (entries.containsKey(animationId)) stopInternal(animationId)
 
-        // 播放前预加载内嵌贴图
-        preloadTextures(animation)
-
         // 服务端权威进度：以当前维度 gameTime 计算起始帧
         val currentGameTick = Minecraft.getInstance().level?.gameTime ?: startGameTick
         val player: ClientAnimationPlayer
         val mounted = HashMap<String, MountedParticle>()
         try {
             player = ClientAnimationPlayer(animation, origin, startGameTick, currentGameTick)
+            preloadTextures(animation)
             for (state in player.currentStates()) {
                 // st 门控：未出场粒子不生成（隐藏 = 渲染管线中不存在）
                 if (!state.visible) continue
@@ -189,6 +188,8 @@ object ClientAnimationManager {
                 ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, animationId) }
             }
         } catch (error: Exception) {
+            ClientParticleEngine.instance()?.destroyParticles(mounted.values.map { it.uuid }.toTypedArray())
+            releaseUnusedEmbeddedTextures(animationTextureNames(animation))
             // 脚本/资源字段异常（非 OOM）只在这一次播放里失败，不能让客户端主线程抛出。
             LOGGER.warn("[ParticleDrawing] failed to build animation {}: {}", animationId, error.message)
             return
@@ -322,7 +323,6 @@ object ClientAnimationManager {
             return
         }
         if (entries.containsKey(playbackId)) stopInternal(playbackId)
-        preloadTextures(animation)
 
         val loop = options.loop() ?: animation.loop
         val rawMs = floor(clock.position).toLong()
@@ -338,11 +338,19 @@ object ClientAnimationManager {
         Minecraft.getInstance().level?.let(resolver::resolveEntity)
 
         val mounted = HashMap<String, MountedParticle>()
-        for (state in player.currentStates()) {
-            if (!state.visible) continue
-            val uuid = UUID.randomUUID()
-            mounted[state.id] = MountedParticle(uuid)
-            ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, playbackId, resolver, clock) }
+        try {
+            preloadTextures(animation)
+            for (state in player.currentStates()) {
+                if (!state.visible) continue
+                val uuid = UUID.randomUUID()
+                mounted[state.id] = MountedParticle(uuid)
+                ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, playbackId, resolver, clock) }
+            }
+        } catch (error: Exception) {
+            ClientParticleEngine.instance()?.destroyParticles(mounted.values.map { it.uuid }.toTypedArray())
+            releaseUnusedEmbeddedTextures(animationTextureNames(animation))
+            LOGGER.warn("[ParticleDrawing] failed to mount effect {}: {}", playbackId, error.diagnosticSummary())
+            return
         }
         entries[playbackId] = Entry(playbackId, player, mounted, animation, Vec3.ZERO, resolver, clock)
         initAudioPlayers(playbackId, animation)
@@ -555,6 +563,7 @@ object ClientAnimationManager {
             engine.clearDetachedTrails(animationId)
         }
         for (ap in entry.audioPlayers.values) ap.close()
+        releaseUnusedEmbeddedTextures(entry.textureNames)
     }
 
     /** 音频播放位置与内容位置的漂移上限（毫秒）：超过就按内容位置 seek 回来。 */
@@ -629,11 +638,32 @@ object ClientAnimationManager {
         for (texName in animation.textures) {
             val bytes = animation.texData[texName] ?: continue
             try {
-                TextureCache.load(texName, bytes)
+                TextureCache.loadEmbedded(texName, bytes)
             } catch (error: Exception) {
                 LOGGER.warn("[ParticleDrawing] failed to preload texture {}: {}", texName, error.diagnosticSummary())
             }
         }
     }
+
+    private fun releaseUnusedEmbeddedTextures(candidates: Set<String>) {
+        if (candidates.isEmpty()) return
+        val mc = Minecraft.getInstance()
+        if (!mc.isSameThread) {
+            mc.execute { releaseUnusedEmbeddedTextures(candidates) }
+            return
+        }
+        val activeNames = HashSet<String>()
+        for (entry in entries.values) {
+            for (name in candidates) if (name in entry.textureNames) activeNames.add(name)
+        }
+        TextureCache.releaseUnusedEmbedded(candidates, activeNames)
+    }
+}
+
+internal fun animationTextureNames(animation: ParticleAnimation): Set<String> = buildSet {
+    addAll(animation.textures)
+    for (particle in animation.particles) particle.uv?.texture?.let { add(it) }
+    for (fx in animation.functions) fx.uv?.texture?.let { add(it) }
+    for (uv in animation.groupUV.values) uv.texture?.let { add(it) }
 }
 

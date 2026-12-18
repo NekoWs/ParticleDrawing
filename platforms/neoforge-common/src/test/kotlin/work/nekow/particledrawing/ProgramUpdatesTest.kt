@@ -8,12 +8,26 @@ import work.nekow.particledrawing.core.network.SetProgramVarPayload
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class ProgramUpdatesTest {
     private val id = UUID.randomUUID()
     private val updates = ProgramUpdates()
 
     private fun replay(now: Long): List<CustomPacketPayload> = buildList { updates.replay(id, now, ::add) }
+
+    @Test
+    fun `热更新与声明共用变量上限且已有名字仍可重定向`() {
+        val vars = (1..8191).associate { "k$it" to 0.0 }.toMutableMap()
+        updates.checkName("live", vars)
+        updates.record("live", "1", 0, null)
+        updates.checkName("live", vars)
+        updates.checkName("k1", vars)
+        assertFailsWith<IllegalArgumentException> { updates.checkName("extra", vars) }
+        updates.clear("live")
+        vars["live"] = 0.0
+        assertFailsWith<IllegalArgumentException> { updates.checkName("extra", vars) }
+    }
 
     @Test
     fun `补发保留每个变量最后一次写入和依赖顺序`() {

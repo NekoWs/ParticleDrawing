@@ -36,6 +36,7 @@ object TextureCache {
         internal var alphaCoverage: TextureAlpha? = null
         internal var sheetLastUseNanos = 0L
         internal var sheetLastUseFrame = Long.MIN_VALUE
+        internal var animationOnly = false
     }
 
     /** 单张贴图解码上限：16384×1024 之类的极端比例也允许，只要总像素不超 1600 万。 */
@@ -114,6 +115,9 @@ object TextureCache {
         if (pixels.isEmpty()) return null
         return registerPixels(textureName, BuiltinTextures.SIZE, BuiltinTextures.SIZE, pixels)
     }
+
+    /** 非动画外观引用需要维持原本的常驻资源生命周期。 */
+    internal fun getShared(textureName: String): Entry? = get(textureName)?.also { it.animationOnly = false }
 
     /** Additive profile stores its soft falloff in RGB to preserve low-intensity light through alpha testing. */
     private fun keyframeGlow(): Entry? {
@@ -210,8 +214,17 @@ object TextureCache {
      * @return 注册成功的纹理信息；解码失败返回 null
      */
     @JvmStatic
-    fun load(textureName: String, pngBytes: ByteArray): Entry? {
-        entries[textureName]?.let { return it }
+    fun load(textureName: String, pngBytes: ByteArray): Entry? = loadPng(textureName, pngBytes, embedded = false)
+
+    internal fun loadEmbedded(textureName: String, pngBytes: ByteArray): Entry? =
+        loadPng(textureName, pngBytes, embedded = true)
+
+    private fun loadPng(textureName: String, pngBytes: ByteArray, embedded: Boolean): Entry? {
+        entries[textureName]?.let {
+            // 同名的程序化贴图登记将条目提升为常驻共享贴图。
+            if (!embedded) it.animationOnly = false
+            return it
+        }
         // 解码前先读 PNG 头：1MiB 的高压缩比 PNG 可以解成几百 MB 的位图，必须在分配前拒绝。
         val dimensions = pngDimensions(pngBytes) ?: return null
         if (dimensions.first.toLong() * dimensions.second > MAX_PIXELS) return null
@@ -221,7 +234,34 @@ object TextureCache {
         } catch (_: Exception) {
             return null
         }
-        return registerImage(textureName, img)
+        val entry = registerImage(textureName, img)
+        entry.animationOnly = embedded && textureName != DEFAULT_WHITE && textureName != KEYFRAME_GLOW &&
+            textureName != BuiltinTextures.SOFT_DOT_HD && ParticleStyle.fromTextureName(textureName) == null &&
+            !textureName.startsWith("particle:") && !ParticleSheets.isReference(textureName)
+        return entry
+    }
+
+    /** 停播后回收不再被活跃动画引用的内嵌 PNG；程序化登记及资源贴图保持原生命周期。 */
+    internal fun releaseUnusedEmbedded(candidates: Set<String>, activeNames: Set<String>) {
+        val textures = Minecraft.getInstance().textureManager
+        evictUnusedEmbedded(entries, candidates, activeNames) {
+            try {
+                textures.release(it.id)
+            } catch (_: Exception) {
+                // 贴图可能已随资源包重载释放。
+            } finally {
+                versionCounter.incrementAndGet()
+            }
+        }
+    }
+
+    internal fun evictUnusedEmbedded(cache: ConcurrentHashMap<String, Entry>, candidates: Set<String>,
+                                     activeNames: Set<String>, release: (Entry) -> Unit) {
+        for (name in candidates) {
+            if (name in activeNames) continue
+            val entry = cache[name] ?: continue
+            if (entry.animationOnly && cache.remove(name, entry)) release(entry)
+        }
     }
 
     /** 从 PNG 字节里读宽高（IHDR）；签名或长度不合法返回 null。 */
@@ -246,7 +286,10 @@ object TextureCache {
     /** 按 ARGB 像素注册贴图，内置形状用；不会出现在外部文件里。 */
     @JvmStatic
     fun registerPixels(textureName: String, width: Int, height: Int, pixels: IntArray): Entry? {
-        entries[textureName]?.let { return it }
+        entries[textureName]?.let {
+            it.animationOnly = false
+            return it
+        }
         if (width <= 0 || height <= 0 || pixels.size < width * height) return null
         val img = NativeImage(width, height, false)
         for (y in 0 until height) {

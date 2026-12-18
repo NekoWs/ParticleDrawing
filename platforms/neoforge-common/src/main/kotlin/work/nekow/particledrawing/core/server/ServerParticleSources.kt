@@ -41,7 +41,7 @@ internal object ServerParticleSources {
 
     private class Entry(
         val dimension: UUID, var recipe: ParticleRecipe, var anchor: RecipeAnchor, val burst: Boolean,
-        val synced: ServerSyncedRecipe?, val mode: ParticleRecipeMode, val replacement: Replacement?,
+        val synced: ServerSyncedRecipe?, val mode: ParticleRecipeMode, val replacement: Replacement?, val runtimeOwned: Boolean,
     ) {
         val curve = (recipe.seeds as? ProceduralSamples.Curve)?.sampling
         var warnedCurveLimit = false
@@ -54,8 +54,15 @@ internal object ServerParticleSources {
         var retireAt = retirement(recipe, burst)
 
         fun updated(next: ParticleRecipe) {
-            maxLifetime = if (maxLifetime == -1 || next.lifetime == -1) -1 else maxOf(maxLifetime, next.lifetime)
+            val previousTail = maxTail
             maxTail = maxOf(maxTail, RecipeRuntime.detachedTrailBudget(next))
+            if (!emitting) {
+                // stop 后不会再出生；已有粒子的 lifetime 是出生时确定的。
+                // 修改持续配方不能重启退场计时或让有限寿命的来源变成永久条目。
+                if (retireAt != Long.MAX_VALUE) retireAt += maxTail - previousTail
+                return
+            }
+            maxLifetime = if (maxLifetime == -1 || next.lifetime == -1) -1 else maxOf(maxLifetime, next.lifetime)
             val widened = retirement(next.copy(lifetime = maxLifetime), burst)
             retireAt = when {
                 widened == Long.MAX_VALUE -> Long.MAX_VALUE
@@ -63,6 +70,12 @@ internal object ServerParticleSources {
                 burst -> ticks + widened
                 else -> widened
             }
+        }
+
+        fun stopEmitting() {
+            if (!emitting) return
+            emitting = false
+            if (maxLifetime > 0) retireAt = ticks + maxLifetime + maxTail + 2L
         }
 
         /** 从启动算起，这个实例最晚在哪一刻不再需要保留；[Long.MAX_VALUE] = 不会自然结束。 */
@@ -78,6 +91,9 @@ internal object ServerParticleSources {
         }
     }
     private val entries = linkedMapOf<UUID, Entry>()
+    // 只在来源注册、首次 stop、删除时改变，避免高频 stop/批量绑定反复扫描 entries。
+    private var stoppedOnlyCount = 0
+    private var activeSyncedCount = 0
     private val logger = LogManager.getLogger("ParticleDrawing")
     private const val MAX_SOURCES = 1_000_000
 
@@ -112,8 +128,8 @@ internal object ServerParticleSources {
                 selector.validateFor(entry.recipe)
             }
         }
-        requireLocalized(entries.size <= MAX_SOURCES - batchSize ||
-            entries.count { (id, entry) -> id !in replacing && !isStoppedOnly(entry) } <= MAX_SOURCES - batchSize) {
+        requireLocalized(activeCount() <= MAX_SOURCES - batchSize ||
+            activeCount() - replacing.count { id -> entries[id]?.let { !isStoppedOnly(it) } == true } <= MAX_SOURCES - batchSize) {
             translation("error.recipe.active_limit", MAX_SOURCES)
         }
         if (synced) {
@@ -121,8 +137,10 @@ internal object ServerParticleSources {
             SyncedRecipe.validate(recipe)
             val available = SyncedRecipe.MAX_SOURCES - batchSize
             requireLocalized(
-                entries.size <= available ||
-                    entries.count { (id, entry) -> id !in replacing && entry.synced != null && !isStoppedOnly(entry) } <= available,
+                activeSyncedCount <= available ||
+                    activeSyncedCount - replacing.count { id ->
+                        entries[id]?.let { it.synced != null && !isStoppedOnly(it) } == true
+                    } <= available,
             ) {
                 translation("error.recipe.synced_sources", SyncedRecipe.MAX_SOURCES)
             }
@@ -131,8 +149,10 @@ internal object ServerParticleSources {
         return {
             val id = UUID.randomUUID()
             val serverRecipe = if (synced) ServerSyncedRecipe(id, level, frozen, burst) else null
-            val entry = Entry(ParticleUtils.dimensionUUID(level), frozen, anchor, burst, serverRecipe, mode, replacement)
+            val entry = Entry(ParticleUtils.dimensionUUID(level), frozen, anchor, burst, serverRecipe, mode, replacement, owner != null)
             entries[id] = entry
+            if (entry.synced != null) activeSyncedCount++
+            refreshSourceGauges()
             // owner 必须在首次 sync 之前登记，否则可见性过滤在首次下发时会被绕过。
             owner?.let { RuntimeServer.claimSourceOwner(id, it) }
             for (player in level.players()) sync(id, entry, player, ParticleUtils.dimensionUUID(player.level()), initial = true)
@@ -226,20 +246,20 @@ internal object ServerParticleSources {
         val e = entries[id] ?: return
         if (e.synced != null) {
             if (remove) {
-                entries.remove(id)
+                removeEntry(id)
                 e.synced.close()
+                refreshSourceGauges()
             } else {
-                e.emitting = false
+                stopEmitting(e)
                 e.synced.simulation.runtime.emitting = false
                 refreshSourceGauges()
             }
             return
         }
-        e.emitting = false
-        if (e.maxLifetime > 0) e.retireAt = e.ticks + e.maxLifetime + e.maxTail + 2L
+        stopEmitting(e)
         if (remove) {
             send(e, level, ParticleRecipePayload(id, RecipeOperation.REMOVE))
-            entries.remove(id)
+            removeEntry(id)
             refreshSourceGauges()
             return
         }
@@ -296,13 +316,29 @@ internal object ServerParticleSources {
     /** 已停止、仅在等待后续 clear/delete 发 REMOVE 的无限寿命来源。 */
     private fun isStoppedOnly(entry: Entry): Boolean = !entry.emitting && entry.maxLifetime <= 0 && entry.curve == null
 
+    private fun stopEmitting(entry: Entry) {
+        if (!entry.emitting) return
+        entry.stopEmitting()
+        if (isStoppedOnly(entry)) {
+            stoppedOnlyCount++
+            if (entry.synced != null) activeSyncedCount--
+        }
+    }
+
+    private fun removeEntry(id: UUID): Entry? {
+        val entry = entries.remove(id) ?: return null
+        if (isStoppedOnly(entry)) stoppedOnlyCount--
+        else if (entry.synced != null) activeSyncedCount--
+        return entry
+    }
+
     /** 活跃来源数（不含仅等清理的停止来源）。 */
-    internal fun activeCount(): Int = entries.values.count { !isStoppedOnly(it) }
+    internal fun activeCount(): Int = entries.size - stoppedOnlyCount
 
     /** 把活跃/待清理条目数写进 metrics，`/pdraw runtime metrics` 可看。 */
     private fun refreshSourceGauges() {
         RuntimeServer.metrics.gauge("global", "sources_active", activeCount().toLong())
-        RuntimeServer.metrics.gauge("global", "sources_stopped", entries.values.count(::isStoppedOnly).toLong())
+        RuntimeServer.metrics.gauge("global", "sources_stopped", stoppedOnlyCount.toLong())
     }
 
     /** 剩余可登记来源数；原子运行时按这个额度决定成员绑定多少。 */
@@ -317,7 +353,7 @@ internal object ServerParticleSources {
         if (e.synced != null || (e.burst && !initial) || e.dimension != dimension ||
             !e.emitting || (e.curve != null && e.ticks >= e.curve.duration)) return
         // 原子运行时的实例可见性：standard/synced 都要遵守，未登记的来源默认可发。
-        if (player.uuid in e.sent || !RuntimeServer.allowSourceSync(id, player)) return
+        if (player.uuid in e.sent || (e.runtimeOwned && !RuntimeServer.allowSourceSync(id, player))) return
         e.sent.add(player.uuid)
         val replacement = e.replacement
         LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(
@@ -383,7 +419,7 @@ internal object ServerParticleSources {
             }
         }
         for (id in expired) {
-            val e = entries.remove(id) ?: continue
+            val e = removeEntry(id) ?: continue
             if (e.synced != null) {
                 e.synced.close()
                 continue
@@ -397,7 +433,7 @@ internal object ServerParticleSources {
         // 否则 standard/instanced 来源会永久继续向该玩家同步更新。
         val playersByDimension = hashMapOf<UUID, Map<UUID, ServerPlayer>>()
         for ((id, e) in entries) {
-            if (e.synced != null || e.sent.isEmpty()) continue
+            if (e.synced != null || !e.runtimeOwned || e.sent.isEmpty()) continue
             if (!e.emitting) {
                 // 已停止，但仍保留 sent：后续 clear/delete 的 REMOVE 必须送达曾收到 START 的玩家。
                 continue
@@ -411,7 +447,11 @@ internal object ServerParticleSources {
                 RuntimeServer.metrics.increment("global", "visibility_revocations")
             }
         }
-        for (player in server.playerList.players) sync(player)
+        val recipientsByDimension = server.playerList.players.groupBy { ParticleUtils.dimensionUUID(it.level()) }
+        for ((id, e) in entries) {
+            if (e.synced != null || e.burst || !e.emitting) continue
+            for (player in recipientsByDimension[e.dimension].orEmpty()) sync(id, e, player, e.dimension)
+        }
     }
 
     internal fun revocationOperation(curve: Boolean, lifetime: Int): RecipeOperation =
@@ -431,10 +471,15 @@ internal object ServerParticleSources {
     }
 
     fun discard(dimension: UUID) {
-        entries.values.filter { it.dimension == dimension }.forEach { it.synced?.close() }
-        entries.entries.removeIf { it.value.dimension == dimension }
+        val removed = entries.filterValues { it.dimension == dimension }.keys
+        for (id in removed) removeEntry(id)?.synced?.close()
+        if (removed.isNotEmpty()) refreshSourceGauges()
     }
-    fun clear() = entries.clear()
+    fun clear() {
+        entries.clear()
+        stoppedOnlyCount = 0
+        activeSyncedCount = 0
+    }
 
     private fun requireMutable(entry: Entry) =
         requireLocalized(entry.mode != ParticleRecipeMode.GPU) { translation("error.recipe.gpu_immutable") }

@@ -52,7 +52,7 @@ internal class ResolvedVisual(
 
         fun of(visual: ParticleVisual?, scale: Float): ResolvedVisual {
             if (visual == null) return DEFAULT
-            val entry = visual.texture?.let { TextureCache.get(it) }
+            val entry = visual.texture?.let { TextureCache.getShared(it) }
             val uv = visual.toUvData(entry?.width ?: 0, entry?.height ?: 0)
             val spin = if (!visual.billboard) {
                 doubleArrayOf(visual.spinXDeg, visual.spinYDeg, visual.spinZDeg)

@@ -14,12 +14,18 @@ internal class InstructionTime {
     fun reset() { high = 0 }
 
     fun appendTo(out: MutableList<AnimInstruction>, ins: AnimInstruction, startMs: Long) {
-        val next = (startMs ushr 32).toInt()
+        setHigh(out, (startMs ushr 32).toInt())
+        out.add(ins.shiftStartMs(startMs.toInt() - ins.startMs))
+    }
+
+    /** 压缩后的全量快照必须与下一条实时追加使用相同的高位。 */
+    fun alignTo(out: MutableList<AnimInstruction>, source: InstructionTime) = setHigh(out, source.high)
+
+    private fun setHigh(out: MutableList<AnimInstruction>, next: Int) {
         if (next != high) {
             high = next
             out.add(AnimInstruction.Spin(TAG, Vec3(SIGNATURE, high.toDouble(), VERSION), 0.0))
         }
-        out.add(ins.shiftStartMs(startMs.toInt() - ins.startMs))
     }
 
     /** 返回 null 表示已消费时间标记。普通指令在接收时立即固定完整起点。 */

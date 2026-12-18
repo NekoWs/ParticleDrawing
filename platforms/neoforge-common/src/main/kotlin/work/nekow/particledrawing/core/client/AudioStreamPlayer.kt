@@ -156,7 +156,11 @@ class AudioStreamPlayer internal constructor(
         if (s == 0) return
         source = s
         sink.prepareSource(source, sampleRate, channels)
-        for (i in 0 until BUFFER_COUNT) buffers[i] = sink.createBuffer(chunkFrames, channels)
+        for (i in 0 until BUFFER_COUNT) {
+            val buffer = sink.createBuffer(chunkFrames, channels)
+            check(buffer != 0) { "OpenAL buffer allocation failed" }
+            buffers[i] = buffer
+        }
         // 重建 source（设备切换/音效重载）时解码器已经读到队列末尾了，新队列从那里接上
         queueStartFrame += playedFrames
         playedFrames = 0
@@ -169,17 +173,25 @@ class AudioStreamPlayer internal constructor(
         try {
             sink.stop(source)
             playedFrames += drainQueue()
-            for (i in 0 until BUFFER_COUNT) {
-                if (buffers[i] != 0) sink.deleteBuffer(buffers[i])
-                buffers[i] = 0
-                bufferFrames[i] = 0
-            }
+        } catch (_: Exception) {
+            // 设备丢失时无法读出队列；仍须逐个释放独立的缓冲和直接内存。
+        }
+        try {
             sink.deleteSource(source)
         } catch (_: Exception) {
-        } finally {
-            source = 0
-            queuedFrames = 0
         }
+        for (i in 0 until BUFFER_COUNT) {
+            val buffer = buffers[i]
+            buffers[i] = 0
+            bufferFrames[i] = 0
+            if (buffer == 0) continue
+            try {
+                sink.deleteBuffer(buffer)
+            } catch (_: Exception) {
+            }
+        }
+        source = 0
+        queuedFrames = 0
     }
 
     /** 清空队列；返回被丢掉的帧数（这些帧解码器已经读过了）。 */
@@ -329,13 +341,17 @@ internal class OpenAlSink : AudioSink {
 
     override fun createBuffer(maxFrames: Int, channels: Int): Int {
         val b = AL10.alGenBuffers()
+        if (b == 0) return 0
         staging[b] = MemoryUtil.memAlloc(maxFrames * channels * 2)
         return b
     }
 
     override fun deleteBuffer(buffer: Int) {
-        AL10.alDeleteBuffers(buffer)
-        MemoryUtil.memFree(staging.remove(buffer))
+        try {
+            AL10.alDeleteBuffers(buffer)
+        } finally {
+            MemoryUtil.memFree(staging.remove(buffer))
+        }
     }
 
     override fun upload(buffer: Int, pcm: ShortArray, frames: Int, sampleRate: Int, stereo: Boolean) {

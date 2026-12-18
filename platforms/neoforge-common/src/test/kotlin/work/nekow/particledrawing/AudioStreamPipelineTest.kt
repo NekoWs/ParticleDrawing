@@ -48,9 +48,12 @@ class AudioStreamPipelineTest {
         private var next = 1
         private var totalUploaded = 0
 
-        override fun hasContext(): Boolean = true
+        var contextAvailable = true
+        val liveSources = HashSet<Int>()
+        val liveBuffers = HashSet<Int>()
+        override fun hasContext(): Boolean = contextAvailable
 
-        override fun createSource(): Int = next++
+        override fun createSource(): Int = (next++).also { liveSources.add(it) }
 
         override fun prepareSource(source: Int, sampleRate: Int, channels: Int) {
             preparedRates.add(sampleRate)
@@ -58,15 +61,20 @@ class AudioStreamPipelineTest {
         }
 
         override fun deleteSource(source: Int) {
+            liveSources.remove(source)
             state.remove(source)
             queue.remove(source)
             done.remove(source)
+            inHead.remove(source)
+            check(contextAvailable) { "device lost" }
         }
 
-        override fun createBuffer(maxFrames: Int, channels: Int): Int = next++
+        override fun createBuffer(maxFrames: Int, channels: Int): Int = (next++).also { liveBuffers.add(it) }
 
         override fun deleteBuffer(buffer: Int) {
+            liveBuffers.remove(buffer)
             data.remove(buffer)
+            check(contextAvailable) { "device lost" }
         }
 
         override fun upload(buffer: Int, pcm: ShortArray, frames: Int, sampleRate: Int, stereo: Boolean) {
@@ -108,6 +116,7 @@ class AudioStreamPipelineTest {
 
         /** stop 把采样偏移归零，再 play 从队列头开始。 */
         override fun stop(source: Int) {
+            check(contextAvailable) { "device lost" }
             state[source] = STOPPED
             inHead[source] = 0
         }
@@ -165,6 +174,25 @@ class AudioStreamPipelineTest {
             const val PAUSED = 1
             const val STOPPED = 2
         }
+    }
+
+    @Test
+    fun deviceLossReleasesEveryBufferBeforeReopening() {
+        val h = Harness(44100, 2.0, 250)
+        repeat(20) {
+            h.player.update(true, 0.0, 1f, 0f, 1f)
+            assertEquals(1, h.sink.liveSources.size)
+            assertEquals(4, h.sink.liveBuffers.size)
+            h.sink.contextAvailable = false
+            h.player.update(true, null, 1f, 0f, 1f)
+            assertTrue(h.sink.liveSources.isEmpty())
+            assertTrue(h.sink.liveBuffers.isEmpty())
+            h.sink.contextAvailable = true
+        }
+        h.player.update(true, 0.0, 1f, 0f, 1f)
+        h.player.close()
+        assertTrue(h.sink.liveSources.isEmpty())
+        assertTrue(h.sink.liveBuffers.isEmpty())
     }
 
     private class Harness(private val rate: Int, seconds: Double, chunkMs: Int, channels: Int = 2) {

@@ -139,6 +139,55 @@ class RuntimeServicesTest {
     }
 
     @Test
+    fun `事件派发快照跳过已替换的订阅并在下一事件按新顺序调用`() {
+        val channel = EventChannel()
+        val order = mutableListOf<String>()
+        lateinit var replaced: UUID
+        channel.subscribe(EventFilter(), priority = 10) {
+            order += "first:${it.gameTick}"
+            if (it.gameTick == 1L) {
+                assertTrue(channel.unsubscribe(replaced))
+                // 公开入口每次生成随机 UUID；这里模拟身份碰撞以验证快照记的是原订阅对象。
+                val field = EventChannel::class.java.getDeclaredField("subscriptions").also { it.isAccessible = true }
+                @Suppress("UNCHECKED_CAST")
+                val live = field.get(channel) as MutableMap<UUID, EventSubscription>
+                live[replaced] = EventSubscription(replaced, EventFilter(), false, 5, "replacement", 100L) {
+                    order += "replacement:${it.gameTick}"
+                }
+                channel.emit(it.copy(gameTick = 2L))
+            }
+        }
+        replaced = requireNotNull(channel.subscribe(EventFilter()) { order += "replaced:${it.gameTick}" })
+        channel.subscribe(EventFilter()) { order += "last:${it.gameTick}" }
+
+        val report = channel.emit(event(WorldEventType.BLOCK_BREAK))
+        assertEquals(6, report.matched)
+        assertEquals(5, report.delivered)
+        assertEquals(1, report.queued)
+        assertEquals(listOf("first:1", "last:1", "first:2", "replacement:2", "last:2"), order)
+    }
+
+    @Test
+    fun `大量重入事件保留报告计数和错误顺序`() {
+        val channel = EventChannel()
+        val total = 4096
+        channel.subscribe(EventFilter(), priority = 10) {
+            if (it.gameTick == 1L) {
+                for (tick in 2..total) channel.emit(it.copy(gameTick = tick.toLong()))
+            }
+        }
+        channel.subscribe(EventFilter()) { throw IllegalStateException("error-${it.gameTick}") }
+        channel.subscribe(EventFilter(), once = true) {}
+
+        val report = channel.emit(event(WorldEventType.BLOCK_BREAK))
+        assertEquals(2 * total + 1, report.matched)
+        assertEquals(report.matched, report.delivered)
+        assertEquals(total - 1, report.queued)
+        assertEquals(1, report.removed)
+        assertEquals((1..total).map { "error-$it" }, report.errors.map { it.message })
+    }
+
+    @Test
     fun `事件条件表达式可读事件字段`() {
         val condition = CompiledCondition.compile("event.pos.y > 60 && event.pos.x >= 0")
         val input = RuntimeInputs.ofEvent(WorldEvent(WorldEventType.BLOCK_PLACE, overworld, 1, position = Vec3(1.0, 64.0, 2.0)))

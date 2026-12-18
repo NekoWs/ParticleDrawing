@@ -5,6 +5,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.phys.Vec3
+import org.joml.Quaterniond
+import org.joml.Vector3d
 import work.nekow.particledrawing.animation.morph.MorphRuntime
 import work.nekow.particledrawing.animation.morph.MorphSample
 import work.nekow.particledrawing.animation.morph.MorphSlot
@@ -27,6 +29,7 @@ import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.animation.program.finiteDurationMs
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ProgramCompletePayload
+import work.nekow.particledrawing.core.network.AnimationProgramCodecs
 import work.nekow.particledrawing.util.rotateAround
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -82,11 +85,11 @@ internal object ClientAnimationProgramManager {
 
     /** 指令槽位：首用快照。 */
     private class Slot(val ins: AnimInstruction, val startMs: Long) {
+        val duration = ins.finiteDurationMs()?.toLong() ?: Long.MAX_VALUE
         var applied = false
         var snapPathOffset: Vec3 = Vec3.ZERO          // 平移类：应用前组位移
         val rotation = RotationSlot()                 // 旋转类：角度累加账本
-        var rotationAxis: Vec3? = null                // 最近一次已应用的旋转轴
-        var rotationTotal: Double = 0.0               // 最近一次已应用的总角度
+        var stopMs = Long.MAX_VALUE
         val scale = ScaleLedger()                     // 缩放类：执行起点倍率账本
         var driftScale = 0f                           // MoveEach：本帧的「沿各自偏移方向」倍率
     }
@@ -114,6 +117,13 @@ internal object ClientAnimationProgramManager {
         val memberIds = particleIds.toHashSet()
         val slots = ArrayList<Slot>()
         val instructionTime = InstructionTime()
+        var nextActionMs = Long.MAX_VALUE
+        var completedDrift = 0f
+        var driftScale = 0f
+        // 补挂成员只需应用一次已经实际写入的有序旋转，无需保留所有 RotateOnce。
+        var orientation: Quaterniond? = null
+        var rotationScale = 1.0
+        val deltaRotation = Quaterniond()
         // 轴心
         var pivotFixed: Vec3 = Vec3.ZERO
         var pivotEntity: EntityBinding? = null
@@ -127,7 +137,6 @@ internal object ClientAnimationProgramManager {
         var recolor: Recolor? = null
         var fadeInStart = -1L; var fadeInDur = 0; var fadeInEase = EasingType.EASE_OUT
         var fadeOutStart = -1L; var fadeOutDur = 0; var fadeOutEase = EasingType.EASE_IN
-        var continuousFrozenMs: Long? = null
 
         // 实体注册表 / 变量 / 表达式
         val entityBindings = ArrayList<EntityBinding>()
@@ -141,6 +150,7 @@ internal object ClientAnimationProgramManager {
         /** 渲染循环复用：每颗粒子只查一次形变表，避免 position/yaw/pitch 各查一遍。 */
         val morphSample = MorphSample()
         var activeMorph: AnimInstruction.Morph? = null
+        var activeMorphStart = -1L
 
         /** 表达式自己的有限时长终点（程序相对毫秒）；-1 = 一直求值。 */
         var expressionEndMs: Long = -1L
@@ -276,27 +286,14 @@ internal object ClientAnimationProgramManager {
         val s = engine.snapshot(particleId) ?: return false
         val ratio = if (s.scale > 0f) s.height / s.scale else 1f
         val st = PState(s.r, s.g, s.b, s.a, s.scale, s.position.subtract(p.initialPivot), ratio)
-        for (slot in p.slots) {
-            val axis = slot.rotationAxis ?: continue
-            if (slot.rotationTotal != 0.0) {
-                st.rel = st.rel.rotateAround(axis, slot.rotationTotal)
-            }
+        p.orientation?.let { rotation ->
+            val v = rotation.transform(Vector3d(st.rel.x, st.rel.y, st.rel.z))
+            st.rel = Vec3(v.x, v.y, v.z).scale(p.rotationScale)
         }
         p.states[particleId] = st
         // 既有粒子从旧组改挂到新组：新程序接管后，旧程序不再写这颗粒子。
         for ((otherId, other) in programs) {
             if (otherId != p.animationId) other.states.remove(particleId)
-        }
-        // 组重着色进行到一半时补挂：从当前合成色继续到目标，不在出生帧硬跳满色。
-        p.recolor?.let { rc ->
-            val now = programNowMs(p)
-            val k = if (now == null) 0f else eased(rc.ease, progress(now - rc.startMs, rc.durationMs))
-            rc.from[particleId] = floatArrayOf(
-                lerp(s.r, rc.r, k),
-                lerp(s.g, rc.g, k),
-                lerp(s.b, rc.b, k),
-                lerp(s.a, rc.a, k),
-            )
         }
         return true
     }
@@ -312,20 +309,25 @@ internal object ClientAnimationProgramManager {
      */
     fun setVariable(programId: UUID, name: String, expr: String) {
         val p = programs[programId] ?: return
-        if (name !in p.vars && name.length > MAX_VAR_NAME_LENGTH) {
+        if (!acceptVariable(p, name)) return
+        val v = evaluateVar(p, name, expr) ?: return
+        val newName = name !in p.vars
+        // 立即赋值取消同名的渐变（后到的指令说了算）
+        p.varEases.remove(name)
+        p.vars[name] = v
+        if (p.expressionCode != null && (newName || p.compiled == null)) recompileExpression(p)
+    }
+
+    private fun acceptVariable(p: Program, name: String): Boolean {
+        if (name in p.vars) return true
+        if (name.length > MAX_VAR_NAME_LENGTH) {
             LOGGER.warn(
                 translation("log.program.variable_limit").resolve(),
                 name.length, MAX_VAR_NAME_LENGTH, name,
             )
-            return
+            return false
         }
-        val v = evaluateVar(p, name, expr) ?: return
-        val hadCode = p.expressionCode != null
-        // 立即赋值取消同名的渐变（后到的指令说了算）
-        p.varEases.remove(name)
-        p.vars[name] = v
-        // 变量名集合可能扩大：表达式指令的 externals 布局需随之重建
-        if (hadCode) recompileExpression(p) else prepareExpressionBuffers(p)
+        return p.vars.size < AnimationProgramCodecs.MAX_VARS
     }
 
     /** 变量公式使用当前变量和被动输入。失败时保留原值，并记录组和变量名。 */
@@ -416,6 +418,15 @@ internal object ClientAnimationProgramManager {
     private fun addInstruction(p: Program, ins: AnimInstruction) {
         val start = p.instructionTime.readStartMs(ins) ?: return
         if (ins is AnimInstruction.Expression) {
+            if (p.expressionCode == null) {
+                // 表达式接管后不会再执行几何指令，立即放掉旧形变点表和重着色状态。
+                p.slots.removeIf { !it.ins.appliesToExpression() }
+                p.slots.trimToSize()
+                p.morph = null
+                p.activeMorph = null
+                p.recolor = null
+            }
+            val unchanged = p.expressionCode == ins.code && p.compiled != null
             // 表达式唯一化：后到覆盖先到
             p.expressionCode = ins.code
             p.expressionLocal = ins.local
@@ -423,14 +434,13 @@ internal object ClientAnimationProgramManager {
             // 有限时长的表达式也算一笔账（到期即完成）；0 = 一直求值
             p.expressionEndMs = if (ins.durationMs > 0) p.expressionStartMs + ins.durationMs else -1L
             p.expressionFrameHeld = false
-            recompileExpression(p)
+            if (!unchanged) recompileExpression(p)
             return
         }
+        if (p.expressionCode != null && !ins.appliesToExpression()) return
         if (ins is AnimInstruction.BindPivot && ins.pivot is PivotRef.Movable) {
             // 可移动轴心：绑定一次，位置之后只走 ProgramAnchorPayload
             val ref = ins.pivot
-            p.movableAnchor = true
-            p.movableOrientLocal = ref.orient == Orient.VELOCITY
             p.anchorPos = ref.pos
             p.anchorPrev = ref.pos
             p.anchorVelocity = ref.velocity
@@ -441,8 +451,14 @@ internal object ClientAnimationProgramManager {
             val end = start + duration
             if (end > p.instructionEndMs) p.instructionEndMs = end
         }
+        // 补发中可能有保留完成时刻的零漂移，记账后不需要等待执行。
+        if (ins is AnimInstruction.MoveEach && ins.offsetScale == 0f) return
         p.slots.add(Slot(ins, start))
+        p.nextActionMs = minOf(p.nextActionMs, start)
     }
+
+    private fun AnimInstruction.appliesToExpression() =
+        this is AnimInstruction.BindPivot || this is AnimInstruction.FadeIn || this is AnimInstruction.FadeOut
 
     /**
      * 账本走完时向服务端上报一次（多给 1 tick 余量，等桥接粒子的插值端点收尾）。
@@ -464,15 +480,16 @@ internal object ClientAnimationProgramManager {
      * 本轮账本的终点：必须在 [applyVarEases] 之前取，这一 tick 恰好结束的缓动还在表里。
      */
     private fun ledgerEndMs(p: Program, now: Long): Long {
-        val easeEnds = p.varEases.values.map { ease ->
-            if (ease.startMs >= 0L) ease.startMs + ease.durationMs else now + ease.durationMs
+        var easeEnd = p.completedVarEndMs
+        for (ease in p.varEases.values) {
+            easeEnd = maxOf(easeEnd, (if (ease.startMs >= 0L) ease.startMs else now) + ease.durationMs)
         }
         return completionLedgerEndMs(
             instructionEndMs = p.instructionEndMs,
             expressionMode = p.expressionCode != null,
             expressionEndMs = p.expressionEndMs,
-            varEaseEnds = easeEnds,
-            completedVarEndMs = p.completedVarEndMs,
+            varEaseEnds = emptyList(),
+            completedVarEndMs = easeEnd,
         )
     }
 
@@ -499,7 +516,9 @@ internal object ClientAnimationProgramManager {
      */
     fun setVariableEased(programId: UUID, name: String, expr: String, durationMs: Int, easing: EasingType) {
         val p = programs[programId] ?: return
+        if (!acceptVariable(p, name)) return
         val target = evaluateVar(p, name, expr) ?: return
+        val newName = name !in p.vars
         if (durationMs <= 0) {
             p.varEases.remove(name)
             p.vars[name] = target
@@ -511,7 +530,7 @@ internal object ClientAnimationProgramManager {
             p.varEases[name] = VarEase(from, target, durationMs, easing)
         }
         // 变量名集合可能扩大：表达式指令的 externals 布局需随之重建
-        if (p.expressionCode != null) recompileExpression(p) else prepareExpressionBuffers(p)
+        if (p.expressionCode != null && (newName || p.compiled == null)) recompileExpression(p)
     }
 
     /**
@@ -557,6 +576,12 @@ internal object ClientAnimationProgramManager {
      * 速度按相邻 tick 位置差分，首 tick 与闪现后为 0。
      */
     private fun refreshInputs(p: Program) {
+        if (p.requiredKeys.isEmpty()) {
+            p.latestInputs = p.vars
+            p.sampledEntities.clear()
+            p.missStreak = 0
+            return
+        }
         val values = sampleInputs(p, p.extNames.asList(), p.requiredKeys)
         p.latestInputs = if (values.isEmpty()) p.vars.toMap() else values + p.vars
         val missing = p.sampledEntities.filterValues { it == null }.keys
@@ -639,6 +664,7 @@ internal object ClientAnimationProgramManager {
     /** 由本地玩家 game tick 事件调用。 */
     @JvmStatic
     fun tick() {
+        if (programs.isEmpty()) return
         val level = Minecraft.getInstance().level ?: return
         val engine = ClientParticleEngine.instance() ?: return
         val nowClient = level.gameTime
@@ -646,7 +672,7 @@ internal object ClientAnimationProgramManager {
         // 巡检：程序控的粒子全没了（成员寿命到期、被别的路径销毁）就把程序也收掉
         if (++pruneCounter % PRUNE_INTERVAL_TICKS == 0) pruneDeadPrograms(engine)
 
-        for ((programId, p) in programs.toList()) {
+        for (p in programs.values) {
             // 统一到「程序相对毫秒」域：clientGameTime + anchorOffset ≈ 服务端绝对 gameTime，
             // 再减程序起点、×50 得相对毫秒。指令 startMs 与公式变量 t 都落在该域。
             val now = programElapsedMs(nowClient, p.anchorOffset, p.startAnchor)
@@ -655,6 +681,7 @@ internal object ClientAnimationProgramManager {
             // 先推进变量渐变、再形成表达式输入快照，否则公式读到的是上一 tick 的旧值
             applyVarEases(p, now)
             refreshInputs(p)
+            if (now >= p.nextActionMs) advanceSlots(p, now)
 
             if (p.expressionCode != null) {
                 expressionFrame(p, engine, now)
@@ -668,12 +695,6 @@ internal object ClientAnimationProgramManager {
 
     private fun expressionFrame(p: Program, engine: ClientParticleEngine, now: Long) {
         val cf = p.compiled ?: return
-        // 公式接管几何输出，锚点和透明度仍按组时间线执行。
-        for (slot in p.slots) {
-            if (slot.ins is AnimInstruction.BindPivot || slot.ins is AnimInstruction.FadeIn || slot.ins is AnimInstruction.FadeOut) {
-                applySlot(p, slot, now)
-            }
-        }
         val pivot = if (p.expressionLocal) resolvePivot(p) else null
         if (p.expressionLocal && pivot == null) {
             if (!p.anchorHidden) {
@@ -732,25 +753,15 @@ internal object ClientAnimationProgramManager {
     }
 
     /** 应用最新到点的形变指令，同一时刻调用多次时采用最后一条。 */
-    private fun ensureMorph(p: Program, engine: ClientParticleEngine, now: Long) {
-        var latest: AnimInstruction.Morph? = null
-        var latestStart = -1L
-        for (slot in p.slots) {
-            val candidate = slot.ins as? AnimInstruction.Morph ?: continue
-            if (slot.startMs in latestStart..now) {
-                latest = candidate
-                latestStart = slot.startMs
-            }
-        }
-        val ins = latest ?: return
-        if (p.activeMorph === ins) return
+    private fun ensureMorph(p: Program, engine: ClientParticleEngine) {
+        val ins = p.activeMorph ?: return
 
         val particles = p.particleIds.mapIndexedNotNull { index, id ->
             if (id !in p.states) return@mapIndexedNotNull null
             engine.morphParticle(id, index, p.morph?.velocityOf(id) ?: CoreVec3.ZERO)
         }
         if (particles.isEmpty()) return
-        p.activeMorph = ins
+        p.activeMorph = null
 
         try {
             // 局域形变以组锚点为原点；锚点每 tick 重新解析，组移动时目标跟着平移。
@@ -773,12 +784,10 @@ internal object ClientAnimationProgramManager {
     }
 
     private fun sugarFrame(p: Program, engine: ClientParticleEngine, now: Long) {
-        for (slot in p.slots) applySlot(p, slot, now)
         val pivot = resolvePivot(p) ?: return
 
         // 逐成员各自方向的漂移倍率：多条 MoveEach 叠加
-        var driftScale = 0f
-        for (slot in p.slots) driftScale += slot.driftScale
+        val driftScale = p.driftScale
 
         val fadeIn = fadeFactor(p.fadeInStart, p.fadeInDur, p.fadeInEase, now, default = 1f)
         val fadeOut = fadeFactor(p.fadeOutStart, p.fadeOutDur, p.fadeOutEase, now, default = 0f)
@@ -789,7 +798,7 @@ internal object ClientAnimationProgramManager {
         val anchorSnap = p.anchorSnapPending
         p.anchorSnapPending = false
 
-        ensureMorph(p, engine, now)
+        ensureMorph(p, engine)
         val morph = p.morph
         try {
             morph?.tick(1.0)
@@ -801,11 +810,10 @@ internal object ClientAnimationProgramManager {
         for ((uuid, st) in p.states) {
             val r: Float; val g: Float; val b: Float; val aBase: Float
             if (rc != null) {
-                val from = rc.from[uuid]
-                if (from != null) {
-                    r = lerp(from[0], rc.r, kR); g = lerp(from[1], rc.g, kR)
-                    b = lerp(from[2], rc.b, kR); aBase = lerp(from[3], rc.a, kR)
-                } else { r = st.baseR; g = st.baseG; b = st.baseB; aBase = st.baseA }
+                r = lerp(st.baseR * rc.weight + rc.fromR, rc.r, kR)
+                g = lerp(st.baseG * rc.weight + rc.fromG, rc.g, kR)
+                b = lerp(st.baseB * rc.weight + rc.fromB, rc.b, kR)
+                aBase = lerp(st.baseA * rc.weight + rc.fromA, rc.a, kR)
             } else { r = st.baseR; g = st.baseG; b = st.baseB; aBase = st.baseA }
 
             val alpha = (aBase * fadeIn * (1f - fadeOut)).coerceIn(0f, 1f)
@@ -833,11 +841,11 @@ internal object ClientAnimationProgramManager {
         }
     }
 
-    /** 组级重着色的首用快照与目标。 */
+    /** 起色 = 出生颜色 × weight + from。重定向与补挂均无需分配逐成员色表。 */
     private class Recolor(
         val startMs: Long, val durationMs: Int, val ease: EasingType,
         val r: Float, val g: Float, val b: Float, val a: Float,
-        val from: MutableMap<UUID, FloatArray>,
+        val weight: Float, val fromR: Float, val fromG: Float, val fromB: Float, val fromA: Float,
     )
 
     private fun resolvePivot(p: Program): PivotFrame? {
@@ -850,6 +858,94 @@ internal object ClientAnimationProgramManager {
         val ch = p.pivotEntity ?: return PivotFrame(p.pivotFixed, Vec3.ZERO, 0f, 0f, false)
         val e = findEntity(ch.uuid) ?: return null
         return PivotFrame(e.position(), p.pivotEntityOffset, e.yRot, e.xRot, p.pivotEntityLocal)
+    }
+
+    /**
+     * 先按原顺序捕获起点，再原地移除已由组状态接管的槽位。
+     * 同一通道的后一段捕获完起点后，前一段不再影响输出。未到点的预约保留顺序。
+     */
+    private fun advanceSlots(p: Program, now: Long) {
+        val slots = p.slots
+        var stop = Long.MAX_VALUE
+        var path = -1
+        var scale = -1
+        var pulse = -1
+        var fadeIn = -1
+        var fadeOut = -1
+        var pivot = -1
+        var color = -1
+        for (i in slots.indices.reversed()) {
+            val slot = slots[i]
+            if (slot.ins is AnimInstruction.Spin || slot.ins is AnimInstruction.Pulse) {
+                slot.stopMs = minOf(slot.stopMs, stop)
+            }
+            if (slot.startMs > now) continue
+            when (slot.ins) {
+                is AnimInstruction.StopContinuous -> stop = minOf(stop, slot.startMs)
+                is AnimInstruction.Translate, is AnimInstruction.MovePath -> if (path < 0) path = i
+                is AnimInstruction.ScaleBy, is AnimInstruction.ScaleTo -> if (scale < 0) scale = i
+                is AnimInstruction.Pulse -> if (pulse < 0 && slot.startMs <= slot.stopMs) pulse = i
+                is AnimInstruction.FadeIn -> if (fadeIn < 0) fadeIn = i
+                is AnimInstruction.FadeOut -> if (fadeOut < 0) fadeOut = i
+                is AnimInstruction.BindPivot -> if (pivot < 0) pivot = i
+                is AnimInstruction.Recolor -> if (color < 0) color = i
+                else -> Unit
+            }
+        }
+        var activeDrift = 0f
+        var count = 0
+        var spinIndex = -1
+        var next = Long.MAX_VALUE
+        for (i in slots.indices) {
+            val slot = slots[i]
+            val ins = slot.ins
+            val start = slot.startMs
+            val future = start > now
+            if (start > slot.stopMs) continue
+            if (!future) applySlot(p, slot, now)
+            val running = !future && now - start < slot.duration
+            val keep = when (ins) {
+                is AnimInstruction.FadeIn -> future && i > fadeIn
+                is AnimInstruction.FadeOut -> future && i > fadeOut
+                is AnimInstruction.BindPivot -> future && i > pivot
+                is AnimInstruction.Recolor -> future && i > color
+                is AnimInstruction.Translate, is AnimInstruction.MovePath -> i >= path && (future || running)
+                is AnimInstruction.ScaleBy, is AnimInstruction.ScaleTo -> i >= scale && (future || running)
+                is AnimInstruction.RotateOnce -> future || running
+                is AnimInstruction.Pulse -> i >= pulse && (future || running && now < slot.stopMs)
+                is AnimInstruction.Spin -> now < slot.stopMs && ins.radiansPerMs != 0.0
+                is AnimInstruction.MoveEach -> {
+                    if (running) activeDrift += slot.driftScale
+                    else if (!future) p.completedDrift += slot.driftScale
+                    future || running
+                }
+                else -> future
+            }
+            // 同轴连续自转的既有相位已经写入粒子和补挂旋转。从本刻起只需要合成角速度。
+            if (ins is AnimInstruction.StopContinuous || ins is AnimInstruction.RotateOnce) spinIndex = -1
+            if (ins is AnimInstruction.Spin && keep) {
+                if (!future && spinIndex >= 0) {
+                    val previous = slots[spinIndex].ins as AnimInstruction.Spin
+                    if (ins.axis == previous.axis) {
+                        slots[spinIndex] = Slot(ins.copy(radiansPerMs = previous.radiansPerMs + ins.radiansPerMs), now)
+                        continue
+                    }
+                }
+                spinIndex = if (future) -1 else count
+            }
+            if (keep) {
+                if (count != i) slots[count] = slot
+                count++
+                next = minOf(next, start)
+            }
+        }
+        p.driftScale = p.completedDrift + activeDrift
+        p.nextActionMs = next
+        val oldSize = slots.size
+        if (count < oldSize) {
+            slots.subList(count, oldSize).clear()
+            if (oldSize >= 256 && count < oldSize / 4) slots.trimToSize()
+        }
     }
 
     private fun applySlot(p: Program, slot: Slot, now: Long) {
@@ -868,8 +964,10 @@ internal object ClientAnimationProgramManager {
         val local = now - start
 
         when (ins) {
-            // 编队变换是组级行为，在 sugarFrame 里统一推进，这里不做逐粒子处理。
-            is AnimInstruction.Morph -> Unit
+            is AnimInstruction.Morph -> if (start >= p.activeMorphStart) {
+                p.activeMorphStart = start
+                p.activeMorph = ins
+            }
             is AnimInstruction.BindPivot -> when (val ref = ins.pivot) {
                 is PivotRef.Fixed -> {
                     p.pivotFixed = ref.pos; p.pivotEntity = null
@@ -882,20 +980,24 @@ internal object ClientAnimationProgramManager {
                     p.pivotEntityLocal = ref.local
                     p.movableAnchor = false
                 }
-                // 可移动轴心：绑定状态在 addInstruction 里就位，位置只走 ProgramAnchorPayload
-                is PivotRef.Movable -> Unit
+                is PivotRef.Movable -> {
+                    p.movableAnchor = true
+                    p.movableOrientLocal = ref.orient == Orient.VELOCITY
+                }
             }
 
             is AnimInstruction.FadeIn -> { p.fadeInStart = start; p.fadeInDur = ins.durationMs; p.fadeInEase = ins.easing }
             is AnimInstruction.FadeOut -> { p.fadeOutStart = start; p.fadeOutDur = ins.durationMs; p.fadeOutEase = ins.easing }
 
             is AnimInstruction.Recolor -> {
-                if (p.recolor == null) {
-                    p.recolor = Recolor(start, ins.durationMs, ins.easing,
-                        ins.r, ins.g, ins.b, ins.a,
-                        p.states.mapValuesTo(HashMap()) {
-                            floatArrayOf(it.value.baseR, it.value.baseG, it.value.baseB, it.value.baseA)
-                        })
+                val old = p.recolor
+                p.recolor = if (old == null) {
+                    Recolor(start, ins.durationMs, ins.easing, ins.r, ins.g, ins.b, ins.a, 1f, 0f, 0f, 0f, 0f)
+                } else {
+                    val k = eased(old.ease, progress(now - old.startMs, old.durationMs))
+                    Recolor(start, ins.durationMs, ins.easing, ins.r, ins.g, ins.b, ins.a, old.weight * (1f - k),
+                        lerp(old.fromR, old.r, k), lerp(old.fromG, old.g, k),
+                        lerp(old.fromB, old.b, k), lerp(old.fromA, old.a, k))
                 }
             }
 
@@ -921,16 +1023,18 @@ internal object ClientAnimationProgramManager {
             }
 
             is AnimInstruction.Spin -> {
-                val effective = if (p.continuousFrozenMs != null)
-                    (p.continuousFrozenMs!! - start).coerceAtLeast(0)
-                else (now - start).coerceAtLeast(0)
+                val effective = minOf(now, slot.stopMs) - start
                 applyRotation(p, slot, ins.axis, ins.radiansPerMs * effective.toDouble())
             }
 
             is AnimInstruction.Pulse -> {
-                if (p.continuousFrozenMs != null) return
                 val half = ins.halfPeriodMs.coerceAtLeast(1)
-                val phase = (local % (half * 2L)).toFloat() / half
+                val elapsed = minOf(now, slot.stopMs) - start
+                if (ins.cycles >= 0 && elapsed / (half * 2L) >= ins.cycles) {
+                    p.pulseMul = 1f
+                    return
+                }
+                val phase = (elapsed % (half * 2L)).toFloat() / half
                 val tri = if (phase <= 1f) phase else 2f - phase
                 p.pulseMul = 1f + (ins.peakRatio - 1f) * tri
             }
@@ -940,8 +1044,7 @@ internal object ClientAnimationProgramManager {
                 p.pathOffset = slot.snapPathOffset.add(samplePath(ins.points, k).subtract(ins.points.first()))
             }
 
-            is AnimInstruction.StopContinuous ->
-                if (p.continuousFrozenMs == null || p.continuousFrozenMs!! > now) p.continuousFrozenMs = now
+            is AnimInstruction.StopContinuous -> Unit // 已在反向扫描时分配给此前的持续动作
 
             is AnimInstruction.MoveEach -> {
                 slot.driftScale = ins.offsetScale * eased(ins.easing, progress(local, ins.durationMs))
@@ -956,11 +1059,12 @@ internal object ClientAnimationProgramManager {
      * 多条旋转指令因此互相叠加。
      */
     private fun applyRotation(p: Program, slot: Slot, axis: Vec3, angleTotal: Double) {
-        val nAxis = axis.normalize()
-        slot.rotationAxis = nAxis
-        slot.rotationTotal = angleTotal
         val delta = slot.rotation.take(angleTotal)
         if (delta == 0.0) return
+        val nAxis = axis.normalize()
+        val orientation = p.orientation ?: Quaterniond().also { p.orientation = it }
+        if (nAxis == Vec3.ZERO) p.rotationScale *= kotlin.math.cos(delta)
+        else orientation.premul(p.deltaRotation.rotationAxis(delta, nAxis.x, nAxis.y, nAxis.z)).normalize()
         for (st in p.states.values) st.rel = st.rel.rotateAround(nAxis, delta)
     }
 
