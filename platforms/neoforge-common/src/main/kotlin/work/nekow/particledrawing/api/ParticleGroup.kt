@@ -15,6 +15,8 @@ import work.nekow.particledrawing.core.network.AnimationProgramAppendPayload
 import work.nekow.particledrawing.core.network.AnimationProgramCodecs
 import work.nekow.particledrawing.core.network.AnimationProgramPayload
 import work.nekow.particledrawing.core.network.ProgramAnchorPayload
+import work.nekow.particledrawing.core.network.SetProgramVarEasePayload
+import work.nekow.particledrawing.core.network.SetProgramVarPayload
 import work.nekow.particledrawing.core.server.ServerExitCompletion
 import work.nekow.particledrawing.core.server.ServerProgramDelivery
 import work.nekow.particledrawing.core.server.ServerProgramCompletion
@@ -167,6 +169,12 @@ class ParticleGroup(
 
     /** 是否已经绑定过可移动轴心（[updateAnchor] 的前置条件）。 */
     private var movableAnchor = false
+    private var lastAnchor: ProgramAnchorPayload? = null
+    private var liveUpdates: ProgramUpdates? = null
+
+    private fun sendUpdate(payload: net.minecraft.network.protocol.common.custom.CustomPacketPayload) {
+        ServerProgramDelivery.sendAppendToSent(id, manager.getPlayers()) { LoaderPlatform.sendToPlayer(it, payload) }
+    }
 
     /** 时间轴里最晚的「有限指令结束时刻」（程序相对毫秒）；-1 = 没有有限指令。 */
     private var timelineEndMs: Long = -1L
@@ -181,7 +189,7 @@ class ParticleGroup(
     private var expressionEndMs: Long = -1L
 
     /** 表达式指令在程序时间轴上的起点（毫秒）；阶段句柄用它与当前程序时间求差。 */
-    private var expressionStartProgramMs: Int? = null
+    private var expressionStartProgramMs: Long? = null
 
     /** 游标 → 程序时刻的换算（增量追加按「从现在起」读）。 */
     private val clock = GroupClock()
@@ -320,6 +328,7 @@ class ParticleGroup(
             is Anchor.Movable -> {
                 pivot = anchor.pos
                 movableAnchor = true
+                lastAnchor = null
                 emit(AnimInstruction.BindPivot(cursorNow(), PivotRef.Movable(anchor.pos, anchor.velocity, anchor.orient)))
             }
             is Anchor.Entity -> throw LocalizedArgumentException(
@@ -345,14 +354,12 @@ class ParticleGroup(
             translation("error.group.movable_anchor")
         }
         pivot = current
-        for (player in manager.getPlayers()) {
-            LoaderPlatform.sendToPlayer(player, ProgramAnchorPayload(
-                id,
-                previous.x, previous.y, previous.z,
-                current.x, current.y, current.z,
-                velocity.x, velocity.y, velocity.z,
-            ))
-        }
+        val update = ProgramAnchorPayload(
+            id, previous.x, previous.y, previous.z, current.x, current.y, current.z,
+            velocity.x, velocity.y, velocity.z,
+        )
+        lastAnchor = update
+        sendUpdate(update)
         return this
     }
 
@@ -428,7 +435,7 @@ class ParticleGroup(
         return this
     }
 
-    /** 账本变动（追加有限指令、变量缓动重定向、立即赋值取消缓动）后重排兜底时刻，旧兜底按版本失效。 */
+    /** 账本变动（追加有限指令、变量缓动重定向、立即赋值取消缓动）后替换兜底任务。 */
     private fun ledgerChanged() {
         ServerProgramCompletion.rescheduleFallback(id, fallbackTicks())
     }
@@ -461,7 +468,7 @@ class ParticleGroup(
         var ticks = -1
         val instructionEnd = instructionLedgerEndMs()
         if (instructionEnd >= 0L) {
-            ticks = clock.ticksFromNow(instructionEnd.toInt(), now).coerceAtLeast(0)
+            ticks = clock.ticksFromNow(instructionEnd, now)
         }
         for (deadline in varEaseEndTicks.values) {
             val remaining = (deadline - now).toInt()
@@ -486,6 +493,9 @@ class ParticleGroup(
         expressionStartProgramMs = null
         expressionMode = false
         varEaseEndTicks.clear()
+        liveUpdates = null
+        lastAnchor = null
+        movableAnchor = false
         readableParameterNames.clear()
         readableParameters.clear()
         clock.reset()
@@ -516,14 +526,14 @@ class ParticleGroup(
      * 录制一条指令并立即下发，返回它在程序时刻轴上的位置（供定时销毁对齐）。
      * 时刻在发送时才按当前会话换算，尚未发送的指令不会被提前换算。
      */
-    private fun emit(ins: AnimInstruction): Int {
+    private fun emit(ins: AnimInstruction): Long {
         val now = manager.level.gameTime
         if (!armed) clock.onProgramStart(now)
-        val at = clock.programTime(ins.startMs, now)
+        val at = clock.programTimeLong(ins.startMs, now)
         // 记下账本末端（完成信号与 retire 的兜底时刻靠它）：
         // 表达式走自己的到期时刻，其它有限指令记进 timelineEndMs
         if (ins is AnimInstruction.Expression) {
-            val next = if (ins.durationMs > 0) at.toLong() + ins.durationMs else -1L
+            val next = if (ins.durationMs > 0) at + ins.durationMs else -1L
             if (next != expressionEndMs) {
                 expressionEndMs = next
                 // 账本末端变化：retire/onComplete 的兜底必须重排，否则追加表达式会按旧末端提前收组。
@@ -531,7 +541,7 @@ class ParticleGroup(
             }
         } else {
             ins.finiteDurationMs()?.let { duration ->
-                val end = at.toLong() + duration
+                val end = at + duration
                 if (end > timelineEndMs) {
                     timelineEndMs = end
                     ledgerChanged()
@@ -607,6 +617,8 @@ class ParticleGroup(
         )
         val rest = deliveredInstructions.subList(head.size, deliveredInstructions.size)
         if (rest.isNotEmpty()) sendAppends(rest, listOf(player))
+        lastAnchor?.let { LoaderPlatform.sendToPlayer(player, it) }
+        liveUpdates?.replay(id, manager.level.gameTime) { LoaderPlatform.sendToPlayer(player, it) }
     }
 
     /** 追加指令：按单包上限拆段后下发。 */
@@ -619,7 +631,7 @@ class ParticleGroup(
     }
 
     /** 排一次组销毁：把程序时刻换算成「从此刻起」的 tick 数，避免把销毁推后一整段已运行时长。 */
-    private fun scheduleDestroy(programTimeMs: Int) {
+    private fun scheduleDestroy(programTimeMs: Long) {
         AnimationScheduler.scheduleOwned(manager.dimensionId, clock.ticksFromNow(programTimeMs, manager.level.gameTime), id) {
             if (ServerExitCompletion.isShrinking(id)) return@scheduleOwned
             manager.getEngine().destroyGroup(id, manager.getPlayers())
@@ -650,7 +662,7 @@ class ParticleGroup(
      */
     fun fadeOut(durationTicks: Int, removeAfter: Boolean = true, easing: EasingType = EasingType.EASE_IN): ParticleGroup {
         val at = emit(AnimInstruction.FadeOut(cursorMs, durationTicks * 50, easing))
-        if (removeAfter) scheduleDestroy(at + durationTicks * 50 + 250)
+        if (removeAfter) scheduleDestroy(at + durationTicks * 50L + 250)
         return this
     }
 
@@ -670,7 +682,7 @@ class ParticleGroup(
      * @param ticks 从当前时刻起再等多少 tick 销毁（增量追加时同 [delay]，读作「从现在起」）
      */
     fun destroyAfter(ticks: Int): ParticleGroup {
-        scheduleDestroy(clock.programTime(cursorMs, manager.level.gameTime) + ticks * 50)
+        scheduleDestroy(clock.programTimeLong(cursorMs, manager.level.gameTime) + ticks * 50L)
         return this
     }
 
@@ -978,13 +990,13 @@ class ParticleGroup(
         requireLocalized(name !in entityBindings) { translation("error.group.variable_handle_conflict", name) }
         if (name !in vars) validateProgramDeclarations(entityBindings.size, vars.size + 1)
         vars[name] = value
+        liveUpdates?.clear(name)
+        if (varEaseEndTicks.remove(name) != null) ledgerChanged()
         if (armed) {
             // 已下发：走增量变量通道；全量重发会把程序时间轴重置成 0 并二次叠加变换。
             commandAppends?.let(::sendCommandAppends)
             val literal = numberLiteral(value)
-            for (player in manager.getPlayers()) {
-                LoaderPlatform.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, literal))
-            }
+            sendUpdate(SetProgramVarPayload(id, name, literal))
         }
         return this
     }
@@ -1050,11 +1062,10 @@ class ParticleGroup(
     fun setVariableLive(name: String, value: String) {
         commandAppends?.let(::sendCommandAppends)
         validateFormula(value)
-        varEaseEndTicks.remove(name)
-        ledgerChanged()
-        for (player in manager.getPlayers()) {
-            LoaderPlatform.sendToPlayer(player, work.nekow.particledrawing.core.network.SetProgramVarPayload(id, name, value))
-        }
+        if (varEaseEndTicks.remove(name) != null) ledgerChanged()
+        val updates = liveUpdates ?: ProgramUpdates().also { liveUpdates = it }
+        updates.record(name, value, manager.level.gameTime, vars[name])
+        sendUpdate(SetProgramVarPayload(id, name, value))
     }
 
     /**
@@ -1077,20 +1088,18 @@ class ParticleGroup(
         requireLocalized(ticks >= 0) { translation("error.group.variable_duration") }
         validateFormula(value)
         // 账本：同名重定向直接替换旧终点；0 tick 等于立即赋值，不留终点
-        if (ticks > 0) {
+        val wasEasing = if (ticks > 0) {
             varEaseEndTicks[name] = manager.level.gameTime + ticks
+            true
         } else {
-            varEaseEndTicks.remove(name)
+            varEaseEndTicks.remove(name) != null
         }
-        // 重定向与取消都要重排兜底，旧任务按版本失效，否则会按老时刻提前收走这个组
-        ledgerChanged()
+        // 重定向与取消都要替换兜底，否则会按老时刻提前收走这个组。
+        if (wasEasing) ledgerChanged()
         commandAppends?.let(::sendCommandAppends)
-        val payload = work.nekow.particledrawing.core.network.SetProgramVarEasePayload(
-            id, name, value, ticks * 50, easing,
-        )
-        for (player in manager.getPlayers()) {
-            LoaderPlatform.sendToPlayer(player, payload)
-        }
+        val updates = liveUpdates ?: ProgramUpdates().also { liveUpdates = it }
+        updates.record(name, value, manager.level.gameTime, vars[name], ticks, easing)
+        sendUpdate(SetProgramVarEasePayload(id, name, value, (ticks * 50L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), easing))
         return this
     }
 

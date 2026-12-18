@@ -358,10 +358,10 @@ internal object ServerParticleSources {
             if (synced == null) {
                 if (curve != null) continue
                 // 无限寿命来源 stop 后必须保留 entry 供后续 remove 清理客户端粒子；
-                // 该维度已无在线玩家时客户端状态已卸载，可以安全回收。
+                // 最后一名实际接收者已经离开后，即使维度里还有其他玩家，也不再有尾粒子可清理。
                 if (!e.emitting && e.maxLifetime <= 0) {
                     val level = levelsByDimension[e.dimension]
-                    if (level == null || level.players().isEmpty()) {
+                    if (level == null || e.sent.isEmpty() || level.players().isEmpty()) {
                         expired += id
                         continue
                     }
@@ -392,7 +392,8 @@ internal object ServerParticleSources {
             val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
             send(e, level, ParticleRecipePayload(id, operation))
         }
-        // 运行时可见性：已经下发过的玩家如果不再满足策略，要撤销（发 STOP 并移出 sent），
+        if (expired.isNotEmpty()) refreshSourceGauges()
+        // 运行时可见性：已经下发过的玩家如果不再满足策略，要撤销并移出 sent，
         // 否则 standard/instanced 来源会永久继续向该玩家同步更新。
         val playersByDimension = hashMapOf<UUID, Map<UUID, ServerPlayer>>()
         for ((id, e) in entries) {
@@ -404,13 +405,17 @@ internal object ServerParticleSources {
             val level = levelsByDimension[e.dimension] ?: continue
             val online = playersByDimension.getOrPut(e.dimension) { level.players().associateBy { it.uuid } }
             revokeHidden(e.sent, online, { RuntimeServer.allowSourceSync(id, it) }) { player ->
-                val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
+                // 无限寿命的尾粒子不会自行退出，移出 sent 前必须一并清理。
+                val operation = revocationOperation(e.curve != null, e.maxLifetime)
                 LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, operation))
                 RuntimeServer.metrics.increment("global", "visibility_revocations")
             }
         }
         for (player in server.playerList.players) sync(player)
     }
+
+    internal fun revocationOperation(curve: Boolean, lifetime: Int): RecipeOperation =
+        if (curve || lifetime <= 0) RecipeOperation.REMOVE else RecipeOperation.STOP
 
     /** 跨维度与离线记录由玩家事件清理。这里只撤销仍在线且不再可见的来源。 */
     internal inline fun <P : Any> revokeHidden(

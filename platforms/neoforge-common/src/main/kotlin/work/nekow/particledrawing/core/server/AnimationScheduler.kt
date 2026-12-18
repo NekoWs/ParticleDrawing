@@ -19,7 +19,11 @@ object AnimationScheduler {
     )
 
     private var nextOrder = 0L
-    private val queue = java.util.PriorityQueue(compareBy<Task> { it.dueTick }.thenBy { it.order })
+    // 按序号区分同刻的任务，允许在重定向时直接移除旧任务，不扫描整个队列。
+    private val queue = java.util.TreeSet(compareBy<Task> { it.dueTick }.thenBy { it.order })
+    private val byOwner = HashMap<UUID, MutableSet<Task>>()
+
+    internal fun pendingCount(): Int = queue.size
 
     /** 当前服务端累计 tick（调度器启动以来）。 */
     @JvmStatic
@@ -36,25 +40,36 @@ object AnimationScheduler {
     }
 
     private fun enqueue(dimensionId: UUID, delayTicks: Int, owner: UUID?, action: () -> Unit) {
-        queue.add(Task(dimensionId, serverTick + delayTicks.coerceAtLeast(1), nextOrder++, owner, action))
+        val task = Task(dimensionId, serverTick + delayTicks.coerceAtLeast(1), nextOrder++, owner, action)
+        queue.add(task)
+        if (owner != null) byOwner.getOrPut(owner) { HashSet() }.add(task)
     }
 
     internal fun cancelOwned(owner: UUID) {
-        queue.removeIf { it.owner == owner }
+        val owned = byOwner.remove(owner) ?: return
+        for (task in owned) queue.remove(task)
     }
 
     internal fun cancelOwned(owners: Set<UUID>) {
-        queue.removeIf { it.owner in owners }
+        for (owner in owners) cancelOwned(owner)
+    }
+
+    private fun unlink(task: Task) {
+        val owner = task.owner ?: return
+        val owned = byOwner[owner] ?: return
+        owned.remove(task)
+        if (owned.isEmpty()) byOwner.remove(owner)
     }
 
     /** 服务端每 tick 推进：到期任务按先后出队执行。 */
     @JvmStatic
     fun tick() {
         serverTick++
-        while (true) {
-            val top = queue.peek() ?: break
+        while (queue.isNotEmpty()) {
+            val top = queue.first()
             if (top.dueTick > serverTick) break
-            queue.poll()
+            queue.pollFirst()
+            unlink(top)
             try {
                 top.action()
             } catch (e: Exception) {
@@ -70,12 +85,17 @@ object AnimationScheduler {
     /** 清掉 [dimensionId] 维度的待执行任务（关卡卸载时调用，别的维度不受影响）。 */
     @JvmStatic
     fun clearDimension(dimensionId: UUID) {
-        queue.removeIf { it.dimensionId == dimensionId }
+        queue.removeIf {
+            if (it.dimensionId != dimensionId) return@removeIf false
+            unlink(it)
+            true
+        }
     }
 
     /** 清空全部待执行任务（服务器关闭时调用）。 */
     @JvmStatic
     fun clearAll() {
         queue.clear()
+        byOwner.clear()
     }
 }

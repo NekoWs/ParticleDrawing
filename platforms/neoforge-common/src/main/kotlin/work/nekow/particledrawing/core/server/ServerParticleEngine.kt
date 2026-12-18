@@ -612,6 +612,8 @@ class ServerParticleEngine(
     /** 销毁整个粒子组及其所有成员。 */
     fun destroyGroup(groupId: UUID, playersInDimension: Collection<ServerPlayer>) {
         ServerExitCompletion.cancel(groupId)
+        ServerProgramCompletion.cancel(groupId)
+        ServerProgramDelivery.clear(groupId)
         AnimationScheduler.cancelOwned(groupId)
         val group = groups.remove(groupId) ?: return
         val reserved = drawReservations.remove(groupId) ?: 0
@@ -629,7 +631,6 @@ class ServerParticleEngine(
         }
         untrackParticles(ids, groupId)
         clearPendingGroup(groupId)
-        ServerProgramDelivery.clear(groupId)
     }
 
     /** 每 tick 更新：推进生命周期、移除过期粒子。 */
@@ -680,10 +681,7 @@ class ServerParticleEngine(
             }
         }
 
-        // 普通错峰图元不预订容量，前一批可能在下一批出生前就已到期。
-        groups.entries.removeIf { (id, group) ->
-            group.isEmpty() && id !in drawReservations && (group.handle?.ticksUntilDrawReady() ?: 0L) == 0L
-        }
+        pruneEmptyGroups()
 
         // 周期性可见性重检：补发新进入范围的粒子，回收已越界的粒子
         visibilityTickCounter++
@@ -694,6 +692,18 @@ class ServerParticleEngine(
 
         // 清理已离开维度的玩家追踪记录
         pruneStalePlayers(playersInDimension)
+    }
+
+    internal fun pruneEmptyGroups() {
+        // 普通错峰图元不预订容量，前一批可能在下一批出生前就已到期。
+        groups.entries.removeIf { (id, group) ->
+            if (!group.isEmpty() || id in drawReservations || (group.handle?.ticksUntilDrawReady() ?: 0L) > 0L) {
+                return@removeIf false
+            }
+            // 自然到期不会经过 destroyGroup。全量投递闭包不能继续持有已回收的组。
+            ServerProgramDelivery.clear(id)
+            true
+        }
     }
 
     /** @return 当前活跃粒子总数 */
@@ -746,6 +756,7 @@ class ServerParticleEngine(
         playerGroupCounts.clear()
         pendingGroups.clear()
         ServerProgramDelivery.clearDimension(dimensionId)
+        ServerProgramCompletion.clearDimension(dimensionId)
         ServerExitCompletion.clearDimension(dimensionId)
         return count
     }
@@ -831,8 +842,8 @@ class ServerParticleEngine(
         }
     }
 
-    private fun track(playerId: UUID, particleId: UUID, groupId: UUID? = null) {
-        playerParticles.computeIfAbsent(playerId) { ConcurrentHashMap.newKeySet() }.add(particleId)
+    internal fun track(playerId: UUID, particleId: UUID, groupId: UUID? = null) {
+        if (!playerParticles.computeIfAbsent(playerId) { ConcurrentHashMap.newKeySet() }.add(particleId)) return
         visibleTo.computeIfAbsent(particleId) { ConcurrentHashMap.newKeySet(1) }.add(playerId)
         if (groupId != null) addGroupCount(playerId, groupId)
     }
@@ -1015,6 +1026,17 @@ class ServerParticleEngine(
         }
     }
 
+    /** 客户端离开这个世界时即丢失粒子。不能等到下一刻再根据在线列表推断离开。 */
+    internal fun forgetPlayer(playerId: UUID) {
+        ServerProgramDelivery.clearPlayer(playerId, dimensionId)
+        playerGroupCounts.remove(playerId)
+        val ids = playerParticles.remove(playerId) ?: return
+        for (particleId in ids) {
+            val watchers = visibleTo[particleId] ?: continue
+            if (watchers.remove(playerId) && watchers.isEmpty()) visibleTo.remove(particleId, watchers)
+        }
+    }
+
     private fun pruneStalePlayers(players: Collection<ServerPlayer>) {
         if (players.isEmpty()) {
             // 维度暂时没人也要清组计数与投递账本，否则玩家回来时程序不会重新补发。
@@ -1031,16 +1053,7 @@ class ServerParticleEngine(
         val it = playerParticles.keys.iterator()
         while (it.hasNext()) {
             val playerId = it.next()
-            if (playerId !in active) {
-                ServerProgramDelivery.clearPlayer(playerId, dimensionId)
-                playerGroupCounts.remove(playerId)
-                val ids = playerParticles.remove(playerId)
-                if (ids != null) {
-                    for (particleId in ids) {
-                        visibleTo[particleId]?.remove(playerId)
-                    }
-                }
-            }
+            if (playerId !in active) forgetPlayer(playerId)
         }
     }
 

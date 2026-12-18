@@ -8,7 +8,7 @@ import work.nekow.particledrawing.core.server.AnimationSyncService
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.core.server.ServerExitCompletion
 import work.nekow.particledrawing.core.server.ServerProgramCompletion
-import work.nekow.particledrawing.core.server.ServerProgramDelivery
+import work.nekow.particledrawing.util.ParticleUtils
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -75,9 +75,7 @@ internal object ServerPayloadHandler {
     fun handleProgramComplete(payload: ProgramCompletePayload, context: PayloadContext) {
         context.enqueueWork {
             val player = context.player ?: return@enqueueWork
-            // 只接受真正收到过这套程序的玩家的完成回报，避免任意客户端提前销毁别人的效果。
-            if (!ServerProgramDelivery.isSent(payload.programId, player.uuid)) return@enqueueWork
-            ServerProgramCompletion.complete(payload.programId)
+            ServerProgramCompletion.completeFromPlayer(payload.programId, player.uuid, ParticleUtils.dimensionUUID(player.level()))
         }
     }
 

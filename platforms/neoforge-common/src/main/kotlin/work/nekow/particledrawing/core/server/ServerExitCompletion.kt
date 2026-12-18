@@ -96,6 +96,13 @@ object ServerExitCompletion {
 
     fun isPending(exitId: UUID): Boolean = entries.containsKey(exitId)
 
+    /** 旧世界的观察已经失效。最后一人离开时仍按原定兜底收尾，允许中途重新进入。 */
+    internal fun forgetPlayer(playerId: UUID, dimensionId: UUID) {
+        for (entry in entries.values) {
+            if (entry.dimensionId == dimensionId) entry.pending.remove(playerId)
+        }
+    }
+
     internal fun isShrinking(groupId: UUID): Boolean = entries[groupId]?.shrinkAndDim != null
 
     fun cancel(exitId: UUID) {

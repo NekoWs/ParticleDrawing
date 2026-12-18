@@ -7,16 +7,20 @@ object AnimationProgress {
 
     /** 非循环动画的末帧时刻：maxMs-50（末帧之后不满一个 game tick，播放头停在这里等结束）。 */
     @JvmStatic
-    fun lastFrameMs(maxMs: Int): Int = (maxMs - 50).coerceAtLeast(0)
+    fun lastFrameMs(maxMs: Int): Int = maxMs.coerceAtLeast(50) - 50
 
     /** elapsed game tick 对应的时间轴毫秒：maxMs<=0 恒 0；循环取余；非循环封顶 [lastFrameMs]。 */
     @JvmStatic
     fun msAt(elapsedTicks: Long, maxMs: Int, loop: Boolean): Int {
         if (maxMs <= 0) return 0
-        val eMs = (elapsedTicks.coerceAtLeast(0L) * 50)
-        if (!loop) return minOf(eMs, lastFrameMs(maxMs).toLong()).toInt()
+        val elapsed = elapsedTicks.coerceAtLeast(0L)
+        if (!loop) {
+            val last = lastFrameMs(maxMs).toLong()
+            return (minOf(elapsed, (last + 49) / 50) * 50).coerceAtMost(last).toInt()
+        }
         // 循环长度不足 1 tick 时取余恒为 0；按 100ms 计，至少能在首尾帧之间交替。
-        return (eMs % maxMs.coerceAtLeast(MIN_LOOP_MS)).toInt()
+        val span = maxMs.coerceAtLeast(MIN_LOOP_MS)
+        return ((elapsed % span) * 50 % span).toInt()
     }
 
     /**
@@ -24,11 +28,14 @@ object AnimationProgress {
      * maxMs<=0（不限时长）只保证非负；循环取余（负数按圈回卷）；非循环封顶 [lastFrameMs]。
      */
     @JvmStatic
-    fun seekMs(targetMs: Int, maxMs: Int, loop: Boolean): Int {
-        if (maxMs <= 0) return targetMs.coerceAtLeast(0)
-        if (!loop) return targetMs.coerceIn(0, lastFrameMs(maxMs))
+    fun seekMs(targetMs: Int, maxMs: Int, loop: Boolean): Int =
+        seekMs(targetMs.toLong(), maxMs, loop).toInt()
+
+    internal fun seekMs(targetMs: Long, maxMs: Int, loop: Boolean): Long {
+        if (maxMs <= 0) return targetMs.coerceIn(0L, PlaybackClock.MAX_PRECISE_MS)
+        if (!loop) return targetMs.coerceIn(0L, lastFrameMs(maxMs).toLong())
         val span = maxMs.coerceAtLeast(MIN_LOOP_MS)
-        return ((targetMs % span) + span) % span
+        return Math.floorMod(targetMs, span.toLong())
     }
 
     /**
@@ -37,11 +44,17 @@ object AnimationProgress {
      */
     @JvmStatic
     fun isFinished(elapsedTicks: Long, maxMs: Int, loop: Boolean): Boolean =
-        !loop && maxMs > 0 && elapsedTicks * 50 >= maxMs
+        !loop && maxMs > 0 && elapsedTicks >= (maxMs.toLong() + 49) / 50
 
     /** 循环长度下限：低于一个 game tick 的循环用 50ms 的 tick 量化会永远停在 0。 */
     private const val MIN_LOOP_MS = 100
 
     internal fun loopIndex(clockMs: Long, maxMs: Int): Long =
         Math.floorDiv(clockMs, maxMs.coerceAtLeast(MIN_LOOP_MS).toLong())
+
+    internal fun tickLoopIndex(elapsedTicks: Long, maxMs: Int): Long {
+        val elapsed = elapsedTicks.coerceAtLeast(0L)
+        val span = maxMs.coerceAtLeast(MIN_LOOP_MS)
+        return elapsed / span * 50 + elapsed % span * 50 / span
+    }
 }

@@ -36,7 +36,7 @@ internal class PendingEffects {
 
     fun tick() {
         if (plays.isEmpty()) return
-        for (play in plays.values) play.clock.advance()
+        for (play in plays.values) play.clock.advanceLongRunning()
     }
 
     fun cancel(id: UUID?) {

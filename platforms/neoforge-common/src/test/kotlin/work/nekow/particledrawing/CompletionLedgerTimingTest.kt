@@ -3,15 +3,17 @@ package work.nekow.particledrawing
 import work.nekow.particledrawing.core.client.completionLedgerEndMs
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import work.nekow.particledrawing.core.server.ServerProgramCompletion
+import work.nekow.particledrawing.core.server.ServerProgramDelivery
 import java.util.UUID
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * 完成账本的两条时效语义：走完的缓动终点要留到上报那一次，纯变量组不会错过上报；
- * 兜底任务带登记版本，缓动重定向把账本往后挪之后旧任务不再收走这个组。
+ * 缓动重定向把账本往后挪之后旧任务不再收走这个组。
  */
 class CompletionLedgerTimingTest {
 
@@ -49,7 +51,7 @@ class CompletionLedgerTimingTest {
     }
 
     @Test
-    fun `兜底任务带版本：重定向后旧兜底不再触发`() {
+    fun `重定向后旧兜底不再触发`() {
         val group = UUID.randomUUID()
         var fired = 0
         // 登记：账本还剩 20 tick → 兜底排在 20 + 20
@@ -65,6 +67,84 @@ class CompletionLedgerTimingTest {
 
         repeat(10) { AnimationScheduler.tick() }
         assertEquals(1, fired)
+    }
+
+    @Test
+    fun `十万次重定向只留一个兜底且撤销不影响同组的延迟出生`() {
+        val group = UUID.randomUUID()
+        val dimension = UUID.randomUUID()
+        var spawned = 0
+        AnimationScheduler.scheduleOwned(dimension, 3, group) { spawned++ }
+        ServerProgramCompletion.onComplete(group, dimension, Int.MAX_VALUE) { error("提前完成") }
+        AnimationScheduler.tick()
+        repeat(100_000) { ServerProgramCompletion.rescheduleFallback(group, 100_000 + it) }
+        assertEquals(2, AnimationScheduler.pendingCount())
+        ServerProgramCompletion.cancel(group)
+        assertEquals(1, AnimationScheduler.pendingCount())
+        repeat(2) { AnimationScheduler.tick() }
+        assertEquals(1, spawned)
+        assertEquals(0, AnimationScheduler.pendingCount())
+    }
+
+    @Test
+    fun `旧终点在途回报和异维度回报不能提前销毁组`() {
+        val group = UUID.randomUUID()
+        val dimension = UUID.randomUUID()
+        val player = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        var finished = 0
+        ServerProgramDelivery.register(group, dimension, emptyList()) {}
+        try {
+            ServerProgramDelivery.markSent(group, player)
+            ServerProgramCompletion.onComplete(group, dimension, 2) { finished++ }
+            repeat(2) { AnimationScheduler.tick() }
+            ServerProgramCompletion.rescheduleFallback(group, 4)
+            ServerProgramCompletion.completeFromPlayer(group, player, dimension)
+            repeat(4) { AnimationScheduler.tick() }
+            ServerProgramCompletion.completeFromPlayer(group, player, UUID.randomUUID())
+            ServerProgramCompletion.completeFromPlayer(group, other, dimension)
+            assertEquals(0, finished)
+            ServerProgramCompletion.completeFromPlayer(group, player, dimension)
+            ServerProgramCompletion.completeFromPlayer(group, player, dimension)
+            assertEquals(1, finished)
+            assertEquals(0, AnimationScheduler.pendingCount())
+        } finally {
+            ServerProgramDelivery.clear(group)
+        }
+    }
+
+    @Test
+    fun `完成回调异常仍然保留退休任务`() {
+        val group = UUID.randomUUID()
+        val dimension = UUID.randomUUID()
+        ServerProgramCompletion.onComplete(group, dimension, 10) { error("回调异常") }
+        ServerProgramCompletion.retire(group, dimension, 3, 10)
+        assertFailsWith<IllegalStateException> { ServerProgramCompletion.complete(group) }
+        assertEquals(1, AnimationScheduler.pendingCount())
+        AnimationScheduler.cancelOwned(group)
+        assertEquals(0, AnimationScheduler.pendingCount())
+    }
+
+    @Test
+    fun `同刻任务保持顺序并允许在回调中取消和重排`() {
+        val world = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val owner = UUID.randomUUID()
+        val events = mutableListOf<Int>()
+        AnimationScheduler.scheduleOwned(other, 1, owner) { events += -1 }
+        AnimationScheduler.scheduleOwned(world, 1, owner) {
+            events += 1
+            AnimationScheduler.cancelOwned(owner)
+            AnimationScheduler.scheduleOwned(world, 0, owner) { events += 3 }
+        }
+        AnimationScheduler.scheduleOwned(world, 1, owner) { events += -2 }
+        AnimationScheduler.schedule(world, 1) { events += 2 }
+        AnimationScheduler.clearDimension(other)
+        AnimationScheduler.tick()
+        assertEquals(listOf(1, 2), events)
+        AnimationScheduler.tick()
+        assertEquals(listOf(1, 2, 3), events)
+        assertEquals(0, AnimationScheduler.pendingCount())
     }
 
     @Test

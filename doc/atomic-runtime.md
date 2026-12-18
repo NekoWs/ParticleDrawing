@@ -194,6 +194,9 @@ event.pos.x event.pos.y event.pos.z event.normal.x event.normal.y event.normal.z
 
 实例参数名也可直接作为变量使用。条件错误按 `on_error` 处理，并且同一守卫只记录一次日志。
 
+守卫的 `grace` 和 `fade` 按本次服务器运行的游戏刻计时。加载旧存档时，事件仍携带世界累计刻数，
+这段历史时间不会计入新触发的延迟。
+
 `member.present` 只对“方块来源”的成员有意义：区域来源与 `from block` 会为成员记录方块 ID，成员位置所在方块变为空气时为 `0`；被非空气方块替换、区块未加载或非方块成员按 `1`（未知不当作消失）。`unit group` / `unit owner` 只有在组内所有方块 ID 一致时才保留该 ID；通过 API 直接构造的成员没有方块 ID，恒为 `1`。读取会消耗 `queries_per_tick` 预算，预算耗尽时按未知（`1`）处理。因此区域成员可以用 `retire when "member.present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
 
 注意 `block_break` 事件在方块被移除**之前**触发，所以事件驱动的守卫在同一次 `on block_break` 求值里读到的 `member.present` 仍是 `1`；要跟“变空气”请用周期守卫，或把判断延后到下一 tick。
@@ -221,8 +224,9 @@ event.pos.x event.pos.y event.pos.z event.normal.x event.normal.y event.normal.z
 - 资源类型：`particles` / `births_per_tick` / `queries_per_tick` / `network_bytes` / `draw_calls`。逐刻资源在 `beginTick` 清零；同优先级按权重分配配额，超限只返回剩余额度并标记降级。
 
 预算执行点：`queries_per_tick` 在每个世界查询（点/区域）前扣减；`births_per_tick` 在每次绑定/重建成员来源时按样本数一次性扣减（standard 模式的逐颗出生在客户端完成，服务端不逐颗扣减，因此它是“绑定预算”）。配置在下一 tick 生效，同一 tick 内的变更会立即重算配额。
-- LOD 带滞回；`frozen` 时暂停成员来源并在恢复时移除旧来源、重新绑定（成员身份与参数保留，粒子重新出生）。超过 `frozen` 距离后实例标记为剔除（`culled`），连来源同步也停止，玩家靠近后自动恢复。
-- 可见性在服务端向玩家同步来源前过滤（standard 与 synced 都生效）。`range` 要求同维度且位置已知（未知位置按不可见处理）。standard/instanced 来源在玩家不再满足策略时会收到 `STOP` 并移出已授予集合，之后重新满足时重新发 `START`（现有粒子走完寿命，不保证无缝）；`burst` 一次性来源不会重放，也不允许和 owner 可见性门控组合（`burst` 只在投递时刻对当时可见的玩家生效）。停止（`stop`）的来源仍保留“曾收到 START 的玩家”集合，以便后续 `clear/delete` 的 `REMOVE` 能真正清掉客户端无限寿命粒子；该集合在来源条目删除时释放。
+- 配置 LOD 后，玩家离开冻结距离或维度内无人时，带位置的实例暂停成员来源。玩家靠近或执行 `lod off` 时重新绑定，保留成员身份与参数。区块恢复或解冻时若额度不足、一个来源也没能绑定，后续游戏刻会重试。
+- 服务端对 standard 和 synced 来源检查可见性。`range` 要求玩家与来源同维度且位置已知。玩家不再满足策略时，standard/instanced 来源停止发射，有限寿命的尾粒子自然消失，曲线和无限寿命来源直接移除。恢复可见时重新发 `START`。`burst` 只投递一次，不能和 owner 可见性门控组合。
+- 显式 `stop` 仍保留已有尾粒子。只要还有接收者留在该维度，后续 `clear/delete` 仍能清理无限寿命粒子。最后一名接收者离开后，服务端可以回收这份停止记录。
 - 玩家事件：`player_join` 在登录与每次进入维度（换维度、跨维度重生）时发出，`player_leave` 在离开旧维度/退出时发出；同维度重生不会重建客户端关卡，因此不重发 standard 来源、也不重复触发玩家事件。离开事件的位置为未知（不携带新维度坐标）。
 
 

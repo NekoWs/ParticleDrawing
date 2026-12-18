@@ -2,6 +2,7 @@ package work.nekow.particledrawing
 
 import work.nekow.particledrawing.core.server.ParticleVisibilityManager
 import work.nekow.particledrawing.core.server.ServerParticleSources
+import work.nekow.particledrawing.core.network.RecipeOperation
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -9,6 +10,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SourceVisibilityTest {
+    @Test
+    fun `可见性撤销清掉永不消失的粒子但保留有限尾迹`() {
+        assertEquals(RecipeOperation.REMOVE, ServerParticleSources.revocationOperation(false, -1))
+        assertEquals(RecipeOperation.REMOVE, ServerParticleSources.revocationOperation(true, 30))
+        assertEquals(RecipeOperation.STOP, ServerParticleSources.revocationOperation(false, 30))
+    }
+
     @Test
     fun `撤销只影响当前维度已收到来源且不再可见的玩家`() {
         val ids = List(5) { UUID(0, it.toLong()) }

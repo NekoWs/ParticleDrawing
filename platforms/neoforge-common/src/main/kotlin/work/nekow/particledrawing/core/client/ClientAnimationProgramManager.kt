@@ -416,9 +416,9 @@ internal object ClientAnimationProgramManager {
             // 表达式唯一化：后到覆盖先到
             p.expressionCode = ins.code
             p.expressionLocal = ins.local
-            p.expressionStartMs = ins.startMs.toLong()
+            p.expressionStartMs = instructionTimeMs(ins.startMs)
             // 有限时长的表达式也算一笔账（到期即完成）；0 = 一直求值
-            p.expressionEndMs = if (ins.durationMs > 0) ins.startMs.toLong() + ins.durationMs else -1L
+            p.expressionEndMs = if (ins.durationMs > 0) p.expressionStartMs + ins.durationMs else -1L
             p.expressionFrameHeld = false
             recompileExpression(p)
             return
@@ -435,7 +435,7 @@ internal object ClientAnimationProgramManager {
         }
         // 时间轴被延长，账本跟着往后
         ins.finiteDurationMs()?.let { duration ->
-            val end = ins.startMs.toLong() + duration
+            val end = instructionTimeMs(ins.startMs) + duration
             if (end > p.instructionEndMs) p.instructionEndMs = end
         }
         p.slots.add(Slot(ins))
@@ -733,7 +733,8 @@ internal object ClientAnimationProgramManager {
         var latest: AnimInstruction.Morph? = null
         for (slot in p.slots) {
             val candidate = slot.ins as? AnimInstruction.Morph ?: continue
-            if (candidate.startMs <= now && candidate.startMs >= (latest?.startMs ?: Int.MIN_VALUE)) {
+            if (instructionTimeMs(candidate.startMs) <= now &&
+                (latest == null || instructionTimeMs(candidate.startMs) >= instructionTimeMs(latest.startMs))) {
                 latest = candidate
             }
         }
@@ -847,9 +848,12 @@ internal object ClientAnimationProgramManager {
         return PivotFrame(e.position(), p.pivotEntityOffset, e.yRot, e.xRot, p.pivotEntityLocal)
     }
 
+    // 组指令起点始终非负。沿用 VarInt 的原始 32 位，跨过 Int.MAX_VALUE 毫秒时不做符号扩展。
+    internal fun instructionTimeMs(encoded: Int): Long = Integer.toUnsignedLong(encoded)
+
     private fun applySlot(p: Program, slot: Slot, now: Long) {
         val ins = slot.ins
-        val start = ins.startMs.toLong()
+        val start = instructionTimeMs(ins.startMs)
         if (now < start) return
 
         if (!slot.applied) {

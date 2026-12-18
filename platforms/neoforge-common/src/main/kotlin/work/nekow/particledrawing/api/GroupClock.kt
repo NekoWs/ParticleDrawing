@@ -20,15 +20,15 @@ internal class GroupClock {
 
     /** 当前会话的起点游标与「游标 → 程序时刻」偏移（会话内固定）。 */
     private var sessionBaseCursor = 0
-    private var sessionShiftMs = 0
+    private var sessionShiftMs = 0L
 
     /** 当前会话的偏移（把待发指令整批改写时用）。 */
-    val shiftMs: Int get() = sessionShiftMs
+    val shiftMs: Int get() = sessionShiftMs.toInt()
 
     fun beginAppend(nowTick: Long) {
         lastEmitTick = nowTick
         sessionBaseCursor = 0
-        sessionShiftMs = elapsedMs(nowTick).toInt()
+        sessionShiftMs = elapsedMs(nowTick)
     }
 
     /** 服务端下发新程序时调用：程序时刻从这一刻重新起算。 */
@@ -50,10 +50,13 @@ internal class GroupClock {
         if (anchorTick < 0) 0L else (nowTick - anchorTick).coerceAtLeast(0L) * 50
 
     /** 作者游标 → 程序时刻；跨 tick 的第一条指令开启新会话。 */
-    fun programTime(cursorMs: Int, nowTick: Long): Int {
+    fun programTime(cursorMs: Int, nowTick: Long): Int = programTimeLong(cursorMs, nowTick).toInt()
+
+    /** 只在网络指令边界使用 Int，服务端定时销毁保留完整的毫秒值。 */
+    fun programTimeLong(cursorMs: Int, nowTick: Long): Long {
         if (nowTick != lastEmitTick) {
             sessionBaseCursor = lastEmitCursor
-            sessionShiftMs = (elapsedMs(nowTick) - sessionBaseCursor).toInt()
+            sessionShiftMs = elapsedMs(nowTick) - sessionBaseCursor
         }
         return cursorMs + sessionShiftMs
     }
@@ -65,6 +68,8 @@ internal class GroupClock {
     }
 
     /** 程序时刻 → 从此刻起还需等多少 tick（定时销毁用）；已经过期的按 1 tick 排，不排 0。 */
-    fun ticksFromNow(programTimeMs: Int, nowTick: Long): Int =
-        ((programTimeMs - elapsedMs(nowTick)) / 50).coerceAtLeast(1L).toInt()
+    fun ticksFromNow(programTimeMs: Int, nowTick: Long): Int = ticksFromNow(programTimeMs.toLong(), nowTick)
+
+    fun ticksFromNow(programTimeMs: Long, nowTick: Long): Int =
+        ((programTimeMs - elapsedMs(nowTick)) / 50).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 }

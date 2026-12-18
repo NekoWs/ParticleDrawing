@@ -33,13 +33,9 @@ object ServerProgramCompletion {
         /** 完成后等多少 tick 销毁（`retire`）；-1 = 不销毁。 */
         var retireGrace: Int = -1
 
-        var done = false
-
-        /**
-         * 登记版本：每次登记或账本重排都自增，排好的兜底任务带上排它时的版本。
-         * 过期任务触发时什么都不做，否则账本往后挪时旧兜底会按老时刻把最新登记提前吃掉。
-         */
-        var version: Long = 0L
+        // 不与同组的延迟出生、追加指令共用任务归属。
+        val fallbackOwner = UUID.randomUUID()
+        var endTick = 0L
     }
 
     private val entries = ConcurrentHashMap<UUID, Entry>()
@@ -60,64 +56,69 @@ object ServerProgramCompletion {
 
     /**
      * 账本往后挪了（追加有限指令、变量缓动重定向、立即赋值取消缓动）：
-     * 兜底时刻跟着重排，旧任务按版本失效。
+     * 兜底时刻跟着重排，移除旧任务。
      *
      * 没登记过的组什么都不做（绝大多数组没有完成信号）。
      */
     fun rescheduleFallback(groupId: UUID, fallbackTicks: Int) {
         val entry = entries[groupId] ?: return
-        if (entry.done) return
         scheduleFallback(groupId, entry, fallbackTicks)
+    }
+
+    /** 回报包只携带组 ID。延长时间轴后，旧终点在途的回报不能提前结束新动画。 */
+    internal fun completeFromPlayer(groupId: UUID, playerId: UUID, dimensionId: UUID) {
+        val entry = entries[groupId] ?: return
+        if (entry.dimensionId != dimensionId || AnimationScheduler.currentTick() < entry.endTick) return
+        if (ServerProgramDelivery.isSent(groupId, playerId)) complete(groupId)
     }
 
     /** 客户端上报完成：回调 + 按需排定销毁。一次性（触发后注销）。 */
     fun complete(groupId: UUID) {
         val entry = entries.remove(groupId) ?: return
-        if (entry.done) return
-        entry.done = true
+        AnimationScheduler.cancelOwned(entry.fallbackOwner)
         fire(groupId, entry)
     }
 
     /** 组已停止/销毁：注销登记。 */
     fun cancel(groupId: UUID) {
-        entries.remove(groupId)
+        entries.remove(groupId)?.let { AnimationScheduler.cancelOwned(it.fallbackOwner) }
     }
 
     fun clearDimension(dimensionId: UUID) {
-        entries.keys.removeIf { entries[it]?.dimensionId == dimensionId }
+        for ((id, entry) in entries) if (entry.dimensionId == dimensionId) cancel(id)
     }
 
     fun clearAll() {
-        entries.clear()
+        for (id in entries.keys) cancel(id)
     }
 
     /**
-     * 排一次兜底：带上当前版本，只有「排它之后账本没再变过」的那个任务才作数。
+     * 每组只保留一个有效兜底。长期重定向时，旧计时器不再持有组和回调。
      *
      * [fallbackTicks] < 0（账本空了，例如缓动被立即赋值取消）按 0 处理：
      * 已登记的组不能因为账本变空就不再收尾。
      */
     private fun scheduleFallback(groupId: UUID, entry: Entry, fallbackTicks: Int) {
-        entry.version++
-        val version = entry.version
-        val delay = (if (fallbackTicks < 0) 0 else fallbackTicks) + FALLBACK_MARGIN_TICKS
-        AnimationScheduler.schedule(entry.dimensionId, delay) {
-            val current = entries[groupId] ?: return@schedule
-            if (current !== entry || current.done || current.version != version) return@schedule
-            current.done = true
-            entries.remove(groupId)
-            fire(groupId, current)
+        AnimationScheduler.cancelOwned(entry.fallbackOwner)
+        val remaining = fallbackTicks.coerceAtLeast(0)
+        entry.endTick = AnimationScheduler.currentTick() + remaining
+        val delay = remaining.coerceAtMost(Int.MAX_VALUE - FALLBACK_MARGIN_TICKS) + FALLBACK_MARGIN_TICKS
+        AnimationScheduler.scheduleOwned(entry.dimensionId, delay, entry.fallbackOwner) {
+            if (entries.remove(groupId, entry)) fire(groupId, entry)
         }
     }
 
     private fun fire(groupId: UUID, entry: Entry) {
-        entry.action?.invoke(groupId)
-        if (entry.retireGrace < 0) return
-        val grace = entry.retireGrace
-        if (grace == 0) {
-            destroy(groupId, entry.dimensionId)
-        } else {
-            AnimationScheduler.schedule(entry.dimensionId, grace) { destroy(groupId, entry.dimensionId) }
+        try {
+            entry.action?.invoke(groupId)
+        } finally {
+            // 调用方回调失败也要兑现 retire，避免无限寿命成员失去清理路径。
+            val grace = entry.retireGrace
+            if (grace == 0) {
+                destroy(groupId, entry.dimensionId)
+            } else if (grace > 0) {
+                AnimationScheduler.scheduleOwned(entry.dimensionId, grace, groupId) { destroy(groupId, entry.dimensionId) }
+            }
         }
     }
 

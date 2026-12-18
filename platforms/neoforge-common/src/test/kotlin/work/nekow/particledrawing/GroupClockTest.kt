@@ -1,6 +1,7 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.api.GroupClock
+import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -15,6 +16,20 @@ class GroupClockTest {
 
     /** 首次全量下发（程序起点）。 */
     private fun armed(): GroupClock = GroupClock().apply { onProgramStart(anchorTick) }
+
+    @Test
+    fun `组运行三十天后追加指令和销毁仍按当前游戏刻计算`() {
+        val clock = armed()
+        val elapsed = 30L * 86400 * 20
+        val now = anchorTick + elapsed
+        val raw = clock.programTime(250, now)
+        val start = ClientAnimationProgramManager.instructionTimeMs(raw)
+        assertEquals(elapsed * 50 + 250, start)
+        assertEquals(5, clock.ticksFromNow(start, now))
+        assertEquals(15, clock.ticksFromNow(clock.programTimeLong(250, now) + 500, now))
+        val veryLate = anchorTick + 3 * elapsed
+        assertEquals(10, clock.ticksFromNow(clock.programTimeLong(500, veryLate), veryLate))
+    }
 
     @Test
     fun `建组时录制的指令按绝对游标下发`() {

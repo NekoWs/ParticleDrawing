@@ -245,9 +245,9 @@ internal object RuntimeServer {
     /** 快照文件按需保存（命令用）。 */
     fun saveSnapshots(): Boolean {
         val current = server ?: return false
-        RuntimeInstances.saveNow(current)
-        RuntimeDefinitions.saveToDisk(current)
-        return true
+        val instancesSaved = RuntimeInstances.saveNow(current)
+        val definitionsSaved = RuntimeDefinitions.saveToDisk(current) == null
+        return instancesSaved && definitionsSaved
     }
 
     /** 快照目录，供命令列出文件。 */

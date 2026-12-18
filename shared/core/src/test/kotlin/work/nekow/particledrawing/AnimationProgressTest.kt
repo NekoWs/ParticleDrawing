@@ -70,4 +70,14 @@ class AnimationProgressTest {
         assertFalse(AnimationProgress.isFinished(999, 0, false))
         assertFalse(AnimationProgress.isFinished(999, 0, true))
     }
+
+    @Test
+    fun extremeTimesDoNotOverflowProgress() {
+        assertEquals(350, AnimationProgress.msAt(Long.MAX_VALUE, 1000, true))
+        assertEquals(950, AnimationProgress.msAt(Long.MAX_VALUE, 1000, false))
+        assertTrue(AnimationProgress.isFinished(Long.MAX_VALUE, 1000, false))
+        assertEquals(0, AnimationProgress.lastFrameMs(Int.MIN_VALUE))
+        assertEquals(Int.MAX_VALUE - 1, AnimationProgress.seekMs(-1, Int.MAX_VALUE, true))
+        assertEquals(Int.MAX_VALUE - 2, AnimationProgress.seekMs(Int.MAX_VALUE - 2, Int.MAX_VALUE, true))
+    }
 }

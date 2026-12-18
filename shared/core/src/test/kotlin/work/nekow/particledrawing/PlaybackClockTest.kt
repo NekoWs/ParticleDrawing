@@ -32,4 +32,30 @@ class PlaybackClockTest {
         clock.advance()
         assertEquals(6.0, clock.position)
     }
+
+    @Test
+    fun interpolationUsesTheSameStepAsLongRunningPlayback() {
+        val clock = PlaybackClock(speed = 200_000_000.0)
+        val step = clock.effectiveStepMs()
+        assertEquals(PlaybackClock.MAX_POSITION, step)
+        clock.advanceLongRunning()
+        assertEquals(step, clock.position)
+        clock.speed = -200_000_000.0
+        assertEquals(-step, clock.effectiveStepMs())
+        clock.playing = false
+        assertEquals(0.0, clock.effectiveStepMs())
+        clock.playing = true
+        clock.speed = Double.NaN
+        assertEquals(0.0, clock.effectiveStepMs())
+    }
+
+    @Test
+    fun longRunningClockContinuesBeyondPreviousLimit() {
+        val clock = PlaybackClock(position = PlaybackClock.MAX_POSITION - 0.5, speed = 50.0)
+        clock.advanceLongRunning()
+        assertEquals(PlaybackClock.MAX_POSITION + 49.5, clock.position)
+        clock.position = Int.MAX_VALUE.toDouble() - 0.5
+        clock.advanceLongRunning()
+        assertEquals(Int.MAX_VALUE.toDouble() + 49.5, clock.position)
+    }
 }

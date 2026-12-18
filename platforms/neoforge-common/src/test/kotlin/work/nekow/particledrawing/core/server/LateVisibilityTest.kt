@@ -10,6 +10,7 @@ import work.nekow.particledrawing.core.network.ParticleForcePayload
 import work.nekow.particledrawing.core.network.ParticleVelocityBatchPayload
 import work.nekow.particledrawing.core.network.ParticleVelocityPayload
 import work.nekow.particledrawing.util.AttachMath
+import work.nekow.particledrawing.math.ResourceId
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,6 +18,79 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LateVisibilityTest {
+    @Test
+    fun naturalExpiryReleasesDeliveryButPreservesDelayedMembers() {
+        val group = UUID.randomUUID()
+        val player = UUID.randomUUID()
+        engine.createGroup(group, Vec3.ZERO)
+        engine.reserveDraw(group, 1)
+        ServerProgramDelivery.register(group, engine.dimensionId, emptyList()) {}
+        try {
+            ServerProgramDelivery.markSent(group, player)
+            engine.pruneEmptyGroups()
+            assertTrue(ServerProgramDelivery.isSent(group, player))
+            assertTrue(engine.claimDraw(group))
+            engine.pruneEmptyGroups()
+            assertEquals(0, engine.groupCount())
+            assertFalse(ServerProgramDelivery.isRegistered(group))
+            assertFalse(ServerProgramDelivery.isSent(group, player))
+        } finally {
+            ServerProgramDelivery.clear(group)
+        }
+    }
+
+    @Test
+    fun duplicateRespawnAndWorldChangeAreOneMoveButImmediateReturnIsAnother() {
+        val a = ResourceId("minecraft", "overworld")
+        val b = ResourceId("minecraft", "the_nether")
+        val player = UUID.randomUUID()
+        val previous = mutableListOf<ResourceId?>()
+        try {
+            for (target in listOf(a, b, b, a, b)) {
+                ServerParticleHandler.enterDimension(player, target) { previous += it }
+            }
+            ServerParticleHandler.forgetConnection(player)
+            ServerParticleHandler.enterDimension(player, b) { previous += it }
+            assertEquals(listOf(null, a, b, a, null), previous)
+        } finally {
+            ServerParticleHandler.forgetConnection(player)
+        }
+    }
+
+    @Test
+    fun sameTickRoundTripDropsOnlyTheDepartingPlayersOldWorld() {
+        val previous = ServerParticleEngine.getOrCreate(UUID.randomUUID())
+        val next = ServerParticleEngine.getOrCreate(UUID.randomUUID())
+        val group = UUID.randomUUID()
+        val particle = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val player = UUID.randomUUID()
+        val ids = listOf(particle)
+        try {
+            ServerProgramDelivery.register(group, previous.dimensionId, ids) {}
+            for (p in listOf(player, other)) {
+                previous.track(p, particle, group)
+                ServerProgramDelivery.markSent(group, p)
+            }
+            next.track(player, particle, group)
+            ServerParticleHandler.forgetWorld(player, previous.dimensionId)
+            assertEquals(setOf(other), previous.playersTrackingAll(ids))
+            assertTrue(previous.trackedMembers(player, ids).isEmpty())
+            assertFalse(previous.playerTracksGroup(player, group))
+            assertFalse(ServerProgramDelivery.isSent(group, player))
+            assertTrue(ServerProgramDelivery.isSent(group, other))
+            assertTrue(next.playerTracksGroup(player, group))
+            assertEquals(setOf(player), next.playersTrackingAll(ids))
+            previous.track(player, particle, group)
+            assertTrue(ServerProgramDelivery.markSent(group, player))
+            assertEquals(setOf(other, player), previous.playersTrackingAll(ids))
+        } finally {
+            ServerProgramDelivery.clear(group)
+            ServerParticleEngine.clearDimension(previous.dimensionId)
+            ServerParticleEngine.clearDimension(next.dimensionId)
+        }
+    }
+
     @Test
     fun leavingOneDimensionPreservesDeliveryInAnother() {
         val previousDimension = UUID.randomUUID()

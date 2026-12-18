@@ -1742,9 +1742,75 @@ object RuntimeSelfTest {
                 true
             }
             check("原子运行时：可见性与 LOD") {
-                run("pdraw runtime visibility rt_instance dimension") == 1 &&
-                    run("pdraw runtime lod rt_instance full 8 reduced 16 frozen 32") == 1 &&
-                    run("pdraw runtime lod rt_instance off") == 1
+                if (run("pdraw runtime visibility rt_instance dimension") != 1 ||
+                    run("pdraw runtime lod rt_instance full 8 reduced 16 frozen 32") != 1
+                ) return@check false
+                val instances = work.nekow.particledrawing.core.runtime.RuntimeInstances
+                val instance = instances.find(level, "rt_instance") ?: return@check false
+                instances.tickDimension(level, server.tickCount.toLong())
+                val frozen = instance.frozen
+                val disabled = run("pdraw runtime lod rt_instance off") == 1
+                frozen && disabled && !instance.frozen
+            }
+            check("原子运行时：事件退休使用服务端调度刻") {
+                if (run("pdraw runtime instantiate rt_recipe as rt_grace at 0 64 0 bind none") != 1 ||
+                    run("pdraw runtime guard add rt_grace retire when \"members > 0\" on block_break grace 10") != 1
+                ) return@check false
+                val instances = work.nekow.particledrawing.core.runtime.RuntimeInstances
+                val events = work.nekow.particledrawing.core.runtime.RuntimeEvents
+                val dimension = work.nekow.particledrawing.core.runtime.RuntimeWorlds.dimension(level)
+                val instance = instances.find(level, "rt_grace") ?: return@check false
+                val now = server.tickCount.toLong()
+                val oldWorldTime = now + 100_000L
+                try {
+                    instances.tickDimension(level, now)
+                    events.emit(work.nekow.particledrawing.runtime.WorldEvent(
+                        work.nekow.particledrawing.runtime.WorldEventType.BLOCK_BREAK, dimension, oldWorldTime,
+                    ))
+                    instances.tickDimension(level, now + 9L)
+                    events.emit(work.nekow.particledrawing.runtime.WorldEvent(
+                        work.nekow.particledrawing.runtime.WorldEventType.BLOCK_PLACE, dimension, oldWorldTime + 9L,
+                    ))
+                    val beforeDeadline = instances.find(instance.id) != null
+                    instances.tickDimension(level, now + 10L)
+                    events.emit(work.nekow.particledrawing.runtime.WorldEvent(
+                        work.nekow.particledrawing.runtime.WorldEventType.BLOCK_PLACE, dimension, oldWorldTime + 9L,
+                    ))
+                    beforeDeadline && instances.find(instance.id) == null
+                } finally {
+                    instances.find(instance.id)?.let { instances.stop(it.id, remove = true) }
+                    instances.tickDimension(level, now)
+                }
+            }
+            check("原子运行时：恢复时预算耗尽后重新绑定") {
+                val instances = work.nekow.particledrawing.core.runtime.RuntimeInstances
+                val runtime = work.nekow.particledrawing.core.runtime.RuntimeServer
+                val existing = instances.find(level, "rt_instance") ?: return@check false
+                val snapshot = instances.snapshotOf(existing).copy(id = UUID.randomUUID(), name = "rt_rebind")
+                val key = work.nekow.particledrawing.runtime.BudgetKey(
+                    work.nekow.particledrawing.runtime.BudgetScope.GLOBAL,
+                    work.nekow.particledrawing.runtime.BudgetLedger.GLOBAL_OWNER,
+                    work.nekow.particledrawing.runtime.RuntimeResource.BIRTHS_PER_TICK,
+                )
+                val previousBudget = runtime.budget.status().firstOrNull { it.key == key } ?: return@check false
+                try {
+                    runtime.budget.configure(key, 0L)
+                    runtime.budget.beginTick()
+                    if (instances.restoreFromSnapshots(listOf(snapshot)) != 1) return@check false
+                    val restored = instances.find(snapshot.id) ?: return@check false
+                    val paused = !restored.active && restored.memberSources.isEmpty()
+                    instances.tickDimension(level, server.tickCount.toLong())
+                    val stillPaused = !restored.active && restored.memberSources.isEmpty()
+                    runtime.budget.configure(key, previousBudget.limit, previousBudget.priority, previousBudget.weight)
+                    runtime.budget.beginTick()
+                    instances.tickDimension(level, server.tickCount.toLong() + 1L)
+                    paused && stillPaused && restored.active && restored.memberSources.size == existing.memberSources.size
+                } finally {
+                    runtime.budget.configure(key, previousBudget.limit, previousBudget.priority, previousBudget.weight)
+                    runtime.budget.beginTick()
+                    instances.find(snapshot.id)?.let { instances.stop(it.id, remove = true) }
+                    instances.tickDimension(level, server.tickCount.toLong())
+                }
             }
             check("原子运行时：实例守卫") {
                 run("pdraw runtime guard add rt_instance keep while \"members > 0\" cadence 20 stop") == 1 &&

@@ -27,16 +27,19 @@ import kotlin.math.roundToInt
 import work.nekow.particledrawing.i18n.translation
 
 @Suppress("unused")
-class ClientAnimationPlayer(
+class ClientAnimationPlayer internal constructor(
     private val animation: ParticleAnimation,
     private val origin: Vec3,
     // 服务端权威进度起点（维度 gameTime）；进度 = wrap/clamp(currentGameTick - startGameTick)
-    private val startGameTick: Long = 0L,
-    currentGameTick: Long = 0L,
-    // 显式起始毫秒（特效 API 使用；<0 时按 gameTime 时钟定位，>=0 时按 AnimationProgress.seekMs 钳制到时间轴内）
-    initialMs: Int = -1,
+    private val startGameTick: Long,
+    currentGameTick: Long,
     private val loop: Boolean,
+    // 外部绝对时刻保留圈数和长时间运行的毫秒精度，null 才使用 gameTime。
+    initialClockMs: Long?,
 ) {
+    constructor(animation: ParticleAnimation, origin: Vec3, startGameTick: Long = 0L, currentGameTick: Long = 0L, initialMs: Int = -1, loop: Boolean) :
+        this(animation, origin, startGameTick, currentGameTick, loop, initialMs.takeIf { it >= 0 }?.toLong())
+
     constructor(animation: ParticleAnimation, origin: Vec3, startGameTick: Long = 0L, currentGameTick: Long = 0L, initialMs: Int = -1) :
         this(animation, origin, startGameTick, currentGameTick, initialMs, animation.loop)
 
@@ -140,7 +143,7 @@ class ClientAnimationPlayer(
         }
     }
 
-    private var currentMs = 0
+    private var currentMs = 0L
     private val states = LinkedHashMap<String, ParticleState>()
     private var finished = false
     private var justLooped = false
@@ -155,17 +158,25 @@ class ClientAnimationPlayer(
 
     val avgAdvanceNanos: Long get() = if (advanceCount == 0L) 0L else advanceNanosTotal / advanceCount
     val particleCount: Int get() = states.size
-    val currentMsValue: Int get() = currentMs
+    /** 保留原有 Int 查询接口。实际求值和渲染使用完整时刻。 */
+    val currentMsValue: Int get() = currentMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    internal val timelineMs: Long get() = currentMs
     val maxMsValue: Int get() = maxMs
 
     private val maxMs: Int = animation.timelineLength()
-    private var previousClockMs = if (initialMs >= 0) initialMs.toLong() else (currentGameTick - startGameTick).coerceAtLeast(0L) * 50
+    private var previousLoopIndex = if (initialClockMs != null) AnimationProgress.loopIndex(initialClockMs, maxMs)
+        else AnimationProgress.tickLoopIndex(elapsedTicksAt(currentGameTick), maxMs)
 
-    private fun crossedLoop(clockMs: Long, target: Int): Boolean {
-        val previous = previousClockMs
-        previousClockMs = clockMs
-        return loop && maxMs > 0 && (target < currentMs ||
-            AnimationProgress.loopIndex(previous, maxMs) != AnimationProgress.loopIndex(clockMs, maxMs))
+    private fun crossedLoop(loopIndex: Long, target: Long): Boolean {
+        val previous = previousLoopIndex
+        previousLoopIndex = loopIndex
+        return loop && maxMs > 0 && (target < currentMs || previous != loopIndex)
+    }
+
+    private fun elapsedTicksAt(gameTick: Long): Long {
+        if (gameTick <= startGameTick) return 0L
+        val elapsed = gameTick - startGameTick
+        return if (elapsed < 0L) Long.MAX_VALUE else elapsed
     }
 
     /**
@@ -173,10 +184,9 @@ class ClientAnimationPlayer(
      * 时间轴非空（maxMs > 0）走 [AnimationProgress.msAt] 的 wrap/clamp；时间轴为空（maxMs <= 0，编辑器里表示「不限时长」）
      * 时播放头照样随时间前进，钉在 0 会让传给脚本的时刻往回跳、函数对象运行时被反复重建。
      */
-    private fun progressMsAt(elapsedTicks: Long): Int {
-        if (maxMs > 0) return AnimationProgress.msAt(elapsedTicks, maxMs, loop)
-        val ms = elapsedTicks.coerceAtLeast(0L) * 50L
-        return ms.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    private fun progressMsAt(elapsedTicks: Long): Long {
+        if (maxMs > 0) return AnimationProgress.msAt(elapsedTicks, maxMs, loop).toLong()
+        return elapsedTicks.coerceIn(0L, PlaybackClock.MAX_PRECISE_MS / 50L) * 50L
     }
 
     // 静态动画（无轨道/时间轴，公式与变量均不含 random()，脚本也没有随时间跑的阶段）：
@@ -388,9 +398,16 @@ class ClientAnimationPlayer(
             return host
         }
 
+        fun clearParticles() {
+            for (particle in particles) (particle as FxParticleHost).markDead()
+            particles.clear()
+        }
+
         // 循环回卷快照：回卷时直接恢复，避免重新 setup / 重建粒子。
+        // setupSnapshot：活动窗口前的状态，只含 setup 产生的粒子，不提前执行首个 tick。
         // loopSnapshot：process 前（首圈活动窗口首个 tick、cursor == st）捕获，供一般向后 seek 正向补跑。
         // loopDoneSnapshot：process 后（t == st）捕获，供回卷恰好落在 st 时直接恢复并跳过 process。
+        private var setupSnapshot: LoopSnapshot? = null
         var loopSnapshot: LoopSnapshot? = null
         var loopDoneSnapshot: LoopSnapshot? = null
         var skipProcessOnce = false
@@ -408,7 +425,7 @@ class ClientAnimationPlayer(
         )
 
         class HostSnapshot(
-            val index: Int,
+            val host: FxParticleHost,
             val spawnMs: Double,
             val pos: DoubleArray,
             val color: DoubleArray,
@@ -428,7 +445,7 @@ class ClientAnimationPlayer(
             particles = particles.map { h ->
                 val p = h as FxParticleHost
                 HostSnapshot(
-                    index = p.index,
+                    host = p,
                     spawnMs = p.spawnMs,
                     pos = p.pos.copyOf(),
                     color = p.color.copyOf(),
@@ -466,31 +483,36 @@ class ClientAnimationPlayer(
             loopDoneSnapshot = buildSnapshot()
         }
 
+        fun captureSetupSnapshot() {
+            setupSnapshot = buildSnapshot()
+        }
+
+        fun restoreSetupForLoop(): Boolean {
+            val snapshot = setupSnapshot ?: return false
+            applySnapshot(snapshot)
+            lastPhaseMs = fx.st.toDouble()
+            skipProcessOnce = false
+            return true
+        }
+
         /** 按目标 tick 恢复循环起点：目标恰为 st 时用 process 后快照并跳过 process；否则用 process 前快照正向补跑。 */
         fun restoreForLoopStart(targetT: Double) {
             val st = fx.st.toDouble()
+            if (targetT < st) return
             val done = loopDoneSnapshot
-            if (done != null && targetT == st) {
-                applySnapshot(done)
-                skipProcessOnce = true
-            } else {
-                loopSnapshot?.let { applySnapshot(it) }
-            }
+            val useDone = done != null && targetT == st
+            val snapshot = (if (useDone) done else loopSnapshot) ?: return
+            if (snapshot.curMs > targetT || !budget.canReplace(particles.size, snapshot.particles.size)) return
+            applySnapshot(snapshot)
+            skipProcessOnce = useDone
         }
 
         private fun applySnapshot(s: LoopSnapshot) {
-            // 原地恢复：按 index 复用本圈仍存活的句柄，只回写字段。
-            val aliveByIndex = HashMap<Int, FxParticleHost>(particles.size)
-            for (h in particles) {
-                val host = h as FxParticleHost
-                aliveByIndex[host.index] = host
-            }
-            val before = particles.size
-            particles.clear()
-            budget.release(before)
+            // 快照保留原句柄，脚本全局变量里保存的粒子引用也随之恢复。
+            clearParticles()
             for (hs in s.particles) {
-                budget.reserve()
-                val host = aliveByIndex.remove(hs.index) ?: FxParticleHost(hs.index, hs.spawnMs)
+                if (!budget.reserve()) break
+                val host = hs.host
                 host.spawnMs = hs.spawnMs
                 hs.pos.copyInto(host.pos)
                 hs.color.copyInto(host.color)
@@ -508,7 +530,6 @@ class ClientAnimationPlayer(
                 for ((k, v) in hs.fields) host.fields[k] = deepCopyScriptValue(v)
                 particles.add(host)
             }
-            // aliveByIndex 剩余的是本圈额外 spawn / 已被 kill 的句柄，不再入列。
             spawnSerial = s.spawnSerial
             cursorMs = s.cursorMs
             curMs = s.curMs
@@ -542,24 +563,35 @@ class ClientAnimationPlayer(
         return map
     }
 
-    private fun buildFxRuntime(fx: FunctionObject): FxRuntime? = try {
-        val program = parseProgram(fx.source)
-        val obj = ScriptRuntime.createObjectState(fx.seed)
-        val rt = FxRuntime(fx, program, obj, fxBudget)
-        rt.cursorMs = ceil(fx.st.toDouble() / 50.0) * 50.0 - 50.0
-        rt.curMs = fx.st.toDouble()
-        ScriptRuntime.runSpawnSetup(program, obj, makeCtx(fx, rt, fx.st.toDouble()))
-        // setup 不算「跑过阶段」，第一个 tick/process 的 this.delta 记 0。
-        rt.lastPhaseMs = fx.st.toDouble()
-        rt
-    } catch (e: Throwable) {
-        Diagnostics.report(DiagnosticLevel.ERROR, "script.compile", translation("log.script.compile", fx.id, e.message).resolve(), e)
-        null
+    private fun buildFxRuntime(fx: FunctionObject): FxRuntime? {
+        var runtime: FxRuntime? = null
+        return try {
+            val program = parseProgram(fx.source)
+            val obj = ScriptRuntime.createObjectState(fx.seed)
+            val rt = FxRuntime(fx, program, obj, fxBudget)
+            runtime = rt
+            rt.cursorMs = ceil(fx.st.toDouble() / 50.0) * 50.0 - 50.0
+            rt.curMs = fx.st.toDouble()
+            ScriptRuntime.runSpawnSetup(program, obj, makeCtx(fx, rt, fx.st.toDouble()))
+            // setup 不算「跑过阶段」，第一个 tick/process 的 this.delta 记 0。
+            rt.lastPhaseMs = fx.st.toDouble()
+            if (loop) {
+                try {
+                    rt.captureSetupSnapshot()
+                } catch (e: Throwable) {
+                    Diagnostics.report(DiagnosticLevel.WARN, "script.rewind", translation("log.script.rewind", fx.id, e.message).resolve(), e)
+                }
+            }
+            rt
+        } catch (e: Throwable) {
+            runtime?.clearParticles()
+            Diagnostics.report(DiagnosticLevel.ERROR, "script.compile", translation("log.script.compile", fx.id, e.message).resolve(), e)
+            null
+        }
     }
 
     private fun resetFxRuntime(fx: FunctionObject, rt: FxRuntime) {
-        fxBudget.release(rt.particles.size)
-        rt.particles.clear()
+        rt.clearParticles()
         rt.spawnSerial = 0
         rt.cursorMs = ceil(fx.st.toDouble() / 50.0) * 50.0 - 50.0
         rt.curMs = fx.st.toDouble()
@@ -736,10 +768,10 @@ class ClientAnimationPlayer(
         // 函数对象运行时已在字段初始化阶段构建（setup 各执行一次）；派生粒子状态由 advanceFunctions 的
         // reconcile 按当前存活粒子动态创建/更新/删除。
         // 按服务端权威进度定位到当前帧（elapsed = currentGameTick - startGameTick）；显式起始毫秒按 seekMs 同口径钳制。
-        val initial = if (initialMs >= 0) {
-            AnimationProgress.seekMs(initialMs, maxMs, loop)
+        val initial = if (initialClockMs != null) {
+            AnimationProgress.seekMs(initialClockMs, maxMs, loop)
         } else {
-            progressMsAt(currentGameTick - startGameTick)
+            progressMsAt(elapsedTicksAt(currentGameTick))
         }
         currentMs = initial
         advanceTo(initial.toDouble())
@@ -754,13 +786,13 @@ class ClientAnimationPlayer(
     fun tick(gameTick: Long): Boolean {
         if (finished) return false
         frameCount++
-        val elapsedTicks = (gameTick - startGameTick).coerceAtLeast(0L)
+        val elapsedTicks = elapsedTicksAt(gameTick)
         if (AnimationProgress.isFinished(elapsedTicks, maxMs, loop)) {
             finished = true
             return false
         }
         val target = progressMsAt(elapsedTicks)
-        val wrapped = crossedLoop(elapsedTicks * 50, target)
+        val wrapped = crossedLoop(AnimationProgress.tickLoopIndex(elapsedTicks, maxMs), target)
         if (target != currentMs || wrapped) {
             if (wrapped) {
                 justLooped = true // 循环回卷（st 门控粒子在 sync 中重新生成）
@@ -788,7 +820,9 @@ class ClientAnimationPlayer(
      * 非循环的末帧封顶与 game tick 时钟同口径（[AnimationProgress.lastFrameMs]）。
      * @return 是否仍在播放（非循环动画越过 maxMs 时返回 false 并置 finished）
      */
-    fun tickExternal(targetMs: Int): Boolean {
+    fun tickExternal(targetMs: Int): Boolean = tickExternal(targetMs.toLong())
+
+    internal fun tickExternal(targetMs: Long): Boolean {
         if (finished) return false
         frameCount++
         val max = maxMs
@@ -797,7 +831,7 @@ class ClientAnimationPlayer(
             return false
         }
         val target = AnimationProgress.seekMs(targetMs, max, loop)
-        val wrapped = crossedLoop(targetMs.toLong(), target)
+        val wrapped = crossedLoop(AnimationProgress.loopIndex(targetMs, max), target)
         if (target != currentMs || wrapped) {
             if (wrapped) {
                 justLooped = true
@@ -817,11 +851,26 @@ class ClientAnimationPlayer(
     fun isStatic(): Boolean = isStaticAnimation
 
     /** 循环回卷：把函数对象运行时恢复到循环起点快照，避免重新 setup / 重建粒子。 */
-    private fun restoreLoopStart(target: Int) {
-        for (rt in fxRuntimes.values) {
-            rt ?: continue
+    private fun restoreLoopStart(target: Long) {
+        // 先恢复整圈 setup 基线，未开播对象保持隐藏的 setup 状态，不能提前恢复首个 tick 的粒子。
+        val targetT = target.toDouble()
+        for (rt in fxRuntimes.values) rt?.clearParticles()
+        for (fx in animation.functions) {
+            val rt = fxRuntimes[fx.id] ?: continue
             try {
-                rt.restoreForLoopStart(target.toDouble())
+                if (!rt.restoreSetupForLoop()) {
+                    rt.skipProcessOnce = false
+                    resetFxRuntime(fx, rt)
+                }
+            } catch (e: Throwable) {
+                Diagnostics.report(DiagnosticLevel.WARN, "script.rewind", translation("log.script.rewind", rt.fx.id, e.message).resolve(), e)
+            }
+        }
+        // 只有容量允许时才恢复已到达的首 tick/process 快照；否则从 setup 正常补跑，避免截断快照。
+        for (fx in animation.functions) {
+            val rt = fxRuntimes[fx.id] ?: continue
+            try {
+                rt.restoreForLoopStart(targetT)
             } catch (e: Throwable) {
                 Diagnostics.report(DiagnosticLevel.WARN, "script.rewind", translation("log.script.rewind", rt.fx.id, e.message).resolve(), e)
             }
@@ -1720,6 +1769,8 @@ private class FxBudget(private val max: Int) {
         alive++
         return true
     }
+
+    fun canReplace(current: Int, replacement: Int): Boolean = alive - current + replacement <= max
 
     fun release(count: Int = 1) {
         if (count <= 0) return

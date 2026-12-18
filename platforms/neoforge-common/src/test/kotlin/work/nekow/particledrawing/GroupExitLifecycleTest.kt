@@ -85,6 +85,35 @@ class GroupExitLifecycleTest {
     }
 
     @Test
+    fun `观察者换维度后旧回报失效且不拖住其他观察者`() {
+        start()
+        val a = UUID.randomUUID()
+        val b = UUID.randomUUID()
+        val old = track(a, members[0])
+        val current = track(b, members[1])
+        ServerExitCompletion.forgetPlayer(a, dimension)
+        ServerExitCompletion.forgetPlayer(b, UUID.randomUUID())
+        ServerExitCompletion.complete(group, old.version, a)
+        assertTrue(ServerExitCompletion.isPending(group))
+        ServerExitCompletion.complete(group, current.version, b)
+        assertEquals(1, removals)
+    }
+
+    @Test
+    fun `换维度后返回以新观察版本重新开始`() {
+        start()
+        val player = UUID.randomUUID()
+        val old = track(player, members[0])
+        ServerExitCompletion.forgetPlayer(player, dimension)
+        val current = track(player, members[1])
+        assertFalse(current.append)
+        ServerExitCompletion.complete(group, old.version, player)
+        assertTrue(ServerExitCompletion.isPending(group))
+        ServerExitCompletion.complete(group, current.version, player)
+        assertEquals(1, removals)
+    }
+
+    @Test
     fun `离线观察者通过服务端兜底回收`() {
         start()
         track(UUID.randomUUID(), members[0])

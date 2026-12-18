@@ -61,12 +61,12 @@ object ClientAnimationManager {
             ClientParticleEngine.instance()?.clearDetachedTrails(id)
         }
 
-        fun stepMs(): Double = if (clock?.playing == false) 0.0 else clock?.speed ?: 50.0
+        fun stepMs(): Double = clock?.effectiveStepMs() ?: 50.0
 
         fun retire(engine: ClientParticleEngine, ids: Array<UUID>, atMs: Double, reset: Boolean) {
             if (reset) engine.destroyParticles(ids)
             else engine.finishParticles(ids) { partial ->
-                ((player.currentMsValue + partial.coerceIn(0f, 1f) * stepMs() - atMs) / 50.0).toFloat().coerceAtLeast(0f)
+                ((player.timelineMs + partial.coerceIn(0f, 1f) * stepMs() - atMs) / 50.0).toFloat().coerceAtLeast(0f)
             }
         }
     }
@@ -131,7 +131,7 @@ object ClientAnimationManager {
     fun findCamera(camIdOrName: String): CameraTarget? {
         for ((animId, e) in entries) {
             val cam = e.animation.cameras.firstOrNull { it.id == camIdOrName || it.name == camIdOrName } ?: continue
-            val pose = e.player.cameraPoseAt(cam.id, e.player.currentMsValue.toDouble()) ?: continue
+            val pose = e.player.cameraPoseAt(cam.id, e.player.timelineMs.toDouble()) ?: continue
             return CameraTarget(animId, cam.id, cam.name, pose, e.origin)
         }
         return null
@@ -325,11 +325,11 @@ object ClientAnimationManager {
         preloadTextures(animation)
 
         val loop = options.loop() ?: animation.loop
-        val initialMs = floor(clock.position).toInt()
+        val rawMs = floor(clock.position).toLong()
         val currentGameTick = Minecraft.getInstance().level?.gameTime ?: startGameTick
         val player: ClientAnimationPlayer
         try {
-            player = ClientAnimationPlayer(animation, CoreVec3.ZERO, startGameTick, currentGameTick, initialMs, loop)
+            player = ClientAnimationPlayer(animation, CoreVec3.ZERO, startGameTick, currentGameTick, loop, rawMs)
         } catch (error: Exception) {
             LOGGER.warn("[ParticleDrawing] failed to build effect {}: {}", playbackId, error.message)
             return
@@ -402,8 +402,8 @@ object ClientAnimationManager {
         val toStop = mutableListOf<UUID>()
         for ((animId, entry) in entries) {
             val alive = if (entry.clock != null) {
-                entry.clock.advance()
-                entry.player.tickExternal(floor(entry.clock.position).toInt())
+                entry.clock.advanceLongRunning()
+                entry.player.tickExternal(floor(entry.clock.position).toLong())
             } else {
                 entry.player.tick(gameTick)
             }
@@ -436,7 +436,7 @@ object ClientAnimationManager {
             val player = entry.player
             if (player.isStatic() || player.isFinished()) continue
             val step = entry.stepMs()
-            val t = entry.processClock.next(player.currentMsValue, p, step, player.maxMsValue)
+            val t = entry.processClock.next(player.timelineMs, p, step, player.maxMsValue)
             if (step == 0.0 && t == entry.lastFrameMs && !entry.resetAtFrame) continue
             player.advanceFrame(t)
             entry.lastFrameMs = t
@@ -468,7 +468,7 @@ object ClientAnimationManager {
         val animId = CameraController.activeAnimationId() ?: run { CameraController.updatePose(null); return }
         val entry = entries[animId] ?: run { CameraController.detach(); return }
         val camId = CameraController.activeCameraId() ?: return
-        val pose = entry.player.cameraPoseAt(camId, entry.player.currentMsValue.toDouble())
+        val pose = entry.player.cameraPoseAt(camId, entry.player.timelineMs.toDouble())
         CameraController.updatePose(pose)
     }
 
@@ -493,7 +493,7 @@ object ClientAnimationManager {
     private fun sync(entry: Entry) {
         if (entry.player.consumeJustLooped()) entry.resetRenderHistory()
         val engine = ClientParticleEngine.instance() ?: return
-        syncStates(engine, entry, entry.player.currentMsValue.toDouble(), frame = false, reset = entry.resetAtTick)
+        syncStates(engine, entry, entry.player.timelineMs.toDouble(), frame = false, reset = entry.resetAtTick)
         entry.resetAtTick = false
     }
 
@@ -567,7 +567,7 @@ object ClientAnimationManager {
     private fun syncAudio(entry: Entry) {
         if (entry.audioPlayers.isEmpty()) return
         val player = entry.player
-        val t = player.currentMsValue.toDouble()
+        val t = player.timelineMs.toDouble()
         for (a in entry.animation.audioAssets) {
             val ap = entry.audioPlayers[a.id] ?: continue
             val owner = "a:" + a.id

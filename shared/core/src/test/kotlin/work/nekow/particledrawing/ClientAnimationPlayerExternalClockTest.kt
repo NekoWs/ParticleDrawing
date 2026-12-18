@@ -5,6 +5,8 @@ import work.nekow.particledrawing.animation.AnimKeyframe
 import work.nekow.particledrawing.animation.AnimParticle
 import work.nekow.particledrawing.animation.AnimTrack
 import work.nekow.particledrawing.animation.ClientAnimationPlayer
+import work.nekow.particledrawing.animation.FunctionObject
+import work.nekow.particledrawing.animation.ProcessClock
 import work.nekow.particledrawing.animation.ParticleAnimation
 import work.nekow.particledrawing.animation.TrackPr
 import work.nekow.particledrawing.api.Color
@@ -103,5 +105,46 @@ class ClientAnimationPlayerExternalClockTest {
         assertTrue(repeat.tickExternal(2250))
         assertEquals(250, repeat.currentMsValue)
         assertTrue(repeat.consumeJustLooped())
+    }
+
+    @Test
+    fun extendedClockStartsAndCrossesWholeCycles() {
+        val rawStart = 2_147_483_700L
+        val player = ClientAnimationPlayer(animation(true), Vec3.ZERO, 0L, 0L, true, rawStart)
+        assertEquals(700, player.currentMsValue)
+        assertTrue(player.tickExternal(rawStart + 50))
+        assertEquals(750, player.currentMsValue)
+        assertFalse(player.consumeJustLooped())
+        assertTrue(player.tickExternal(rawStart + 1050))
+        assertEquals(750, player.currentMsValue)
+        assertTrue(player.consumeJustLooped())
+    }
+
+    @Test
+    fun unlimitedPlaybackKeepsAdvancingAcrossIntBoundaryAndOnLateJoin() {
+        val fx = FunctionObject(
+            "fx", "fx", DoubleArray(3),
+            "let p = 0\nfunc setup() { p = this.spawn({life: -1}); }\n" +
+                "func process() { p.pos.x = this.time; }",
+            0, emptyMap(), 0,
+        )
+        val animation = ParticleAnimation(false, emptyList(), emptyList(), emptyMap(), functions = listOf(fx))
+        val age = 30L * 86_400_000
+        val game = ClientAnimationPlayer(animation, Vec3.ZERO, currentGameTick = age / 50)
+        val external = ClientAnimationPlayer(animation, Vec3.ZERO, 0L, 0L, false, age)
+        for (player in listOf(game, external)) {
+            assertEquals(age.toDouble(), player.currentStates().single().pos.x)
+            assertEquals(Int.MAX_VALUE, player.currentMsValue)
+            val process = ProcessClock()
+            for (step in 1..3) {
+                val now = age + step * 50
+                if (player === game) player.tick(now / 50) else player.tickExternal(now)
+                player.advanceFrame(process.next(player.timelineMs, 0.5, 50.0, player.maxMsValue))
+                assertEquals(now + 25.0, player.currentStates().single().pos.x)
+            }
+            player.tickExternal(100)
+            player.advanceFrame(process.next(player.timelineMs, 0.0, 50.0, player.maxMsValue))
+            assertEquals(100.0, player.currentStates().single().pos.x)
+        }
     }
 }

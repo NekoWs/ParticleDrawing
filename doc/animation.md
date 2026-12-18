@@ -65,6 +65,11 @@ fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
 重连或返回原维度后，仍在播放的服务端权威特效会恢复当前位置、暂停状态和倍速。
 动画和特效会分别恢复该玩家收到过的有效变量值。等待资源期间调用 `stop()` 可取消该次播放。
 
+有固定时长的循环特效按累计播放时刻计算圈数和圈内位置，连续播放超过 24 小时仍会推进。
+无固定时长的动画使用长整型毫秒推进，运行超过约 24.86 天后，脚本时间、位置和逐帧插值仍会更新。
+为兼容原有调用，播放器的 `currentMsValue` 查询值最多为 `Int.MAX_VALUE`。
+错峰开始的函数对象在新一圈到达各自起点时才恢复首个 tick 的粒子，避免提前占用其他对象的发射额度。
+
 Java 可直接调用 `AnimationLoader.load`、`Effects.register` 与 `Effects.play`。固定锚点用
 `new Anchor.Fixed(origin)`，播放选项用 `new EffectOptions().authority(Authority.SERVER)`。
 使用环境和参数签名见 [API 参考](api-reference.md)。

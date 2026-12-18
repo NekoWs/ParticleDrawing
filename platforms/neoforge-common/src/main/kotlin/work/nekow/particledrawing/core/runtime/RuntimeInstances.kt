@@ -75,6 +75,8 @@ internal object RuntimeInstances {
         var lodTracker: LodTracker? = lodPolicy?.let(::LodTracker),
         val guardIds: MutableList<UUID> = ArrayList(),
         var dirty: Boolean = false,
+        /** 已通过生命周期对账，等待出生/来源额度恢复后重绑。 */
+        var resumePending: Boolean = false,
     ) {
         fun record(): InstanceRecord = InstanceRecord(
             id = id,
@@ -186,6 +188,10 @@ internal object RuntimeInstances {
     private fun tickInstance(instance: ServerInstance) {
         if (instance.state.terminal) return
         updateAnchorFrame(instance)
+        if (instance.resumePending) {
+            resumeInstance(instance)
+            if (instance.state.terminal) return
+        }
         updateLod(instance)
         RuntimeServer.metrics.gauge("instance:${instance.id}", "members", instance.members.size.toLong())
         RuntimeServer.metrics.gauge("instance:${instance.id}", "bound", instance.memberSources.size.toLong() + if (instance.mergedSource != null) 1 else 0)
@@ -211,7 +217,9 @@ internal object RuntimeInstances {
         }
         val previous = instance.anchorFrame
         instance.anchorFrame = frame
-        if (instance.bindMode == BindMode.MERGED && previous != null && previous.origin.distanceToSqr(frame.origin) > 0.01) {
+        if (instance.active && !instance.frozen && instance.bindMode == BindMode.MERGED &&
+            previous != null && previous.origin.distanceToSqr(frame.origin) > 0.01
+        ) {
             instance.mergedSource?.anchor(RecipeAnchor(frame.origin.toMinecraft()))
         }
         if (anchor == null && previous != null && previous.origin.distanceToSqr(frame.origin) > 0.01) {
@@ -220,18 +228,22 @@ internal object RuntimeInstances {
     }
 
     private fun updateLod(instance: ServerInstance) {
-        val policy = instance.lodPolicy ?: return
-        val tracker = instance.lodTracker ?: LodTracker(policy).also { instance.lodTracker = it }
         if (instance.state != InstanceState.RUNNING || !instance.active) return
+        val policy = instance.lodPolicy
+        if (policy == null) {
+            if (instance.frozen) unfreeze(instance)
+            return
+        }
+        val tracker = instance.lodTracker ?: LodTracker(policy).also { instance.lodTracker = it }
         val level = RuntimeWorlds.level(instance.dimension) ?: return
         val origin = instance.anchorFrame?.origin ?: instance.owner?.let(RuntimeWorlds::ownerPosition) ?: return
-        val nearest = level.players().minOfOrNull { it.position().toCore().distanceTo(origin) } ?: return
+        val nearest = level.players().minOfOrNull { it.position().toCore().distanceTo(origin) } ?: Double.POSITIVE_INFINITY
         val previous = tracker.tier
         val tier = tracker.update(nearest)
         if (tier != previous) {
             RuntimeServer.metrics.increment("instance:${instance.id}", "lod_switches")
-            if (tier == LodTier.FROZEN) freeze(instance) else if (instance.frozen) unfreeze(instance)
         }
+        if (tier == LodTier.FROZEN) freeze(instance) else if (instance.frozen) unfreeze(instance)
     }
 
     private fun freeze(instance: ServerInstance) {
@@ -244,6 +256,11 @@ internal object RuntimeInstances {
     /** 解冻并重绑；失败时保持 frozen，下一 tick 继续重试。 */
     private fun unfreeze(instance: ServerInstance) {
         if (!instance.frozen) return
+        if (instance.bindMode == BindMode.NONE) {
+            instance.frozen = false
+            instance.bump()
+            return
+        }
         val level = RuntimeWorlds.level(instance.dimension) ?: return
         val recipe = instance.boundRecipe
         if (recipe == null) {
@@ -258,7 +275,7 @@ internal object RuntimeInstances {
                 logger.error("{} {}", translation("log.runtime.rebind", instance.id).resolve(), it)
             }
             .getOrNull() ?: return
-        if (bound.first == 0 && instance.bindMode != BindMode.NONE) return
+        if (bound.first == 0 && !instance.members.isEmpty) return
         instance.frozen = false
         instance.lastError = null
         instance.bump()
@@ -770,6 +787,7 @@ internal object RuntimeInstances {
         releaseMerged(instance, remove = removeMembers)
         if (removeMembers) instance.members.clear()
         guards.removeForInstance(instance.id)
+        loggedGuardErrors.removeAll(instance.guardIds.toSet())
         pendingRetires.entries.removeIf { it.value.instanceId == instance.id }
         RuntimeServer.metrics.drop("instance:${instance.id}")
     }
@@ -809,6 +827,7 @@ internal object RuntimeInstances {
         }
         removed.forEach { id ->
             guards.remove(id)
+            loggedGuardErrors.remove(id)
             val pending = pendingRetires.entries.filter { it.value.guardId == id }
             pending.forEach { (key, retire) ->
                 if (retire.fadeApplied && retire.memberKey != null) {
@@ -894,9 +913,9 @@ internal object RuntimeInstances {
 
     fun handleEvent(event: WorldEvent) {
         if (event.type == WorldEventType.CUSTOM) return
-        // 事件发生在 ServerTickEvent.Post 之前，实例的 gameTime 还是上一 tick；用事件刻推进，
-        // 让 grace/fade 从事件发生刻开始算。
-        if (event.gameTick > gameTime) gameTime = event.gameTick
+        // 内置事件携带存档累计 world gameTime，而调度器使用本次服务器的 tickCount。
+        // 用事件发生时的服务器刻推进 grace/fade，避免重进旧存档后把调度器推到遥远的未来。
+        gameTime = maxOf(gameTime, RuntimeServer.gameTime())
         for (spec in guards.matchingEvent(event)) evaluateGuard(spec, event)
         tickPendingRetires()
     }
@@ -1027,6 +1046,14 @@ internal object RuntimeInstances {
 
     fun onLevelUnload(level: ServerLevel) {
         reconcile(level, ReconcileTrigger.LEVEL_UNLOAD)
+        // 后续 ServerParticleSources.discard 会销毁该维度的来源。句柄持有 ServerLevel，
+        // 暂停实例若继续保存句柄，会一直保留已卸载的世界及过期的来源归属。
+        val dimension = RuntimeWorlds.dimension(level)
+        for (instance in instances.values) {
+            if (instance.dimension != dimension) continue
+            releaseMemberSources(instance, remove = true)
+            releaseMerged(instance, remove = true)
+        }
     }
 
     fun onChunkLoad(level: ServerLevel, chunk: ChunkRef) {
@@ -1053,7 +1080,7 @@ internal object RuntimeInstances {
                 state = instance.state,
                 ownerPolicy = instance.ownerPolicy,
                 instantiated = true,
-                active = instance.active && !instance.frozen,
+                active = instance.active || instance.resumePending,
                 replayable = RuntimeDefinitions.get(instance.definition ?: ResourceId.parse("particledrawing:missing")) != null,
             )
         }
@@ -1071,9 +1098,12 @@ internal object RuntimeInstances {
     }
 
     private fun pauseInstance(instance: ServerInstance) {
-        if (!instance.active) return
+        if (!instance.active && !instance.resumePending) return
         pauseAllSources(instance)
         instance.active = false
+        instance.resumePending = false
+        instance.frozen = false
+        instance.lodTracker?.reset()
         instance.bump()
         RuntimeServer.metrics.increment("instance:${instance.id}", "pauses")
     }
@@ -1081,23 +1111,34 @@ internal object RuntimeInstances {
     private fun resumeInstance(instance: ServerInstance) {
         if (instance.active) return
         val level = RuntimeWorlds.level(instance.dimension) ?: return
+        if (instance.bindMode == BindMode.NONE) {
+            instance.active = true
+            instance.resumePending = false
+            instance.bump()
+            RuntimeServer.metrics.increment("instance:${instance.id}", "resumes")
+            return
+        }
         val recipe = instance.boundRecipe ?: instance.definition?.let { RuntimeDefinitions.recipeFor(level, it) }
         if (recipe == null) {
-            instance.lastError = RuntimeError(RuntimeErrorCode.DEPENDENCY_MISSING, instance.definition?.toString(), detail = "recipe")
-            instance.transition(InstanceState.FAILED)
+            failInstance(instance, RuntimeError(RuntimeErrorCode.DEPENDENCY_MISSING, instance.definition?.toString(), detail = "recipe"))
             return
         }
         if (instance.frozen) return
+        instance.boundRecipe = recipe
         releaseMemberSources(instance, remove = true)
         releaseMerged(instance, remove = true)
-        runCatching { bindInstance(instance, level, recipe, instance.sampling.bindLimit) }
+        val bound = runCatching { bindInstance(instance, level, recipe, instance.sampling.bindLimit) }
             .onFailure {
-                instance.lastError = RuntimeError.internal(it.message ?: it.javaClass.simpleName)
-                instance.transition(InstanceState.FAILED)
+                failInstance(instance, RuntimeError.internal(it.message ?: it.javaClass.simpleName))
                 return
-            }
-        instance.boundRecipe = recipe
+            }.getOrThrow()
+        if (bound.first == 0 && !instance.members.isEmpty) {
+            instance.resumePending = true
+            return
+        }
+        instance.resumePending = false
         instance.active = true
+        instance.lastError = null
         instance.bump()
         RuntimeServer.metrics.increment("instance:${instance.id}", "resumes")
     }
@@ -1209,7 +1250,7 @@ internal object RuntimeInstances {
         if (!path.exists()) return null
         val snapshots = try {
             RuntimeJson.decodeSnapshots(path.readText())
-        } catch (error: RuntimeException) {
+        } catch (error: Exception) {
             logger.error("{} {}", translation("log.runtime.snapshot_read", path).resolve(), error)
             return RuntimeError.invalid(path.toString(), error.message)
         }
@@ -1282,8 +1323,8 @@ internal object RuntimeInstances {
         return true
     }
 
-    private fun saveSnapshots(server: MinecraftServer) {
-        if (!dirty) return
+    private fun saveSnapshots(server: MinecraftServer): Boolean {
+        if (!dirty) return true
         val path = snapshotFile(server)
         try {
             Files.createDirectories(path.parent)
@@ -1291,8 +1332,10 @@ internal object RuntimeInstances {
             Files.writeString(temporary, RuntimeJson.encodeSnapshots(snapshots()))
             Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
             dirty = false
-        } catch (error: RuntimeException) {
+            return true
+        } catch (error: Exception) {
             logger.error("{} {}", translation("log.runtime.snapshot_write", path).resolve(), error)
+            return false
         }
     }
 

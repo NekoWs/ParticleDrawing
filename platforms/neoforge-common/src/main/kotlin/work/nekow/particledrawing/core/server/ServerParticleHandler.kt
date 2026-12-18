@@ -12,6 +12,7 @@ import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.runtime.RuntimeWorlds
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.platform.PlatformCompat
+import work.nekow.particledrawing.platform.toMinecraft
 import java.util.UUID
 
 /**
@@ -86,36 +87,40 @@ object ServerParticleHandler {
         ParticleForceFields.clear()
     }
 
-    // 维度切换 / 重生 / 登录后，客户端会重建 ClientLevel 与原版 ParticleEngine，
-    // 本地动画播放的粒子桥接随之销毁，需要重新下发该玩家所在维度的活跃播放，粒子回来后恢复显示。
+    // Fabric 跨维度重生会依次触发重生与换维度。以实际目的地去重，不按 tick 去重。
+    internal fun enterDimension(playerId: UUID, current: ResourceId, enter: (ResourceId?) -> Unit) {
+        val previous = lastDimensions.put(playerId, current)
+        if (previous != current) enter(previous)
+    }
+
     @JvmStatic
     fun onPlayerChangedDimension(player: ServerPlayer, from: ServerLevel?, to: ServerLevel) {
-        val oldLevel = lastDimensions[player.uuid]?.let { id ->
-            to.server.allLevels.firstOrNull { RuntimeWorlds.dimension(it) == id }
-        } ?: from
-        oldLevel?.let { RuntimeServer.onPlayerLeave(it, player) }
-        RuntimeServer.onPlayerJoin(to, player)
-        RuntimeServer.onPlayerDimensionChange(to, player)
-        lastDimensions[player.uuid] = RuntimeWorlds.dimension(to)
-        ServerParticleSources.forget(player.uuid)
-        syncPlaybacks(player)
-        ParticleForceFields.sync(player)
-        ServerEmitterManager.syncToPlayer(player)
+        enterDimension(player.uuid, RuntimeWorlds.dimension(to)) { previous ->
+            val old = previous ?: from?.let(RuntimeWorlds::dimension)
+            if (old != null) forgetWorld(player.uuid, ParticleUtils.dimensionUUID(old.toMinecraft()))
+            ServerParticleSources.forget(player.uuid)
+            val oldLevel = from?.takeIf { RuntimeWorlds.dimension(it) == old }
+                ?: to.server.allLevels.firstOrNull { RuntimeWorlds.dimension(it) == old }
+            oldLevel?.let { RuntimeServer.onPlayerLeave(it, player) }
+            RuntimeServer.onPlayerJoin(to, player)
+            RuntimeServer.onPlayerDimensionChange(to, player)
+            syncPlaybacks(player)
+            ParticleForceFields.sync(player)
+            ServerEmitterManager.syncToPlayer(player)
+        }
     }
 
     @JvmStatic
     fun onPlayerRespawn(player: ServerPlayer) {
         val level = PlatformCompat.serverLevelOf(player)
         val current = RuntimeWorlds.dimension(level)
-        val previous = lastDimensions.put(player.uuid, current)
+        val previous = lastDimensions[player.uuid]
         // 同维度重生保留来源声明。跨维度重生补发维度事件并重建来源。
         if (previous != null && previous != current) {
-            val oldLevel = level.server.allLevels.firstOrNull { RuntimeWorlds.dimension(it) == previous }
-            oldLevel?.let { RuntimeServer.onPlayerLeave(it, player) }
-            RuntimeServer.onPlayerJoin(level, player)
-            RuntimeServer.onPlayerDimensionChange(level, player)
-            ServerParticleSources.forget(player.uuid)
+            onPlayerChangedDimension(player, null, level)
+            return
         }
+        lastDimensions[player.uuid] = current
         ParticleForceFields.sync(player)
         syncPlaybacks(player)
         ServerEmitterManager.syncToPlayer(player)
@@ -135,12 +140,22 @@ object ServerParticleHandler {
 
     @JvmStatic
     fun onPlayerLoggedOut(player: ServerPlayer) {
-        lastDimensions.remove(player.uuid)
+        forgetConnection(player.uuid)
         val level = PlatformCompat.serverLevelOf(player)
+        forgetWorld(player.uuid, ParticleUtils.dimensionUUID(level))
         RuntimeServer.onPlayerLeave(level, player)
         ServerEmitterManager.forgetPlayer(player.uuid)
         ServerParticleSources.forget(player.uuid)
         ServerEffectManager.forgetPlayer(player.uuid)
+    }
+
+    internal fun forgetConnection(playerId: UUID) {
+        lastDimensions.remove(playerId)
+    }
+
+    internal fun forgetWorld(playerId: UUID, dimensionId: UUID) {
+        ServerParticleEngine.get(dimensionId)?.forgetPlayer(playerId)
+        ServerExitCompletion.forgetPlayer(playerId, dimensionId)
     }
 
     private fun syncPlaybacks(player: ServerPlayer) {

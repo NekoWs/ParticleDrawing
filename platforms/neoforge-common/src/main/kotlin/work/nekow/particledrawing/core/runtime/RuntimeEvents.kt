@@ -194,5 +194,6 @@ internal object RuntimeEvents {
 
     fun clear() {
         channel.clear()
+        eventErrorLogTimes.clear()
     }
 }

@@ -212,7 +212,7 @@ object ServerEffectManager {
     fun tickClocks() {
         val toRemove = ArrayList<UUID>()
         for (pb in playbacks.values) {
-            pb.clock.advance()
+            pb.clock.advanceLongRunning()
             if (!pb.loop && pb.maxMs > 0 && pb.clock.position >= pb.maxMs) toRemove.add(pb.playbackId)
         }
         for (id in toRemove) {
