@@ -3,6 +3,7 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.BindGroupLayouts
+import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.resources.Identifier
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.platform.PlatformCompat
@@ -98,6 +99,7 @@ internal object ParticleInstancePass {
     private val geometry = hashMapOf<ParticleModelRenderer.Model?, Resource>()
     private class Draw {
         var material: ParticleInstanceDraws.Material? = null
+        var texture: AbstractTexture? = null
         var vertices: SceneGpuBufferSlice? = null
         var frame: SceneGpuBufferSlice? = null
         var data: SceneGpuBufferSlice? = null
@@ -106,6 +108,7 @@ internal object ParticleInstancePass {
 
         fun clear() {
             material = null
+            texture = null
             vertices = null
             frame = null
             data = null
@@ -204,6 +207,11 @@ internal object ParticleInstancePass {
             }
         }
         if (drawCount == 0) return
+        // Resolve potentially lazy texture uploads outside the render pass.
+        for (index in 0 until drawCount) {
+            val draw = draws[index]
+            draw.texture = mc.textureManager.getTexture(checkNotNull(draw.material).texture)
+        }
         val submitStart = ParticlePerf.start()
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(view)
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.LINEAR)
@@ -229,7 +237,7 @@ internal object ParticleInstancePass {
                 }
                 if (textureId != material.texture) {
                     textureId = material.texture
-                    val texture = mc.textureManager.getTexture(material.texture)
+                    val texture = checkNotNull(draw.texture)
                     pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                 }
                 if (vertices != draw.vertices) {

@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.client.renderer.StagedVertexBuffer
+import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.resources.Identifier
 import org.joml.Vector4f
 import work.nekow.particledrawing.ParticleDrawing
@@ -21,6 +22,7 @@ internal object ParticleOitPass {
     private val clear = Vector4f(0f, 0f, 0f, 0f)
     private var accumulation: TextureTarget? = null
     private var vertices: StagedVertexBuffer? = null
+    private val textures = arrayListOf<AbstractTexture>()
     private val composites = mutableMapOf<SceneGpuFormat, SceneRenderPipeline>()
 
     private val accumulate = SceneRenderPipeline.builder()
@@ -78,6 +80,10 @@ internal object ParticleOitPass {
             }
         }
         staged.upload()
+        textures.clear()
+        for (layer in draws.keys) {
+            textures.add(minecraft.textureManager.getTexture(layer.textureAtlasLocation()))
+        }
         val encoder = RenderSystem.getDevice().createCommandEncoder()
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.NEAREST)
@@ -86,9 +92,10 @@ internal object ParticleOitPass {
             RenderSystem.bindDefaultUniforms(pass)
             pass.setUniform("DynamicTransforms", transforms)
             pass.bindSceneTexture("Sampler2", minecraft.gameRenderer.lightmap(), sampler)
-            for ((layer, draw) in draws) {
+            var textureIndex = 0
+            for (draw in draws.values) {
+                val texture = textures[textureIndex++]
                 val info = staged.getExecuteInfo(draw) ?: continue
-                val texture = minecraft.textureManager.getTexture(layer.textureAtlasLocation())
                 pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                 pass.setVertexBuffer(0, info.vertexBuffer().slice())
                 pass.setIndexBuffer(info.indexBuffer(), info.indexType())
@@ -106,6 +113,7 @@ internal object ParticleOitPass {
 
     fun endFrame() {
         quads.clear()
+        textures.clear()
         vertices?.endFrame()
     }
 

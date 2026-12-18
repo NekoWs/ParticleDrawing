@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.client.renderer.StagedVertexBuffer
+import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.resources.Identifier
 import org.joml.Vector4f
 import org.joml.Vector4fc
@@ -120,6 +121,7 @@ object SceneParticlePass {
     private class Draw(val index: Int) {
         var additive = false
         val textures = arrayListOf<Identifier>()
+        val resolvedTextures = arrayOfNulls<AbstractTexture>(SCENE_QUAD_TEXTURE_SLOTS)
         var vertices: StagedVertexBuffer.Draw? = null
         var throughBlocks = false
         var distortion = false
@@ -130,6 +132,7 @@ object SceneParticlePass {
 
         fun clear() {
             textures.clear()
+            resolvedTextures.fill(null)
             vertices = null
             instances = null
             depthFade = false
@@ -165,6 +168,7 @@ object SceneParticlePass {
     private var nextInstanceReport = 0L
     private var vertices: StagedVertexBuffer? = null
     private var opaqueVertices: StagedVertexBuffer? = null
+    private val opaqueTextures = arrayListOf<AbstractTexture>()
     private var savedWorldDepth: SceneTextureView? = null
     private var worldDepthPreserved = false
     private val viewportDepthPipelines = hashMapOf<SceneGpuFormat, SceneRenderPipeline>()
@@ -365,6 +369,14 @@ object SceneParticlePass {
                 }
             }
         }
+        // TextureManager.getTexture may upload a resource on its first use.
+        // Resolve the texture slots before any render pass is opened.
+        for (index in 0 until drawCount) {
+            val draw = draws[index]
+            for (slot in draw.textures.indices) {
+                draw.resolvedTextures[slot] = mc.textureManager.getTexture(draw.textures[slot])
+            }
+        }
         if (solids.isNotEmpty()) renderMaterials(mc, staged, solids, color, depth,
             emissive = false, sampleColor = false, sampleDepth = false)
         ParticleInstancePass.render(color, depth)
@@ -468,15 +480,14 @@ object SceneParticlePass {
                         }
                         if (instanced) {
                             for (slot in 0 until SCENE_QUAD_TEXTURE_SLOTS) {
-                                val textureId = draw.textures.getOrElse(slot) { draw.textures.first() }
-                                val texture = mc.textureManager.getTexture(textureId)
+                                val texture = checkNotNull(draw.resolvedTextures[slot] ?: draw.resolvedTextures[0])
                                 pass.bindSceneTexture(sceneTextureBindings[slot], texture.textureView, texture.sampler)
                                 if (slot == 0) pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                             }
                         } else {
                             val textureId = draw.textures.single()
                             if (textureId != previousTexture) {
-                                val texture = mc.textureManager.getTexture(textureId)
+                                val texture = checkNotNull(draw.resolvedTextures[0])
                                 pass.bindSceneTexture("Sampler0", texture.textureView, texture.sampler)
                                 previousTexture = textureId
                             }
@@ -523,6 +534,10 @@ object SceneParticlePass {
             }
         }
         staged.upload()
+        opaqueTextures.clear()
+        for (layer in draws.keys) {
+            opaqueTextures.add(mc.textureManager.getTexture(layer.textureAtlasLocation()))
+        }
         val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
         val sampler = RenderSystem.getSamplerCache().getClampToEdge(SceneFilterMode.NEAREST)
         RenderSystem.getDevice().createCommandEncoder().createRenderPass(
@@ -531,9 +546,10 @@ object SceneParticlePass {
             RenderSystem.bindDefaultUniforms(pass)
             pass.setUniform("DynamicTransforms", transforms)
             pass.bindSceneTexture("Sampler2", mc.gameRenderer.lightmap(), sampler)
+            var textureIndex = 0
             for ((layer, draw) in draws) {
+                val texture = opaqueTextures[textureIndex++]
                 val info = staged.getExecuteInfo(draw) ?: continue
-                val texture = mc.textureManager.getTexture(layer.textureAtlasLocation())
                 val original = layer.pipeline()
                 val colorFormat = color.texture().format
                 val pipeline = opaqueScenePipeline(original, colorFormat, opaqueColorPipelines)
@@ -552,6 +568,7 @@ object SceneParticlePass {
         if (!IrisFinalParticles.enabled()) IrisParticleColor.close()
         ParticleInstancePass.endFrame()
         ParticleOitPass.endFrame()
+        opaqueTextures.clear()
         SceneParticleQuads.reset()
         clearDraws()
         vertices?.endFrame()
@@ -561,6 +578,7 @@ object SceneParticlePass {
     @JvmStatic fun close() {
         ParticleInstancePass.close()
         ParticleOitPass.close()
+        opaqueTextures.clear()
         SceneParticleQuads.reset()
         clearDraws()
         vertices?.close()

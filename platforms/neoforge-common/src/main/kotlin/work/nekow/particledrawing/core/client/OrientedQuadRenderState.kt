@@ -45,11 +45,12 @@ class OrientedQuadRenderState(internal val compactScene: Boolean = false) : Quad
     override fun isEmpty(): Boolean = super.isEmpty() && ribbons.values.all { it.isEmpty }
 
     override fun layers(): Set<SingleQuadParticle.Layer> {
-        val quadLayers = super.layers()
-        if (ribbons.isEmpty()) return quadLayers
-
+        // The vanilla state retains empty layers after clear(). Their textures may have been
+        // released during a world change or texture reload.
         combinedLayers.clear()
-        combinedLayers.addAll(quadLayers)
+        for (layer in super.layers()) {
+            if ((widths[layer]?.count ?: 0) > 0) combinedLayers.add(layer)
+        }
         for ((layer, ribbon) in ribbons) {
             if (!ribbon.isEmpty) combinedLayers.add(layer)
         }
