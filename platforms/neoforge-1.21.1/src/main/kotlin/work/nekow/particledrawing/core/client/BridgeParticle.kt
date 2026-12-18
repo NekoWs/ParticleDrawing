@@ -352,7 +352,7 @@ class BridgeParticle(
 
     internal var recipeStrand: RecipeStrand? = null
 
-    private fun hasOverRibbon(): Boolean = !additive && recipeStrand?.isCenterline == true
+    private fun hasOverRibbon(): Boolean = recipeStrand?.requiresScenePass(additive) == true
 
     internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
 
@@ -375,7 +375,7 @@ class BridgeParticle(
 
     internal fun strandLight(partialTick: Float): Int = getLightColor(frameFactor(partialTick))
 
-    private fun opaqueSample(partialTick: Float): Boolean =
+    internal fun opaqueSample(partialTick: Float): Boolean =
         sampledAlpha(partialTick) >= 1f && effects?.translucent != true
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
@@ -452,7 +452,7 @@ class BridgeParticle(
     internal fun sceneOpaque(partialTick: Float): Boolean {
         refreshTextureIfStale()
         return !additive && !usesOrderedAlpha && !throughBlocks && opaqueSample(partialTick) &&
-            (!hasOverRibbon() || recipeStrand?.next?.opaqueSample(partialTick) != false) && !textureSamplesAlpha(partialTick)
+            (!hasOverRibbon() || recipeStrand?.opaqueEndpoints(partialTick) != false) && !textureSamplesAlpha(partialTick)
     }
 
     internal fun deferredSortedAlpha(partialTick: Float): Boolean =

@@ -25,6 +25,15 @@ internal class RecipeStrand {
     private var sectionCount = 0
     val isCenterline: Boolean get() = sectionCount == 0
 
+    // Edge-pair sheets have arbitrary winding, so they also need the two-sided scene pass.
+    internal fun requiresScenePass(additive: Boolean): Boolean = !additive
+
+    internal fun opaqueEndpoints(partialTick: Float): Boolean {
+        val end = next ?: return true
+        return end.opaqueSample(partialTick) && rightEdge?.opaqueSample(partialTick) != false &&
+            end.recipeStrand?.rightEdge?.opaqueSample(partialTick) != false
+    }
+
     fun connectCenterline(before: BridgeParticle?, after: BridgeParticle?) {
         rightEdge = null
         sectionCount = 0

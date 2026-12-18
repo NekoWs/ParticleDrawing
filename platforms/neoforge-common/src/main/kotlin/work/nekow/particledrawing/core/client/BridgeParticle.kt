@@ -390,7 +390,7 @@ class BridgeParticle(
     /** 本帧实际渲染的透明度（含相邻 tick 插值与曲线乘数），只读观察用。 */
     internal var recipeStrand: RecipeStrand? = null
 
-    internal fun hasOverRibbon(): Boolean = !additive && recipeStrand?.isCenterline == true
+    internal fun hasOverRibbon(): Boolean = recipeStrand?.requiresScenePass(additive) == true
 
     internal fun formulaPositionHidden(): Boolean = textureClock?.formulaPositionHidden == true
 
@@ -416,7 +416,7 @@ class BridgeParticle(
 
     internal fun strandLight(partialTick: Float): Int = getLightCoords(frameFactor(partialTick))
 
-    private fun opaqueSample(partialTick: Float): Boolean =
+    internal fun opaqueSample(partialTick: Float): Boolean =
         sampledAlpha(partialTick) >= 1f && effects?.translucent != true
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
@@ -588,7 +588,7 @@ class BridgeParticle(
     internal fun weightedAlpha(partialTick: Float): Boolean {
         if (additive || usesOrderedAlpha || usesInstancePipeline()) return false
         refreshTextureIfStale()
-        return !opaqueSample(partialTick) || hasOverRibbon() && recipeStrand?.next?.opaqueSample(partialTick) == false ||
+        return !opaqueSample(partialTick) || hasOverRibbon() && recipeStrand?.opaqueEndpoints(partialTick) == false ||
             textureSamplesAlpha(partialTick)
     }
 

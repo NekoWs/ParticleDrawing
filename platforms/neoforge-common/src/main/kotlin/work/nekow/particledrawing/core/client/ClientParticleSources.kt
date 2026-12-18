@@ -71,7 +71,7 @@ internal object ClientParticleSources {
 
     private fun trackRibbon(entry: Entry) {
         val recipe = entry.runtime.recipe
-        if (recipe.strandSamples == 0 || recipe.strandEdgePairs || entry.id in translucentRibbons) return
+        if (recipe.strandSamples == 0 || entry.id in translucentRibbons) return
         val visual = recipe.visual
         if (!visual.additive) entry.mayHaveOverRibbon = true
         if (!entry.mayHaveOverRibbon) return
@@ -90,7 +90,7 @@ internal object ClientParticleSources {
 
     private fun trackRibbonEdit(entry: Entry, outputs: Map<String, String>) {
         val recipe = entry.runtime.recipe
-        if (entry.mayHaveOverRibbon && recipe.strandSamples != 0 && !recipe.strandEdgePairs && alphaOutput(outputs)) {
+        if (entry.mayHaveOverRibbon && recipe.strandSamples != 0 && alphaOutput(outputs)) {
             translucentRibbons.add(entry.id)
         }
     }
