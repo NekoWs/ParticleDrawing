@@ -34,7 +34,10 @@ class ParticlePassTexturePreparationTest {
                             when {
                                 owner == "net/minecraft/client/renderer/texture/TextureManager" && name == textureLookup ->
                                     calls.add(textureLookup)
-                                name == openPass -> calls.add(openPass)
+                                // 26.4 的合成通道省略深度参数，Kotlin 通过默认参数桥调用适配器。
+                                name == openPass || (name == "${openPass}\$default" &&
+                                    owner == "work/nekow/particledrawing/core/client/SceneParticleGraphicsKt") ->
+                                    calls.add(openPass)
                             }
                         }
                     }

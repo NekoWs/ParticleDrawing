@@ -3,7 +3,6 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.BindGroupLayouts
-import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.resources.Identifier
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.platform.PlatformCompat
@@ -99,7 +98,7 @@ internal object ParticleInstancePass {
     private val geometry = hashMapOf<ParticleModelRenderer.Model?, Resource>()
     private class Draw {
         var material: ParticleInstanceDraws.Material? = null
-        var texture: AbstractTexture? = null
+        var texture: SceneTextureHandle? = null
         var vertices: SceneGpuBufferSlice? = null
         var frame: SceneGpuBufferSlice? = null
         var data: SceneGpuBufferSlice? = null

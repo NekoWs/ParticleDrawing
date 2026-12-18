@@ -31,6 +31,7 @@ LOOM_CLASSPATH = re.compile(
 GAME_TEST_PASSED = re.compile(r"\[minecraft/GameTestServer\]: All [1-9][0-9]* required tests passed")
 DETERMINISTIC_FAILURE = re.compile(
     r"Compilation (?:error|failed)|There were failing tests"
+    r"|^e: (?:file:|.*\.kts?:\d+)|\.java:\d+: error:"
     r"|\[PD-SELFTEST\] FAIL|[1-9][0-9]* tests? (?:completed, .* failed|failed)|AssertionError",
     re.IGNORECASE,
 )

@@ -66,7 +66,8 @@ runs:
         path: ${{ steps.loader-paths.outputs.paths }}
         key: >-
           pd-loader-v1-${{ runner.os }}-${{ inputs.loader }}-${{ inputs.cache-scope }}-${{
-          hashFiles('gradle/wrapper/gradle-wrapper.properties', 'platforms/**/settings.gradle',
+          hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/*.gradle',
+          '.github/scripts/ci_platforms.py', 'platforms/**/settings.gradle',
           'platforms/**/build.gradle', 'platforms/**/target.properties') }}
         restore-keys: |
           ${{ inputs.cache-scope == 'full' && format('pd-loader-v1-{0}-{1}-full-', runner.os, inputs.loader) || '' }}

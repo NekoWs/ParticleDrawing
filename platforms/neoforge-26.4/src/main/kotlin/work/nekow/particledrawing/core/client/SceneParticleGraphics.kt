@@ -22,6 +22,7 @@ internal typealias SceneUniformType = com.mojang.renderpearl.api.pipeline.Unifor
 internal typealias SceneGlFramebufferCache = com.mojang.renderpearl.backend.opengl.FrameBufferCache
 internal typealias SceneGlFramebufferKey = com.mojang.renderpearl.backend.opengl.FrameBufferCache.CacheKey
 internal typealias SceneGpuTexture = com.mojang.renderpearl.api.textures.GpuTexture
+internal typealias SceneTextureHandle = net.minecraft.client.renderer.texture.TextureHandle
 internal typealias SceneTextureView = com.mojang.renderpearl.api.textures.GpuTextureView
 internal typealias SceneSampler = com.mojang.renderpearl.api.textures.GpuSampler
 internal typealias SceneGpuBuffer = com.mojang.renderpearl.api.buffers.GpuBuffer
@@ -109,8 +110,8 @@ internal fun SceneCommandEncoder.createRenderPass(
 internal fun SceneColorTargetState(blend: java.util.Optional<SceneBlendFunction>, format: SceneGpuFormat, mask: Int) =
     SceneColorTargetState(blend, mask)
 
-internal val net.minecraft.client.renderer.texture.TextureHandle.textureView get() = textureView()
-internal val net.minecraft.client.renderer.texture.TextureHandle.sampler get() = sampler()
+internal val SceneTextureHandle.textureView get() = textureView()
+internal val SceneTextureHandle.sampler get() = sampler()
 internal fun net.minecraft.client.particle.SingleQuadParticle.Layer.pipeline() = requireNotNull(pipelineProvider().apply(null))
 
 // 26.4 keeps native OpenGL texture wrappers package-private. Only Iris supplies external GL names.

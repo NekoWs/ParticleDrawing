@@ -51,7 +51,7 @@ jobs:
         with:
           loader: neoforge
           cache-read-only: true
-      - name: Compile NeoForge baselines
+      - name: Compile and test NeoForge baselines
         run: python3 -B .github/scripts/ci_platforms.py neoforge quick
       - uses: actions/cache/save@v4
         if: github.event_name == 'push' && steps.gradle.outputs.loader-cache-hit != 'true'
@@ -73,7 +73,7 @@ jobs:
         with:
           loader: fabric
           cache-read-only: true
-      - name: Compile the latest Fabric baseline
+      - name: Compile and test Fabric baselines
         run: python3 -B .github/scripts/ci_platforms.py fabric quick
       - uses: actions/cache/save@v4
         if: github.event_name == 'push' && steps.gradle.outputs.loader-cache-hit != 'true'

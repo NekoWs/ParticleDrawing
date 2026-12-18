@@ -43,6 +43,22 @@ def targets(loader):
     return sorted(found, key=lambda target: tuple(map(int, target.minecraft.split("."))))
 
 
+def build_order(loader, mode):
+    # Check new game APIs first. Keep the publishing order in targets() independent.
+    ordered = targets(loader)[::-1]
+    if mode == "full":
+        return ordered
+    versions = {ordered[0].minecraft, "1.21.1"}
+    # Both loaders compile these adapters. A shared pass must work with each API.
+    for target in ordered:
+        adapter = Path("platforms") / f"neoforge-{target.minecraft}" / "src/main/kotlin"
+        if (adapter / "work/nekow/particledrawing/core/client/SceneParticleGraphics.kt").is_file():
+            versions.add(target.minecraft)
+    if not any(target.minecraft == "1.21.1" for target in ordered):
+        raise ValueError(f"Missing {loader} 1.21.1 baseline target")
+    return [target for target in ordered if target.minecraft in versions]
+
+
 def check_tag(tag, mod):
     if not re.fullmatch(r"v[0-9][0-9A-Za-z.+-]*", tag):
         raise ValueError(f"Invalid version tag {tag!r}")
@@ -53,16 +69,20 @@ def check_tag(tag, mod):
 def build_target(target, mode, mod, artifacts, central, staging_init):
     print(f"::group::{target.loader} / Minecraft {target.minecraft}", flush=True)
     try:
-        tasks = ["compileKotlin", "compileJava"] if mode == "quick" else ["build"]
+        tasks = ["compileKotlin", "compileJava", "test"] if mode == "quick" else ["build"]
         if central:
             tasks += ["--init-script", str(staging_init), f"-PpdCiMavenRepository={central}",
                       "publishMavenPublicationToCiStagingRepository"]
         command = gradle(target.project, target.loader, target.minecraft)
         result = build([*command, "--daemon", *tasks])
-        if result or mode == "quick":
+        if result:
+            print(f"::error::{target.loader} / Minecraft {target.minecraft}: Gradle build or tests failed ({result}).")
             return result
+        if mode == "quick":
+            return 0
         result = server(target.project, target.loader, target.minecraft)
         if result:
+            print(f"::error::{target.loader} / Minecraft {target.minecraft}: server self-test failed ({result}).")
             return result
         name = target.artifact(mod)
         for suffix in (".jar", "-sources.jar"):
@@ -90,20 +110,12 @@ def main():
     mod = properties(Path("gradle.properties"))
     if args.tag:
         check_tag(args.tag, mod)
-    found = targets(args.loader)
-    if args.mode == "quick":
-        latest = found[-1]
-        if args.loader == "neoforge":
-            baseline = next((target for target in found if target.minecraft == "1.21.1"), None)
-            if baseline is None:
-                raise ValueError("Missing NeoForge 1.21.1 baseline target")
-            found = [baseline, latest]
-        else:
-            found = [latest]
+    found = build_order(args.loader, args.mode)
     if args.artifacts:
         args.artifacts.mkdir(parents=True, exist_ok=True)
     staging_init = Path(__file__).resolve().with_name("maven-staging.init.gradle")
-    for target in found:
+    for index, target in enumerate(found, 1):
+        print(f"[{index}/{len(found)}] {target.loader} / Minecraft {target.minecraft} ({args.mode})", flush=True)
         result = build_target(target, args.mode, mod, args.artifacts, args.central, staging_init)
         if result:
             return result

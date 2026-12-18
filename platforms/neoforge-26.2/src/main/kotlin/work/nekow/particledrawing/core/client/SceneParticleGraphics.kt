@@ -20,6 +20,7 @@ internal typealias SceneGlTexture = com.mojang.blaze3d.opengl.GlTexture
 internal typealias SceneGlFramebufferCache = com.mojang.blaze3d.opengl.FrameBufferCache
 internal typealias SceneGlFramebufferKey = com.mojang.blaze3d.opengl.FrameBufferCache.CacheKey
 internal typealias SceneGpuTexture = com.mojang.blaze3d.textures.GpuTexture
+internal typealias SceneTextureHandle = net.minecraft.client.renderer.texture.AbstractTexture
 internal typealias SceneTextureView = com.mojang.blaze3d.textures.GpuTextureView
 internal typealias SceneSampler = com.mojang.blaze3d.textures.GpuSampler
 internal typealias SceneGpuBuffer = com.mojang.blaze3d.buffers.GpuBuffer

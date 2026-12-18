@@ -23,6 +23,7 @@ internal typealias SceneGlTexture = com.mojang.renderpearl.backend.opengl.GlText
 internal typealias SceneGlFramebufferCache = com.mojang.renderpearl.backend.opengl.FrameBufferCache
 internal typealias SceneGlFramebufferKey = com.mojang.renderpearl.backend.opengl.FrameBufferCache.CacheKey
 internal typealias SceneGpuTexture = com.mojang.renderpearl.api.textures.GpuTexture
+internal typealias SceneTextureHandle = net.minecraft.client.renderer.texture.AbstractTexture
 internal typealias SceneTextureView = com.mojang.renderpearl.api.textures.GpuTextureView
 internal typealias SceneSampler = com.mojang.renderpearl.api.textures.GpuSampler
 internal typealias SceneGpuBuffer = com.mojang.renderpearl.api.buffers.GpuBuffer

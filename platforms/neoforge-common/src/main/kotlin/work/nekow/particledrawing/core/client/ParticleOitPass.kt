@@ -6,7 +6,6 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.client.renderer.StagedVertexBuffer
-import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.resources.Identifier
 import org.joml.Vector4f
 import work.nekow.particledrawing.ParticleDrawing
@@ -22,7 +21,7 @@ internal object ParticleOitPass {
     private val clear = Vector4f(0f, 0f, 0f, 0f)
     private var accumulation: TextureTarget? = null
     private var vertices: StagedVertexBuffer? = null
-    private val textures = arrayListOf<AbstractTexture>()
+    private val textures = arrayListOf<SceneTextureHandle>()
     private val composites = mutableMapOf<SceneGpuFormat, SceneRenderPipeline>()
 
     private val accumulate = SceneRenderPipeline.builder()

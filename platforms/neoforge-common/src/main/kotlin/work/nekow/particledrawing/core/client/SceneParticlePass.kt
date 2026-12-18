@@ -10,7 +10,6 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.particle.SingleQuadParticle
 import net.minecraft.client.renderer.BindGroupLayouts
 import net.minecraft.client.renderer.StagedVertexBuffer
-import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.resources.Identifier
 import org.joml.Vector4f
 import org.joml.Vector4fc
@@ -121,7 +120,7 @@ object SceneParticlePass {
     private class Draw(val index: Int) {
         var additive = false
         val textures = arrayListOf<Identifier>()
-        val resolvedTextures = arrayOfNulls<AbstractTexture>(SCENE_QUAD_TEXTURE_SLOTS)
+        val resolvedTextures = arrayOfNulls<SceneTextureHandle>(SCENE_QUAD_TEXTURE_SLOTS)
         var vertices: StagedVertexBuffer.Draw? = null
         var throughBlocks = false
         var distortion = false
@@ -168,7 +167,7 @@ object SceneParticlePass {
     private var nextInstanceReport = 0L
     private var vertices: StagedVertexBuffer? = null
     private var opaqueVertices: StagedVertexBuffer? = null
-    private val opaqueTextures = arrayListOf<AbstractTexture>()
+    private val opaqueTextures = arrayListOf<SceneTextureHandle>()
     private var savedWorldDepth: SceneTextureView? = null
     private var worldDepthPreserved = false
     private val viewportDepthPipelines = hashMapOf<SceneGpuFormat, SceneRenderPipeline>()

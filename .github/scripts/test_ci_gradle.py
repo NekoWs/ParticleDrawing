@@ -50,6 +50,14 @@ class CiGradleTest(unittest.TestCase):
             self.assertEqual(build(command), 8)
             pause.assert_not_called()
 
+    def test_kotlin_error_wins_over_an_earlier_transient_http_error(self):
+        with patch("ci_gradle.sleep") as pause:
+            command = python("import sys; print('Received status code 503 from server'); "
+                             "print(\"e: file:///repo/ParticleOitPass.kt:9:46 Unresolved reference 'AbstractTexture'.\"); "
+                             "sys.exit(1)")
+            self.assertEqual(build(command), 1)
+            pause.assert_not_called()
+
     def test_test_assertion_wins_over_an_earlier_network_diagnostic(self):
         with patch("ci_gradle.sleep") as pause:
             command = python("import sys; print('Received status code 503 from server'); "
