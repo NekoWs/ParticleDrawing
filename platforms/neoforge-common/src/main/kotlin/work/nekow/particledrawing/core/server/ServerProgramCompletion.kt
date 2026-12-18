@@ -41,14 +41,20 @@ object ServerProgramCompletion {
     private val entries = ConcurrentHashMap<UUID, Entry>()
 
     /** 登记「客户端跑完后回调」；[fallbackTicks] < 0 表示按「立即到点」排兜底。 */
-    fun onComplete(groupId: UUID, dimensionId: UUID, fallbackTicks: Int, action: (UUID) -> Unit) {
+    fun onComplete(groupId: UUID, dimensionId: UUID, fallbackTicks: Int, action: (UUID) -> Unit) =
+        onComplete(groupId, dimensionId, fallbackTicks.toLong(), action)
+
+    internal fun onComplete(groupId: UUID, dimensionId: UUID, fallbackTicks: Long, action: (UUID) -> Unit) {
         val entry = entries.computeIfAbsent(groupId) { Entry(dimensionId) }
         entry.action = action
         scheduleFallback(groupId, entry, fallbackTicks)
     }
 
     /** 登记「客户端跑完后（+[graceTicks]）销毁整组」。 */
-    fun retire(groupId: UUID, dimensionId: UUID, graceTicks: Int, fallbackTicks: Int) {
+    fun retire(groupId: UUID, dimensionId: UUID, graceTicks: Int, fallbackTicks: Int) =
+        retire(groupId, dimensionId, graceTicks, fallbackTicks.toLong())
+
+    internal fun retire(groupId: UUID, dimensionId: UUID, graceTicks: Int, fallbackTicks: Long) {
         val entry = entries.computeIfAbsent(groupId) { Entry(dimensionId) }
         entry.retireGrace = graceTicks.coerceAtLeast(0)
         scheduleFallback(groupId, entry, fallbackTicks)
@@ -60,7 +66,10 @@ object ServerProgramCompletion {
      *
      * 没登记过的组什么都不做（绝大多数组没有完成信号）。
      */
-    fun rescheduleFallback(groupId: UUID, fallbackTicks: Int) {
+    fun rescheduleFallback(groupId: UUID, fallbackTicks: Int) =
+        rescheduleFallback(groupId, fallbackTicks.toLong())
+
+    internal fun rescheduleFallback(groupId: UUID, fallbackTicks: Long) {
         val entry = entries[groupId] ?: return
         scheduleFallback(groupId, entry, fallbackTicks)
     }
@@ -98,11 +107,11 @@ object ServerProgramCompletion {
      * [fallbackTicks] < 0（账本空了，例如缓动被立即赋值取消）按 0 处理：
      * 已登记的组不能因为账本变空就不再收尾。
      */
-    private fun scheduleFallback(groupId: UUID, entry: Entry, fallbackTicks: Int) {
+    private fun scheduleFallback(groupId: UUID, entry: Entry, fallbackTicks: Long) {
         AnimationScheduler.cancelOwned(entry.fallbackOwner)
         val remaining = fallbackTicks.coerceAtLeast(0)
         entry.endTick = AnimationScheduler.currentTick() + remaining
-        val delay = remaining.coerceAtMost(Int.MAX_VALUE - FALLBACK_MARGIN_TICKS) + FALLBACK_MARGIN_TICKS
+        val delay = remaining + FALLBACK_MARGIN_TICKS
         AnimationScheduler.scheduleOwned(entry.dimensionId, delay, entry.fallbackOwner) {
             if (entries.remove(groupId, entry)) fire(groupId, entry)
         }

@@ -21,6 +21,7 @@ import work.nekow.particledrawing.api.EntityProp
 import work.nekow.particledrawing.api.Orient
 import work.nekow.particledrawing.api.WorldProp
 import work.nekow.particledrawing.animation.program.AnimInstruction
+import work.nekow.particledrawing.animation.program.InstructionTime
 import work.nekow.particledrawing.animation.program.EntityBinding
 import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.animation.program.finiteDurationMs
@@ -80,7 +81,7 @@ internal object ClientAnimationProgramManager {
     }
 
     /** 指令槽位：首用快照。 */
-    private class Slot(val ins: AnimInstruction) {
+    private class Slot(val ins: AnimInstruction, val startMs: Long) {
         var applied = false
         var snapPathOffset: Vec3 = Vec3.ZERO          // 平移类：应用前组位移
         val rotation = RotationSlot()                 // 旋转类：角度累加账本
@@ -112,6 +113,7 @@ internal object ClientAnimationProgramManager {
     ) {
         val memberIds = particleIds.toHashSet()
         val slots = ArrayList<Slot>()
+        val instructionTime = InstructionTime()
         // 轴心
         var pivotFixed: Vec3 = Vec3.ZERO
         var pivotEntity: EntityBinding? = null
@@ -412,11 +414,12 @@ internal object ClientAnimationProgramManager {
     private const val COMPLETION_MARGIN_MS = 50L
 
     private fun addInstruction(p: Program, ins: AnimInstruction) {
+        val start = p.instructionTime.readStartMs(ins) ?: return
         if (ins is AnimInstruction.Expression) {
             // 表达式唯一化：后到覆盖先到
             p.expressionCode = ins.code
             p.expressionLocal = ins.local
-            p.expressionStartMs = instructionTimeMs(ins.startMs)
+            p.expressionStartMs = start
             // 有限时长的表达式也算一笔账（到期即完成）；0 = 一直求值
             p.expressionEndMs = if (ins.durationMs > 0) p.expressionStartMs + ins.durationMs else -1L
             p.expressionFrameHeld = false
@@ -435,10 +438,10 @@ internal object ClientAnimationProgramManager {
         }
         // 时间轴被延长，账本跟着往后
         ins.finiteDurationMs()?.let { duration ->
-            val end = instructionTimeMs(ins.startMs) + duration
+            val end = start + duration
             if (end > p.instructionEndMs) p.instructionEndMs = end
         }
-        p.slots.add(Slot(ins))
+        p.slots.add(Slot(ins, start))
     }
 
     /**
@@ -731,11 +734,12 @@ internal object ClientAnimationProgramManager {
     /** 应用最新到点的形变指令，同一时刻调用多次时采用最后一条。 */
     private fun ensureMorph(p: Program, engine: ClientParticleEngine, now: Long) {
         var latest: AnimInstruction.Morph? = null
+        var latestStart = -1L
         for (slot in p.slots) {
             val candidate = slot.ins as? AnimInstruction.Morph ?: continue
-            if (instructionTimeMs(candidate.startMs) <= now &&
-                (latest == null || instructionTimeMs(candidate.startMs) >= instructionTimeMs(latest.startMs))) {
+            if (slot.startMs in latestStart..now) {
                 latest = candidate
+                latestStart = slot.startMs
             }
         }
         val ins = latest ?: return
@@ -848,12 +852,9 @@ internal object ClientAnimationProgramManager {
         return PivotFrame(e.position(), p.pivotEntityOffset, e.yRot, e.xRot, p.pivotEntityLocal)
     }
 
-    // 组指令起点始终非负。沿用 VarInt 的原始 32 位，跨过 Int.MAX_VALUE 毫秒时不做符号扩展。
-    internal fun instructionTimeMs(encoded: Int): Long = Integer.toUnsignedLong(encoded)
-
     private fun applySlot(p: Program, slot: Slot, now: Long) {
         val ins = slot.ins
-        val start = instructionTimeMs(ins.startMs)
+        val start = slot.startMs
         if (now < start) return
 
         if (!slot.applied) {

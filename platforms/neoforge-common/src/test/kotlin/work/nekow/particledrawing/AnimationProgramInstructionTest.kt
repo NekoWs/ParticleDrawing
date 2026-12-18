@@ -8,6 +8,7 @@ import work.nekow.particledrawing.api.ParticleMorphSlot
 import work.nekow.particledrawing.animation.morph.MorphSpec
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.animation.program.AnimInstruction
+import work.nekow.particledrawing.animation.program.InstructionTime
 import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.animation.program.finiteDurationMs
 import work.nekow.particledrawing.api.Orient
@@ -66,6 +67,74 @@ class AnimationProgramInstructionTest {
 
         assertEquals(sample, decoded, "指令编解码必须逐字段对称（改指令布局就要同时改双端）")
         assertEquals(0, buf.readableBytes(), "解码后不该剩下字节")
+    }
+
+    @Test
+    fun `原有起点逐字节兼容且任意毫秒不会被当作整刻回绕`() {
+        val writer = InstructionTime()
+        val reader = InstructionTime()
+        val original = sample + listOf(
+            AnimInstruction.Spin(1, Vec3.ZERO, 0.0),
+            AnimInstruction.StopContinuous(Int.MIN_VALUE),
+            AnimInstruction.StopContinuous(-1),
+        )
+        val encoded = ArrayList<AnimInstruction>()
+        for (ins in original) writer.appendTo(encoded, ins, Integer.toUnsignedLong(ins.startMs))
+        assertEquals(original, encoded)
+        val a = FriendlyByteBuf(Unpooled.buffer())
+        val b = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            AnimationProgramCodecs.writeInstructionList(a, original)
+            AnimationProgramCodecs.writeInstructionList(b, encoded)
+            assertEquals(a, b)
+            val decoded = AnimationProgramCodecs.readInstructionList(b)
+            assertEquals(original.map { Integer.toUnsignedLong(it.startMs) }, decoded.map { reader.readStartMs(it) })
+        } finally {
+            a.release()
+            b.release()
+        }
+    }
+
+    @Test
+    fun `高位标记可以跨分包且远期指令后允许追加近期指令`() {
+        val writer = InstructionTime()
+        val history = ArrayList<AnimInstruction>()
+        val starts = ArrayList<Long>()
+        fun emit(at: Long, ins: AnimInstruction = AnimInstruction.StopContinuous(0)) {
+            writer.appendTo(history, ins, at)
+            starts.add(at)
+        }
+        val wrap = 1L shl 32
+        repeat(510) { emit(it * 50L) }
+        emit(wrap - 46)
+        emit(wrap + 4, AnimInstruction.FadeIn(300, 500, EasingType.LINEAR))
+        emit(wrap + 54, AnimInstruction.Morph(0, 1, "vec3(0,0,0)"))
+        emit(90L * 86_400_000, AnimInstruction.Expression(0, "x=t", 500))
+        emit(30 * wrap + 120)
+        emit(250)
+        val chunks = AnimationProgramCodecs.instructionChunks(history).toList()
+        assertEquals(512, chunks.first().size)
+        val marker = chunks.first().last() as AnimInstruction.Spin
+        assertEquals(0.0, marker.radiansPerMs)
+        assertNull(marker.finiteDurationMs())
+        assertEquals(3, history.size - starts.size)
+        assertTrue(chunks.any { it.singleOrNull() is AnimInstruction.Morph })
+        val id = UUID.randomUUID()
+        // 已在场玩家逐条接收与迟到玩家从完整快照分包接收，结果必须一致。
+        for (packets in listOf(history.map { listOf(it) }, chunks)) {
+            val reader = InstructionTime()
+            val times = ArrayList<Long>()
+            for ((index, packet) in packets.withIndex()) {
+                val received = if (index == 0) {
+                    val full = AnimationProgramPayload(id, emptyList(), 3_000_000_000L, 0L, Vec3.ZERO, emptyList(), emptyMap(), packet)
+                    roundTrip(AnimationProgramPayload.STREAM_CODEC, full).instructions
+                } else {
+                    roundTrip(AnimationProgramAppendPayload.STREAM_CODEC, AnimationProgramAppendPayload(id, packet)).instructions
+                }
+                received.mapNotNullTo(times, reader::readStartMs)
+            }
+            assertEquals(starts, times)
+        }
     }
 
     @Test

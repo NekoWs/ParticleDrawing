@@ -16,18 +16,13 @@ internal class GroupClock {
 
     /** 上一次下发时的 tick 与游标：判定会话边界，并作为新会话的换算基准。 */
     private var lastEmitTick = Long.MIN_VALUE
-    private var lastEmitCursor = 0
+    private var lastEmitCursor = 0L
 
-    /** 当前会话的起点游标与「游标 → 程序时刻」偏移（会话内固定）。 */
-    private var sessionBaseCursor = 0
+    /** 当前会话的「游标 → 程序时刻」偏移（会话内固定）。 */
     private var sessionShiftMs = 0L
-
-    /** 当前会话的偏移（把待发指令整批改写时用）。 */
-    val shiftMs: Int get() = sessionShiftMs.toInt()
 
     fun beginAppend(nowTick: Long) {
         lastEmitTick = nowTick
-        sessionBaseCursor = 0
         sessionShiftMs = elapsedMs(nowTick)
     }
 
@@ -41,7 +36,6 @@ internal class GroupClock {
         anchorTick = -1L
         lastEmitTick = Long.MIN_VALUE
         lastEmitCursor = 0
-        sessionBaseCursor = 0
         sessionShiftMs = 0
     }
 
@@ -50,26 +44,20 @@ internal class GroupClock {
         if (anchorTick < 0) 0L else (nowTick - anchorTick).coerceAtLeast(0L) * 50
 
     /** 作者游标 → 程序时刻；跨 tick 的第一条指令开启新会话。 */
-    fun programTime(cursorMs: Int, nowTick: Long): Int = programTimeLong(cursorMs, nowTick).toInt()
-
-    /** 只在网络指令边界使用 Int，服务端定时销毁保留完整的毫秒值。 */
-    fun programTimeLong(cursorMs: Int, nowTick: Long): Long {
+    fun programTime(cursorMs: Long, nowTick: Long): Long {
         if (nowTick != lastEmitTick) {
-            sessionBaseCursor = lastEmitCursor
-            sessionShiftMs = elapsedMs(nowTick) - sessionBaseCursor
+            sessionShiftMs = elapsedMs(nowTick) - lastEmitCursor
         }
         return cursorMs + sessionShiftMs
     }
 
     /** 一次下发完成：记下 tick 与游标，下一次跨 tick 的录制从它起算。 */
-    fun onEmit(nowTick: Long, cursorMs: Int) {
+    fun onEmit(nowTick: Long, cursorMs: Long) {
         lastEmitTick = nowTick
         lastEmitCursor = cursorMs
     }
 
     /** 程序时刻 → 从此刻起还需等多少 tick（定时销毁用）；已经过期的按 1 tick 排，不排 0。 */
-    fun ticksFromNow(programTimeMs: Int, nowTick: Long): Int = ticksFromNow(programTimeMs.toLong(), nowTick)
-
-    fun ticksFromNow(programTimeMs: Long, nowTick: Long): Int =
-        ((programTimeMs - elapsedMs(nowTick)) / 50).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    fun ticksFromNow(programTimeMs: Long, nowTick: Long): Long =
+        ((programTimeMs - elapsedMs(nowTick)) / 50).coerceAtLeast(1L)
 }

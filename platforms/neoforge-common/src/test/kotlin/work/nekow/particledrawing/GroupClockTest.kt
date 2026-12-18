@@ -1,9 +1,12 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.api.GroupClock
-import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
+import work.nekow.particledrawing.command.v2.GroupActions.Action
+import work.nekow.particledrawing.command.v2.ProgramCommands
+import work.nekow.particledrawing.core.easing.EasingType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * 组时间轴换算：作者游标（`delay` 累加的毫秒）→ 程序时刻（客户端 `now` 域）。
@@ -18,17 +21,42 @@ class GroupClockTest {
     private fun armed(): GroupClock = GroupClock().apply { onProgramStart(anchorTick) }
 
     @Test
-    fun `组运行三十天后追加指令和销毁仍按当前游戏刻计算`() {
+    fun `长时间运行后追加指令和销毁仍按当前游戏刻计算`() {
         val clock = armed()
         val elapsed = 30L * 86400 * 20
         val now = anchorTick + elapsed
-        val raw = clock.programTime(250, now)
-        val start = ClientAnimationProgramManager.instructionTimeMs(raw)
+        val start = clock.programTime(250, now)
         assertEquals(elapsed * 50 + 250, start)
         assertEquals(5, clock.ticksFromNow(start, now))
-        assertEquals(15, clock.ticksFromNow(clock.programTimeLong(250, now) + 500, now))
+        assertEquals(15, clock.ticksFromNow(clock.programTime(250, now) + 500, now))
         val veryLate = anchorTick + 3 * elapsed
-        assertEquals(10, clock.ticksFromNow(clock.programTimeLong(500, veryLate), veryLate))
+        assertEquals(10, clock.ticksFromNow(clock.programTime(500, veryLate), veryLate))
+    }
+
+    @Test
+    fun `累计 delay 超过 32 位后跨会话仍从当前刻追加`() {
+        val clock = armed()
+        val cursor = 90L * 86_400_000
+        assertEquals(cursor, clock.programTime(cursor, anchorTick))
+        clock.onEmit(anchorTick, cursor)
+        val now = anchorTick + 4_000_000_000L
+        val at = clock.programTime(cursor + 500, now)
+        assertEquals(200_000_000_500L, at)
+        assertEquals(10, clock.ticksFromNow(at, now))
+        clock.beginAppend(now)
+        assertEquals(at, clock.programTime(500, now))
+    }
+
+    @Test
+    fun `追加命令只校验本段的 delay 和持续时间`() {
+        val state = ProgramCommands.State(true, 0L, false, emptySet(), emptySet())
+        val fade = ProgramCommands.Step(Action.FadeIn(10, EasingType.LINEAR))
+        val delay = ProgramCommands.Step(Action.Delay(5))
+        val next = ProgramCommands.validate(listOf(delay, fade), state)
+        assertEquals(250L, next.cursor)
+        assertFailsWith<IllegalArgumentException> {
+            ProgramCommands.validate(listOf(ProgramCommands.Step(Action.Delay(Int.MAX_VALUE / 50)), fade), state)
+        }
     }
 
     @Test

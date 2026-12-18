@@ -1,5 +1,6 @@
 package work.nekow.particledrawing
 
+import work.nekow.particledrawing.api.GroupClock
 import work.nekow.particledrawing.core.client.completionLedgerEndMs
 import work.nekow.particledrawing.core.server.AnimationScheduler
 import work.nekow.particledrawing.core.server.ServerProgramCompletion
@@ -67,6 +68,23 @@ class CompletionLedgerTimingTest {
 
         repeat(10) { AnimationScheduler.tick() }
         assertEquals(1, fired)
+    }
+
+    @Test
+    fun `累计延迟超过 Int 游戏刻后销毁和兜底不会提前`() {
+        val group = UUID.randomUUID()
+        val dimension = UUID.randomUUID()
+        val now = AnimationScheduler.currentTick()
+        val clock = GroupClock().apply { onProgramStart(now) }
+        val future = Int.MAX_VALUE + 110L
+        val delay = clock.ticksFromNow(future * 50, now)
+        AnimationScheduler.scheduleOwned(dimension, delay, group) { error("提前销毁") }
+        ServerProgramCompletion.retire(group, dimension, 2, delay)
+        assertEquals(now + future, AnimationScheduler.nextDueTick())
+        AnimationScheduler.cancelOwned(group)
+        assertEquals(now + future + fallbackMargin, AnimationScheduler.nextDueTick())
+        ServerProgramCompletion.rescheduleFallback(group, delay + 50)
+        assertEquals(now + future + 50 + fallbackMargin, AnimationScheduler.nextDueTick())
     }
 
     @Test

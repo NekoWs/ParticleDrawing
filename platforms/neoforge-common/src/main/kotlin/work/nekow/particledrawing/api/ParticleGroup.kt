@@ -6,6 +6,7 @@ import work.nekow.particledrawing.animation.morph.MorphSpec
 import work.nekow.particledrawing.animation.morph.MorphSlotFormulas
 import work.nekow.particledrawing.animation.morph.MorphSpace
 import work.nekow.particledrawing.animation.program.AnimInstruction
+import work.nekow.particledrawing.animation.program.InstructionTime
 import work.nekow.particledrawing.animation.script.GroupFormulaInputs
 import work.nekow.particledrawing.animation.script.ScriptException
 import work.nekow.particledrawing.animation.program.EntityBinding
@@ -54,11 +55,10 @@ class ParticleGroup(
     internal val exitToken: UUID get() = id
 
     internal var drawCollector: ((Draw.Placement) -> Unit)? = null
-    internal val programCursorMs: Int get() = cursorMs
+    internal val programCursorMs: Long get() = cursorMs
     internal val programEntities: List<String> get() = entityBindings.keys.toList()
     internal val programVariables: Set<String> get() = vars.keys
     internal val hasProgramExpression: Boolean get() = expressionMode
-    internal val programElapsedMs: Long get() = clock.elapsedMs(manager.level.gameTime)
 
     private var membersReadyTick = 0L
     private var programFlushScheduled = false
@@ -127,10 +127,12 @@ class ParticleGroup(
     }
 
     /** 时间线游标（毫秒）：delay 累积推进（1 game tick = 50ms）。 */
-    private var cursorMs = 0
+    private var cursorMs = 0L
+    private val instructionTime = InstructionTime()
 
     /** 已录制的指令流（未下发部分）。 */
     private val instructions = ArrayList<AnimInstruction>()
+    private var pendingActions = 0
 
     // A command can emit thousands of instructions in one tick. Keep the first full packet
     // immediate and combine subsequent appends until the next variable update or command end.
@@ -458,20 +460,18 @@ class ParticleGroup(
     }
 
     /**
-     * 从此刻起多少 tick 后走到账本末端（兜底用）；账本为空时给 -1（不排兜底）。
-     *
-     * 账本末端落在过去时钳到 0：此时完成信号已经发过，兜底仍要排，否则这个组等不到销毁。
+     * 从此刻起到达账本末端的 tick 数。空账本给 -1，已登记的组仍按到点处理。
      */
-    private fun fallbackTicks(): Int {
+    private fun fallbackTicks(): Long {
         val now = manager.level.gameTime
         pruneVarEaseEnds()
-        var ticks = -1
+        var ticks = -1L
         val instructionEnd = instructionLedgerEndMs()
         if (instructionEnd >= 0L) {
             ticks = clock.ticksFromNow(instructionEnd, now)
         }
         for (deadline in varEaseEndTicks.values) {
-            val remaining = (deadline - now).toInt()
+            val remaining = deadline - now
             if (remaining > ticks) ticks = remaining
         }
         return ticks
@@ -486,7 +486,9 @@ class ParticleGroup(
     internal fun resetRecordedProgram(): Boolean {
         if (armed) return false
         instructions.clear()
+        pendingActions = 0
         deliveredInstructions.clear()
+        instructionTime.reset()
         cursorMs = 0
         timelineEndMs = -1L
         expressionEndMs = -1L
@@ -513,14 +515,15 @@ class ParticleGroup(
      * 的时长换算（见 [GroupClock]），不会因为游标落在过去而瞬间完成。全量重发会把时间轴重新起算。
      */
     fun delay(ticks: Int): ParticleGroup {
-        cursorMs += ticks.coerceAtLeast(0) * 50
+        cursorMs += ticks.coerceAtLeast(0) * 50L
         return this
     }
 
     /** 带显式时间的延迟；小数刻必须显式取整。 */
     fun delay(time: Time): ParticleGroup = delay(time.requireWholeTicks("delay"))
 
-    private fun cursorNow(): Int = cursorMs
+    /** 指令对象仅容纳低位，emit 使用完整游标计算起点。 */
+    private fun cursorNow(): Int = cursorMs.toInt()
 
     /**
      * 录制一条指令并立即下发，返回它在程序时刻轴上的位置（供定时销毁对齐）。
@@ -529,7 +532,7 @@ class ParticleGroup(
     private fun emit(ins: AnimInstruction): Long {
         val now = manager.level.gameTime
         if (!armed) clock.onProgramStart(now)
-        val at = clock.programTimeLong(ins.startMs, now)
+        val at = clock.programTime(cursorMs, now)
         // 记下账本末端（完成信号与 retire 的兜底时刻靠它）：
         // 表达式走自己的到期时刻，其它有限指令记进 timelineEndMs
         if (ins is AnimInstruction.Expression) {
@@ -548,7 +551,7 @@ class ParticleGroup(
                 }
             }
         }
-        instructions.add(ins)
+        instructionTime.appendTo(instructions, ins, at)
         flush(now)
         return at
     }
@@ -562,22 +565,25 @@ class ParticleGroup(
             if (members.isNullOrEmpty()) {
                 LOGGER.warn(translation("log.group.empty").resolve(), id)
                 // 没有成员时指令发不出去：留一小段等成员到位，超过上限就丢弃，避免无限增长
-                if (instructions.size > MAX_PENDING_INSTRUCTIONS) {
+                // 每次 emit 最多附带一个时间标记，标记只占网络分包名额。
+                if (++pendingActions > MAX_PENDING_INSTRUCTIONS) {
                     LOGGER.warn(
                         translation("log.group.pending_limit").resolve(),
-                        id, instructions.size,
+                        id, pendingActions,
                     )
                     instructions.clear()
+                    pendingActions = 0
+                    instructionTime.reset()
                 }
                 return
             }
             requireLocalized(members.size <= MAX_MEMBERS_PER_PROGRAM) {
                 translation("error.group.size_limit", id, members.size, MAX_MEMBERS_PER_PROGRAM)
             }
-            val batch = instructions.map { it.shiftStartMs(clock.shiftMs) }
-            instructions.clear()
             deliveredInstructions.clear()
-            deliveredInstructions.addAll(batch)
+            deliveredInstructions.addAll(instructions)
+            instructions.clear()
+            pendingActions = 0
             deliveryMembers = members
             deliveryAnchorTick = nowTick
             deliveryPivot = pivot
@@ -586,7 +592,7 @@ class ParticleGroup(
             ServerProgramDelivery.sendToAny(id, manager.getPlayers(), candidates)
             armed = true
         } else if (instructions.isNotEmpty()) {
-            val batch = instructions.map { it.shiftStartMs(clock.shiftMs) }
+            val batch = instructions.toList()
             instructions.clear()
             deliveredInstructions.addAll(batch)
             val queued = commandAppends
@@ -644,7 +650,7 @@ class ParticleGroup(
      * 淡入：整组透明度从 0 缓动到各自当前值。
      */
     fun fadeIn(durationTicks: Int, easing: EasingType = EasingType.EASE_OUT): ParticleGroup {
-        emit(AnimInstruction.FadeIn(cursorMs, durationTicks * 50, easing))
+        emit(AnimInstruction.FadeIn(cursorNow(), durationTicks * 50, easing))
         return this
     }
 
@@ -661,7 +667,7 @@ class ParticleGroup(
      * 销毁时刻按该指令的程序时刻 + 时长从当下起算，与客户端口径一致。
      */
     fun fadeOut(durationTicks: Int, removeAfter: Boolean = true, easing: EasingType = EasingType.EASE_IN): ParticleGroup {
-        val at = emit(AnimInstruction.FadeOut(cursorMs, durationTicks * 50, easing))
+        val at = emit(AnimInstruction.FadeOut(cursorNow(), durationTicks * 50, easing))
         if (removeAfter) scheduleDestroy(at + durationTicks * 50L + 250)
         return this
     }
@@ -682,7 +688,7 @@ class ParticleGroup(
      * @param ticks 从当前时刻起再等多少 tick 销毁（增量追加时同 [delay]，读作「从现在起」）
      */
     fun destroyAfter(ticks: Int): ParticleGroup {
-        scheduleDestroy(clock.programTimeLong(cursorMs, manager.level.gameTime) + ticks * 50L)
+        scheduleDestroy(clock.programTime(cursorMs, manager.level.gameTime) + ticks * 50L)
         return this
     }
 
@@ -694,7 +700,7 @@ class ParticleGroup(
      * 受 delay 游标控制：`.spin(...).delay(100).stopContinuous()` 表示转 100 tick 后停。
      */
     fun stopContinuous(): ParticleGroup {
-        emit(AnimInstruction.StopContinuous(cursorMs))
+        emit(AnimInstruction.StopContinuous(cursorNow()))
         return this
     }
 
@@ -727,7 +733,7 @@ class ParticleGroup(
      * [setPivot] / [followEntity] 决定，铺完成员后再 move 不会改变成员的相对偏移基准。
      */
     fun move(delta: Vec3, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
-        emit(AnimInstruction.Translate(cursorMs, delta, durationTicks * 50, easing))
+        emit(AnimInstruction.Translate(cursorNow(), delta, durationTicks * 50, easing))
         return this
     }
 
@@ -759,7 +765,7 @@ class ParticleGroup(
         MorphSlotFormulas(slotCount, position, yaw, pitch, size, control1, control2).build(0.0)
         emit(
             AnimInstruction.Morph(
-                cursorMs, slotCount, position, yaw, pitch, size, control1, control2,
+                cursorNow(), slotCount, position, yaw, pitch, size, control1, control2,
                 MorphSpec.of(options, dynamicSlots),
             ),
         )
@@ -857,7 +863,7 @@ class ParticleGroup(
      * @param scale 沿各自偏移方向的位移倍率（1 = 移到 2 倍偏移处）
      */
     fun moveAlongOffset(scale: Float, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
-        emit(AnimInstruction.MoveEach(cursorMs, scale, durationTicks * 50, easing))
+        emit(AnimInstruction.MoveEach(cursorNow(), scale, durationTicks * 50, easing))
         return this
     }
 
@@ -872,7 +878,7 @@ class ParticleGroup(
      * `durationTicks = 0` 即瞬时补相位。
      */
     fun rotate(axis: Vec3, radians: Double, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
-        emit(AnimInstruction.RotateOnce(cursorMs, axis, radians, durationTicks * 50, easing))
+        emit(AnimInstruction.RotateOnce(cursorNow(), axis, radians, durationTicks * 50, easing))
         return this
     }
 
@@ -889,7 +895,7 @@ class ParticleGroup(
 
     /** 重着色到目标颜色。 */
     fun recolor(targetColor: Color, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
-        emit(AnimInstruction.Recolor(cursorMs, targetColor.r, targetColor.g, targetColor.b, targetColor.a, durationTicks * 50, easing))
+        emit(AnimInstruction.Recolor(cursorNow(), targetColor.r, targetColor.g, targetColor.b, targetColor.a, durationTicks * 50, easing))
         return this
     }
 
@@ -904,7 +910,7 @@ class ParticleGroup(
      * 会从 0.01 倍长回 1 倍，中途不会重置回 1。要直接给绝对目标用 [scaleTo]。
      */
     fun scale(ratio: Float, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
-        emit(AnimInstruction.ScaleBy(cursorMs, ratio, durationTicks * 50, easing))
+        emit(AnimInstruction.ScaleBy(cursorNow(), ratio, durationTicks * 50, easing))
         return this
     }
 
@@ -927,7 +933,7 @@ class ParticleGroup(
      */
     fun scaleTo(target: Float, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
         requireLocalized(target >= 0f) { translation("error.group.scale_to") }
-        emit(AnimInstruction.ScaleTo(cursorMs, target, durationTicks * 50, easing))
+        emit(AnimInstruction.ScaleTo(cursorNow(), target, durationTicks * 50, easing))
         return this
     }
 
@@ -941,14 +947,14 @@ class ParticleGroup(
      * 先 [followEntity] 再调本方法即为跟随实体转向。
      */
     fun spin(axis: Vec3, radiansPerTick: Double): ParticleGroup {
-        emit(AnimInstruction.Spin(cursorMs, axis, radiansPerTick / 50))
+        emit(AnimInstruction.Spin(cursorNow(), axis, radiansPerTick / 50))
         return this
     }
 
     /** 折线路径移动：从当前基准出发依次经过 [points]，[easing] 作用于全程进度。同 [move]，不改轴心绑定。 */
     fun movePath(points: List<Vec3>, durationTicks: Int, easing: EasingType = EasingType.LINEAR): ParticleGroup {
         requireLocalized(points.isNotEmpty()) { translation("error.group.path") }
-        emit(AnimInstruction.MovePath(cursorMs, points, durationTicks * 50, easing))
+        emit(AnimInstruction.MovePath(cursorNow(), points, durationTicks * 50, easing))
         return this
     }
 
@@ -959,7 +965,7 @@ class ParticleGroup(
      * 呼吸脉冲：1× ↔ [peakRatio]× 往复（同样作用于粒子到轴心的距离与视觉大小）；[cycles] 负数无限。
      */
     fun pulse(peakRatio: Float, halfPeriodTicks: Int, cycles: Int = -1): ParticleGroup {
-        emit(AnimInstruction.Pulse(cursorMs, peakRatio, halfPeriodTicks * 50, cycles))
+        emit(AnimInstruction.Pulse(cursorNow(), peakRatio, halfPeriodTicks * 50, cycles))
         return this
     }
 
@@ -1006,10 +1012,10 @@ class ParticleGroup(
      *
      * 表达式尚未下发时为 0；只用于编写门面计算阶段起点，不是独立时钟。
      */
-    internal fun currentExpressionTimeMs(): Int {
+    internal fun currentExpressionTimeMs(): Long {
         val start = expressionStartProgramMs ?: return 0
         val elapsed = clock.elapsedMs(manager.level.gameTime)
-        return (elapsed - start).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        return (elapsed - start).coerceAtLeast(0L)
     }
 
     /**
@@ -1047,7 +1053,7 @@ class ParticleGroup(
         val before = instructionLedgerEndMs()
         // 表达式接管几何，完成账本改看表达式与变量缓动。
         expressionMode = true
-        val at = emit(AnimInstruction.Expression(cursorMs, code, durationTicks * 50, local))
+        val at = emit(AnimInstruction.Expression(cursorNow(), code, durationTicks * 50, local))
         expressionStartProgramMs = at
         if (instructionLedgerEndMs() != before) ledgerChanged()
         return this

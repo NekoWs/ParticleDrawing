@@ -26,7 +26,7 @@ internal object ProgramCommands {
     data class Step(val action: Action, val morph: MorphConfig? = null)
     data class State(
         val active: Boolean, val cursor: Long, val expression: Boolean,
-        val entities: Set<String>, val variables: Set<String>, val elapsed: Long = 0L,
+        val entities: Set<String>, val variables: Set<String>,
     )
 
     /** `then` 序列的语法节点；[If] / [Repeat] 保存原文，展开时替换参数后重新解析。 */
@@ -451,7 +451,6 @@ internal object ProgramCommands {
     }
 
     fun validate(steps: List<Step>, current: State? = null, relaxed: Boolean = false): State {
-        val elapsed = current?.elapsed ?: 0L
         var active = current?.active ?: false
         var cursor = current?.cursor ?: 0L
         var expression = current?.expression ?: false
@@ -520,7 +519,8 @@ internal object ProgramCommands {
                 }
                 else -> 0L
             }
-            requireLocalized(duration in 0..(Int.MAX_VALUE - elapsed - cursor)) { translation("error.command.v2.timeline_limit") }
+            // 单次命令仍受时长字段限制。已播放的时间由组时钟另行编码，不占本次额度。
+            requireLocalized(duration in 0..(Int.MAX_VALUE - cursor)) { translation("error.command.v2.timeline_limit") }
             if (action.activates && (action !is Action.Delay || action.ticks != 0)) active = true
         }
         ParticleGroup.validateProgramDeclarations(entities.size, variables.size)
@@ -529,9 +529,9 @@ internal object ProgramCommands {
 
     fun state(entry: CommandParticleGroups.Entry): State {
         val group = entry.group
-        val state = entry.programState ?: State(entry.activated, group.programCursorMs.toLong(),
+        val state = entry.programState ?: State(entry.activated, group.programCursorMs,
             group.hasProgramExpression, group.programEntities.toSet(), group.programVariables)
-        return if (group.hasDeliveredProgram()) state.copy(cursor = 0L, elapsed = group.programElapsedMs) else state
+        return if (group.hasDeliveredProgram()) state.copy(cursor = 0L) else state
     }
 
     fun apply(entry: CommandParticleGroups.Entry, steps: List<Step>, state: State, replace: Boolean) {

@@ -24,6 +24,7 @@ object AnimationScheduler {
     private val byOwner = HashMap<UUID, MutableSet<Task>>()
 
     internal fun pendingCount(): Int = queue.size
+    internal fun nextDueTick(): Long? = queue.firstOrNull()?.dueTick
 
     /** 当前服务端累计 tick（调度器启动以来）。 */
     @JvmStatic
@@ -32,14 +33,18 @@ object AnimationScheduler {
     /** 安排一个 [dimensionId] 维度内的延迟任务；delayTicks<=0 表示下一 tick 执行。 */
     @JvmStatic
     fun schedule(dimensionId: UUID, delayTicks: Int, action: () -> Unit) {
-        enqueue(dimensionId, delayTicks, null, action)
+        enqueue(dimensionId, delayTicks.toLong(), null, action)
     }
 
     internal fun scheduleOwned(dimensionId: UUID, delayTicks: Int, owner: UUID, action: () -> Unit) {
+        scheduleOwned(dimensionId, delayTicks.toLong(), owner, action)
+    }
+
+    internal fun scheduleOwned(dimensionId: UUID, delayTicks: Long, owner: UUID, action: () -> Unit) {
         enqueue(dimensionId, delayTicks, owner, action)
     }
 
-    private fun enqueue(dimensionId: UUID, delayTicks: Int, owner: UUID?, action: () -> Unit) {
+    private fun enqueue(dimensionId: UUID, delayTicks: Long, owner: UUID?, action: () -> Unit) {
         val task = Task(dimensionId, serverTick + delayTicks.coerceAtLeast(1), nextOrder++, owner, action)
         queue.add(task)
         if (owner != null) byOwner.getOrPut(owner) { HashSet() }.add(task)
