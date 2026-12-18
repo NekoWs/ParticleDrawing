@@ -38,7 +38,9 @@ internal object BoxSweep {
             exit = minOf(exit, maxOf(advance, retreat))
             if (enter > exit) return null
         }
-        if (enter !in 0.0..1.0) return null
+        // At a boundary, an outward component can make the whole intersection end
+        // at the start of the sweep, even when another component points inward.
+        if (enter !in 0.0..1.0 || exit <= 0.0) return null
         val center = from.add(motion.scale(enter))
         val contact = Vec3(
             center.x.coerceIn(lower.x, upper.x),

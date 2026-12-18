@@ -13,10 +13,13 @@ import work.nekow.particledrawing.animation.ParticleAnimation
 import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.animation.ProcessClock
 import work.nekow.particledrawing.animation.TrackPr
+import work.nekow.particledrawing.animation.timelineLength
 import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EffectOptions
+import work.nekow.particledrawing.api.playbackClock
+import work.nekow.particledrawing.core.network.EffectRequestPayload
 import work.nekow.particledrawing.core.network.PlayEffectPayload
 import work.nekow.particledrawing.i18n.diagnosticSummary
 import java.util.UUID
@@ -70,7 +73,6 @@ object ClientAnimationManager {
 
     /** 同时播放的动画上限；恶意服务端可以用空动画刷条目，这里挡住。 */
     private const val MAX_ANIMATIONS = 256
-    private const val MAX_PENDING_EFFECTS = 256
     private const val MAX_EFFECT_CACHE = 64
 
     private val LOGGER = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
@@ -81,7 +83,7 @@ object ClientAnimationManager {
     private val effectCache = ConcurrentHashMap<Identifier, ByteArray>()
 
     // 缓存缺失的待播特效：收到 EffectDataPayload 后再真正开播
-    private val pendingEffectPlays = ConcurrentHashMap<UUID, PlayEffectPayload>()
+    private val pendingEffectPlays = PendingEffects()
 
     /** 一次播放的调试信息快照。 */
     data class DebugInfo(
@@ -208,35 +210,27 @@ object ClientAnimationManager {
     /** 收到 PlayEffectPayload：缓存命中直接开播，否则请求服务端下发字节并挂起。 */
     @JvmStatic
     fun playEffect(payload: PlayEffectPayload) {
+        if (entries.containsKey(payload.playbackId)) stopInternal(payload.playbackId)
         val cached = effectCache[payload.key]
         if (cached == null) {
-            if (pendingEffectPlays.size >= MAX_PENDING_EFFECTS) {
-                LOGGER.warn("[ParticleDrawing] pending effect limit reached ({}); dropping {}", MAX_PENDING_EFFECTS, payload.playbackId)
-                return
-            }
-            pendingEffectPlays[payload.playbackId] = payload
-            PlatformCompat.sendToServer(work.nekow.particledrawing.core.network.EffectRequestPayload(payload.key))
+            val accepted = pendingEffectPlays.enqueue(payload) { PlatformCompat.sendToServer(EffectRequestPayload(it)) }
+            if (!accepted) LOGGER.warn("[ParticleDrawing] pending effect limit reached; dropping {}", payload.playbackId)
             return
         }
-        startEffect(payload.playbackId, cached, payload.key, payload.anchor, payload.options, payload.startGameTick)
+        pendingEffectPlays.cancel(payload.playbackId)
+        startEffect(payload, cached)
     }
 
     /** 收到服务端下发的特效字节：验签缓存，并开播所有等待该 key 的挂起播放。 */
     @JvmStatic
     fun onEffectData(key: Identifier, data: ByteArray) {
+        val ready = pendingEffectPlays.take(key)
         if (!PdrawcReader.verify(data)) {
             LOGGER.warn("[ParticleDrawing] effect data failed signature verification: {}", key)
             return
         }
         if (effectCache.size < MAX_EFFECT_CACHE || effectCache.containsKey(key)) effectCache[key] = data
-        val it = pendingEffectPlays.entries.iterator()
-        while (it.hasNext()) {
-            val (id, payload) = it.next()
-            if (payload.key == key) {
-                it.remove()
-                startEffect(id, data, key, payload.anchor, payload.options, payload.startGameTick)
-            }
-        }
+        for (pending in ready) startEffect(pending.payload, data, pending)
     }
 
     /** 纯客户端本地播放入口（ClientEffects 使用）。 */
@@ -250,18 +244,18 @@ object ClientAnimationManager {
     @JvmStatic
     fun updateAnchor(playbackId: UUID, pos: Vec3, velocity: Vec3) {
         entries[playbackId]?.anchor?.updateMovable(pos, velocity)
+            ?: pendingEffectPlays[playbackId]?.move(pos, velocity)
     }
 
     /** 应用服务端权威时钟同步（seek/暂停/变速）。 */
     @JvmStatic
     fun applyClockSync(playbackId: UUID, position: Double, playing: Boolean, speed: Double, seek: Boolean = false) {
-        val entry = entries[playbackId] ?: return
-        entry.clock?.let {
-            if (seek) entry.resetRenderHistory()
-            it.position = position
-            it.playing = playing
-            it.speed = speed
-        }
+        val entry = entries[playbackId]
+        val clock = entry?.clock ?: pendingEffectPlays[playbackId]?.clock ?: return
+        if (seek) entry?.resetRenderHistory()
+        clock.position = position
+        clock.playing = playing
+        clock.speed = speed
     }
 
     /** 跳转到时间轴毫秒位置（纯本地）。 */
@@ -291,21 +285,24 @@ object ClientAnimationManager {
     @JvmStatic
     fun isActive(playbackId: UUID): Boolean = entries.containsKey(playbackId)
 
-    private fun startEffect(
-        playbackId: UUID,
-        data: ByteArray,
-        key: Identifier,
-        anchor: Anchor,
-        options: EffectOptions,
-        startGameTick: Long,
-    ) {
+    private fun startEffect(payload: PlayEffectPayload, data: ByteArray, pending: PendingEffects.Play? = null) {
         val animation = try {
             AnimationLoader.parse(data)
         } catch (error: Exception) {
-            LOGGER.warn("[ParticleDrawing] failed to parse effect {}: {}", key, error.diagnosticSummary())
+            LOGGER.warn("[ParticleDrawing] failed to parse effect {}: {}", payload.key, error.diagnosticSummary())
             return
         }
-        playAnchored(playbackId, animation, anchor, options, startGameTick)
+        val clock = pending?.clock ?: payload.options.playbackClock()
+        val duration = animation.timelineLength()
+        if (!(payload.options.loop() ?: animation.loop) && duration > 0 && clock.position >= duration) return
+        pending?.variables?.replay { name, value ->
+            for (fx in animation.functions) fx.vars[name]?.let {
+                it.base = value.toDouble()
+                it.kf = emptyList()
+            }
+        }
+        playAnchored(payload.playbackId, animation, pending?.anchor ?: payload.anchor,
+            payload.options, payload.startGameTick, clock)
     }
 
     /**
@@ -318,12 +315,17 @@ object ClientAnimationManager {
         anchor: Anchor,
         options: EffectOptions,
         startGameTick: Long,
+        clock: PlaybackClock = options.playbackClock(),
     ) {
+        if (!entries.containsKey(playbackId) && entries.size >= MAX_ANIMATIONS) {
+            LOGGER.warn("[ParticleDrawing] animation limit reached ({}); dropping {}", MAX_ANIMATIONS, playbackId)
+            return
+        }
         if (entries.containsKey(playbackId)) stopInternal(playbackId)
         preloadTextures(animation)
 
         val loop = options.loop() ?: animation.loop
-        val initialMs = (options.startTick() * 50.0).toInt()
+        val initialMs = floor(clock.position).toInt()
         val currentGameTick = Minecraft.getInstance().level?.gameTime ?: startGameTick
         val player: ClientAnimationPlayer
         try {
@@ -333,8 +335,7 @@ object ClientAnimationManager {
             return
         }
         val resolver = EffectAnchorResolver(anchor, options.scale())
-        // startTick 是 game tick、speed 是倍速，时钟内部统一按毫秒。
-        val clock = PlaybackClock(options.startTick() * 50, playing = true, speed = options.speed() * 50)
+        Minecraft.getInstance().level?.let(resolver::resolveEntity)
 
         val mounted = HashMap<String, MountedParticle>()
         for (state in player.currentStates()) {
@@ -352,7 +353,7 @@ object ClientAnimationManager {
      */
     @JvmStatic
     fun onClientLevelUnload() {
-        pendingEffectPlays.clear()
+        pendingEffectPlays.cancel(null)
         if (entries.isEmpty()) {
             // 即使没有播放条目，也解除可能残留的摄像机预览（姿态属于旧世界）
             CameraController.detach()
@@ -365,7 +366,7 @@ object ClientAnimationManager {
     /** 换连接时清掉上一台服务器的特效缓存与待播队列（缓存字节属于旧服）。 */
     @JvmStatic
     fun clearNetworkCaches() {
-        pendingEffectPlays.clear()
+        pendingEffectPlays.cancel(null)
         effectCache.clear()
     }
 
@@ -397,6 +398,7 @@ object ClientAnimationManager {
         // 服务端权威进度时钟：维度 gameTime
         val level = Minecraft.getInstance().level ?: return
         val gameTick = level.gameTime
+        pendingEffectPlays.tick()
         val toStop = mutableListOf<UUID>()
         for ((animId, entry) in entries) {
             val alive = if (entry.clock != null) {
@@ -474,11 +476,13 @@ object ClientAnimationManager {
     @JvmStatic
     fun updateVariable(animationId: UUID, name: String, value: String) {
         entries[animationId]?.player?.updateVariable(name, value)
+            ?: pendingEffectPlays[animationId]?.variables?.update(name, value)
     }
 
     /** 停止一次或全部播放。 */
     @JvmStatic
     fun stop(animationId: UUID?) {
+        pendingEffectPlays.cancel(animationId)
         if (animationId == null) {
             for (id in entries.keys) stopInternal(id)
         } else {
@@ -584,7 +588,9 @@ object ClientAnimationManager {
             val pan = player.audioProp(owner, TrackPr.PAN, a.pan, t).coerceIn(-1.0, 1.0)
             var seek: Double? = null
             if (inWindow && Math.abs(ap.positionMs() - local) > AUDIO_DRIFT_SEEK_MS) seek = local
-            ap.update(inWindow, seek, gain.toFloat().coerceIn(0f, 2f), pan.toFloat(), rate.toFloat())
+            val playbackRate = entry.stepMs() / 50.0
+            ap.update(inWindow && playbackRate > 0.0, seek, gain.toFloat().coerceIn(0f, 2f), pan.toFloat(),
+                (rate * playbackRate).toFloat())
         }
     }
 

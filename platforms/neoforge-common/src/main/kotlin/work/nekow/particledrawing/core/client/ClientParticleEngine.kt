@@ -257,9 +257,7 @@ class ClientParticleEngine {
         if (hasPos) {
             motionIds.remove(id) // 位置更新会把速度清零
             trackBuffers.remove(id) // 缓动接管位置，丢开 track 缓冲
-        }
-
-        if (hasPos) {
+            attachments.remove(id)
             if (durationTicks == 0) {
                 rp.snapPosition(x, y, z)
             } else {
@@ -401,6 +399,8 @@ class ClientParticleEngine {
      * @param entityUuid 非 null 时优先按它解析
      */
     fun attachParticle(id: UUID, entityId: Int, entityUuid: UUID?, ox: Double, oy: Double, oz: Double, local: Boolean) {
+        val rp = particles[id] ?: return
+        rp.clearMotion()
         takeover.markPosition(id)
         motionIds.remove(id)
         trailIds.remove(id)
@@ -414,7 +414,7 @@ class ClientParticleEngine {
         val level = Minecraft.getInstance().level ?: return
         for ((id, att) in attachments) {
             val entity = att.uuid?.let { ClientAnimationProgramManager.findEntity(it) }
-                ?: level.getEntity(att.entityId)
+                ?: level.getEntity(att.entityId)?.takeIf { att.uuid == null || it.uuid == att.uuid }
                 ?: continue // 实体不在场：保持上次位置
             val pos = AttachMath.resolve(entity.position(), entity.yRot, entity.xRot, att.offset, att.local)
             particles[id]?.setPositionDirect(pos)
@@ -429,8 +429,9 @@ class ClientParticleEngine {
         takeover.clear(id)
         trackBuffers.remove(id) // 速度驱动接管位置，丢开 track 缓冲
         attachments.remove(id)  // 速度驱动位置，留着锚点会覆盖它
-        particles[id]?.setVelocity(Vec3(vx, vy, vz))
-        if (vx != 0.0 || vy != 0.0 || vz != 0.0) motionIds.add(id) else motionIds.remove(id)
+        val rp = particles[id] ?: return
+        rp.setVelocity(Vec3(vx, vy, vz))
+        if (vx != 0.0 || vy != 0.0 || vz != 0.0 || rp.hasActiveForce()) motionIds.add(id) else motionIds.remove(id)
     }
 
     /**
@@ -673,8 +674,7 @@ class ClientParticleEngine {
         val rp = particles[id]
         if (rp != null) {
             // 位置接管：丢掉速度与力，否则下一 tick 又会自己走
-            rp.setVelocity(Vec3.ZERO)
-            rp.setAcceleration(Vec3.ZERO, 0)
+            rp.clearMotion()
             rp.setPositionDirect(pos)
         }
         bridges[id]?.syncPosition(pos.x, pos.y, pos.z, snap)

@@ -73,6 +73,8 @@ class ParticleData(
     fun lifeCurve(): ParticleLifeCurve? = lifeCurve
     fun velocity(): Vec3 = velocity
     fun hasActiveForce(): Boolean = accelTicks != 0
+    internal fun acceleration(): Vec3 = acceleration
+    internal fun remainingForceTicks(): Int = accelTicks
     fun attachedEntityId(): Int = attachEntityId
     fun attachedUuid(): UUID? = attachUuid
     fun attachOffset(): Vec3 = attachOffset

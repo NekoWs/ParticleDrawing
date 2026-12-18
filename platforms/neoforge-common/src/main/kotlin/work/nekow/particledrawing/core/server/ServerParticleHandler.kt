@@ -29,6 +29,7 @@ object ServerParticleHandler {
         AnimationScheduler.tick()
         // 特效 API：推进参考时钟并批量下发本 tick 累积的可移动锚点更新
         ServerEffectManager.tickClocks()
+        ServerEffectManager.flushRequests(server)
         ServerEffectManager.flushAnchorUpdates(server)
         // 发射器：定期给刚进范围或后进服的玩家补发声明
         ServerEmitterManager.tick(server)
@@ -70,6 +71,7 @@ object ServerParticleHandler {
     @JvmStatic
     fun onServerStopping() {
         lastDimensions.clear()
+        ServerEffectManager.clearRequests()
         // 运行时的停服清理由 RuntimeEventHooks 统一负责，这里不重复调用。
         ServerExitCompletion.clearAll()
         ServerProgramDelivery.clearAll()

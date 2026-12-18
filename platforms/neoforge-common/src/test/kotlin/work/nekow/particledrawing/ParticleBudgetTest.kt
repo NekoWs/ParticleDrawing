@@ -2,6 +2,7 @@ package work.nekow.particledrawing
 
 import io.netty.buffer.Unpooled
 import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.Color
@@ -9,11 +10,13 @@ import work.nekow.particledrawing.api.EmitMode
 import work.nekow.particledrawing.api.ParticleBudget
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.core.client.EmitterPopulation
+import work.nekow.particledrawing.core.client.EmitterTailPopulations
 import work.nekow.particledrawing.core.client.RenderParticle
 import work.nekow.particledrawing.core.client.ResolvedVisual
 import work.nekow.particledrawing.core.network.EmitterLimit
 import work.nekow.particledrawing.core.network.EmitterParams
 import work.nekow.particledrawing.core.network.EmitterSpawnPayload
+import work.nekow.particledrawing.core.network.EmitterStopPayload
 import work.nekow.particledrawing.core.server.ServerEmitterManager
 import work.nekow.particledrawing.core.server.ServerParticleEngine
 import java.util.UUID
@@ -22,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -31,6 +35,18 @@ class ParticleBudgetTest {
     private val anchor = Anchor.Fixed(Vec3.ZERO)
     private val params = EmitterParams(EmitMode.TIME, 0.5, 20, 5, 1f, 0f, 0f, 0.5f, 1f,
         ParticleVisual().orderedAlpha(true), null, Vec3.ZERO, true, 0, 10)
+
+    @Test
+    fun entityEmitterVisibilityUsesWorldPositionAndOffset() {
+        val entityAnchor = Anchor.Entity(42, Vec3(1.0, 2.0, -3.0))
+        val actual = ServerEmitterManager.anchorPos(entityAnchor) {
+            assertEquals(42, it)
+            Vec3(100.0, 64.0, -200.0)
+        }
+        assertEquals(Vec3(101.0, 66.0, -203.0), actual)
+        assertNull(ServerEmitterManager.anchorPos(entityAnchor) { null })
+        assertEquals(Vec3.ZERO, ServerEmitterManager.anchorPos(anchor) { error("fixed anchor requires no entity") })
+    }
 
     @Test
     fun namespaceIsSharedOnlyWithinItsDimension() {
@@ -77,7 +93,7 @@ class ParticleBudgetTest {
     fun dimensionReturnResendsTheCurrentDeclarationIncludingItsLimit() {
         val dim = engine.dimensionId
         val player = UUID.randomUUID()
-        val sent = ArrayList<EmitterSpawnPayload>()
+        val sent = ArrayList<CustomPacketPayload>()
         fun enter(id: UUID) = ServerEmitterManager.syncToPlayer(id, player, { true }, sent::add)
         val id = ServerEmitterManager.start(dim, anchor, params, emptyList(), engine.budget("fx", limits))
         try {
@@ -88,12 +104,65 @@ class ParticleBudgetTest {
             ServerEmitterManager.updateParams(id, params.copy(maxAlive = 4), emptyList())
             enter(dim)
             assertEquals(2, sent.size)
-            assertEquals(id, sent.last().emitterId)
-            assertEquals(4, sent.last().params.maxAlive)
-            assertEquals(EmitterLimit("fx", 2), sent.last().limit)
+            val declaration = sent.last() as EmitterSpawnPayload
+            assertEquals(id, declaration.emitterId)
+            assertEquals(4, declaration.params.maxAlive)
+            assertEquals(EmitterLimit("fx", 2), declaration.limit)
         } finally {
             ServerEmitterManager.clearDimension(dim, emptyList())
         }
+    }
+
+    @Test
+    fun visibilityExitStopsOnceAndReentrySendsCurrentDeclaration() {
+        val dim = engine.dimensionId
+        val player = UUID.randomUUID()
+        val sent = ArrayList<CustomPacketPayload>()
+        val id = ServerEmitterManager.start(dim, anchor, params, emptyList(), engine.budget("fx", limits))
+        fun visible(value: Boolean) = ServerEmitterManager.syncToPlayer(dim, player, { value }, sent::add)
+        try {
+            visible(true)
+            visible(false)
+            visible(false)
+            assertEquals(2, sent.size)
+            assertEquals(EmitterStopPayload(id), sent.last())
+            val moved = Anchor.Fixed(Vec3(500.0, 64.0, -500.0))
+            ServerEmitterManager.updateAnchor(id, moved, emptyList())
+            ServerEmitterManager.updateParams(id, params.copy(maxAlive = 3), emptyList())
+            visible(true)
+            visible(true)
+            assertEquals(3, sent.size)
+            val reentry = sent.last() as EmitterSpawnPayload
+            assertEquals(id, reentry.emitterId)
+            assertEquals(moved, reentry.anchor)
+            assertEquals(3, reentry.params.maxAlive)
+            assertEquals(EmitterLimit("fx", 2), reentry.limit)
+        } finally {
+            ServerEmitterManager.clearDimension(dim, emptyList())
+        }
+    }
+
+    @Test
+    fun visibilityExitRetainsPerEmitterBudgetWhileTailsLive() {
+        val tails = EmitterTailPopulations()
+        val shared = EmitterPopulation.Shared(EmitterLimit("fx", 2))
+        val id = UUID.randomUUID()
+        val particle = RenderParticle(UUID.randomUUID(), Vec3.ZERO, Color.WHITE, 1f, false, 0, 20)
+        val initial = tails.resume(id, shared)
+        initial.attach(particle)
+        tails.stop(id, initial)
+        val reentry = tails.resume(id, shared)
+        assertSame(initial, reentry)
+        assertEquals(0, reentry.available(1))
+        assertEquals(1, reentry.available(2))
+        tails.stop(id, reentry)
+        reentry.detach(particle)
+        val replacement = tails.resume(id, shared)
+        assertNotSame(initial, replacement)
+        assertEquals(1, replacement.available(1))
+        assertEquals(2, replacement.available(2))
+        tails.stop(id, replacement)
+        assertNotSame(replacement, tails.resume(id, shared))
     }
 
     @Test

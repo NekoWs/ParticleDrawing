@@ -102,6 +102,15 @@ class ParticleCollisionTest {
     }
 
     @Test
+    fun `离开方块棱线时不会撞上相邻的面`() {
+        val from = Vec3(0.0, 1.0, 0.5)
+        val upper = Vec3(1.0, 1.0, 1.0)
+        assertNull(BoxSweep.first(from, Vec3(0.5, 1.5, 0.5), Vec3.ZERO, upper, 0.0))
+        val inward = assertNotNull(BoxSweep.first(from, Vec3(0.5, 0.5, 0.5), Vec3.ZERO, upper, 0.0))
+        assertEquals(from, inward.center)
+    }
+
+    @Test
     fun `单刻多次接触会推进反弹后的剩余时间`() {
         val world = ParticleWorld { _, from, to ->
             val left = BoxSweep.first(from, to, Vec3(-1.0, -1.0, -1.0), Vec3(0.0, 1.0, 1.0), 0.0)

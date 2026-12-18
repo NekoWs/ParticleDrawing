@@ -24,6 +24,7 @@ object EffectCallbacks {
 
     @JvmStatic
     fun fireFinished(playbackId: UUID) {
+        paramChanged.remove(playbackId)
         val list = finished.remove(playbackId) ?: return
         for (cb in list) cb(playbackId)
     }
@@ -31,7 +32,7 @@ object EffectCallbacks {
     @JvmStatic
     fun fireParamChanged(playbackId: UUID, name: String, value: String) {
         val list = paramChanged[playbackId] ?: return
-        for (cb in list) cb(playbackId, name, value)
+        for (cb in list.toList()) cb(playbackId, name, value)
     }
 
     @JvmStatic

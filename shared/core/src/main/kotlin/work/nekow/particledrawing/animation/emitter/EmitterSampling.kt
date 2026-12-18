@@ -38,9 +38,9 @@ internal object EmitterSampling {
         val lengthSq = x * x + y * y + z * z
         val length = sqrt(lengthSq)
         val useForward = lengthSq < 1e-12
-        val dx = if (length < 1e-4) 0.0 else x / length
-        val dy = if (length < 1e-4) 0.0 else y / length
-        val dz = if (useForward) 1.0 else if (length < 1e-4) 0.0 else z / length
+        val dx = if (useForward) 0.0 else x / length
+        val dy = if (useForward) 0.0 else y / length
+        val dz = if (useForward) 1.0 else z / length
         var ox = dx * along
         var oy = dy * along
         var oz = dz * along
@@ -71,8 +71,12 @@ internal object EmitterSampling {
     }
 
     /** 单位方向；零向量时给 +Z，抖动平面保持稳定。 */
-    fun unitDirection(direction: Vec3): Vec3 =
-        if (direction.lengthSqr() < 1e-12) Vec3(0.0, 0.0, 1.0) else direction.normalize()
+    fun unitDirection(direction: Vec3): Vec3 {
+        val lengthSq = direction.lengthSqr()
+        if (lengthSq < 1e-12) return Vec3(0.0, 0.0, 1.0)
+        val length = sqrt(lengthSq)
+        return Vec3(direction.x / length, direction.y / length, direction.z / length)
+    }
 
     /** 与 [direction] 垂直的一组正交基 (u, v)。 */
     fun perpendicularBasis(direction: Vec3): Pair<Vec3, Vec3> {

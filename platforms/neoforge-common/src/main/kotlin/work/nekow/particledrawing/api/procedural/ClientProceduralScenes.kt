@@ -292,7 +292,7 @@ class ProceduralPlayback internal constructor(
     fun follow(animation: ClientEffectHandle) {
         ClientProceduralScenes.checkMutable()
         require(active && age >= 0.0 && animations.size < 256 && animations.add(animation))
-        animation.seek(age * 50.0).setSpeed(clock.speed * 50.0)
+        animation.seek(age * 50.0).setSpeed(clock.speed)
         if (paused) animation.pause() else animation.resume()
     }
 
@@ -348,7 +348,7 @@ class ProceduralPlayback internal constructor(
         ClientProceduralScenes.checkMutable()
         if (!active) return
         clock.speed(factor)
-        for (animation in animations) animation.setSpeed(factor * 50.0)
+        for (animation in animations) animation.setSpeed(factor)
     }
 
     internal fun advance(gameTick: Long) = clock.advance(gameTick) { a, b ->

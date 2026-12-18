@@ -84,8 +84,9 @@ class EffectHandle internal constructor(
         return this
     }
 
+    /** 播放倍速，1.0 为正常速度。 */
     fun setSpeed(speed: Double): EffectHandle {
-        ServerEffectManager.setSpeed(playbackId, level.players(), speed)
+        ServerEffectManager.setSpeed(playbackId, level.players(), effectStepMs(speed))
         return this
     }
 
@@ -114,13 +115,13 @@ class EffectHandle internal constructor(
 
     /** 播放结束回调：自然播完或 stop 都触发，触发后该 ID 的回调被清空。 */
     fun onFinished(cb: (UUID) -> Unit): EffectHandle {
-        EffectCallbacks.onFinished(playbackId, cb)
+        if (isActive()) EffectCallbacks.onFinished(playbackId, cb)
         return this
     }
 
     /** 参数变化回调：本地 setParam/setVariable 触发。 */
     fun onParamChanged(cb: (UUID, String, String) -> Unit): EffectHandle {
-        EffectCallbacks.onParamChanged(playbackId, cb)
+        if (isActive()) EffectCallbacks.onParamChanged(playbackId, cb)
         return this
     }
 

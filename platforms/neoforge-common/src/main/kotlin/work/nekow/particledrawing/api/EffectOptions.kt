@@ -1,5 +1,17 @@
 package work.nekow.particledrawing.api
 
+import work.nekow.particledrawing.animation.PlaybackClock
+
+internal fun effectStepMs(multiplier: Double): Double = multiplier * 50.0
+
+internal fun EffectOptions.playbackClock() =
+    PlaybackClock(position = startTick() * 50.0, speed = effectStepMs(speed()))
+
+internal fun EffectOptions.snapshot() = EffectOptions().also { copy ->
+    copy.scale(scale()).startTick(startTick()).speed(speed()).authority(authority())
+    loop()?.let { copy.loop(it) }
+}
+
 /**
  * 特效播放选项；setter 返回自身，Java 侧可 `new EffectOptions().scale(2f).speed(1.5)`。
  */

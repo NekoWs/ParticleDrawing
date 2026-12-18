@@ -18,17 +18,15 @@ internal class MovableAnchorSamples {
     private var cur: Vec3? = null
     private var lastSampleNanos: Long = 0L
 
-    fun onSample(pos: Vec3, nowNanos: Long) {
+    /** 上一条样本与当前样本之间没有可追踪的路径时，返回 true。 */
+    fun onSample(pos: Vec3, nowNanos: Long): Boolean {
         val c = cur
         val stale = nowNanos - lastSampleNanos > STALE_NANOS
-        prev = when {
-            c == null -> pos
-            stale -> pos
-            pos.distanceTo(c) > TELEPORT_LIMIT -> pos
-            else -> c
-        }
+        val discontinuity = c == null || stale || pos.distanceTo(c) > TELEPORT_LIMIT
+        prev = if (discontinuity) pos else c
         cur = pos
         lastSampleNanos = nowNanos
+        return discontinuity
     }
 
     /** 本帧的锚点位置；[partialTick] 为渲染帧在相邻两个 tick 之间的进度。 */

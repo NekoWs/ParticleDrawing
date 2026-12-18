@@ -1,7 +1,15 @@
 package work.nekow.particledrawing
 
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.animation.ServerEffectManager
+import work.nekow.particledrawing.api.Anchor
+import work.nekow.particledrawing.api.Authority
 import work.nekow.particledrawing.api.EffectCallbacks
+import work.nekow.particledrawing.api.EffectOptions
 import work.nekow.particledrawing.api.EffectVarStore
+import work.nekow.particledrawing.api.Effects
+import work.nekow.particledrawing.math.ResourceId
+import work.nekow.particledrawing.platform.toMinecraft
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,6 +20,40 @@ import kotlin.test.assertTrue
  * 纯 JVM 契约测试：回调注册/触发/清理语义与变量覆盖记忆。
  */
 class EffectApiContractTest {
+
+    @Test
+    fun finishedReleasesParameterListenersEvenWithoutAFinishListener() {
+        for (withFinishListener in listOf(false, true)) {
+            val id = UUID.randomUUID()
+            var calls = 0
+            try {
+                EffectCallbacks.onParamChanged(id) { _, _, _ -> calls++ }
+                if (withFinishListener) EffectCallbacks.onFinished(id) {
+                    EffectCallbacks.fireParamChanged(id, "speed", "1")
+                }
+                EffectCallbacks.fireFinished(id)
+                EffectCallbacks.fireParamChanged(id, "speed", "2")
+                assertEquals(0, calls)
+            } finally {
+                EffectCallbacks.clear(id)
+            }
+        }
+    }
+
+    @Test
+    fun reusingOptionsDoesNotChangeTheAuthorityOfAnExistingPlayback() {
+        val key = ResourceId("test", "playback").toMinecraft()
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/editor-fixture/effect-additive.pdrawc")).use { it.readBytes() }
+        assertTrue(Effects.register(key, bytes))
+        val options = EffectOptions().authority(Authority.SERVER)
+        val id = ServerEffectManager.play(UUID.randomUUID(), emptyList(), key, Anchor.Fixed(Vec3.ZERO), options)
+        try {
+            options.authority(Authority.CLIENT_LOCAL)
+            assertTrue(ServerEffectManager.pause(id, emptyList()))
+        } finally {
+            ServerEffectManager.stop(id, emptyList())
+        }
+    }
 
     @Test
     fun `finished 回调：fire 触发一次并清空该 ID；未注册的 ID 不炸`() {

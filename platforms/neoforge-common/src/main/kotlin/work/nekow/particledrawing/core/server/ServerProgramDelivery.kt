@@ -51,11 +51,13 @@ object ServerProgramDelivery {
 
     fun sendTo(groupId: UUID, player: ServerPlayer): Boolean {
         val delivery = deliveries[groupId] ?: return false
-        val sent = sentPlayers.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }
-        if (!sent.add(player.uuid)) return false
+        if (!markSent(groupId, player.uuid)) return false
         delivery.sendFull(player)
         return true
     }
+
+    internal fun markSent(groupId: UUID, playerId: UUID): Boolean =
+        sentPlayers.computeIfAbsent(groupId) { ConcurrentHashMap.newKeySet() }.add(playerId)
 
     fun sendToAny(groupId: UUID, players: Collection<ServerPlayer>, candidates: Set<UUID>) {
         for (player in players) {
@@ -86,6 +88,12 @@ object ServerProgramDelivery {
 
     fun clearPlayer(playerId: UUID) {
         for (sent in sentPlayers.values) sent.remove(playerId)
+    }
+
+    internal fun clearPlayer(playerId: UUID, dimensionId: UUID) {
+        for ((groupId, delivery) in deliveries) {
+            if (delivery.dimensionId == dimensionId) sentPlayers[groupId]?.remove(playerId)
+        }
     }
 
     fun clearDimension(dimensionId: UUID) {

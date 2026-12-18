@@ -192,7 +192,7 @@ object ParticleRenderHandler {
         ClientAnimationProgramManager.clearAll()
         ClientParticleEngine.instance()?.clearAll()
         // 旧世界的光源表与受光缓存不能带到新维度
-        DynamicLightManager.clear()
+        DynamicLightManager.onLevelUnload()
     }
 
     /** 相机预览使用与姿态插值相同的渲染分数刻。 */

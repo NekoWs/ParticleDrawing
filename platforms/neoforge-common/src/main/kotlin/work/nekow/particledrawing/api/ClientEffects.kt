@@ -20,7 +20,7 @@ object ClientEffects {
         }
         val id = UUID.randomUUID()
         ClientAnimationManager.playLocal(id, animation, anchor, options)
-        return ClientEffectHandle(id)
+        return if (ClientAnimationManager.isActive(id)) ClientEffectHandle(id) else null
     }
 }
 
@@ -53,8 +53,9 @@ class ClientEffectHandle internal constructor(private val playbackId: UUID) {
         return this
     }
 
+    /** 播放倍速，1.0 为正常速度。 */
     fun setSpeed(speed: Double): ClientEffectHandle {
-        ClientAnimationManager.setSpeedLocal(playbackId, speed)
+        ClientAnimationManager.setSpeedLocal(playbackId, effectStepMs(speed))
         return this
     }
 

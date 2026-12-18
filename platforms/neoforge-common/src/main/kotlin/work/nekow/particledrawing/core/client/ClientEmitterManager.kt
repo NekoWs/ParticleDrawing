@@ -18,12 +18,16 @@ import java.util.UUID
 import kotlin.math.sqrt
 
 /** 停发只移走发射器。尾粒子保留计数器，直到引擎真正回收，包括曲线的零末帧。 */
-internal class EmitterPopulation(private val shared: Shared?) {
+internal class EmitterPopulation(
+    private val shared: Shared?,
+    private val onEmpty: (EmitterPopulation) -> Unit = {},
+) {
     class Shared(val limit: EmitterLimit) {
         var alive = 0
     }
 
     private var alive = 0
+    val hasAlive: Boolean get() = alive > 0
 
     fun available(maxAlive: Int): Int {
         val local = (maxAlive - alive).coerceAtLeast(0)
@@ -42,7 +46,22 @@ internal class EmitterPopulation(private val shared: Shared?) {
         particle.emitterPopulation = null
         alive--
         if (shared != null) shared.alive--
+        if (alive == 0) onEmpty(this)
     }
+}
+
+/** 只保存仍有尾粒子的已停发发射器；回到视距后复用原计数器。 */
+internal class EmitterTailPopulations {
+    private val stopped = HashMap<UUID, EmitterPopulation>()
+
+    fun resume(id: UUID, shared: EmitterPopulation.Shared?): EmitterPopulation =
+        stopped.remove(id) ?: EmitterPopulation(shared) { population -> stopped.remove(id, population) }
+
+    fun stop(id: UUID, population: EmitterPopulation) {
+        if (population.hasAlive) stopped[id] = population
+    }
+
+    fun clear() = stopped.clear()
 }
 
 // 客户端发射器运行时：服务端声明一次锚点、口径与粒子外观，之后由这里按渲染帧推进里程/时间并就地生成粒子，
@@ -51,9 +70,6 @@ internal object ClientEmitterManager {
 
     /** 单帧距离采样上限，限制锚点瞬移时的临时缓冲区。 */
     private const val MAX_DISTANCE_EMISSIONS_PER_FRAME = 4096
-
-    /** 单帧计入的时间上限（毫秒）：切窗口回来或长卡顿时不补发一大段。 */
-    private const val MAX_FRAME_MS = 250.0
 
     private class Active(
         val id: UUID,
@@ -86,11 +102,12 @@ internal object ClientEmitterManager {
     // 生命周期消息已排入客户端线程。UUID 索引只在消息入口使用。
     private val emitters = ArrayList<Active>()
     private val populations = HashMap<String, EmitterPopulation.Shared>()
+    private val tails = EmitterTailPopulations()
     private val emitterSlots = Object2IntOpenHashMap<UUID>().apply { defaultReturnValue(-1) }
     private var anchorPosition = DoubleArray(3)
     private val offset = DoubleArray(3)
     private val distancePoints by lazy { DoubleArray(MAX_DISTANCE_EMISSIONS_PER_FRAME * 3) }
-    private var lastFrameNanos = 0L
+    private val frameClock = EmitterFrameClock()
 
     fun spawn(payload: EmitterSpawnPayload) {
         val p = payload.params
@@ -104,7 +121,7 @@ internal object ClientEmitterManager {
             p,
             ResolvedVisual.of(p.visual, p.scale),
             payload.anchor,
-            if (slot >= 0) emitters[slot].population else EmitterPopulation(shared),
+            if (slot >= 0) emitters[slot].population else tails.resume(payload.emitterId, shared),
         )
         (payload.anchor as? Anchor.Movable)?.let {
             active.samples.onSample(it.pos, System.nanoTime())
@@ -127,7 +144,10 @@ internal object ClientEmitterManager {
         payload.anchor?.let { anchor ->
             active.anchor = anchor
             if (anchor is Anchor.Movable) {
-                active.samples.onSample(anchor.pos, now)
+                if (active.samples.onSample(anchor.pos, now) && active.params.mode == EmitMode.DISTANCE) {
+                    active.hasLastPos = false
+                    active.distance = null
+                }
             }
         }
 
@@ -142,17 +162,21 @@ internal object ClientEmitterManager {
         }
 
         payload.params?.let { p ->
-            val cadenceChanged = p.mode != active.params.mode || p.spacing != active.params.spacing
+            val cadenceChanged = p.mode != active.params.mode || p.spacing != active.params.spacing || p.intervalMs != active.params.intervalMs
             active.params = p
             active.velocity = p.velocity.toCore()
             active.visual = ResolvedVisual.of(p.visual, p.scale)
-            if (cadenceChanged) active.distance = null
+            if (cadenceChanged) {
+                active.distance = null
+                active.time = null
+            }
         }
     }
 
     fun stop(emitterId: UUID) {
         val slot = emitterSlots.removeInt(emitterId)
         if (slot < 0) return
+        tails.stop(emitterId, emitters[slot].population)
         val last = emitters.removeAt(emitters.lastIndex)
         if (slot < emitters.size) {
             emitters[slot] = last
@@ -164,8 +188,9 @@ internal object ClientEmitterManager {
     fun clearAll() {
         emitters.clear()
         populations.clear()
+        tails.clear()
         emitterSlots.clear()
-        lastFrameNanos = 0L
+        frameClock.reset()
     }
 
     /**
@@ -174,21 +199,19 @@ internal object ClientEmitterManager {
      */
     fun frameTick(partialTick: Float) {
         if (emitters.isEmpty()) {
-            lastFrameNanos = 0L
+            frameClock.reset()
             return
         }
         val mc = Minecraft.getInstance()
-        if (mc.isPaused) return
+        if (mc.isPaused) {
+            frameClock.reset()
+            return
+        }
         val level = mc.level ?: return
         val engine = ClientParticleEngine.instance() ?: return
 
         val now = System.nanoTime()
-        val deltaMs = if (lastFrameNanos == 0L) {
-            0.0
-        } else {
-            ((now - lastFrameNanos) / 1_000_000.0).coerceIn(0.0, MAX_FRAME_MS)
-        }
-        lastFrameNanos = now
+        val deltaMs = frameClock.advance(now)
 
         for (slot in emitters.indices) emitFrame(emitters[slot], engine, level, partialTick, deltaMs, now)
     }
@@ -233,9 +256,9 @@ internal object ClientEmitterManager {
         val lengthSq = x * x + y * y + z * z
         if (!(lengthSq > 1e-10)) return
         val length = sqrt(lengthSq)
-        active.dirX = if (length < 1e-4) 0.0 else x / length
-        active.dirY = if (length < 1e-4) 0.0 else y / length
-        active.dirZ = if (length < 1e-4) 0.0 else z / length
+        active.dirX = x / length
+        active.dirY = y / length
+        active.dirZ = z / length
     }
 
     /**
@@ -281,5 +304,20 @@ internal object ClientEmitterManager {
             active.velocity, p.r, p.g, p.b, p.a, p.scale, p.lifetimeTicks,
             p.glowing, p.lightLevel, active.visual, p.lifeCurve, partialTick, active.population,
         )
+    }
+}
+
+/** 帧时钟：暂停/停发时重置，长卡顿最多补偿 250ms。 */
+internal class EmitterFrameClock {
+    private var lastFrameNanos = 0L
+
+    fun advance(nowNanos: Long): Double {
+        val previous = lastFrameNanos
+        lastFrameNanos = nowNanos
+        return if (previous == 0L) 0.0 else ((nowNanos - previous) / 1_000_000.0).coerceIn(0.0, 250.0)
+    }
+
+    fun reset() {
+        lastFrameNanos = 0L
     }
 }

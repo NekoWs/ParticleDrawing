@@ -450,6 +450,7 @@ object DynamicLightManager {
      */
     @JvmStatic
     fun clear() {
+        candidates.clear()
         ClientLightOccluders.clear()
         val oldSources = ArrayList<LightSource>()
         LOCK.writeLock().lock()
@@ -479,6 +480,13 @@ object DynamicLightManager {
             lastSignature = 0L
             version++
         }
+    }
+
+    /** 旧关卡的重建请求与世界引用在卸载时直接丢弃。 */
+    internal fun onLevelUnload() {
+        clear()
+        resetPendingSections()
+        pendingLevel = null
     }
 
     /**

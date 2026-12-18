@@ -453,7 +453,7 @@ class ServerParticleEngine(
             }
         }
         val id = data.attachedEntityId()
-        return if (id == AttachMath.noEntity()) null else level.getEntity(id)
+        return if (id == AttachMath.noEntity()) null else level.getEntity(id)?.takeIf { uuid == null || it.uuid == uuid }
     }
 
     /** 位置指令接管：解除实体锚点，清零速度与力，口径与服务端 tick、客户端渲染粒子一致。 */
@@ -930,6 +930,7 @@ class ServerParticleEngine(
                 val sender = ParticleSpawnBatchPayload.Sender { LoaderPlatform.sendToPlayer(player, it) }
                 val enteredGroups = LinkedHashMap<UUID, Boolean>()
                 val exitMembers = HashMap<UUID, MutableList<UUID>>()
+                var enteredMoving: MutableList<ParticleData>? = null
                 for ((particleId, data) in particles) {
                     if (count >= maxPerPlayer) break
                     if (tracked?.contains(particleId) == true) continue
@@ -944,9 +945,16 @@ class ServerParticleEngine(
                         }
                     }
                     track(playerId, particleId, groupId)
+                    if (data.isAttached() || data.hasActiveForce() || data.velocity() != Vec3.ZERO) {
+                        val moving = enteredMoving ?: ArrayList<ParticleData>().also { enteredMoving = it }
+                        moving.add(data)
+                    }
                     count++
                 }
                 sender.flush()
+                enteredMoving?.let { moving ->
+                    sendMotionSnapshot(moving) { LoaderPlatform.sendToPlayer(player, it) }
+                }
                 for ((groupId, firstForGroup) in enteredGroups) {
                     ServerProgramDelivery.onTracked(groupId, player, firstForGroup)
                 }
@@ -974,11 +982,44 @@ class ServerParticleEngine(
         )
     }
 
+    /** 出生包之后恢复运动。施力包共用持续时间，因此按剩余刻数分批。 */
+    internal fun sendMotionSnapshot(moving: List<ParticleData>, send: (CustomPacketPayload) -> Unit) {
+        val velocities = ArrayList<ParticleVelocityBatchPayload.Update>()
+        val forces = LinkedHashMap<Int, MutableList<ParticleForceBatchPayload.Update>>()
+        for (data in moving) {
+            if (data.isAttached()) {
+                val offset = data.attachOffset()
+                send(ParticleAttachPayload(
+                    data.id, data.attachedEntityId(), data.attachedUuid(),
+                    offset.x, offset.y, offset.z, data.attachLocal(),
+                ))
+                continue
+            }
+            val velocity = data.velocity()
+            if (velocity != Vec3.ZERO) {
+                velocities.add(ParticleVelocityBatchPayload.Update(data.id, velocity.x, velocity.y, velocity.z))
+            }
+            if (data.hasActiveForce()) {
+                val force = data.acceleration()
+                forces.getOrPut(data.remainingForceTicks()) { ArrayList() }
+                    .add(ParticleForceBatchPayload.Update(data.id, force.x, force.y, force.z))
+            }
+        }
+        for (chunk in BatchChunking.chunks(velocities, ParticleVelocityBatchPayload.MAX_BATCH)) {
+            send(ParticleVelocityBatchPayload(chunk))
+        }
+        for ((ticks, updates) in forces) {
+            for (chunk in BatchChunking.chunks(updates, ParticleForceBatchPayload.MAX_BATCH)) {
+                send(ParticleForceBatchPayload(ticks, chunk))
+            }
+        }
+    }
+
     private fun pruneStalePlayers(players: Collection<ServerPlayer>) {
         if (players.isEmpty()) {
             // 维度暂时没人也要清组计数与投递账本，否则玩家回来时程序不会重新补发。
-            for (playerId in playerParticles.keys.toList()) ServerProgramDelivery.clearPlayer(playerId)
-            for (playerId in playerGroupCounts.keys.toList()) ServerProgramDelivery.clearPlayer(playerId)
+            for (playerId in playerParticles.keys.toList()) ServerProgramDelivery.clearPlayer(playerId, dimensionId)
+            for (playerId in playerGroupCounts.keys.toList()) ServerProgramDelivery.clearPlayer(playerId, dimensionId)
             playerGroupCounts.clear()
             playerParticles.clear()
             visibleTo.clear()
@@ -991,7 +1032,7 @@ class ServerParticleEngine(
         while (it.hasNext()) {
             val playerId = it.next()
             if (playerId !in active) {
-                ServerProgramDelivery.clearPlayer(playerId)
+                ServerProgramDelivery.clearPlayer(playerId, dimensionId)
                 playerGroupCounts.remove(playerId)
                 val ids = playerParticles.remove(playerId)
                 if (ids != null) {

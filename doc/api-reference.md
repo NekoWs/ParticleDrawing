@@ -207,6 +207,7 @@
 | `Animation.variableNames(level)` / `updateVariableInLevel(level, name, value)` | 查询播放中动画的函数对象变量并下发有限数值。用 `Animation.stopAll(level)` 停止该维度的动画与锚定特效 |
 | `Effects`、`EffectHandle`、`EffectOptions` | 服务端注册、播放、锚定、控制时间轴和修改参数 |
 | `ClientEffects`、`ClientEffectHandle` | 客户端本地播放与控制 |
+| `EffectHandle.setSpeed` / `ClientEffectHandle.setSpeed` | 传入与 `EffectOptions.speed` 相同的倍速。正常速度为 `1.0`，半速为 `0.5`。服务端控制需要 `Authority.SERVER` |
 | `ParticleKeyframes` | `play(players, asset, pos, yaw)` 与 `stop(players)` 向指定玩家发送关键帧控制，资产从各客户端资源包读取 |
 | `ParticleCameras` | 在服务端为指定玩家设置镜头坐标和方向（`set`）、朝向目标点（`lookAt`）或恢复视角（`stop`） |
 | `ClientAnimations` | 在客户端预览动画摄像机、读取播放状态和重载动画及程序化贴图 |

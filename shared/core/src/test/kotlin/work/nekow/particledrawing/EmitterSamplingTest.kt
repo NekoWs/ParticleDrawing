@@ -49,6 +49,14 @@ class EmitterSamplingTest {
     }
 
     @Test
+    fun `微小非零运动方向仍然保留沿轴偏移与垂直抖动`() {
+        val dir = Vec3(0.00002, 0.0, 0.0)
+        val reference = EmitterSampling.offset(7L, 1L, Vec3(1.0, 0.0, 0.0), 0.1, 0.3)
+        assertEquals(reference, EmitterSampling.offset(7L, 1L, dir, 0.1, 0.3))
+        assertEquals(Vec3(1.0, 0.0, 0.0), EmitterSampling.unitDirection(dir))
+    }
+
+    @Test
     fun `零方向也能给出稳定的抖动平面`() {
         val a = EmitterSampling.offset(7L, 1L, Vec3.ZERO, 0.1, 0.0)
         val b = EmitterSampling.offset(7L, 1L, Vec3.ZERO, 0.1, 0.0)

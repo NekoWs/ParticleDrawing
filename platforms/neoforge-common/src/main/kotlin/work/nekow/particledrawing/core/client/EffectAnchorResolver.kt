@@ -13,10 +13,11 @@ import kotlin.math.sqrt
 // Fixed 为恒定位置；Entity 每 tick 从实体取位置与 yaw/pitch；Movable 由更新包驱动，朝向由速度推导。
 // 旋转约定与 MC 视角一致：look = RotY(-yaw)·RotX(pitch)·(0,0,1)。
 internal class EffectAnchorResolver(
-    private val anchorKind: Anchor,
+    anchorKind: Anchor,
     private val scale: Float,
 ) {
     private var pos = Vec3.ZERO
+    private var entityAnchor = anchorKind as? Anchor.Entity
     private var quat = Quaternionf()
     private var orientation = Orient.VELOCITY
     private var velocity = Vec3.ZERO
@@ -42,6 +43,7 @@ internal class EffectAnchorResolver(
 
     /** 更新可移动锚点的位置与速度，并重算朝向。 */
     fun updateMovable(newPos: Vec3, newVel: Vec3) {
+        entityAnchor = null
         pos = newPos
         velocity = newVel
         recomputeFromVelocity()
@@ -49,7 +51,7 @@ internal class EffectAnchorResolver(
 
     /** 实体锚点：每 tick 从客户端世界解析实体位置与朝向；实体缺失时保持上次姿态。 */
     fun resolveEntity(level: ClientLevel) {
-        val anchor = anchorKind as? Anchor.Entity ?: return
+        val anchor = entityAnchor ?: return
         val entity = level.getEntity(anchor.entityId) ?: return
         pos = entity.position().add(anchor.offset)
         quat = Quaternionf().rotationYXZ(

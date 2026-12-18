@@ -868,10 +868,18 @@ class RenderParticle(
     /** 是否还有未结束的施力。 */
     fun hasActiveForce(): Boolean = accelTicks != 0
 
+    /** 位置或实体锚点接管时，和服务端一起结束上一段运动。 */
+    internal fun clearMotion() {
+        velocity = Vec3.ZERO
+        acceleration = Vec3.ZERO
+        accelTicks = 0
+        transforms?.cancel()
+        posEase.startMs = -1L
+    }
+
     /** 设置位置的缓动目标。 */
     fun setPositionTarget(x: Double, y: Double, z: Double, easingType: EasingType, durationMs: Long) {
-        velocity = Vec3.ZERO
-        transforms?.cancel()
+        clearMotion()
         pos.start = pos.cur
         pos.tgt = Vec3(x, y, z)
         posEase.easing = easingType.curve
@@ -882,10 +890,9 @@ class RenderParticle(
 
     /** 立即跳变到目标位置。 */
     fun snapPosition(x: Double, y: Double, z: Double) {
-        transforms?.cancel()
+        clearMotion()
         pos.cur = Vec3(x, y, z)
         pos.tgt = Vec3(x, y, z)
-        posEase.startMs = -1L
         snapNextSync = true
     }
 

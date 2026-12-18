@@ -2,6 +2,7 @@ package work.nekow.particledrawing.animation
 
 import work.nekow.particledrawing.platform.PlatformCompat
 import net.minecraft.resources.Identifier
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
@@ -16,9 +17,12 @@ import work.nekow.particledrawing.api.EffectOptions
 import work.nekow.particledrawing.api.EffectRegistry
 import work.nekow.particledrawing.api.EffectVarStore
 import work.nekow.particledrawing.api.Orient
+import work.nekow.particledrawing.api.playbackClock
+import work.nekow.particledrawing.api.snapshot
 import work.nekow.particledrawing.core.network.AnchorUpdateBatchPayload
 import work.nekow.particledrawing.core.network.BatchChunking
 import work.nekow.particledrawing.core.network.ClockSyncPayload
+import work.nekow.particledrawing.core.network.EffectDataPayload
 import work.nekow.particledrawing.core.network.PlayEffectPayload
 import work.nekow.particledrawing.core.network.StopAnimationPayload
 import work.nekow.particledrawing.core.network.VariableUpdatePayload
@@ -44,8 +48,8 @@ object ServerEffectManager {
         val options: EffectOptions,
         val maxMs: Int,
         val loop: Boolean,
-        val startGameTick: Long,
         val clock: PlaybackClock,
+        val overrides: DeliveredVariables,
         /** 最近一次覆盖的变量值；服务器读不到客户端运行时，getParam 以此为准。 */
         val vars: EffectVarStore = EffectVarStore(),
     )
@@ -53,40 +57,61 @@ object ServerEffectManager {
     private val playbacks = ConcurrentHashMap<UUID, Playback>()
     private val pendingAnchors = ConcurrentHashMap<UUID, AnchorUpdateBatchPayload.AnchorUpdate>()
 
-    /** 该玩家的每个特效 key 已下发记录；用于拒绝“没给他播过却来要字节”的请求。 */
-    private val deliveredKeys = ConcurrentHashMap<UUID, MutableSet<Identifier>>()
-
-    /** 单玩家记录的 key 上限，防止长时间运行后无界增长。 */
-    private const val MAX_DELIVERED_KEYS = 128
-
-    /** 每个玩家最近一次特效字节请求的时间（纳秒），用于限速。 */
-    private val lastRequestNanos = ConcurrentHashMap<UUID, Long>()
-    private const val REQUEST_COOLDOWN_NANOS = 200_000_000L
+    private val requests = HashMap<UUID, EffectRequests>()
+    private val waiting = HashSet<UUID>()
 
     /** 该 key 是否曾下发给这名玩家。 */
     @JvmStatic
     fun wasDelivered(playerId: UUID, key: Identifier): Boolean =
-        deliveredKeys[playerId]?.contains(key) == true
+        requests[playerId]?.delivered(key) == true
 
     /** 请求限速：同一玩家 200ms 内只允许一次特效字节请求。 */
     @JvmStatic
-    fun allowEffectRequest(playerId: UUID): Boolean {
-        val now = System.nanoTime()
-        val previous = lastRequestNanos.put(playerId, now) ?: return true
-        return now - previous >= REQUEST_COOLDOWN_NANOS
+    fun allowEffectRequest(playerId: UUID): Boolean =
+        requests.getOrPut(playerId, ::EffectRequests).allow(System.nanoTime())
+
+    internal fun requestEffect(playerId: UUID, key: Identifier) {
+        val queue = requests[playerId] ?: return
+        queue.enqueue(key)
+        if (queue.hasPending()) waiting.add(playerId)
     }
 
-    private fun rememberDelivered(playerId: UUID, key: Identifier) {
-        val set = deliveredKeys.computeIfAbsent(playerId) { ConcurrentHashMap.newKeySet() }
-        if (set.size >= MAX_DELIVERED_KEYS && key !in set) return
-        set.add(key)
+    /** 保持每人 200ms 的下发间隔，同一刻请求多个不同的特效时依次回复。 */
+    internal fun flushRequests(server: MinecraftServer) {
+        if (waiting.isEmpty()) return
+        val now = System.nanoTime()
+        val it = waiting.iterator()
+        while (it.hasNext()) {
+            val id = it.next()
+            val player = server.playerList.getPlayer(id)
+            val queue = requests[id]
+            if (player == null || queue == null) {
+                requests.remove(id)
+                it.remove()
+                continue
+            }
+            val key = queue.poll(now)
+            if (!queue.hasPending()) it.remove()
+            if (key == null) continue
+            val data = EffectRegistry.dataFor(key) ?: continue
+            LoaderPlatform.sendToPlayer(player, EffectDataPayload(key, data))
+        }
+    }
+
+    private fun rememberDelivered(playerId: UUID, key: Identifier, playbackId: UUID) {
+        requests.getOrPut(playerId, ::EffectRequests).remember(key, playbackId)
     }
 
     /** 玩家登出：清掉他的下发记录。 */
     @JvmStatic
     fun forgetPlayer(playerId: UUID) {
-        deliveredKeys.remove(playerId)
-        lastRequestNanos.remove(playerId)
+        requests.remove(playerId)
+        waiting.remove(playerId)
+    }
+
+    internal fun clearRequests() {
+        requests.clear()
+        waiting.clear()
     }
 
     /**
@@ -100,6 +125,14 @@ object ServerEffectManager {
         key: Identifier,
         anchor: Anchor,
         options: EffectOptions,
+    ): UUID = play(dimensionId, players.mapTo(HashSet()) { it.uuid }, key, anchor, options,
+        players.firstOrNull()?.level()?.gameTime ?: 0L) { payload ->
+        for (player in players) LoaderPlatform.sendToPlayer(player, payload)
+    }
+
+    internal fun play(
+        dimensionId: UUID, ids: Set<UUID>, key: Identifier, anchor: Anchor, options: EffectOptions,
+        startGameTick: Long, send: (PlayEffectPayload) -> Unit,
     ): UUID {
         val data = EffectRegistry.dataFor(key)
             ?: throw LocalizedArgumentException(translation("error.effect.not_registered", key))
@@ -109,19 +142,13 @@ object ServerEffectManager {
             throw LocalizedArgumentException(translation("error.effect.parse", key), e)
         }
         val id = UUID.randomUUID()
-        val loop = options.loop() ?: anim.loop
+        val settings = options.snapshot()
+        val loop = settings.loop() ?: anim.loop
         val maxMs = anim.timelineLength()
-        val startGameTick = players.firstOrNull()?.level()?.gameTime ?: 0L
-        val clock = PlaybackClock(options.startTick() * 50, playing = true, speed = options.speed() * 50)
-
-        val payload = PlayEffectPayload(id, key, anchor, options, startGameTick)
-        val ids = HashSet<UUID>()
-        for (player in players) {
-            LoaderPlatform.sendToPlayer(player, payload)
-            rememberDelivered(player.uuid, key)
-            ids.add(player.uuid)
-        }
-        playbacks[id] = Playback(id, dimensionId, ids, key, anchor, options, maxMs, loop, startGameTick, clock)
+        val overrides = DeliveredVariables(anim.functions.flatMapTo(hashSetOf()) { it.vars.keys })
+        send(PlayEffectPayload(id, key, anchor, settings, startGameTick))
+        for (playerId in ids) rememberDelivered(playerId, key, id)
+        playbacks[id] = Playback(id, dimensionId, ids, key, anchor, settings, maxMs, loop, settings.playbackClock(), overrides)
         return id
     }
 
@@ -157,31 +184,27 @@ object ServerEffectManager {
     @JvmStatic
     fun flushAnchorUpdates(server: MinecraftServer) {
         if (pendingAnchors.isEmpty()) return
-        val updates = pendingAnchors.values.toList()
+        val batches = drainAnchorUpdates()
+        for (level in server.allLevels) {
+            val recipients = batches[ParticleUtils.dimensionUUID(level)] ?: continue
+            for (player in level.players()) {
+                val updates = recipients[player.uuid] ?: continue
+                for (chunk in BatchChunking.chunks(updates, AnchorUpdateBatchPayload.MAX_BATCH)) {
+                    LoaderPlatform.sendToPlayer(player, AnchorUpdateBatchPayload(chunk))
+                }
+            }
+        }
+    }
+
+    internal fun drainAnchorUpdates(): Map<UUID, Map<UUID, List<AnchorUpdateBatchPayload.AnchorUpdate>>> {
+        val batches = HashMap<UUID, MutableMap<UUID, MutableList<AnchorUpdateBatchPayload.AnchorUpdate>>>()
+        for ((id, update) in pendingAnchors) {
+            val pb = playbacks[id] ?: continue
+            val recipients = batches.getOrPut(pb.dimensionId) { HashMap() }
+            for (player in pb.playerIds) recipients.getOrPut(player) { ArrayList() }.add(update)
+        }
         pendingAnchors.clear()
-
-        val levelByDim = HashMap<UUID, ServerLevel>()
-        for (level in server.allLevels) levelByDim[ParticleUtils.dimensionUUID(level)] = level
-
-        val byDim = LinkedHashMap<UUID, MutableList<AnchorUpdateBatchPayload.AnchorUpdate>>()
-        for (u in updates) {
-            val pb = playbacks[u.playbackId] ?: continue
-            byDim.getOrPut(pb.dimensionId) { ArrayList() }.add(u)
-        }
-        for ((dim, list) in byDim) {
-            val level = levelByDim[dim] ?: continue
-            val targets = HashSet<ServerPlayer>()
-            for (u in list) {
-                val pb = playbacks[u.playbackId] ?: continue
-                for (p in level.players()) if (p.uuid in pb.playerIds) targets.add(p)
-            }
-            if (targets.isEmpty()) continue
-            // 按载荷上限拆包：同时活着的播放实例多了之后一个包塞不下
-            for (chunk in BatchChunking.chunks(list, AnchorUpdateBatchPayload.MAX_BATCH)) {
-                val payload = AnchorUpdateBatchPayload(chunk)
-                for (p in targets) LoaderPlatform.sendToPlayer(p, payload)
-            }
-        }
+        return batches
     }
 
     /** 每服务端 tick 推进参考时钟并清理已播完的非循环播放。 */
@@ -193,8 +216,7 @@ object ServerEffectManager {
             if (!pb.loop && pb.maxMs > 0 && pb.clock.position >= pb.maxMs) toRemove.add(pb.playbackId)
         }
         for (id in toRemove) {
-            playbacks.remove(id)
-            pendingAnchors.remove(id)
+            removePlayback(id, stopped = false) ?: continue
             EffectCallbacks.fireFinished(id)   // 自然播完：触发 onFinished（回调随后清空）
         }
     }
@@ -246,10 +268,16 @@ object ServerEffectManager {
 
     // 停止 / 变量 / 查询
 
+    private fun removePlayback(playbackId: UUID, stopped: Boolean): Playback? {
+        val pb = playbacks.remove(playbackId) ?: return null
+        pendingAnchors.remove(playbackId)
+        for (id in pb.playerIds) requests[id]?.finished(pb.key, playbackId, stopped)
+        return pb
+    }
+
     @JvmStatic
     fun stop(playbackId: UUID, players: Collection<ServerPlayer>): Boolean {
-        val pb = playbacks.remove(playbackId) ?: return false
-        pendingAnchors.remove(playbackId)
+        val pb = removePlayback(playbackId, stopped = true) ?: return false
         for (p in players) {
             if (p.uuid in pb.playerIds) LoaderPlatform.sendToPlayer(p, StopAnimationPayload(playbackId))
         }
@@ -276,7 +304,9 @@ object ServerEffectManager {
         pb.vars.set(name, value)
         val payload = VariableUpdatePayload(playbackId, name, value)
         for (p in players) {
-            if (p.uuid in pb.playerIds) LoaderPlatform.sendToPlayer(p, payload)
+            if (p.uuid !in pb.playerIds) continue
+            pb.overrides.update(p.uuid, name, value)
+            LoaderPlatform.sendToPlayer(p, payload)
         }
         EffectCallbacks.fireParamChanged(playbackId, name, value)
     }
@@ -297,14 +327,23 @@ object ServerEffectManager {
     @JvmStatic
     fun syncPlaybacksToPlayer(player: ServerPlayer) {
         val level = player.level()
-        val dim = ParticleUtils.dimensionUUID(level)
+        syncPlaybacksToPlayer(ParticleUtils.dimensionUUID(level), player.uuid, level.gameTime) {
+            LoaderPlatform.sendToPlayer(player, it)
+        }
+    }
+
+    internal fun syncPlaybacksToPlayer(dim: UUID, playerId: UUID, now: Long, send: (CustomPacketPayload) -> Unit) {
         for (pb in playbacks.values) {
-            if (pb.dimensionId != dim || player.uuid !in pb.playerIds) continue
+            if (pb.dimensionId != dim || playerId !in pb.playerIds) continue
             if (!pb.loop && pb.maxMs > 0 && pb.clock.position >= pb.maxMs) continue
-            LoaderPlatform.sendToPlayer(
-                player,
-                PlayEffectPayload(pb.playbackId, pb.key, pb.anchor, pb.options, pb.startGameTick)
-            )
+            val clock = pb.clock
+            val options = pb.options.snapshot().startTick(clock.position / 50.0).speed(clock.speed / 50.0)
+            send(PlayEffectPayload(pb.playbackId, pb.key, pb.anchor, options, now))
+            rememberDelivered(playerId, pb.key, pb.playbackId)
+            if (options.authority() == Authority.SERVER) {
+                send(ClockSyncPayload(pb.playbackId, clock.position, clock.playing, clock.speed, seek = true))
+            }
+            pb.overrides.replay(playerId) { name, value -> send(VariableUpdatePayload(pb.playbackId, name, value)) }
         }
     }
 }

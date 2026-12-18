@@ -55,11 +55,15 @@ fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
 
 | 操作 | 用法 |
 | --- | --- |
-| 同步播放控制 | `seek(ms)`、`pause()`、`resume()`、`setSpeed(multiplier)`。服务端句柄须在创建时设置 `Authority.SERVER` |
+| 同步播放控制 | `seek(ms)`、`pause()`、`resume()`、`setSpeed(multiplier)`。服务端句柄须在创建时设置 `Authority.SERVER`。两种句柄的 `setSpeed(2.0)` 都与 `EffectOptions().speed(2.0)` 一样，每刻推进 100 毫秒 |
 | 变更参数 | `setParam(name, value: Double)` 或 `setVariable(name, value: String)`，使用动画内已声明的变量名 |
 | 停止与回调 | `stop()` 主动停止。用 `onFinished { id -> … }` 监听结束，或用 `isActive()` 检查状态 |
 | 移动锚点 | 创建时可选 `Anchor.Entity(entityId, offset)` 或 `Anchor.Movable(pos, velocity, orient)`，后者用 `updateAnchor(pos, velocity)` 更新 |
 | 客户端本地播放 | 客户端先 `Effects.register(key, bytes)`，再 `ClientEffects.play(key, anchor, EffectOptions())`，在客户端关卡中调用。缺少资产或解析失败时返回空值 |
+
+每次播放都会保存一份选项。重用并修改同一个 `EffectOptions` 不会影响之前的播放。
+重连或返回原维度后，仍在播放的服务端权威特效会恢复当前位置、暂停状态和倍速。
+动画和特效会分别恢复该玩家收到过的有效变量值。等待资源期间调用 `stop()` 可取消该次播放。
 
 Java 可直接调用 `AnimationLoader.load`、`Effects.register` 与 `Effects.play`。固定锚点用
 `new Anchor.Fixed(origin)`，播放选项用 `new EffectOptions().authority(Authority.SERVER)`。

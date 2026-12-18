@@ -36,6 +36,7 @@ object ServerAnimationManager {
         val maxMs: Int,
         val loop: Boolean,
         val variableNames: Set<String>,
+        val overrides: DeliveredVariables = DeliveredVariables(variableNames),
     )
 
     private val playbacks = ConcurrentHashMap<UUID, Playback>()
@@ -126,6 +127,9 @@ object ServerAnimationManager {
                     PlayAnimationPayload(pb.animationId, pb.origin.x, pb.origin.y, pb.origin.z, pb.startGameTick, pb.data)
                 )
             }
+            pb.overrides.replay(player.uuid) { name, value ->
+                LoaderPlatform.sendToPlayer(player, VariableUpdatePayload(pb.animationId, name, value))
+            }
         }
     }
 
@@ -178,7 +182,12 @@ object ServerAnimationManager {
     @JvmStatic
     fun updateVariable(animationId: UUID, name: String, value: String, players: Collection<ServerPlayer>) {
         val pb = playbacks[animationId] ?: return
-        sendToPlaybackPlayers(pb, players, VariableUpdatePayload(animationId, name, value))
+        val payload = VariableUpdatePayload(animationId, name, value)
+        for (player in players) {
+            if (player.uuid !in pb.playerIds) continue
+            pb.overrides.update(player.uuid, name, value)
+            LoaderPlatform.sendToPlayer(player, payload)
+        }
     }
 
     /** 更新某维度全部播放的变量（广播到所有正在播放的实例）。 */

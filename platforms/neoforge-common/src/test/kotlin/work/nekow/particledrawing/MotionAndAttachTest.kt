@@ -39,6 +39,23 @@ class MotionAndAttachTest {
     }
 
     @Test
+    fun positionCommandsCancelPreviousVelocityAndForce() {
+        for (instant in listOf(true, false)) {
+            val particle = clientParticle(UUID.randomUUID(), vel = Vec3(0.5, 1.0, 0.0))
+            particle.setAcceleration(Vec3(0.0, -0.125, 0.0), -1)
+            if (instant) particle.snapPosition(4.0, 2.0, -3.0)
+            else particle.setPositionTarget(4.0, 2.0, -3.0, EasingType.LINEAR, 100)
+            repeat(5) {
+                particle.advanceEngine()
+                particle.tick()
+            }
+            assertEquals(Vec3(4.0, 2.0, -3.0), particle.currentPosition())
+            assertEquals(Vec3.ZERO, particle.velocity())
+            assertFalse(particle.hasActiveForce())
+        }
+    }
+
+    @Test
     fun recipeScalarPositionKeepsInterpolationAndMotionHandoff() {
         val expected = clientParticle(UUID.randomUUID(), Vec3(-9.0, 4.0, 2.0))
         val actual = clientParticle(expected.id(), expected.currentPosition())

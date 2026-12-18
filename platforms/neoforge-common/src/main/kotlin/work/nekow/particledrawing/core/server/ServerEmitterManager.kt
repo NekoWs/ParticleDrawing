@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.core.server
 
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3
@@ -23,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object ServerEmitterManager {
 
-    /** 补发扫描间隔（tick）：后进服或走进范围的玩家在该周期内收到声明。 */
+    /** 可见性扫描间隔（tick）：进入/离开范围的玩家在该周期内收到声明或停止包。 */
     private const val CATCH_UP_INTERVAL = 20
 
     private class Record(
@@ -47,15 +48,27 @@ object ServerEmitterManager {
         )
 
         fun paramsUpdate(): EmitterUpdatePayload = EmitterUpdatePayload(emitterId, params = params)
+
+        /** 只给范围内玩家下发坐标；出界停发，重新进入后发送最新声明。 */
+        fun syncVisibility(
+            playerId: UUID, visible: Boolean, send: (CustomPacketPayload) -> Unit, anchorChanged: Boolean = false,
+        ) {
+            if (visible) {
+                if (sent.add(playerId)) send(declaration())
+                else if (anchorChanged) send(anchorUpdate())
+            } else if (sent.remove(playerId)) {
+                send(EmitterStopPayload(emitterId))
+            }
+        }
     }
 
     private val records = ConcurrentHashMap<UUID, Record>()
     private var tickCounter = 0
 
-    /** 范围判断用的锚点位置：实体锚点由客户端解析，服务端只知道偏移，按偏移近似。 */
-    private fun anchorPos(anchor: Anchor): Vec3 = when (anchor) {
+    /** 范围判断使用锚点的世界坐标；实体暂时不存在时无法判定。 */
+    internal fun anchorPos(anchor: Anchor, entityPosition: (Int) -> Vec3?): Vec3? = when (anchor) {
         is Anchor.Fixed -> anchor.pos
-        is Anchor.Entity -> anchor.offset
+        is Anchor.Entity -> entityPosition(anchor.entityId)?.add(anchor.offset)
         is Anchor.Movable -> anchor.pos
     }
 
@@ -70,26 +83,19 @@ object ServerEmitterManager {
         val record = Record(dimensionId, emitterId, anchor, params, budget)
         records[emitterId] = record
         for (player in players) {
-            if (!isWithinRange(player, anchor)) continue
-            record.sent.add(player.uuid)
-            LoaderPlatform.sendToPlayer(player, record.declaration())
+            record.syncVisibility(player.uuid, isWithinRange(player, anchor), { LoaderPlatform.sendToPlayer(player, it) })
         }
         return emitterId
     }
 
     /**
-     * 锚点变更：已收到声明的玩家收只带锚点的小包，这一拍刚走进范围的玩家直接收整份声明。
+     * 锚点变更：仍在范围内的玩家收到锚点更新，进入或离开范围时分别发送声明与停止包。
      */
     fun updateAnchor(emitterId: UUID, anchor: Anchor, players: Collection<ServerPlayer>) {
         val record = records[emitterId] ?: return
         record.anchor = anchor
         for (player in players) {
-            if (!isWithinRange(player, anchor)) continue
-            if (record.sent.add(player.uuid)) {
-                LoaderPlatform.sendToPlayer(player, record.declaration())
-            } else {
-                LoaderPlatform.sendToPlayer(player, record.anchorUpdate())
-            }
+            record.syncVisibility(player.uuid, isWithinRange(player, anchor), { LoaderPlatform.sendToPlayer(player, it) }, anchorChanged = true)
         }
     }
 
@@ -157,20 +163,20 @@ object ServerEmitterManager {
             { isWithinRange(player, it) }, { LoaderPlatform.sendToPlayer(player, it) })
     }
 
-    internal fun syncToPlayer(dim: UUID, playerId: UUID, visible: (Anchor) -> Boolean, send: (EmitterSpawnPayload) -> Unit) {
+    internal fun syncToPlayer(dim: UUID, playerId: UUID, visible: (Anchor) -> Boolean, send: (CustomPacketPayload) -> Unit) {
         for (record in records.values) {
             if (record.dimensionId != dim) {
                 // 客户端已卸载旧维度。下次回来时需要完整声明，不能只发增量更新。
                 record.sent.remove(playerId)
-            } else if (visible(record.anchor) && record.sent.add(playerId)) {
-                send(record.declaration())
+            } else {
+                record.syncVisibility(playerId, visible(record.anchor), send)
             }
         }
     }
 
     /**
-     * 每服务端 tick：定期给已进入范围但还没收到声明的玩家补发。
-     * 时间口径的发射器不会有锚点更新，只能靠这个扫描补发。
+     * 每服务端 tick：定期同步玩家的可见范围。
+     * 时间口径的固定发射器及实体锚点可能没有显式锚点更新，由此检查范围变化。
      */
     fun tick(server: MinecraftServer) {
         if (records.isEmpty()) return
@@ -180,15 +186,14 @@ object ServerEmitterManager {
             for (record in records.values) {
                 if (record.dimensionId != dim) continue
                 for (player in level.players()) {
-                    if (player.uuid in record.sent) continue
-                    if (!isWithinRange(player, record.anchor)) continue
-                    record.sent.add(player.uuid)
-                    LoaderPlatform.sendToPlayer(player, record.declaration())
+                    record.syncVisibility(player.uuid, isWithinRange(player, record.anchor), { LoaderPlatform.sendToPlayer(player, it) })
                 }
             }
         }
     }
 
-    private fun isWithinRange(player: ServerPlayer, anchor: Anchor): Boolean =
-        ParticleVisibilityManager.isWithinViewDistance(player, anchorPos(anchor))
+    private fun isWithinRange(player: ServerPlayer, anchor: Anchor): Boolean {
+        val position = anchorPos(anchor) { id -> player.level().getEntity(id)?.position() } ?: return false
+        return ParticleVisibilityManager.isWithinViewDistance(player, position)
+    }
 }
