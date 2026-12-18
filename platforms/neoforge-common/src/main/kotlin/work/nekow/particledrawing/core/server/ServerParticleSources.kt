@@ -25,6 +25,16 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
 
+/** 客户端游戏刻最多 20 Hz；服务端的回收游标按相同的目标频率推进。 */
+internal class ClientSourceClock {
+    private var elapsed = 0.0
+    val ticks: Long get() = elapsed.toLong()
+
+    fun advance(serverMillisecondsPerTick: Float) {
+        elapsed += minOf(1.0, serverMillisecondsPerTick.toDouble() / 50.0)
+    }
+}
+
 /** 服务端主线程管理配方，按选择下发运行声明或同步服务端模拟状态。 */
 internal object ServerParticleSources {
     internal data class Replacement(val targets: List<UUID>, val predicate: String)
@@ -37,7 +47,8 @@ internal object ServerParticleSources {
         var warnedCurveLimit = false
         val sent = hashSetOf<UUID>()
         var emitting = true
-        var ticks = 0L
+        val clock = ClientSourceClock()
+        val ticks get() = clock.ticks
         var maxLifetime = recipe.lifetime
         var maxTail = RecipeRuntime.detachedTrailBudget(recipe)
         var retireAt = retirement(recipe, burst)
@@ -332,6 +343,8 @@ internal object ServerParticleSources {
         if (entries.isEmpty()) return
         val levelsByDimension = server.allLevels.associateBy { ParticleUtils.dimensionUUID(it) }
         val expired = arrayListOf<UUID>()
+        val tickRate = server.tickRateManager()
+        val clientStepMs = if (tickRate.runsNormally()) tickRate.millisecondsPerTick() else 0f
         for ((id, e) in entries) {
             val synced = e.synced
             val curve = e.curve
@@ -340,7 +353,7 @@ internal object ServerParticleSources {
                     expired += id
                     continue
                 }
-                e.ticks++
+                e.clock.advance(if (synced == null) clientStepMs else 50f)
             }
             if (synced == null) {
                 if (curve != null) continue
@@ -353,7 +366,8 @@ internal object ServerParticleSources {
                         continue
                     }
                 }
-                if (++e.ticks >= e.retireAt) expired += id
+                e.clock.advance(clientStepMs)
+                if (e.ticks >= e.retireAt) expired += id
                 continue
             }
             try {

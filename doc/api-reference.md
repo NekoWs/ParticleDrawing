@@ -14,7 +14,7 @@
 | `work.nekow.particledrawing.math.ResourceId` | 核心资源标识。用 `ResourceId("my_mod", "path")` 或 `ResourceId.parse("my_mod:path")` 创建 |
 | Minecraft 原生资源标识 | `Effects` 的 key 用 `net.minecraft.resources.Identifier`（26.x）或 `net.minecraft.resources.ResourceLocation`（1.21.1）。两端都可用该类型的静态 `fromNamespaceAndPath("my_mod", "path")` |
 | `work.nekow.particledrawing.platform.toCore` | Kotlin 的 `nativeVec.toCore()`。Java 可用 `VectorInteropKt.toCore(nativeVec)` |
-| 单位 | 位置为格，常规寿命、时长和错峰为游戏刻，速度为格/刻，加速度为格/刻²。动画关键帧和配方公式的 `t` 用毫秒，默认 20 TPS 时一刻为 50 毫秒。角度按各调用的参数约定 |
+| 单位 | 位置为格，常规寿命、时长和错峰为游戏刻，速度为格/刻，加速度为格/刻²。动画关键帧和配方公式的 `t` 用毫秒。配方每模拟刻为 50 公式毫秒；普通客户端配方目标频率最多 20 Hz，`synced` 配方随服务端模拟刻推进。角度按各调用的参数约定 |
 
 `ParticleManager.of(level)` 需要服务端世界。客户端本地动画从客户端线程调用 `ClientEffects`。句柄与创建时的世界绑定，换维度需重新获取管理器。世界卸载后可丢弃对应的句柄。
 

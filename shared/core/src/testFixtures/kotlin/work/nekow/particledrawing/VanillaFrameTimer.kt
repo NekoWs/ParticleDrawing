@@ -11,7 +11,7 @@ import kotlin.math.max
  * 取整数部分当本帧的 tick 数，剩下的小数就是 `getGameTimeDeltaPartialTick` 的返回值。
  * frozen 帧（关卡不按常速跑）原版直接返回 1.0F，见 [frameSchedule] 的 frozenFrames。
  */
-class VanillaFrameTimer(private val fps: Double) {
+class VanillaFrameTimer(private val fps: Double, private val serverMspt: Double = 50.0) {
 
     private var lastMs = 0L
     private var wall = 0.0
@@ -23,16 +23,12 @@ class VanillaFrameTimer(private val fps: Double) {
         wall += 1000.0 / fps
         val now = wall.toLong()
         // targetMspt = max(defaultTickTargetMillis, tickRateManager.millisecondsPerTick())
-        val deltaTicks = (now - lastMs) / max(50.0, DEFAULT_MS_PER_TICK)
+        val deltaTicks = (now - lastMs) / max(50.0, serverMspt)
         lastMs = now
         residual += deltaTicks
         val ticks = residual.toInt()
         residual -= ticks
         return ticks
-    }
-
-    private companion object {
-        const val DEFAULT_MS_PER_TICK = 50.0
     }
 }
 

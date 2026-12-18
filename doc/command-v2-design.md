@@ -363,7 +363,7 @@ both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - ag
 - `spawn`、`move` 和 `both` 可分别写多次，也可在同一段连续写 `set <属性> <公式>`。`both` 的公式在出生和后续逐刻阶段分别求值，各自读取该阶段的输入。属性包括 `pos.x/y/z`、`velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`scale`、`glow`、`light`，以及 `pos`、`velocity`、`acceleration` 和 `color`。向量按一次求值并拆分分量。同阶段的重复写入和向量与对应标量重叠均报错，`both` 在两个阶段参与检查。
 - 内置输入优先写成带前缀的字段，见下表。属性和世界输入仍只在原有求值阶段可用。`let` 按声明顺序求值，可以引用前面的 `let` 以及初始变量和状态。锚点公式只能引用发射器级输入及其可求值的 `let`。
 - `with variable` 为每个发射器实例提供独立的数值初值。`update set` 只能写入已声明的变量，公式可读这些变量、`time.ms`、`time.s`、`time.deltaTicks` 及只依赖这些输入的 `let`。逐粒子的 `with state`、样本属性和世界查询属于粒子阶段。
-- 每个模拟刻先执行一次 `update`，即使这一刻没有粒子出生。首刻的 `time.ms` 为 0，`time.deltaTicks` 固定为 1。多条更新都读该刻开始时的旧值，全部求值成功后统一提交。随后 `orbit`、`spawn`、`filter`、`kill`、`move` 读取更新后的值。暂停模拟时也暂停更新。
+- 每个模拟刻先执行一次 `update`，即使这一刻没有粒子出生。首刻的 `time.ms` 为 0，`time.deltaTicks` 固定为 1。多条更新都读该刻开始时的旧值，全部求值成功后统一提交。随后 `orbit`、`spawn`、`filter`、`kill`、`move` 读取更新后的值。暂停模拟时也暂停更新。普通发射器在客户端模拟，原版客户端的目标频率最多为 20 Hz，服务端 `/tick rate` 高于 20 不会加速这些公式；低于 20 时目标频率随之降低。`synced` 在服务端模拟并按实际服务端模拟刻推进。两种模式的公式毫秒均随模拟刻递增，与墙钟毫秒无固定对应关系。
 - 出生顺序沿用 `RecipeRuntime`。先应用出生公式，再按结果求值 `filter` 与初次 `kill`，通过后入场。在后续刻先求值 `kill`，再求值 `move` 和现有积分、碰撞。一个阶段的输出读取同一份输入快照。`select` 是用于高级编辑的筛选，与出生 `filter` 独立。
 - 缺省 `spawn`、`move` 保留样本的默认属性，缺省 `filter` 为真，`kill` 为假，`orbit` 无偏移。`look` 使用第 3.2 节的可用字段。静态颜色提供 RGB 和缺省 alpha，`spawn set color.a` 或 `both set color.a` 可以覆盖 alpha。`look` 的颜色与显式出生 RGB 分量互斥。静态 `look scale` 与出生 `scale` 公式互斥。
 
@@ -372,7 +372,7 @@ both { pos = vec3(radius * cos(angle), 0, radius * sin(angle)); color.a = 1 - ag
 | 类别 | 可读字段 |
 | --- | --- |
 | 样本 | `sample.ordinal` 是从零开始的顺序编号，`sample.count` 是样本数，`sample.u` 是采样参数。平铺发射器已有的 `sample.index` 仍是种子的局部编号，不等同于 `sample.ordinal` |
-| 时钟 | `time.ms` / `time.s` 是发射器运行的毫秒 / 秒；`time.deltaTicks` 是模拟步长（刻）。要读累计整刻，可用 `floor(time.ms / 50)` |
+| 时钟 | `time.ms` / `time.s` 是发射器运行的毫秒 / 秒；`time.deltaTicks` 是模拟步长（刻）。每个模拟刻对应 50 公式毫秒，要读累计整刻可用 `floor(time.ms / 50)` |
 | 单粒子 | `particle.ageTicks` / `particle.lifeTicks` 是已生存 / 总寿命刻数，`particle.progress` 是寿命比例（无限寿命时为 0） |
 | 相对坐标 | `pos.x/y/z` 为当前位置，`initial.pos.x/y/z` 为出生后的初始位置，`seed.pos.x/y/z` 为原始样本位置。需要世界坐标时用 `world.pos.x/y/z` |
 | 当前外观和运动 | `velocity.x/y/z`、`acceleration.x/y/z`、`color.r/g/b/a`、`particle.scale`、`particle.glow`、`particle.light`。RGBA 各分量为 0..1，`light` 为 0..15，`scale` 非负 |
