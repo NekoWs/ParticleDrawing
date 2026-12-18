@@ -1,6 +1,8 @@
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.lighting.LightBakePolicy
+import work.nekow.particledrawing.lighting.observerDistanceSquared
+import work.nekow.particledrawing.math.Vec3
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -12,6 +14,18 @@ import kotlin.test.assertTrue
  * 比阈值还小的位移永远累计不到，光场索引更新了而地形网格没更新，光斑就会跳。
  */
 class DynamicLightBakeTest {
+    @Test
+    fun `动态光源按观景镜头距离裁剪与排序`() {
+        val player = Vec3(512.5, 81.0, 37.5)
+        val camera = Vec3(512.5, 81.0, 316.0)
+        val renderDistanceSquared = 256.0 * 256.0
+        val nearby = observerDistanceSquared(camera, 512.5, 81.0, 326.0)
+        val distant = observerDistanceSquared(camera, 512.5, 81.0, 37.5)
+        assertTrue(nearby < renderDistanceSquared)
+        assertTrue(nearby < distant)
+        assertFalse(observerDistanceSquared(player, 512.5, 81.0, 326.0) <= renderDistanceSquared)
+        assertFalse(distant <= renderDistanceSquared)
+    }
 
     private fun rebake(
         base: Double,

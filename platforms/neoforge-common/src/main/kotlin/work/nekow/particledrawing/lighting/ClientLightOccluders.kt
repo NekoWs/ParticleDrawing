@@ -34,8 +34,7 @@ internal object ClientLightOccluders {
         }
         val selected = sources.asSequence().filter { it.range <= MAX_RANGE }
             .sortedWith(compareBy<DynamicLightManager.LightSource> {
-                val dx = observer.x - it.x; val dy = observer.y - it.y; val dz = observer.z - it.z
-                dx * dx + dy * dy + dz * dz
+                observerDistanceSquared(observer, it.x, it.y, it.z)
             }.thenBy { it.id })
             .take(limit).toList()
         val incoming = hashSetOf<UUID>()

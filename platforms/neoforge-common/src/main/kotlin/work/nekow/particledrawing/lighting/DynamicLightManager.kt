@@ -3,6 +3,7 @@ package work.nekow.particledrawing.lighting
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.i18n.LocalizedText
 import work.nekow.particledrawing.platform.PlatformCompat
+import work.nekow.particledrawing.platform.toCore
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.core.SectionPos
@@ -27,6 +28,13 @@ import kotlin.math.roundToInt
 
 /** 光图写入精度是 1/16 级：签名、烘焙脏判与缓存失效都按这个粒度比较。 */
 private fun quantizeLuminance(luminance: Double): Int = (luminance * 16.0).toInt()
+
+internal fun observerDistanceSquared(observer: Vec3, x: Double, y: Double, z: Double): Double {
+    val dx = x - observer.x
+    val dy = y - observer.y
+    val dz = z - observer.z
+    return dx * dx + dy * dy + dz * dz
+}
 
 /**
  * 地形烘焙的脏判策略。
@@ -269,10 +277,12 @@ object DynamicLightManager {
 
         val radius = ParticleDrawingConfig.CLIENT.dynamicLightMaxDistance.get().coerceIn(1.0, LightShape.MAX_RANGE)
         val renderDistance = mc.options.effectiveRenderDistance * 16.0
-        val newSources = collectSources(engine, player.x, player.y, player.z, renderDistance, partialTick, radius)
+        // 旁观实体和编排镜头都可能脱离本地玩家的位置。
+        val observer = PlatformCompat.cameraPosition(mc).toCore()
+        val newSources = collectSources(engine, observer, renderDistance, partialTick, radius)
         val shadowLimit = ParticleDrawingConfig.CLIENT.maxShadowedParticleLights.get()
         if (shadowLimit == 0) ClientLightOccluders.clear()
-        else ClientLightOccluders.assign(level, newSources, Vec3(player.x, player.y, player.z), shadowLimit)
+        else ClientLightOccluders.assign(level, newSources, observer, shadowLimit)
         val range = newSources.maxOfOrNull { it.range } ?: radius
         val newCellRange = ceil(range / 16.0).toInt()
 
@@ -365,7 +375,7 @@ object DynamicLightManager {
      * 每个 16×16×16 cell 内只保留亮度得分最高的 [maxDynamicLightsPerCell] 个光源，
      * 再用全局上限兜底。
      */
-    private fun collectSources(engine: ClientParticleEngine, camX: Double, camY: Double, camZ: Double, renderDistance: Double, partialTick: Float, defaultRadius: Double): List<LightSource> {
+    private fun collectSources(engine: ClientParticleEngine, observer: Vec3, renderDistance: Double, partialTick: Float, defaultRadius: Double): List<LightSource> {
         engine.lightEmittersInto(candidates)
         val maxLights = ParticleDrawingConfig.CLIENT.maxDynamicLights.get()
         if (candidates.isEmpty() || maxLights == 0) return emptyList()
@@ -373,8 +383,8 @@ object DynamicLightManager {
         val cullDistSq = renderDistance * renderDistance
         val perCell = ParticleDrawingConfig.CLIENT.maxDynamicLightsPerCell.get().coerceAtLeast(1)
 
-        fun lightScore(dx: Double, dy: Double, dz: Double, luminance: Double): Double =
-            luminance / (1.0 + sqrt(dx * dx + dy * dy + dz * dz))
+        fun lightScore(distanceSquared: Double, luminance: Double): Double =
+            luminance / (1.0 + sqrt(distanceSquared))
 
         // 每个 cell 一个最小堆，保留该 cell 内亮度最高的 perCell 个光源
         val cellHeaps = HashMap<Long, PriorityQueue<Candidate>>()
@@ -382,16 +392,13 @@ object DynamicLightManager {
             val x = p.interpolatedX(partialTick)
             val y = p.interpolatedY(partialTick)
             val z = p.interpolatedZ(partialTick)
-            val dx = x - camX
-            val dy = y - camY
-            val dz = z - camZ
-            val distSq = dx * dx + dy * dy + dz * dz
+            val distSq = observerDistanceSquared(observer, x, y, z)
             if (distSq > cullDistSq) continue
             // 光强按本帧的分数年龄采样：寿命曲线、透明度、尺寸包络与运行时目标都在这里合流。
             // 光图最高 15 级，乘数大于 1 时只影响裁剪排序，最终仍封顶。
             val luminance = p.lightIntensity(partialTick).toDouble().coerceAtMost(15.0)
             if (luminance <= 0.0) continue
-            val score = lightScore(dx, dy, dz, luminance)
+            val score = lightScore(distSq, luminance)
             val key = cellKey(cellCoord(x), cellCoord(y), cellCoord(z))
             // 形状是每颗粒子自带的外观参数：射灯给出锥角与朝向，点光拿到的是零向量。
             val shape = p.shape(partialTick)
@@ -424,10 +431,7 @@ object DynamicLightManager {
         if (out.size > maxLights) {
             val heap = PriorityQueue(CANDIDATE_ORDER)
             for (src in out) {
-                val dx = src.x - camX
-                val dy = src.y - camY
-                val dz = src.z - camZ
-                val score = lightScore(dx, dy, dz, src.luminance)
+                val score = lightScore(observerDistanceSquared(observer, src.x, src.y, src.z), src.luminance)
                 val candidate = Candidate(score, src)
                 if (heap.size < maxLights || CANDIDATE_ORDER.compare(candidate, heap.peek()) > 0) {
                     if (heap.size == maxLights) heap.poll()
