@@ -6,6 +6,7 @@
   "client": [
     "BrightnessGetterMixin",
     "ClientLightOcclusionMixin",
+    "ClientLevelTimeTickMixin",
     "TerrainLightMixin",
     "CameraMixin",
     "EntityRendererMixin",

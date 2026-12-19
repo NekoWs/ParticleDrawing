@@ -44,7 +44,8 @@ class ParticleStepExitTest {
         FloatArray(3).also { rp.visualScaleAt(fraction, it, applyCurve = false) }
 
     private fun update(worldTime: Long, paused: Boolean = false): Boolean {
-        if (!clock.begin(worldTime, paused)) return false
+        if (!paused) clock.advanceLevelTick()
+        if (!clock.begin(paused)) return false
         for (rp in members.values) {
             // 组程序持续写位置、颜色与各向异性尺寸，包括没有 sc 输出的表达式。
             rp.setPositionDirect(Vec3(worldTime.toDouble(), 2.0, -1.0))
@@ -58,7 +59,8 @@ class ParticleStepExitTest {
 
     @Test
     fun `world correction and pause preserve per particle width height and actual emitted light`() {
-        assertTrue(clock.begin(176, false))
+        clock.advanceLevelTick()
+        assertTrue(clock.begin(false))
         val visible = member()
         val invisible = member(onlyLight = true)
         val startLight = members.mapValues { it.value.lightIntensity(1f) }

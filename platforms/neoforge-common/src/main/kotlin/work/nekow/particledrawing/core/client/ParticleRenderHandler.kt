@@ -6,17 +6,23 @@ import work.nekow.particledrawing.api.procedural.ClientProceduralScenes
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.lighting.DynamicLightManager
 
-/** 世界时钟只用来识别一次关卡更新。原版同步校正跨过的刻数不参与粒子积分。 */
+/** 只记录本地实际完成的关卡时间刻，不读取服务端校正的 gameTime。 */
 internal class ParticleStepClock {
-    private var lastGameTime = Long.MIN_VALUE
+    private var levelTick = 0L
+    private var consumedTick = 0L
 
-    fun begin(gameTime: Long, paused: Boolean): Boolean {
-        if (paused || gameTime == lastGameTime) return false
-        lastGameTime = gameTime
-        return true
+    fun advanceLevelTick() { levelTick++ }
+
+    fun begin(paused: Boolean): Boolean {
+        if (levelTick == consumedTick) return false
+        consumedTick = levelTick
+        return !paused
     }
 
-    fun reset() { lastGameTime = Long.MIN_VALUE }
+    fun reset() {
+        levelTick = 0L
+        consumedTick = 0L
+    }
 }
 
 // 客户端粒子渲染处理器：每 game tick 更新粒子引擎缓动，速度积分与缓动轮转对时间敏感，不能按渲染帧推进；
@@ -69,6 +75,12 @@ object ParticleRenderHandler {
     private var perfWorstMs = 0.0
     private val PERF_WINDOW_NANOS = 5_000_000_000L
 
+    /** ClientLevel.tickTime is only invoked during an actual, unfrozen level step. */
+    @JvmStatic
+    fun onLevelTimeTick(level: net.minecraft.client.multiplayer.ClientLevel) {
+        if (Minecraft.getInstance().level === level) particleClock.advanceLevelTick()
+    }
+
     /**
      * 客户端 game tick 事件处理（约 20Hz）：粒子引擎的延迟初始化与缓动同步。
      * 速度积分与缓动轮转只能按 game tick 推进，不能按渲染帧重写桥接粒子的 xo/x，
@@ -86,7 +98,7 @@ object ParticleRenderHandler {
 
         val client = Minecraft.getInstance()
         val level = client.level ?: return
-        if (!particleClock.begin(level.gameTime, client.isPaused)) return
+        if (!particleClock.begin(client.isPaused)) return
 
         val engine = ClientParticleEngine.instance() ?: return
         val t0 = System.nanoTime()
@@ -181,7 +193,7 @@ object ParticleRenderHandler {
      */
     @JvmStatic
     fun onClientLevelUnload() {
-        // 换关卡后 gameTime 从新世界重新计，旧值留着会误判成本 tick 没走
+        // 换关卡后清空旧关卡尚未消费的刻。
         particleClock.reset()
         ClientProceduralScenes.clear()
         ClientAnimationManager.onClientLevelUnload()

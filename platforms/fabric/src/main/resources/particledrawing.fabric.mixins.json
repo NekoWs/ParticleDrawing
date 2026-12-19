@@ -13,6 +13,7 @@
     "BrightnessGetterMixin",
     "CameraMixin",
     "ClientLightOcclusionMixin",
+    "ClientLevelTimeTickMixin",
     "ClientSuggestionProviderMixin",
     "CommandSuggestionsMixin",
     "EntityRendererMixin",
