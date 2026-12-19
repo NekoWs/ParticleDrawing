@@ -18,6 +18,7 @@ from release_http import request, retry_request, with_retry
 
 
 PORTAL = "https://central.sonatype.com/api/v1/publisher"
+PUBLISH_TIMEOUT_MINUTES = 60
 DEPLOYMENT_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
@@ -145,22 +146,36 @@ def publish(deployment, auth):
         elif current not in ("PUBLISHING", "PUBLISHED"):
             raise RuntimeError(f"Unexpected deployment state while publishing: {current}")
 
-    deadline = monotonic() + 25 * 60
+    started = monotonic()
+    deadline = started + PUBLISH_TIMEOUT_MINUTES * 60
+    last_phase = None
+    next_report = started
     release_requested = False
-    while monotonic() < deadline:
+    while True:
         current = status(deployment, auth)
         phase = current["deploymentState"]
+        now = monotonic()
+        if phase != last_phase or now >= next_report:
+            print(f"Maven Central deployment {deployment}: {phase} after {now - started:.0f}s", flush=True)
+            last_phase = phase
+            next_report = now + 300
         if phase == "PUBLISHED":
             return
         if phase == "FAILED":
             raise RuntimeError(f"Maven Central rejected {deployment}: {current.get('errors')}")
+        if phase not in ("PENDING", "VALIDATING", "VALIDATED", "PUBLISHING"):
+            raise RuntimeError(f"Unknown Maven Central deployment state: {phase}")
+        if now >= deadline:
+            raise TimeoutError(
+                f"Maven Central deployment {deployment} still {phase} after {PUBLISH_TIMEOUT_MINUTES} minutes. "
+                "Re-run failed jobs to resume the saved deployment."
+            )
         if phase == "VALIDATED" and not release_requested:
             with_retry(release, "Publish Maven Central deployment")
             release_requested = True
-        elif phase not in ("PENDING", "VALIDATING", "VALIDATED", "PUBLISHING"):
-            raise RuntimeError(f"Unknown Maven Central deployment state: {phase}")
-        sleep(10)
-    raise TimeoutError(f"Maven Central deployment {deployment} did not finish publishing within 25 minutes")
+        # Check once more at the deadline, including after a long publish request.
+        interval = 30 if phase == "PUBLISHING" else 10
+        sleep(min(interval, max(0, deadline - monotonic())))
 
 
 if __name__ == "__main__":

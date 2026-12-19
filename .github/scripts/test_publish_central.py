@@ -74,3 +74,32 @@ class CentralTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "missing POM metadata"):
                 publish(DEPLOYMENT, AUTH)
         request.assert_not_called()
+
+    def test_slow_publish_can_finish_on_the_last_poll_without_another_post(self):
+        now = 0
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
+        def progress(deployment, auth):
+            if now == 0:
+                return {"deploymentState": "VALIDATED"}
+            return {"deploymentState": "PUBLISHING" if now < 3600 else "PUBLISHED"}
+
+        with patch("publish_central.status", side_effect=progress), \
+                patch("publish_central.monotonic", side_effect=lambda: now), \
+                patch("publish_central.sleep", side_effect=wait) as sleep, \
+                patch("publish_central.request") as request:
+            publish(DEPLOYMENT, AUTH)
+        self.assertEqual(now, 3600)
+        request.assert_called_once()
+        self.assertIn(call(30), sleep.call_args_list)
+
+    def test_stalled_deployment_reports_the_last_state_and_recovery_path(self):
+        with patch("publish_central.status", return_value={"deploymentState": "PUBLISHING"}), \
+                patch("publish_central.monotonic", side_effect=[0, 0, 0, 3600]), \
+                patch("publish_central.sleep"), patch("publish_central.request") as request:
+            with self.assertRaisesRegex(TimeoutError, "PUBLISHING.*Re-run failed jobs"):
+                publish(DEPLOYMENT, AUTH)
+        request.assert_not_called()
