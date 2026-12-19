@@ -156,4 +156,6 @@ Maven 坐标为 `work.nekow:particledrawing-neoforge-<Minecraft版本>:<version>
 一个 `v<version>` 标签对应所有目标。GitHub Release 复用各平台通过构建和服务端自检的同批产物，汇集 NeoForge 与 Fabric 的主 JAR、源码 JAR 和 `SHA256SUMS`。
 Modrinth 校验 GitHub Release 的主 JAR 后，按加载器和游戏版本发布。Maven Central 发布 NeoForge 制品。
 推送标签后，构建、自检和三个渠道的发布都自动执行，结果记录在 **Full build and release**。
+Maven 发布前通过 [Central Publisher API](https://central.sonatype.com/api-doc) 逐个核对坐标。只有明确返回未发布的坐标才会加入签名包。发布接口返回 HTTP 429 时，工作流默认等待 30 秒、60 秒后重试。若服务端要求等待更久，按 `Retry-After` 执行，超过 180 秒则停止本轮尝试。
+若仅 `publish` 作业失败，在原标签运行中选择 **Re-run failed jobs** 即可复用仍在保留期内的构建产物。已保存的 Central 部署 ID 会用于恢复发布，已发布的 GitHub 文件会重新核对校验值，Modrinth 会跳过已有版本。
 已有 GitHub Release 的标签可从 Actions 的 **Publish to Modrinth** 按加载器补发。

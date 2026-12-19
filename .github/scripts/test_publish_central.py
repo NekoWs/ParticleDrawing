@@ -1,14 +1,16 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
-from publish_central import publish, submit
+from publish_central import PORTAL, is_published, publish, submit
 from release_http import HttpError
 
 
 DEPLOYMENT = "28570f16-da32-4c14-bd2e-c1acc0782365"
 AUTH = ("--header", "test")
+MOD = {"mod_group_id": "work.nekow", "mod_version": "1.0"}
+STAGED = [("already", [Path("already.pom")]), ("new", [Path("new.pom"), Path("new.jar")])]
 
 
 class CentralTest(unittest.TestCase):
@@ -24,19 +26,39 @@ class CentralTest(unittest.TestCase):
 
     def test_failed_deployment_submits_one_bundle_for_missing_coordinates(self):
         with TemporaryDirectory() as directory, \
-                patch("publish_central.properties", return_value={"mod_version": "1.0"}), \
+                patch("publish_central.properties", return_value=MOD), \
                 patch("publish_central.recovery_id", return_value=DEPLOYMENT), \
                 patch("publish_central.status", return_value={"deploymentState": "FAILED"}), \
                 patch("publish_central.output_deployment") as output, \
-                patch("publish_central.staged_components", return_value=[[Path("already.pom")], [Path("new.pom")]]), \
-                patch("publish_central.is_published", side_effect=[True, False]), \
+                patch("publish_central.staged_components", return_value=STAGED), \
                 patch("publish_central.sign_bundle") as bundle, \
-                patch("publish_central.retry_request", return_value=DEPLOYMENT) as request:
+                patch("publish_central.retry_request", side_effect=[
+                    '{"published":true}', '{"published":false}', DEPLOYMENT,
+                ]) as request:
             submit("v1.0", Path(directory), Path(directory), AUTH)
-        self.assertEqual(bundle.call_args.args[2], [Path("new.pom")])
-        request.assert_called_once()
+        self.assertEqual(bundle.call_args.args[2], STAGED[1][1])
+        self.assertEqual(request.call_args_list[:-1], [
+            call(f"{PORTAL}/published?namespace=work.nekow&name={name}&version=1.0", *AUTH)
+            for name in ("already", "new")
+        ])
         self.assertIn("publishingType=USER_MANAGED", request.call_args.args[0])
         output.assert_called_once()
+
+    def test_invalid_publication_state_never_means_missing(self):
+        for body in ('{}', 'null', '{"published":0}', '{"published":"false"}', 'not JSON'):
+            with self.subTest(body=body), patch("publish_central.retry_request", return_value=body), \
+                    self.assertRaises(ValueError):
+                is_published(MOD, "example", AUTH)
+
+    def test_inconclusive_check_aborts_even_after_a_missing_coordinate(self):
+        for status in (401, 403, 404, 429, 503):
+            with self.subTest(status=status), patch("publish_central.properties", return_value=MOD), \
+                    patch("publish_central.recovery_id", return_value=None), \
+                    patch("publish_central.staged_components", return_value=STAGED), \
+                    patch("publish_central.retry_request", side_effect=['{"published":false}', HttpError(status)]), \
+                    patch("publish_central.sign_bundle") as bundle, self.assertRaises(HttpError):
+                submit("v1.0", Path("staging"), Path("state"), AUTH)
+            bundle.assert_not_called()
 
     def test_lost_publish_response_checks_status_before_retrying_the_post(self):
         phases = ["VALIDATED", "VALIDATED", "PUBLISHING", "PUBLISHED"]

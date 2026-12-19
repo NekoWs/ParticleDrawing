@@ -9,16 +9,15 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from zipfile import ZipFile
 
 from ci_platforms import check_tag, properties, targets
 from publish_github import digest, gh
-from release_http import HttpError, request, retry_request, with_retry
+from release_http import request, retry_request, with_retry
 
 
 PORTAL = "https://central.sonatype.com/api/v1/publisher"
-REPOSITORY = "https://repo.maven.apache.org/maven2"
 DEPLOYMENT_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
@@ -44,14 +43,14 @@ def recovery_id(state):
     return (state / "id").read_text(encoding="utf-8").strip()
 
 
-def is_published(relative_pom):
-    try:
-        retry_request(f"{REPOSITORY}/{quote(relative_pom.as_posix())}", "--head")
-    except HttpError as error:
-        if error.status == 404:
-            return False
-        raise
-    return True
+def is_published(mod, artifact, auth):
+    # Use the authenticated publisher API. Shared runners can be rate-limited
+    # by the public Maven download endpoint before even the first upload.
+    query = urlencode({"namespace": mod["mod_group_id"], "name": artifact, "version": mod["mod_version"]})
+    result = json.loads(retry_request(f"{PORTAL}/published?{query}", *auth))
+    if not isinstance(result, dict) or not isinstance(result.get("published"), bool):
+        raise ValueError(f"Invalid Maven Central publication status for {artifact}")
+    return result["published"]
 
 
 def staged_components(staging, mod):
@@ -69,7 +68,7 @@ def staged_components(staging, mod):
         metadata = directory / (base + ".module")
         if (staging / metadata).is_file():
             required.append(metadata)
-        yield required
+        yield artifact, required
 
 
 def sign_bundle(bundle, staging, components, gnupg):
@@ -114,7 +113,10 @@ def submit(tag, staging, state, auth):
         print(f"Previous deployment {deployment} failed. Preparing a new deployment for missing coordinates.")
         deployment = None
     if not deployment:
-        components = [path for files in staged_components(staging, mod) if not is_published(files[0]) for path in files]
+        components = []
+        for artifact, files in staged_components(staging, mod):
+            if not is_published(mod, artifact, auth):
+                components.extend(files)
         if not components:
             print("All NeoForge coordinates already exist on Maven Central.")
             return
