@@ -942,7 +942,8 @@ class ServerParticleEngine(
             }
 
             var count = tracked?.size ?: 0
-            if (count < maxPerPlayer) {
+            // 上面已剔除失效的追踪项；全部可见时无需再遍历一遍维度内的粒子。
+            if (count < maxPerPlayer && count < particles.size) {
                 val sender = ParticleSpawnBatchPayload.Sender { LoaderPlatform.sendToPlayer(player, it) }
                 val enteredGroups = LinkedHashMap<UUID, Boolean>()
                 val exitMembers = HashMap<UUID, MutableList<UUID>>()

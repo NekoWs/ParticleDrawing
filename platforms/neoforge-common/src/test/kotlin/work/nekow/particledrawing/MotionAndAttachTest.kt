@@ -38,6 +38,46 @@ class MotionAndAttachTest {
         return particle
     }
 
+    @Test fun `直写不创建缓动计时器，独立通道可启动取消并重用`() {
+        val p = clientParticle(UUID.randomUUID())
+        val linear = EasingType.LINEAR
+        fun state(name: String) = p.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(p)
+        p.setPositionDirect(Vec3.ZERO)
+        p.setColorDirect(Color.WHITE)
+        p.setScaleDirect(1f)
+        p.applyLightIntensity(1f, 0L, linear)
+        for (field in listOf("posEase", "colEase", "scaleEase", "lightEase")) assertEquals(null, state(field))
+
+        p.setTargetColorScale(Color.ofInt(0, 0, 0), null, linear, 100L)
+        val color = requireNotNull(state("colEase"))
+        assertEquals(null, state("posEase"))
+        assertEquals(null, state("scaleEase"))
+        p.advanceEngine()
+        p.tick()
+        assertEquals(0.5f, p.r(), 1e-4f)
+        p.setColorDirect(Color.WHITE)
+        p.setTarget(Vec3(4.0, 0.0, 0.0), Color.ofInt(0, 0, 0), 3f, linear, 100L)
+        assertTrue(color === state("colEase"))
+        assertEquals(150L, p.scaleCompletionAtMs())
+        p.advanceEngine()
+        p.tick()
+        assertEquals(2.0, p.currentPosition().x, 1e-4)
+        assertEquals(2f, p.scale(), 1e-4f)
+        p.setPositionDirect(Vec3.ZERO)
+        p.setScaleDirect(4f)
+        p.finishColorScale()
+        p.advanceEngine()
+        p.tick()
+        assertEquals(Vec3.ZERO, p.currentPosition())
+        assertEquals(0f, p.r())
+        assertEquals(4f, p.scale())
+        assertEquals(100L, p.scaleCompletionAtMs())
+        p.applyLightIntensity(0f, 100L, linear)
+        assertTrue(state("lightEase") != null)
+        p.applyLightIntensity(1f, 0L, linear)
+        assertEquals(null, state("lightEase"))
+    }
+
     @Test
     fun positionCommandsCancelPreviousVelocityAndForce() {
         for (instant in listOf(true, false)) {
@@ -53,6 +93,26 @@ class MotionAndAttachTest {
             assertEquals(Vec3.ZERO, particle.velocity())
             assertFalse(particle.hasActiveForce())
         }
+    }
+
+    @Test fun `速度同时推进当前位置与被打断的缓动目标，跳变后两者重新重合`() {
+        val particle = clientParticle(UUID.randomUUID())
+        particle.setPositionTarget(4.0, 2.0, -6.0, EasingType.LINEAR, 100)
+        particle.advanceEngine()
+        particle.tick()
+        val start = particle.currentPosition()
+        val target = particle.targetPosition()
+        assertTrue(start != target)
+        val v = Vec3(0.5, -0.25, 1.0)
+        particle.setVelocity(v)
+        repeat(3) { particle.tick() }
+        assertEquals(start.add(v.scale(3.0)), particle.currentPosition())
+        assertEquals(target.add(v.scale(3.0)), particle.targetPosition())
+        particle.snapPosition(3.0, 5.0, 7.0)
+        particle.setVelocity(v)
+        repeat(2) { particle.tick() }
+        assertEquals(Vec3(4.0, 4.5, 9.0), particle.currentPosition())
+        assertEquals(particle.currentPosition(), particle.targetPosition())
     }
 
     @Test

@@ -43,6 +43,8 @@ internal fun sceneQuadInstanceLayout(): SceneBindGroupLayout? =
 
 internal fun sceneQuadBufferUsage(): Int = SceneGpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or SceneGpuBuffer.USAGE_COPY_DST
 
+internal fun sceneQuadTexelLimit(): Long = RenderSystem.getDevice().deviceInfo.limits().maxTexelBufferElements().toLong()
+
 internal fun createSceneQuadInstances(): SceneQuadBatch = object : SceneQuadInstances() {
     override fun setUv3(u: Float, v: Float): com.mojang.blaze3d.vertex.VertexConsumer = this
 }

@@ -22,6 +22,15 @@ internal class SceneParticleOrder {
     private var depthX = 0.0
     private var depthY = 0.0
     private var depthZ = 0.0
+    private val usage = SceneBufferUsage()
+
+    /** 其他小批次仍在提交时，按全场四边形数独立回收排序工作区。 */
+    fun shouldRelease(frame: Long, active: Boolean): Boolean {
+        if (depths.isEmpty()) return false
+        // 每个四边形至少有两个 Int 索引和一个 Double 深度。
+        if (active && count > 0) usage.record(count * 4L, depths.size * 4L, frame)
+        return usage.expired(frame)
+    }
 
     fun reset(x: Double, y: Double, z: Double) {
         depthX = x

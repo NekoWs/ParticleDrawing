@@ -2,8 +2,8 @@ package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.VertexConsumer
-import org.lwjgl.system.MemoryUtil
 import work.nekow.particledrawing.api.ParticleSceneMaterial
+import java.nio.ByteBuffer
 
 /** Stores scene primitives before sorting and uploads the sorted records as texels. */
 internal abstract class SceneQuadInstances : SceneQuadBatch {
@@ -22,6 +22,7 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
     private var draw = 0
     private val buffers = arrayListOf<SceneGpuBuffer>()
     private val bufferViews = arrayListOf<SceneGpuBufferSlice>()
+    private var allocatedBytes = 0L
 
     override fun begin(order: SceneParticleOrder, draw: Int) {
         count = 0
@@ -33,7 +34,8 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
 
     override fun material(material: ParticleSceneMaterial, textureSlot: Int, additive: Boolean) {
         this.material = packSceneMaterial(material)
-        flags = (textureSlot shl 16) or (if (additive) Int.MIN_VALUE else 0)
+        // scene_particle.vsh：高位为加色标志和两位纹理槽，低 29 位为本页内的 texel 偏移。
+        flags = (textureSlot shl 29) or (if (additive) Int.MIN_VALUE else 0)
     }
 
     private fun reserve(length: Int): Int {
@@ -74,10 +76,22 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
         order.addQuad(draw, order.depth(x, y, z))
     }
 
-    override fun centerline(section: IntArray, start: Int) {
-        val at = reserve(28)
-        section.copyInto(words, at, start, start + 28)
+    override fun ribbon(section: IntArray, start: Int) {
+        val kind = section[start + 3]
+        val length = RibbonVertices.recordWords(kind)
+        val at = reserve(length)
+        section.copyInto(words, at, start, start + length)
         val order = checkNotNull(order)
+        if (kind == RibbonVertices.STRIP) {
+            // 与 SceneParticleVertices 按相同的四角顺序和精度计算深度，保持透明排序的平局顺序。
+            var depth = 0.0
+            for (corner in 0..3) {
+                val p = at + corner * 4
+                depth += order.depth(Float.fromBits(words[p]), Float.fromBits(words[p + 1]), Float.fromBits(words[p + 2]))
+            }
+            order.addQuad(draw, depth * 0.25)
+            return
+        }
         val a = order.depth(Float.fromBits(words[at]), Float.fromBits(words[at + 1]), Float.fromBits(words[at + 2]))
         val b = order.depth(Float.fromBits(words[at + 4]), Float.fromBits(words[at + 5]), Float.fromBits(words[at + 6]))
         order.addQuad(draw, (a + b) * 0.5)
@@ -120,41 +134,73 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
     override fun setNormal(x: Float, y: Float, z: Float): VertexConsumer = this
     override fun setLineWidth(width: Float): VertexConsumer = this
 
-    private var scratchBytes = MemoryUtil.memAlloc(0)
-    private var scratch = scratchBytes.asIntBuffer()
+    private var deviceWords = 0
+    final override val usage = SceneBufferUsage()
+    final override var pageCapacity = SCENE_QUAD_PAGE_CAPACITY
+        private set
 
-    override fun upload(indices: IntArray, count: Int) {
+    /** 设备要求绑定整个 texel buffer，取整后的分配容量也必须在上限内。 */
+    internal fun pageWordLimit(texels: Long, allocationBytes: Long): Int {
+        val limit = minOf(texels * 16L, allocationBytes, 32L * 1024 * 1024)
+        return (java.lang.Long.highestOneBit(limit) / Int.SIZE_BYTES).toInt().coerceAtLeast(65536 * 4)
+    }
+
+    internal fun quadsPerPage(limit: Int): Int {
+        if (count > 0 && ((count * 2 + 3) and -4) + size <= limit) return count
+        // 整批放不下时按最宽记录等分，继续利用已分配的首页。
+        return SCENE_QUAD_PAGE_CAPACITY * (limit / (65536 * 4))
+    }
+
+    /** 表头按透明排序，偏移量以 4 个 word 为单位，指向本页内的记录。 */
+    internal fun packPage(indices: IntArray, first: Int, end: Int, staging: SceneQuadStaging): ByteBuffer {
+        val headers = ((end - first) * 2 + 3) and -4
+        if (first == 0 && end == count) {
+            // 单页只重排索引。记录按生成顺序整块复制。
+            val scratch = staging.reserve(headers + size)
+            for (i in 0 until count) {
+                val index = indices[i]
+                scratch.put(i * 2, (headers + starts[index]) / 4 or quadFlags[index])
+                scratch.put(i * 2 + 1, materials[index])
+            }
+            scratch.put(headers, words, 0, size)
+            return staging.view(headers + size)
+        }
+        // 超过设备页容量时，各页只复制本段排序索引引用的记录。
+        val scratch = staging.reserve(headers + (end - first) * 32)
+        var at = headers
+        for (i in first until end) {
+            val index = indices[i]
+            val source = starts[index]
+            val next = if (index + 1 == count) size else starts[index + 1]
+            val header = (i - first) * 2
+            scratch.put(header, at / 4 or quadFlags[index])
+            scratch.put(header + 1, materials[index])
+            scratch.put(at, words, source, next - source)
+            at += next - source
+        }
+        return staging.view(at)
+    }
+
+    override fun upload(indices: IntArray, count: Int, staging: SceneQuadStaging) {
         check(this.count == count && corner == 0)
         if (count == 0) return
         val device = RenderSystem.getDevice()
+        if (deviceWords == 0) deviceWords = pageWordLimit(sceneQuadTexelLimit(), device.deviceInfo.limits().maxMemoryAllocationSize())
+        pageCapacity = quadsPerPage(deviceWords)
         val encoder = device.createCommandEncoder()
-        val pageCount = (count + SCENE_QUAD_PAGE_CAPACITY - 1) / SCENE_QUAD_PAGE_CAPACITY
+        val pageCount = (count + pageCapacity - 1) / pageCapacity
         for (page in 0 until pageCount) {
-            val first = page * SCENE_QUAD_PAGE_CAPACITY
-            val end = minOf(first + SCENE_QUAD_PAGE_CAPACITY, count)
-            val headers = ((end - first) * 2 + 3) and -4
-            val maximum = headers + (end - first) * 32
-            if (scratch.capacity() < maximum) {
-                scratchBytes = MemoryUtil.memRealloc(scratchBytes.clear(), maximum * Int.SIZE_BYTES)
-                scratch = scratchBytes.asIntBuffer()
-            }
-            var at = headers
-            for (i in first until end) {
-                val index = indices[i]
-                val source = starts[index]
-                val length = (if (index + 1 == count) size else starts[index + 1]) - source
-                val header = (i - first) * 2
-                scratch.put(header, at / 4 or quadFlags[index])
-                scratch.put(header + 1, materials[index])
-                scratch.put(at, words, source, length)
-                at += length
-            }
-            val bytes = at.toLong() * Int.SIZE_BYTES
+            val first = page * pageCapacity
+            val end = minOf(first + pageCapacity, count)
+            val data = packPage(indices, first, end, staging)
+            val bytes = data.remaining().toLong()
             val previous = buffers.getOrNull(page)
             if (previous == null || previous.size() < bytes) {
+                allocatedBytes -= previous?.size() ?: 0L
                 previous?.close()
                 val capacity = maxOf(4096L, java.lang.Long.highestOneBit(bytes - 1) * 2)
                 device.createBuffer({ "Particle scene instances" }, sceneQuadBufferUsage(), capacity).also {
+                    allocatedBytes += capacity
                     if (previous == null) {
                         buffers += it
                         bufferViews += it.slice()
@@ -164,9 +210,10 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
                     }
                 }
             }
-            scratchBytes.clear().limit(bytes.toInt())
-            encoder.writeToBuffer(bufferViews[page], scratchBytes)
+            encoder.writeToBuffer(bufferViews[page], data)
         }
+        // 表头和取整可能让显存比 CPU 记录多一档，跨页时还要计入暂未使用的页。
+        usage.record(size + count * 2L, maxOf(words.size.toLong(), allocatedBytes / Int.SIZE_BYTES))
     }
 
     override fun page(index: Int): SceneGpuBufferSlice = bufferViews[index]
@@ -175,6 +222,7 @@ internal abstract class SceneQuadInstances : SceneQuadBatch {
         buffers.forEach(SceneGpuBuffer::close)
         buffers.clear()
         bufferViews.clear()
-        MemoryUtil.memFree(scratchBytes)
+        allocatedBytes = 0L
+        deviceWords = 0
     }
 }

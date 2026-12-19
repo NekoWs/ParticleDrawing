@@ -103,7 +103,6 @@ internal object ClientParticleSources {
                     remove(p.id)
                     ClientGpuParticles.remove(p.id)
                     val recipe = requireNotNull(p.recipe)
-                    recipe.validate()
                     val anchor = requireNotNull(p.anchor)
                     val replacing = p.operation == RecipeOperation.START_REPLACING
                     if (replacing && p.mode != ParticleRecipeMode.INSTANCED) {
@@ -111,8 +110,12 @@ internal object ClientParticleSources {
                     }
                     // 调试旧管线时以 CPU 启动 GPU 配方。CPU 实例在渲染阶段按帧选择管线。
                     val legacy = ShaderCompat.legacyPipelines()
-                    if (p.mode == ParticleRecipeMode.GPU && !legacy) ClientGpuParticles.start(p.id, recipe, anchor)
-                    else {
+                    if (p.mode == ParticleRecipeMode.GPU && !legacy) {
+                        recipe.validate()
+                        ClientGpuParticles.start(p.id, recipe, anchor)
+                    } else {
+                        // RecipeRuntime 构造时就会编译并校验所有公式，不再额外创建一套解释器。
+                        recipe.validateParameters()
                         val runtime = ParticlePerf.measure(ParticlePerf.RECIPE_INIT) { RecipeRuntime(recipe, p.burst, world = ClientParticleWorld) }
                         runtime.startCurveAt(p.curveElapsed)
                         sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED).also {
@@ -427,8 +430,8 @@ internal object ClientParticleSources {
         linkStrands(e)
 
         // 优先补主发射器的成员，余下的容量再给子粒子。
-        if (emitChildren && subEmit != null) for ((particle, member) in dead) {
-            if (!member.binding.particle.formulaPositionHidden) burst(engine, e, particle, member, subEmit)
+        if (emitChildren && subEmit != null) for (member in dead) {
+            if (!member.binding.particle.formulaPositionHidden) burst(engine, e, member.particle, member, subEmit)
         }
     }
 
@@ -458,18 +461,19 @@ internal object ClientParticleSources {
     private val orbitOut = DoubleArray(3)
 
     private fun removeDead(engine: ClientParticleEngine, entry: Entry,
-                           keepTrails: Boolean): List<Pair<RecipeRuntime.Particle, Member>> {
-        if (entry.runtime.removedParticles.isEmpty()) return emptyList()
+                           keepTrails: Boolean): List<Member> {
+        val removed = entry.runtime.removedParticles
+        if (removed.isEmpty()) return emptyList()
         entry.memberOrder.clear()
-        val dead = entry.runtime.removedParticles.mapNotNull { particle ->
-            entry.members.remove(particle)?.let { particle to it }
-        }
-        if (dead.isNotEmpty()) {
+        // 仅死亡触发子发射时才保留父粒子，等主发射器补齐后再按原顺序处理。
+        val dead = if (keepTrails && entry.runtime.recipe.subEmit != null) ArrayList<Member>(removed.size) else null
+        for (particle in removed) {
+            val member = entry.members.remove(particle) ?: continue
             entry.strandLayoutDirty = true
-            val ids = dead.map { (_, member) -> member.id }.toTypedArray()
-            if (keepTrails) engine.finishParticles(ids) else engine.destroyParticles(ids)
+            engine.releaseRecipeParticle(member.binding, keepTrails)
+            dead?.add(member)
         }
-        return dead
+        return dead.orEmpty()
     }
 
     private fun setPresentationSuspended(entry: Entry, suspend: Boolean) {

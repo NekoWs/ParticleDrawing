@@ -35,6 +35,10 @@ internal class MorphOrientation(yaw: Double, pitch: Double) {
         from % 360.0 + shortestAngleDeltaDegrees(from, to) * fraction
 }
 
+internal fun DoubleArray.contentEqualsFirstThree(other: DoubleArray): Boolean =
+    this[0].toRawBits() == other[0].toRawBits() && this[1].toRawBits() == other[1].toRawBits() &&
+        this[2].toRawBits() == other[2].toRawBits()
+
 internal fun particleOrientationQuaternion(spinDeg: DoubleArray, spinLocal: Boolean, out: Quaternionf) {
     val rx = Math.toRadians(spinDeg[0]).toFloat()
     val ry = Math.toRadians(spinDeg[1]).toFloat()

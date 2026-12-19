@@ -2,6 +2,8 @@ package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
+import org.lwjgl.opengl.GL
+import org.lwjgl.opengl.GL33C
 import work.nekow.particledrawing.platform.LoaderPlatform
 
 internal const val PARTICLE_FULLSCREEN_VERTEX_SHADER = "core/screenquad"
@@ -43,6 +45,14 @@ internal fun sceneQuadInstanceLayout(): SceneBindGroupLayout? =
         }.build()
 
 internal fun sceneQuadBufferUsage(): Int = SceneGpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER or SceneGpuBuffer.USAGE_COPY_DST
+
+// 此版本的 DeviceLimits 未公开 texel 缓冲上限。只有当前 OpenGL 上下文能直接查询。
+internal fun sceneQuadTexelLimit(): Long {
+    if (RenderSystem.getDevice().deviceInfo.backendName() != "OpenGL") return 65536L
+    val caps = try { GL.getCapabilities() } catch (_: IllegalStateException) { return 65536L }
+    if (!caps.OpenGL31) return 65536L
+    return Integer.toUnsignedLong(GL33C.glGetInteger(GL33C.GL_MAX_TEXTURE_BUFFER_SIZE))
+}
 
 internal fun createSceneQuadInstances(): SceneQuadBatch = object : SceneQuadInstances() {
     override fun setUv3(u: Float, v: Float): com.mojang.blaze3d.vertex.VertexConsumer = this

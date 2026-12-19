@@ -120,7 +120,7 @@ class RecipeRuntime(
     }
 
     fun update(next: ParticleRecipe) {
-        next.validate()
+        next.validateParameters()
         requireCadence(next, burst)
         requireLocalized(next.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
         requireLocalized(curve == (next.seeds as? ProceduralSamples.Curve)?.sampling) {

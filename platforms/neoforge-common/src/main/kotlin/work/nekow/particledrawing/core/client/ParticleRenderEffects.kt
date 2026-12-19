@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.core.client
 
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import org.joml.Quaternionf
@@ -98,7 +99,7 @@ internal class ParticleRenderEffects(
     }
 
     fun record(x: Double, y: Double, z: Double) {
-        if (!trailOnly && !clockHeld) trail?.record(CoreVec3(x, y, z))
+        if (!trailOnly && !clockHeld) trail?.record(x, y, z)
     }
 
     fun syncTrail(history: RibbonHistory) { trail?.copyFrom(history) }
@@ -115,24 +116,35 @@ internal class ParticleRenderEffects(
         return softStart + (softAlpha - softStart) * partialTick
     }
 
-    fun bounds(x: Double, y: Double, z: Double, half: Float): AABB {
+    fun bounds(x: Double, y: Double, z: Double, half: Float): AABB =
+        withBounds(x, y, z, half, ::AABB)
+
+    fun visibleInFrustum(frustum: Frustum, x: Double, y: Double, z: Double, half: Float): Boolean {
+        // 完整包围盒必定包含插值头部。只用头部提前接受，出画时仍检查可能在画面内的尾迹。
+        if (frustum is ParticleFrustumBounds && frustum.`pd$intersectBounds`(x, y, z, x, y, z) == -2) return true
+        return withBounds(x, y, z, half, frustum::visibleBounds)
+    }
+
+    private inline fun <T> withBounds(
+        x: Double, y: Double, z: Double, half: Float,
+        use: (Double, Double, Double, Double, Double, Double) -> T,
+    ): T {
         var minX = x
         var minY = y
         var minZ = z
         var maxX = x
         var maxY = y
         var maxZ = z
-        if (trail != null) for (i in 0 until trail.size) {
-            val position = trail.sample(i)
-            minX = minOf(minX, position.x)
-            minY = minOf(minY, position.y)
-            minZ = minOf(minZ, position.z)
-            maxX = maxOf(maxX, position.x)
-            maxY = maxOf(maxY, position.y)
-            maxZ = maxOf(maxZ, position.z)
+        trail?.forEachPoint { px, py, pz ->
+            minX = minOf(minX, px)
+            minY = minOf(minY, py)
+            minZ = minOf(minZ, pz)
+            maxX = maxOf(maxX, px)
+            maxY = maxOf(maxY, py)
+            maxZ = maxOf(maxZ, pz)
         }
         val margin = half * maxOf(1f, trailStyle.maxRadius)
-        return AABB(minX - margin, minY - margin, minZ - margin, maxX + margin, maxY + margin, maxZ + margin)
+        return use(minX - margin, minY - margin, minZ - margin, maxX + margin, maxY + margin, maxZ + margin)
     }
 
     companion object {

@@ -19,7 +19,6 @@ import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.lighting.DynamicLightManager
 import work.nekow.particledrawing.util.VisualMath
-import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.render.RibbonHistory
 import java.util.UUID
 
@@ -83,12 +82,12 @@ class BridgeParticle(
 
     // 非广告牌朝向：billboard=false 时四边形静止朝世界 +Z，再按 spin 旋转（spinLocal=局部轴）
     private var billboard = true
-    private var spinDeg = DoubleArray(3)
+    private var spinDeg = ZERO_ANGLES
     private var spinLocal = true
 
     // 朝向四元数与自转角一起缓存：顶点生成是每渲染帧每颗粒子都跑的热路径，
     // 自转只在同步时变，不能在那里现算三角函数
-    private val orientQ = Quaternionf()
+    private var orientQ: Quaternionf? = null
     private var orientDirty = true
     private var morphOrientation: MorphOrientation? = null
 
@@ -110,29 +109,32 @@ class BridgeParticle(
     /** 同步朝向（广告牌/自转；billboard=true 时自转被忽略）。 */
     fun syncOrientation(billboard: Boolean, spin: DoubleArray, spinLocal: Boolean) {
         if (this.billboard != billboard || this.spinLocal != spinLocal) orientDirty = true
-        else if (spin.size >= 3 && (spinDeg[0] != spin[0] || spinDeg[1] != spin[1] || spinDeg[2] != spin[2])) orientDirty = true
         morphOrientation = null
         this.billboard = billboard
         this.spinLocal = spinLocal
-        if (spin.size >= 3) {
-            this.spinDeg[0] = spin[0]; this.spinDeg[1] = spin[1]; this.spinDeg[2] = spin[2]
+        if (spin.size >= 3 && !spinDeg.contentEqualsFirstThree(spin)) {
+            if (spinDeg === ZERO_ANGLES) spinDeg = spin.copyOf(3)
+            else spin.copyInto(spinDeg, endIndex = 3)
+            orientDirty = true
         }
     }
 
     /** 自转欧拉（度）→ 四元数（复用实例，只在自转变化后重算一次）。 */
     private fun orientationQuaternion(): Quaternionf {
+        val rotation = orientQ ?: Quaternionf().also { orientQ = it }
         if (orientDirty) {
-            orientationQuaternion(spinDeg, spinLocal, orientQ)
+            orientationQuaternion(spinDeg, spinLocal, rotation)
             orientDirty = false
         }
-        return orientQ
+        return rotation
     }
 
     /**
      * 贴图晚于粒子到货（运行时登记）时就地重解析。
      */
     private fun refreshTextureIfStale() {
-        texEntry?.let(TextureCache::touchSheet)
+        val entry = texEntry
+        if (entry?.animation != null) TextureCache.touchSheet(entry)
         val version = TextureCache.version()
         if (version == seenTexVersion) return
         seenTexVersion = version
@@ -451,8 +453,7 @@ class BridgeParticle(
         val visual = effects
         if (visual?.trail == null) return frustum.pointInFrustum(renderX(), renderY(), renderZ())
         val half = maxOf(sampledWidth(partialTick), sampledHeight(partialTick), 0.5f)
-        val bounds = visual.bounds(sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick), half)
-        return frustum.isVisible(bounds)
+        return visual.visibleInFrustum(frustum, sampledX(partialTick), sampledY(partialTick), sampledZ(partialTick), half)
     }
 
     /**
@@ -514,9 +515,10 @@ class BridgeParticle(
         try {
             if (!submitInstances && !hideHead && alpha > PARTICLE_ALPHA_CUTOFF) extractQuad(state, camera, partialTick)
             if (trail != null && state is OrientedQuadRenderState) {
-                state.ribbonVertices(getLayer()).append(
-                    trail, CoreVec3(sampledX(f), sampledY(f), sampledZ(f)),
-                    CoreVec3(cam.x, cam.y, cam.z), frameHeight(f), effect.trailFrame(f),
+                val vertices = state.ribbonVertices(getLayer())
+                vertices.append(
+                    trail, sampledX(f), sampledY(f), sampledZ(f),
+                    vertices.cameraPosition(cam), frameHeight(f), effect.trailFrame(f),
                     getU0(), getU1(), getV0(), getV1(), RibbonVertices.color(rCol, gCol, bCol, alpha), getLightCoords(f),
                     effect.trailSides, effect.trailStyle, effect.trailOpacity(if (recipeFrameHeld) 0f else partialTick),
                 )
@@ -593,7 +595,7 @@ class BridgeParticle(
     }
 
     internal fun opaqueWorld(partialTick: Float): Boolean =
-        !usesOrderedAlpha && !weightedAlpha(partialTick) && !getLayer().translucent()
+        !additive && !usesOrderedAlpha && !weightedAlpha(partialTick) && !getLayer().translucent()
 
     internal fun sortedAlpha(partialTick: Float): Boolean =
         !usesInstancePipeline() && (additive || weightedAlpha(partialTick))
@@ -685,6 +687,9 @@ class BridgeParticle(
     }
 
     companion object {
+        // 零自旋时只读共享角度，首次更改时再复制到粒子自身。
+        private val ZERO_ANGLES = DoubleArray(3)
+
         private val extractRotation = ThreadLocal.withInitial { Quaternionf() }
 
         /**

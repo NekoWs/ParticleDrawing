@@ -29,6 +29,14 @@ private class EaseState(
     var easing: EasingCurve = LINEAR
 )
 
+/** 直写和匀速粒子无需缓动计时器。单个通道在第一次启动时分配，之后重用。 */
+private fun EaseState?.begin(now: Long, duration: Long, type: EasingType): EaseState =
+    (this ?: EaseState()).also {
+        it.startMs = now
+        it.durationMs = duration
+        it.easing = type.curve
+    }
+
 /**
  * 光强目标的热更过渡：在原始亮度上叠加一段逐渐衰减到 0 的偏移。
  *
@@ -36,10 +44,10 @@ private class EaseState(
  * 不会先跳回满光再开始淡。之后曲线、透明度、尺寸包络照常逐帧变化，偏移只负责平滑接续。
  */
 private class LightEase(
-    var offset: Float = 0f,
-    var startMs: Long = -1L,
-    var durationMs: Long = 0L,
-    var easing: EasingCurve = LINEAR,
+    val offset: Float,
+    val startMs: Long,
+    val durationMs: Long,
+    val easing: EasingCurve,
 )
 
 /** 在粒子实际走过的两个更新端点间插值。驱动尺寸和光强时共用同一份余量。 */
@@ -111,8 +119,15 @@ class RenderParticle(
 ) {
     internal var frameBridge: BridgeParticle? = null
     internal var emitterPopulation: EmitterPopulation? = null
+    internal var tickSlot = -1
+    internal var motionSlot = -1
     internal var curveSlot = -1
     internal var scaleEaseSlot = -1
+    internal var takeover = ParticleTakeover.NONE
+
+    internal fun takePosition() {
+        if (!takeover.hasPosition) takeover = ParticleTakeover.POSITION
+    }
 
     // 位置 / 颜色 / 缩放（直接缓动）
     private val pos = Position()
@@ -147,6 +162,13 @@ class RenderParticle(
             this.z = z
             cached = null
             target = null
+        }
+
+        fun advanceBy(velocity: Vec3) {
+            // 匀速运动通常没有独立目标。仅在缓动中途切换到速度时保留两者的差值。
+            val separate = target?.takeUnless { it === cached }
+            settle(x + velocity.x, y + velocity.y, z + velocity.z)
+            if (separate != null) target = separate.add(velocity)
         }
     }
     private val col = Tint(color)
@@ -199,9 +221,9 @@ class RenderParticle(
     /** 光照包络采样尺寸的复用缓冲，避免每颗每帧分配。 */
     private var lightScaleBuf: FloatArray? = null
 
-    private val posEase = EaseState()
-    private val colEase = EaseState()
-    private val scaleEase = EaseState()
+    private var posEase: EaseState? = null
+    private var colEase: EaseState? = null
+    private var scaleEase: EaseState? = null
 
     /** 最近一次尺寸缓动的名义终点（引擎毫秒）；Long.MIN_VALUE = 从未有尺寸过渡。 */
     private var lastScaleCompletionMs: Long = Long.MIN_VALUE
@@ -322,8 +344,8 @@ class RenderParticle(
     /** 是否作为动态光源向外照明；与全亮 [glowing] 分开。 */
     private var emitsLightSource: Boolean = emitsLight
 
-    /** 运行时目标热更的过渡；startMs < 0 表示没有过渡。 */
-    private var lightEase = LightEase()
+    /** 仅平滑切换光强时需要过渡偏移。 */
+    private var lightEase: LightEase? = null
 
     private var directionEase: LightShapeEase? = null
     private var focusEase: LightShapeEase? = null
@@ -547,7 +569,7 @@ class RenderParticle(
     private fun baseScaleYAt(partialTick: Float): Float = baseScaleAt(partialTick, scaleFromY, scaleToY, sclArray[1])
 
     private fun baseScaleAt(partialTick: Float, from: Float, to: Float, current: Float): Float {
-        val ease = scaleEase
+        val ease = scaleEase ?: return current
         if (ease.startMs < 0L) return current
         if (ease.durationMs <= 0L) return to
         val elapsed = (engineMs - ease.startMs) + partialTick.coerceIn(0f, 1f) * 50f
@@ -559,8 +581,7 @@ class RenderParticle(
 
     /** 运行时热更的过渡偏移；没有过渡或已经走完时为 0。 */
     private fun lightTransitionOffset(partialTick: Float): Float {
-        val ease = lightEase
-        if (ease.startMs < 0L || ease.durationMs <= 0L) return 0f
+        val ease = lightEase ?: return 0f
         val elapsed = (engineMs - ease.startMs) + partialTick.coerceIn(0f, 1f) * 50f
         val k = (elapsed / ease.durationMs).coerceIn(0f, 1f)
         return ease.offset * (1f - ease.easing.evaluate(k))
@@ -576,7 +597,7 @@ class RenderParticle(
         requireLocalized(multiplier.isFinite() && multiplier >= 0f) { translation("error.light.intensity") }
         if (durationMs <= 0L) {
             baseLightIntensity = multiplier
-            lightEase = LightEase()
+            lightEase = null
             return
         }
         val current = lightIntensity(0f)
@@ -605,7 +626,7 @@ class RenderParticle(
     fun hasScaleCurve(): Boolean = scaleCurve
 
     /** 缩放缓动是否还在进行；渲染帧需要按分数刻重写桥接尺寸。 */
-    fun isScaleEasing(): Boolean = scaleEase.startMs >= 0L
+    fun isScaleEasing(): Boolean = (scaleEase?.startMs ?: -1L) >= 0L
 
     /** 当前引擎时钟（毫秒，按 tick 推进）；退场完成判定与尺寸缓动同一时钟。 */
     fun engineTimeMs(): Long = engineMs
@@ -728,13 +749,8 @@ class RenderParticle(
         pos.tgt = position
         col.begin(color)
         beginScaleTarget(scale, durationMs, easingType)
-        posEase.easing = easingType.curve
-        colEase.easing = easingType.curve
-        val now = engineMs
-        posEase.startMs = now
-        posEase.durationMs = durationMs
-        colEase.startMs = now
-        colEase.durationMs = durationMs
+        posEase = posEase.begin(engineMs, durationMs, easingType)
+        colEase = colEase.begin(engineMs, durationMs, easingType)
         if (durationMs == 0L) {
             snapNextSync = true
             finishColorScale()
@@ -750,9 +766,7 @@ class RenderParticle(
     fun setTargetColorScale(color: Color?, scale: Float?, easingType: EasingType, durationMs: Long) {
         if (color != null) {
             col.begin(color)
-            colEase.easing = easingType.curve
-            colEase.startMs = engineMs
-            colEase.durationMs = durationMs
+            colEase = colEase.begin(engineMs, durationMs, easingType)
         }
         if (scale != null) beginScaleTarget(scale, durationMs, easingType)
     }
@@ -782,13 +796,12 @@ class RenderParticle(
             scaleToY = fromY * factor
         }
         scaleX = fromX
-        scaleEase.easing = easingType.curve
-        scaleEase.startMs = engineMs
-        scaleEase.durationMs = durationMs
         lastScaleCompletionMs = engineMs + durationMs.coerceAtLeast(0L)
         if (durationMs <= 0L) {
             applyScaleTarget()
-            scaleEase.startMs = -1L
+            scaleEase?.startMs = -1L
+        } else {
+            scaleEase = scaleEase.begin(engineMs, durationMs, easingType)
         }
     }
 
@@ -797,7 +810,7 @@ class RenderParticle(
         this.velocity = velocity
         transforms?.cancel()
         if (velocity.x != 0.0 || velocity.y != 0.0 || velocity.z != 0.0) {
-            posEase.startMs = -1L
+            posEase?.startMs = -1L
         }
     }
 
@@ -813,7 +826,7 @@ class RenderParticle(
         state.rotEase.durationMs = durationMs
         state.rotEase.active = true
         velocity = Vec3.ZERO
-        posEase.startMs = -1L
+        posEase?.startMs = -1L
     }
 
     /** 设置平移缓动：绕 [pivot] 在 [offset] 基础上叠加 [delta]。 */
@@ -828,7 +841,7 @@ class RenderParticle(
         state.transEase.durationMs = durationMs
         state.transEase.active = true
         velocity = Vec3.ZERO
-        posEase.startMs = -1L
+        posEase?.startMs = -1L
     }
 
     /** 设置偏移缓动：把未旋转偏移缓动到 [offset]，清零平移。 */
@@ -846,7 +859,7 @@ class RenderParticle(
         state.trans.tgt = Vec3.ZERO
         state.transEase.active = false
         velocity = Vec3.ZERO
-        posEase.startMs = -1L
+        posEase?.startMs = -1L
     }
 
     /** 当前速度向量。 */
@@ -862,7 +875,7 @@ class RenderParticle(
         this.acceleration = acceleration
         this.accelTicks = ticks
         transforms?.cancel()
-        if (accelTicks != 0) posEase.startMs = -1L
+        if (accelTicks != 0) posEase?.startMs = -1L
     }
 
     /** 是否还有未结束的施力。 */
@@ -874,7 +887,7 @@ class RenderParticle(
         acceleration = Vec3.ZERO
         accelTicks = 0
         transforms?.cancel()
-        posEase.startMs = -1L
+        posEase?.startMs = -1L
     }
 
     /** 设置位置的缓动目标。 */
@@ -882,17 +895,14 @@ class RenderParticle(
         clearMotion()
         pos.start = pos.cur
         pos.tgt = Vec3(x, y, z)
-        posEase.easing = easingType.curve
-        posEase.startMs = engineMs
-        posEase.durationMs = durationMs
+        posEase = posEase.begin(engineMs, durationMs, easingType)
         if (durationMs == 0L) snapNextSync = true
     }
 
     /** 立即跳变到目标位置。 */
     fun snapPosition(x: Double, y: Double, z: Double) {
         clearMotion()
-        pos.cur = Vec3(x, y, z)
-        pos.tgt = Vec3(x, y, z)
+        pos.settle(x, y, z)
         snapNextSync = true
     }
 
@@ -916,7 +926,7 @@ class RenderParticle(
         prevX = if (snap) x else pos.x
         prevY = if (snap) y else pos.y
         prevZ = if (snap) z else pos.z
-        posEase.startMs = -1L
+        posEase?.startMs = -1L
     }
 
     /** 直接设置颜色。 */
@@ -924,14 +934,14 @@ class RenderParticle(
 
     internal fun setColorDirect(r: Float, g: Float, b: Float, a: Float) {
         col.set(r, g, b, a)
-        colEase.startMs = -1L
+        colEase?.startMs = -1L
     }
 
     /** 直接设置缩放（标量）。 */
     fun setScaleDirect(scale: Float) = setScaleDirect(scale, scale)
 
     internal fun setScaleDirect(scale: Float, height: Float) {
-        scaleEase.startMs = -1L
+        scaleEase?.startMs = -1L
         lastScaleCompletionMs = engineMs
         scaleFromX = scale
         scaleFromY = height
@@ -943,7 +953,7 @@ class RenderParticle(
 
     /** 直接设置非均匀缩放（三分量数组 [sx, sy, sz]）；就地写入，避免每颗粒子每帧新分配数组。 */
     fun setScaleArrayDirect(scaleArray: FloatArray) {
-        scaleEase.startMs = -1L
+        scaleEase?.startMs = -1L
         lastScaleCompletionMs = engineMs
         setScaleTriple(scaleArray[0], scaleArray[1], scaleArray[2])
         scaleFromX = sclArray[0]
@@ -965,11 +975,13 @@ class RenderParticle(
      * 零时长目标由 [ClientParticleEngine.updateParticle] 调用；等分批轮转落地会让后续缓动包读到旧起点。
      */
     fun finishColorScale(finishColor: Boolean = true, finishScale: Boolean = true) {
-        if (finishColor && colEase.startMs >= 0L) {
+        val colEase = this.colEase
+        val scaleEase = this.scaleEase
+        if (finishColor && colEase != null && colEase.startMs >= 0L) {
             col.finish()
             colEase.startMs = -1L
         }
-        if (finishScale && scaleEase.startMs >= 0L) {
+        if (finishScale && scaleEase != null && scaleEase.startMs >= 0L) {
             applyScaleTarget()
             scaleEase.startMs = -1L
             lastScaleCompletionMs = engineMs
@@ -1017,16 +1029,16 @@ class RenderParticle(
         }
 
         var posUpdated = false
+        val posEase = this.posEase
         val transformed = transforms?.advance(now)
         if (transformed != null) {
             pos.cur = transformed
             pos.tgt = transformed
             posUpdated = true
         } else if (velocity.x != 0.0 || velocity.y != 0.0 || velocity.z != 0.0) {
-            pos.cur = pos.cur.add(velocity)
-            pos.tgt = pos.tgt.add(velocity)
+            pos.advanceBy(velocity)
             posUpdated = true
-        } else if (posEase.startMs >= 0L) {
+        } else if (posEase != null && posEase.startMs >= 0L) {
             val elapsed = now - posEase.startMs
             if (elapsed >= posEase.durationMs) {
                 pos.cur = pos.tgt
@@ -1042,7 +1054,8 @@ class RenderParticle(
             prevZ = pos.z
         }
 
-        if (colEase.startMs >= 0L) {
+        val colEase = this.colEase
+        if (colEase != null && colEase.startMs >= 0L) {
             val elapsed = now - colEase.startMs
             if (elapsed >= colEase.durationMs) {
                 col.finish()
@@ -1053,7 +1066,8 @@ class RenderParticle(
             }
         }
 
-        if (scaleEase.startMs >= 0L) {
+        val scaleEase = this.scaleEase
+        if (scaleEase != null && scaleEase.startMs >= 0L) {
             val elapsed = now - scaleEase.startMs
             if (elapsed >= scaleEase.durationMs) {
                 applyScaleTarget()

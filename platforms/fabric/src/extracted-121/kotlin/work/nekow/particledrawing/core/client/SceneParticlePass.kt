@@ -108,7 +108,7 @@ object SceneParticlePass {
     @JvmStatic
     fun close() {
         ParticleOitPass.quads.clear()
-        SceneParticleQuads.reset()
+        SceneParticleQuads.reset(release = true)
         GlParticlePasses.close()
     }
 }

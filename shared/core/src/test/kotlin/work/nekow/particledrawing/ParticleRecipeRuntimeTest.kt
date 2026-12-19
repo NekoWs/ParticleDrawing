@@ -17,6 +17,20 @@ import kotlin.test.*
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
 
+    @Test fun invalidUpdateRejectsParametersAndFormulasBeforeChangingTheLiveRecipe() {
+        val original = recipe().copy(motion = mapOf("pos.y" to "age"))
+        for (fast in listOf(true, false)) {
+            val runtime = RecipeRuntime(original, burst = false, preferFast = fast)
+            assertFailsWith<IllegalArgumentException> { runtime.update(original.copy(maxAlive = 0)) }
+            assertFailsWith<IllegalArgumentException> {
+                runtime.update(original.copy(motion = mapOf("pos.y" to "unknown_variable")))
+            }
+            assertSame(original, runtime.recipe)
+            repeat(2) { runtime.tick() }
+            assertEquals(1.0, runtime.particles.first().y)
+        }
+    }
+
     @Test fun syncedPositionsSkipInvalidMembersAndRecoverInSubsequentTicks() {
         val spec = recipe(2, 2).copy(
             maxAlive = 2,

@@ -11,6 +11,16 @@ internal interface ParticleFrustumBounds {
     fun `pd$intersectBounds`(minX: Double, minY: Double, minZ: Double, maxX: Double, maxY: Double, maxZ: Double): Int
 }
 
+internal fun Frustum.visibleBounds(
+    minX: Double, minY: Double, minZ: Double, maxX: Double, maxY: Double, maxZ: Double,
+): Boolean {
+    val fast = this as? ParticleFrustumBounds ?: return isVisible(AABB(minX, minY, minZ, maxX, maxY, maxZ))
+    if (minX.isInfinite() && minY.isInfinite() && minZ.isInfinite() &&
+        maxX.isInfinite() && maxY.isInfinite() && maxZ.isInfinite()) return true
+    val intersection = fast.`pd$intersectBounds`(minX, minY, minZ, maxX, maxY, maxZ)
+    return intersection == -2 || intersection == -1
+}
+
 /** 一对相邻样本的柔边光带。节点的两侧使用同一个切向，段与段共享边。 */
 internal class RecipeStrand {
     private var previous: BridgeParticle? = null
@@ -98,11 +108,7 @@ internal class RecipeStrand {
         if (!sampleBounds(start, partialTick, mitered, work)) return null
         val lo = work.before
         val hi = work.after
-        val fast = frustum as? ParticleFrustumBounds ?: return frustum.isVisible(AABB(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z))
-        if (lo.x.isInfinite() && lo.y.isInfinite() && lo.z.isInfinite() &&
-            hi.x.isInfinite() && hi.y.isInfinite() && hi.z.isInfinite()) return true
-        val intersection = fast.`pd$intersectBounds`(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
-        return intersection == -2 || intersection == -1
+        return frustum.visibleBounds(lo.x, lo.y, lo.z, hi.x, hi.y, hi.z)
     }
 
     private fun sampleBounds(start: BridgeParticle, partialTick: Float, mitered: Boolean, work: Scratch): Boolean {

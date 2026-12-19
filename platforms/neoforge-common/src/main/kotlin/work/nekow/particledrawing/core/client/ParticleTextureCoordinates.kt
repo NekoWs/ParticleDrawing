@@ -30,6 +30,7 @@ internal class ParticleTextureSample {
     private var entry: TextureCache.Entry? = null
     private var frame = Long.MIN_VALUE
     private var changed = false
+    private var animated = false
     private var classificationValid = false
     private var translucent = false
     private var cell = 0
@@ -48,14 +49,15 @@ internal class ParticleTextureSample {
         age: Int,
         partialTick: Float,
     ): Boolean {
-        val current = TextureCache.renderFrameSequence()
         val sameEntry = entry === this.entry
+        // 静态区域只在换贴图或 setUv 失效后重算。同帧重复查询仍返回首次采样的变化标志。
+        if (sameEntry && !animated) return changed && frame == TextureCache.renderFrameSequence()
+        val current = TextureCache.renderFrameSequence()
         if (sameEntry && frame == current) return changed
         frame = current
-        this.entry = entry
-        if (sameEntry && !entry.animatedUv(uv)) {
-            changed = false
-            return false
+        if (!sameEntry) {
+            this.entry = entry
+            animated = entry.animatedUv(uv)
         }
         val u0 = region.u0; val v0 = region.v0; val u1 = region.u1; val v1 = region.v1
         region.updateFromTexture(entry, uv, animationStartNanos, clock, age, partialTick)

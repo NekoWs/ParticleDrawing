@@ -41,19 +41,17 @@ class ClientParticleEngine {
     private val bridges: MutableMap<UUID, BridgeParticle> = ConcurrentHashMap()
     private val deadIds = ArrayList<UUID>()
 
-    // 动画本地播放直接同步的粒子：跳过 frameUpdate 的缓动轮转
-    private val takeover = ParticleTakeover()
+    private val tickParticles = ParticleTickList()
 
     // 会发光的粒子索引（lightLevel > 0）：增量维护，规则与集合在 ParticleLightIndex 里。
     // 动态光照每帧只扫这一批，不再遍历全部粒子；别和「全亮渲染」混淆。
     private val lightIndex = ParticleLightIndex()
 
-    // 带速度的运动粒子索引：每 client tick 确定性积分一次，不参与缓动轮转
-    private val trailIds = HashSet<UUID>()
+    // 客户端主线程维护。运动积分与尾迹记录每刻各走一次，直接访问当前代的对象。
+    private val motionParticles = ArrayList<RenderParticle>()
+    private val trailParticles = linkedSetOf<BridgeParticle>()
     private val detachedTrails = linkedMapOf<UUID, BridgeParticle>()
     private val bloomIds = HashSet<UUID>()
-
-    private val motionIds: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 
     // track 的逐 tick 插值缓冲（网络线程写、客户端主线程每 tick 消费一条）
     private val trackBuffers: MutableMap<UUID, TrackBuffer> = ConcurrentHashMap()
@@ -74,13 +72,6 @@ class ClientParticleEngine {
 
     /** 一条实体锚点记录：uuid 是主身份，网络 id 只是解析兜底。 */
     private class Attachment(val entityId: Int, val uuid: UUID?, val offset: Vec3, val local: Boolean)
-
-    private var syncCursor = 0
-    private var cachedParticles: Array<RenderParticle?> = arrayOfNulls(0)
-    private var cachedCount = 0
-    /** 粒子集合版本：增删都自增。同数量替换时只有版本能发现轮转表过期。 */
-    private var particleVersion = 0L
-    private var cachedVersion = -1L
 
     /**
      * 生成一个新粒子并注册到原版粒子系统。
@@ -125,8 +116,8 @@ class ClientParticleEngine {
         if (scaleArray != null) rp.setScaleArrayDirect(scaleArray)
         rp.captureSpawnSize()
         rp.markBorn(tickSequence)
-        particleVersion++
         particles[id] = rp
+        tickParticles.add(rp)
         if (lightsUp(emits || lightShape != null, lightLevel)) lightIndex.add(id)
 
         val client = Minecraft.getInstance()
@@ -218,7 +209,7 @@ class ClientParticleEngine {
         val bridge = bridges[id] ?: return
         bridge.enableRenderEffects(options, previous, clock)
         if (options.trailLingerMs > 0) bridge.trailOwner = trailOwner
-        if (options.trailTicks > 0) trailIds.add(id)
+        if (options.trailTicks > 0) trailParticles.add(bridge) else trailParticles.remove(bridge)
     }
 
     internal fun spawnLocalEmitterParticle(
@@ -253,9 +244,9 @@ class ClientParticleEngine {
                        hasPos: Boolean, hasColor: Boolean, hasScale: Boolean,
                        durationTicks: Int, easing: EasingType) {
         val rp = particles[id] ?: return
-        takeover.clear(id)
+        rp.takeover = ParticleTakeover.NONE
         if (hasPos) {
-            motionIds.remove(id) // 位置更新会把速度清零
+            untrackMotion(rp) // 位置更新会把速度清零
             trackBuffers.remove(id) // 缓动接管位置，丢开 track 缓冲
             attachments.remove(id)
             if (durationTicks == 0) {
@@ -334,7 +325,7 @@ class ClientParticleEngine {
                             billboard: Boolean = true, spin: DoubleArray = ZERO_SPIN,
                             spinLocal: Boolean = true, resetEffects: Boolean = snap) {
         val rp = particles[id] ?: return
-        takeover.markAppearance(id)
+        rp.takeover = ParticleTakeover.APPEARANCE
         untrackScaleEase(rp) // 直写尺寸接管缓动
         trackBuffers.remove(id) // 动画直写接管位置，丢开 track 缓冲
         attachments.remove(id)
@@ -380,15 +371,15 @@ class ClientParticleEngine {
      * @param ticks >0 = 施加这么多 tick；<0 = 无限；0 = 清除
      */
     fun setAcceleration(id: UUID, ax: Double, ay: Double, az: Double, ticks: Int) {
-        takeover.clear(id)
         trackBuffers.remove(id)
         attachments.remove(id)
         val rp = particles[id] ?: return
+        rp.takeover = ParticleTakeover.NONE
         rp.setAcceleration(Vec3(ax, ay, az), ticks)
         if (ticks != 0) {
-            motionIds.add(id)
+            trackMotion(rp)
         } else if (rp.velocity().lengthSqr() == 0.0) {
-            motionIds.remove(id)
+            untrackMotion(rp)
         }
     }
 
@@ -401,9 +392,9 @@ class ClientParticleEngine {
     fun attachParticle(id: UUID, entityId: Int, entityUuid: UUID?, ox: Double, oy: Double, oz: Double, local: Boolean) {
         val rp = particles[id] ?: return
         rp.clearMotion()
-        takeover.markPosition(id)
-        motionIds.remove(id)
-        trailIds.remove(id)
+        rp.takePosition()
+        untrackMotion(rp)
+        rp.frameBridge?.let(trailParticles::remove)
         trackBuffers.remove(id)
         attachments[id] = Attachment(entityId, entityUuid, Vec3(ox, oy, oz), local)
     }
@@ -426,12 +417,12 @@ class ClientParticleEngine {
      * 设置粒子的速度向量（blocks/tick）：速度驱动接管位置。
      */
     fun setVelocity(id: UUID, vx: Double, vy: Double, vz: Double) {
-        takeover.clear(id)
         trackBuffers.remove(id) // 速度驱动接管位置，丢开 track 缓冲
         attachments.remove(id)  // 速度驱动位置，留着锚点会覆盖它
         val rp = particles[id] ?: return
+        rp.takeover = ParticleTakeover.NONE
         rp.setVelocity(Vec3(vx, vy, vz))
-        if (vx != 0.0 || vy != 0.0 || vz != 0.0 || rp.hasActiveForce()) motionIds.add(id) else motionIds.remove(id)
+        if (vx != 0.0 || vy != 0.0 || vz != 0.0 || rp.hasActiveForce()) trackMotion(rp) else untrackMotion(rp)
     }
 
     /**
@@ -451,10 +442,11 @@ class ClientParticleEngine {
                        ox: Double, oy: Double, oz: Double,
                        rx: Double, ry: Double, rz: Double,
                        durationTicks: Int, easing: EasingType) {
-        takeover.clear(id)
-        motionIds.remove(id) // 旋转指令会把速度清零
         trackBuffers.remove(id)
-        particles[id]?.setRotation(
+        val rp = particles[id] ?: return
+        untrackMotion(rp) // 旋转指令会把速度清零
+        rp.takeover = ParticleTakeover.NONE
+        rp.setRotation(
             Vec3(px, py, pz), Vec3(ox, oy, oz),
             doubleArrayOf(rx, ry, rz), easing, durationTicks * 50L
         )
@@ -467,10 +459,11 @@ class ClientParticleEngine {
                           ox: Double, oy: Double, oz: Double,
                           tx: Double, ty: Double, tz: Double,
                           durationTicks: Int, easing: EasingType) {
-        takeover.clear(id)
-        motionIds.remove(id) // 平移指令会把速度清零
         trackBuffers.remove(id)
-        particles[id]?.setTranslation(
+        val rp = particles[id] ?: return
+        untrackMotion(rp) // 平移指令会把速度清零
+        rp.takeover = ParticleTakeover.NONE
+        rp.setTranslation(
             Vec3(px, py, pz), Vec3(ox, oy, oz),
             Vec3(tx, ty, tz), easing, durationTicks * 50L
         )
@@ -482,10 +475,11 @@ class ClientParticleEngine {
     fun setPosition(id: UUID, px: Double, py: Double, pz: Double,
                     ox: Double, oy: Double, oz: Double,
                     durationTicks: Int, easing: EasingType) {
-        takeover.clear(id)
-        motionIds.remove(id) // 组 set 位置轨道会把速度清零
         trackBuffers.remove(id)
-        particles[id]?.setPositionSet(
+        val rp = particles[id] ?: return
+        untrackMotion(rp) // 组 set 位置轨道会把速度清零
+        rp.takeover = ParticleTakeover.NONE
+        rp.setPositionSet(
             Vec3(px, py, pz), Vec3(ox, oy, oz), easing, durationTicks * 50L
         )
     }
@@ -537,7 +531,8 @@ class ClientParticleEngine {
     private fun removeOne(id: UUID, keepTrail: Boolean = false, elapsedTicks: ((Float) -> Float)? = null) {
         particles.remove(id)?.let { particle ->
             particle.emitterPopulation?.detach(particle)
-            particleVersion++
+            tickParticles.remove(particle)
+            untrackMotion(particle)
             val slot = particle.curveSlot
             if (slot >= 0) {
                 val last = curveParticles.removeAt(curveParticles.lastIndex)
@@ -553,13 +548,11 @@ class ClientParticleEngine {
         ClientAnimationProgramManager.onParticleRemoved(id)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         bridges.remove(id)?.let { bridge ->
+            if (trailParticles.isNotEmpty()) trailParticles.remove(bridge)
             if (keepTrail && bridge.detachTrail(elapsedTicks = elapsedTicks)) detachedTrails[id] = bridge
             else bridge.remove()
         }
-        takeover.clear(id)
         lightIndex.remove(id)
-        motionIds.remove(id)
-        trailIds.remove(id)
         bloomIds.remove(id)
         trackBuffers.remove(id)
         attachments.remove(id)
@@ -597,17 +590,16 @@ class ClientParticleEngine {
         // 再确定性推进带速度/力的运动粒子（每 tick 一次，不参与缓动轮转）
         syncMotionParticles()
         // 其余粒子走公平轮转的缓动同步
-        syncParticlesInBatches(motionIds)
+        syncParticlesInBatches()
 
         deadIds.clear()
-        for (i in 0 until cachedCount) {
-            val rp = cachedParticles[i] ?: continue
-            if (rp.recipeSuspended) continue
+        tickParticles.forEach { rp ->
+            if (rp.recipeSuspended) return@forEach
             // 寿命与缓动都按引擎时钟（这里每 tick 推一次）：关卡暂停时不流逝。
             // 出生在本 tick 的粒子先跳过一帧，让渲染先看到 age 0；否则 1～2t 尾迹会在第一次
             // frameUpdate 里直接到点，中间值和零末端都没机会出现。
             if (rp.shouldAdvance(previousSequence)) rp.advanceEngine()
-            if (!rp.isDead()) continue
+            if (!rp.isDead()) return@forEach
             if (rp.needsFinalFrame() && !rp.isExpiring()) {
                 // 曲线末端确实收到零：多留一 tick，让下一帧按 age = lifetime 采到零末端。
                 // 只对末端为零的粒子这样做，普通粒子仍按原寿命移除。
@@ -623,7 +615,7 @@ class ClientParticleEngine {
         ClientParticleSources.tick()
         ClientSyncedRecipes.tick(this)
         ClientGpuParticles.tick()
-        for (id in trailIds) bridges[id]?.recordTrail()
+        for (bridge in trailParticles) bridge.recordTrail()
     }
 
     /** 接收一段退场观察；同一版本的分段合并，[last] 到达后才开始判定。 */
@@ -642,7 +634,7 @@ class ClientParticleEngine {
     private fun startExitFade(rp: RenderParticle, durationTicks: Int, easing: EasingType) {
         val partialTick = ClientGpuParticles.partialTick
         val bridge = bridges[rp.id()]
-        rp.visualScaleAt(partialTick, curveScaleBuf, !takeover.hasAppearance(rp.id()))
+        rp.visualScaleAt(partialTick, curveScaleBuf, !rp.takeover.hasAppearance)
         // 顶点半宽高含贴图倍率、帧插值和速度拉伸，采样后按同一余量收束。
         rp.startExitFade(curveScaleBuf, bridge?.sampledWidth(partialTick) ?: 0f,
             bridge?.sampledHeight(partialTick) ?: 0f, partialTick, durationTicks, easing)
@@ -660,7 +652,6 @@ class ClientParticleEngine {
             val rp = particles[entry.key]
             if (rp == null) {
                 it.remove()
-                takeover.clear(entry.key)
                 continue
             }
             val buffer = entry.value
@@ -677,8 +668,8 @@ class ClientParticleEngine {
     /** 把 track 位置写进渲染粒子与桥接粒子：直接定位，跳过缓动轮转与运动积分。 */
     private fun applyTrackPosition(rp: RenderParticle, pos: Vec3, snap: Boolean) {
         val id = rp.id()
-        takeover.markPosition(id)
-        motionIds.remove(id)
+        rp.takePosition()
+        untrackMotion(rp)
         attachments.remove(id)
         // 位置接管：丢掉速度与力，否则下一 tick 又会自己走
         rp.clearMotion()
@@ -686,62 +677,51 @@ class ClientParticleEngine {
         bridges[id]?.syncPosition(pos.x, pos.y, pos.z, snap)
     }
 
-    /**
-     * 每 tick 确定性推进所有带速度的粒子，不参与缓动轮转。
-     */
+    private fun trackMotion(rp: RenderParticle) {
+        if (rp.motionSlot >= 0) return
+        rp.motionSlot = motionParticles.size
+        motionParticles.add(rp)
+    }
+
+    private fun untrackMotion(rp: RenderParticle) {
+        val slot = rp.motionSlot
+        if (slot < 0) return
+        val last = motionParticles.removeAt(motionParticles.lastIndex)
+        if (slot < motionParticles.size) {
+            motionParticles[slot] = last
+            last.motionSlot = slot
+        }
+        rp.motionSlot = -1
+    }
+
+    /** 积分顺序不影响独立运动。移除后在同一位置继续，处理换入的末项。 */
     private fun syncMotionParticles() {
-        if (motionIds.isEmpty()) return
-        val it = motionIds.iterator()
-        while (it.hasNext()) {
-            val id = it.next()
-            val rp = particles[id]
-            if (rp == null) {
-                it.remove()
-                continue
+        var slot = 0
+        while (slot < motionParticles.size) {
+            val rp = motionParticles[slot]
+            if (!rp.takeover.hasPosition) {
+                if (rp.velocity().lengthSqr() == 0.0 && !rp.hasActiveForce()) {
+                    untrackMotion(rp)
+                    continue
+                }
+                val wasSnap = rp.consumeSnap()
+                rp.tick()
+                syncStateToBridge(rp, wasSnap)
             }
-            if (takeover.hasPosition(id)) continue // 已被动画直接接管
-            if (rp.velocity().lengthSqr() == 0.0 && !rp.hasActiveForce()) {
-                it.remove()
-                continue
-            }
-            val wasSnap = rp.consumeSnap()
-            rp.tick()
-            syncStateToBridge(rp, wasSnap)
+            slot++
         }
     }
 
     /**
      * 按轮转顺序分批推进非运动粒子的缓动同步。
      *
-     * 轮转表的数组跨 tick 复用：粒子数一变就要重建，逐 tick 新建一份 20 万长的数组
-     * 会把 GC 拖垮（发射器场景几乎每 tick 都在变）。数组容量只增不减，用 [cachedCount] 记真实长度。
+     * 位置已接管和已积分的粒子仍占轮转额度。
      */
-    private fun syncParticlesInBatches(motionParticles: Set<UUID>) {
-        if (particleVersion != cachedVersion) {
-            val n = particles.size
-            if (cachedParticles.size < n) cachedParticles = arrayOfNulls(maxOf(n, cachedParticles.size * 2))
-            var i = 0
-            for (particle in particles.values) cachedParticles[i++] = particle
-            if (i < cachedCount) cachedParticles.fill(null, i, minOf(cachedCount, cachedParticles.size))
-            cachedCount = n
-            cachedVersion = particleVersion
-            if (syncCursor >= cachedCount) syncCursor = 0
-        }
-
-        val n = cachedCount
-        if (n == 0) return
-
+    private fun syncParticlesInBatches() {
+        if (tickParticles.size == 0) return
         val batch = ParticleDrawingConfig.CLIENT.particleBatchSize.get().coerceAtLeast(1)
-        val limit = minOf(batch, n)
-        var processed = 0
-        while (processed < limit) {
-            val rp = cachedParticles[syncCursor]
-            if (++syncCursor == n) syncCursor = 0
-            processed++
-            if (rp == null) continue
-            val id = rp.id()
-            if (id in motionParticles) continue
-            if (takeover.hasPosition(id)) continue
+        tickParticles.batch(batch) { rp ->
+            if (rp.takeover.hasPosition || rp.motionSlot >= 0) return@batch
 
             val wasSnap = rp.consumeSnap()
             rp.tick()
@@ -757,7 +737,7 @@ class ClientParticleEngine {
      * 把渲染粒子的当前位置/颜色/缩放写进桥接粒子；带寿命曲线的粒子在这里乘上曲线乘数。
      */
     private fun syncStateToBridge(rp: RenderParticle, snap: Boolean) {
-        val bp = bridges[rp.id()] ?: return
+        val bp = rp.frameBridge ?: return
         bp.syncPosition(rp.x(), rp.y(), rp.z(), snap)
         syncAppearanceToBridge(rp, bp)
     }
@@ -804,7 +784,7 @@ class ClientParticleEngine {
         for (slot in curveParticles.indices) {
             val rp = curveParticles[slot]
             if (rp.recipeSuspended) continue
-            if (takeover.hasAppearance(rp.id())) continue // 动画直写路径提供最终外观
+            if (rp.takeover.hasAppearance) continue // 动画直写路径提供最终外观
             val bp = rp.frameBridge ?: continue
             // 曲线用分数年龄采样。只有尺寸曲线的粒子继续插值颜色。
             syncAppearanceToBridge(rp, bp, partialTick, snap = true, snapColor = rp.hasColorCurve())
@@ -822,7 +802,7 @@ class ClientParticleEngine {
         while (slot < scaleEaseParticles.size) {
             val rp = scaleEaseParticles[slot]
             val bp = rp.frameBridge
-            if (bp != null && !takeover.hasAppearance(rp.id())) {
+            if (bp != null && !rp.takeover.hasAppearance) {
                 rp.visualScaleAt(partialTick, curveScaleBuf, applyCurve = true)
                 if (curveScaleBuf[0] != curveScaleBuf[1]) {
                     bp.syncScaleArray(curveScaleBuf, snap = true)
@@ -859,16 +839,16 @@ class ClientParticleEngine {
         ClientSyncedRecipes.clear()
         ClientGpuParticles.clear()
         ClientParticleFields.clear()
-        particleVersion++
         for (particle in particles.values) particle.emitterPopulation?.detach(particle)
         particles.clear()
         pendingBridges.clear()
         bridges.clear()
         deadIds.clear()
-        takeover.clearAll()
+        tickParticles.clear()
         lightIndex.clear()
-        motionIds.clear()
-        trailIds.clear()
+        for (particle in motionParticles) particle.motionSlot = -1
+        motionParticles.clear()
+        trailParticles.clear()
         for (bridge in detachedTrails.values) bridge.remove()
         detachedTrails.clear()
         bloomIds.clear()
@@ -877,10 +857,6 @@ class ClientParticleEngine {
         curveParticles.clear()
         scaleEaseParticles.clear()
         exitWatches.clear()
-        cachedParticles = arrayOfNulls(0)
-        cachedCount = 0
-        cachedVersion = -1L
-        syncCursor = 0
     }
 
     /**
@@ -900,16 +876,25 @@ class ClientParticleEngine {
             detachedTrails.values.any { it.isAlive && it.sceneMaterial.emission > 0f }
 
     internal fun bridgeForKeyframes(id: UUID): BridgeParticle? {
-        takeover.markPosition(id)
+        particles[id]?.takePosition()
         return bridges[id]
     }
 
     internal class RecipeBinding(val particle: RenderParticle, val bridge: BridgeParticle?, val visual: ResolvedVisual)
 
+    internal fun releaseRecipeParticle(binding: RecipeBinding, keepTrail: Boolean) {
+        val particle = binding.particle
+        // 引擎先于配方推进寿命。自然到期的成员已经从全部索引中移除，强制销毁仍须清理残留拖尾。
+        if (particle.tickSlot >= 0) removeOne(particle.id(), keepTrail)
+        else if (!keepTrail && binding.bridge != null && detachedTrails.remove(particle.id(), binding.bridge)) {
+            binding.bridge.remove()
+        }
+    }
+
     /** 配方从出生起拥有粒子位置，寿命曲线仍由外观同步负责。 */
     internal fun bindRecipeParticle(id: UUID, visual: ResolvedVisual): RecipeBinding? {
         val particle = particles[id] ?: return null
-        takeover.markPosition(id)
+        particle.takePosition()
         particle.markBorn(tickSequence - 1)
         particle.markSpawnedDuringRender(0f)
         return RecipeBinding(particle, bridges[id], visual)
@@ -917,7 +902,7 @@ class ClientParticleEngine {
 
     internal fun bindSyncedRecipeParticle(id: UUID, visual: ResolvedVisual): RecipeBinding? {
         val binding = bindRecipeParticle(id, visual) ?: return null
-        trailIds.remove(id)
+        binding.bridge?.let(trailParticles::remove)
         return binding
     }
 
@@ -932,11 +917,11 @@ class ClientParticleEngine {
         particle.recipeSuspended = suspend
         if (suspend) {
             lightIndex.remove(particle.id())
-            trailIds.remove(particle.id())
+            binding.bridge?.let(trailParticles::remove)
             holdSyncedRecipeFrame(binding)
         } else {
             if (lightsUp(particle)) lightIndex.add(particle.id())
-            if (binding.visual.trailTicks > 0 && binding.bridge != null) trailIds.add(particle.id())
+            if (binding.visual.trailTicks > 0 && binding.bridge != null) trailParticles.add(binding.bridge)
         }
     }
 
@@ -1031,7 +1016,7 @@ class ClientParticleEngine {
             if (rp.formulaPositionHidden) continue
             val id = rp.id()
             val bridge = bridges[id]
-            val curveApplies = !takeover.hasAppearance(id)
+            val curveApplies = !rp.takeover.hasAppearance
             sample.id = id
             // 桥接粒子记着真实的相邻 tick 端点与跳变；没有桥接（离屏/测试）时退回渲染粒子求值
             sample.x = bridge?.sampledX(partialTick) ?: rp.interpolatedX(partialTick)
@@ -1061,8 +1046,8 @@ class ClientParticleEngine {
     fun applyProgramFrame(id: UUID, pos: Vec3, r: Float, g: Float, b: Float, a: Float, scale: Float,
                           snap: Boolean = false, height: Float = scale, yaw: Double? = null, pitch: Double? = null) {
         val rp = particles[id] ?: return
-        val firstTakeover = !takeover.hasPosition(id)
-        takeover.markProgram(id)
+        val firstTakeover = !rp.takeover.hasPosition
+        rp.takeover = ParticleTakeover.POSITION
         untrackScaleEase(rp) // 程序直写尺寸接管缓动
         trackBuffers.remove(id) // 程序接管位置，丢开 track 缓冲
         if (!ParticleOutput.position(pos.x, pos.y, pos.z)) {
@@ -1093,8 +1078,8 @@ class ClientParticleEngine {
 
     /** 让到期程序的渲染端点停在当前值，保留尾迹和粒子年龄。 */
     internal fun holdProgramFrame(id: UUID) {
-        if (!takeover.hasPosition(id)) return
         val rp = particles[id] ?: return
+        if (!rp.takeover.hasPosition) return
         rp.setPositionDirect(rp.currentPosition(), snap = true)
         bridges[id]?.holdFrame()
     }

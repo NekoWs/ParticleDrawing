@@ -4,26 +4,55 @@ import com.mojang.blaze3d.vertex.VertexConsumer
 import org.joml.Vector3d
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleTrailStyle
+import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.render.RibbonHistory
 
 /** 将同一份带状几何写入旧版即时渲染或新版分层缓冲。 */
 internal class RibbonVertices(val compactScene: Boolean = false) {
-    private var geometry = FloatArray(256 * STRIDE)
-    private var colors = IntArray(256)
-    private var lights = IntArray(256)
+    private var geometry = FloatArray(INITIAL_VERTICES * STRIDE)
+    private var colors = IntArray(INITIAL_VERTICES)
+    private var lights = IntArray(INITIAL_VERTICES)
+    // 同一图层串行写入所有拖尾。按弧长着色时复用首遍求出的段长。
+    private val distances = DoubleArray(ParticleVisual.MAX_TRAIL_TICKS + 1)
+    private var view = Vec3.ZERO
     private var size = 0
-    private var sections = IntArray(16 * CENTERLINE_WORDS)
+    private var sections = IntArray(0)
     private var sectionWords = 0
+    private val sectionUsage = SceneBufferUsage()
+    private val vertexUsage = SceneBufferUsage()
     val isEmpty get() = size == 0 && sectionWords == 0
 
     fun clear() {
+        // 同一材质可能一直有少量粒子，层本身不会进入闲置池。两种记录按各自的峰值回收。
+        if (sections.size > SceneBufferUsage.SMALL_WORDS) {
+            val frame = TextureCache.renderFrameSequence()
+            sectionUsage.record(sectionWords.toLong(), sections.size.toLong(), frame)
+            if (sectionUsage.expired(frame)) sections = IntArray(0)
+        }
+        if (colors.size > SceneBufferUsage.SMALL_WORDS / VERTEX_WORDS) {
+            val frame = TextureCache.renderFrameSequence()
+            vertexUsage.record(size * VERTEX_WORDS.toLong(), colors.size * VERTEX_WORDS.toLong(), frame)
+            if (vertexUsage.expired(frame)) {
+                geometry = FloatArray(INITIAL_VERTICES * STRIDE)
+                colors = IntArray(INITIAL_VERTICES)
+                lights = IntArray(INITIAL_VERTICES)
+            }
+        }
         size = 0
         sectionWords = 0
     }
 
+    /** 同一机位共用一次坐标转换，切换视图时立即更新。 */
+    fun cameraPosition(camera: net.minecraft.world.phys.Vec3): Vec3 {
+        if (view.x != camera.x || view.y != camera.y || view.z != camera.z) {
+            view = Vec3(camera.x, camera.y, camera.z)
+        }
+        return view
+    }
+
     fun append(
-        history: RibbonHistory, head: Vec3, camera: Vec3, width: Float, partialTick: Float,
+        history: RibbonHistory, headX: Double, headY: Double, headZ: Double, camera: Vec3, width: Float, partialTick: Float,
         u0: Float, u1: Float, v0: Float, v1: Float, color: Int, light: Int, sides: Int = 0,
         style: ParticleTrailStyle = ParticleTrailStyle.DEFAULT, opacity: Float = 1f,
     ) {
@@ -44,6 +73,7 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
             addVertex(position, camera, u, v, tint, light)
 
         if (profile != null) {
+            val head = Vec3(headX, headY, headZ)
             history.forEachProfileSegment(head, width, partialTick, profile, style) { a, b ->
                 val au = u0 + (u1 - u0) * a.progress
                 val bu = u0 + (u1 - u0) * b.progress
@@ -60,15 +90,52 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
             }
             return
         }
-        history.forEachSegment(head, camera, width, partialTick, style) { a, b ->
-            val au = u0 + (u1 - u0) * a.progress
-            val bu = u0 + (u1 - u0) * b.progress
-            val ac = tint(a.progress); val bc = tint(b.progress)
-            vertex(a.left, au, v1, ac)
-            vertex(a.right, au, v0, ac)
-            vertex(b.right, bu, v0, bc)
-            vertex(b.left, bu, v1, bc)
+        // 只保留上一条边的相机相对坐标。重复点不出面，但仍会推进宽度、UV 和透明度。
+        var lx = 0.0
+        var ly = 0.0
+        var lz = 0.0
+        var rx = 0.0
+        var ry = 0.0
+        var rz = 0.0
+        var lastU = 0f
+        var lastColor = 0
+        history.forEachEdge(headX, headY, headZ, camera, width, partialTick, style, distances) { x, y, z, ox, oy, oz, progress, moved ->
+            val section = if (compactScene && moved) reserveSection(STRIP_WORDS) else -1
+            if (section >= 0) {
+                // 四个 texel 各存一角的 xyz。w 依次存类型、两端色和整段光照，最后一个 texel 存 UV。
+                writeCorner(section + 1, lx, ly, lz, STRIP)
+                writeCorner(section + 5, rx, ry, rz, lastColor)
+                sections[section + 17] = lastU.toRawBits()
+            } else if (moved) {
+                addVertex(lx, ly, lz, lastU, v1, lastColor, light)
+                addVertex(rx, ry, rz, lastU, v0, lastColor, light)
+            }
+            lx = x + ox - camera.x
+            ly = y + oy - camera.y
+            lz = z + oz - camera.z
+            rx = x - ox - camera.x
+            ry = y - oy - camera.y
+            rz = z - oz - camera.z
+            lastU = u0 + (u1 - u0) * progress
+            lastColor = tint(progress)
+            if (section >= 0) {
+                writeCorner(section + 9, rx, ry, rz, lastColor)
+                writeCorner(section + 13, lx, ly, lz, light)
+                sections[section + 18] = lastU.toRawBits()
+                sections[section + 19] = v0.toRawBits()
+                sections[section + 20] = v1.toRawBits()
+            } else if (moved) {
+                addVertex(rx, ry, rz, lastU, v0, lastColor, light)
+                addVertex(lx, ly, lz, lastU, v1, lastColor, light)
+            }
         }
+    }
+
+    private fun writeCorner(at: Int, x: Double, y: Double, z: Double, extra: Int) {
+        sections[at] = x.toFloat().toRawBits()
+        sections[at + 1] = y.toFloat().toRawBits()
+        sections[at + 2] = z.toFloat().toRawBits()
+        sections[at + 3] = extra
     }
 
     internal fun addVertex(position: Vec3, camera: Vec3, u: Float, v: Float, tint: Int, light: Int) =
@@ -91,16 +158,22 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
         lights[size++] = light
     }
 
+    // 每条实例记录前保存插入点，和普通顶点混排时保留原提交顺序。
+    private fun reserveSection(words: Int): Int {
+        val at = sectionWords
+        sectionWords += 1 + words
+        if (sectionWords > sections.size) sections = sections.copyOf(maxOf(512, sections.size * 2))
+        sections[at] = size
+        return at
+    }
+
     fun addCenterline(
         before: Vector3d, a: Vector3d, b: Vector3d, after: Vector3d,
         cameraX: Double, cameraY: Double, cameraZ: Double,
         widthA: Float, widthB: Float, u: Float, v0: Float, v1: Float,
         colorA: Int, colorB: Int, lightA: Int, lightB: Int, mitered: Boolean,
     ) {
-        val at = sectionWords
-        if (at == sections.size) sections = sections.copyOf(at * 2)
-        sectionWords += CENTERLINE_WORDS
-        sections[at] = size
+        val at = reserveSection(CENTERLINE_WORDS)
         writeDifference(at + 1, a, cameraX, cameraY, cameraZ)
         sections[at + 4] = if (mitered) 3 else 2
         writeDifference(at + 5, b, cameraX, cameraY, cameraZ)
@@ -131,10 +204,12 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
         }
         val instances = checkNotNull((builder as? SceneParticleVertices)?.instances)
         var first = 0
-        for (at in 0 until sectionWords step CENTERLINE_WORDS) {
+        var at = 0
+        while (at < sectionWords) {
             val next = sections[at]
             writeVertices(builder, first, next)
-            instances.centerline(sections, at + 1)
+            instances.ribbon(sections, at + 1)
+            at += 1 + recordWords(sections[at + 4])
             first = next
         }
         writeVertices(builder, first, size)
@@ -149,8 +224,13 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
     }
 
     companion object {
-        private const val CENTERLINE_WORDS = 29
+        const val STRIP = 4
+        private const val STRIP_WORDS = 20
+        private const val CENTERLINE_WORDS = 28
+        fun recordWords(kind: Int) = if (kind == STRIP) STRIP_WORDS else CENTERLINE_WORDS
         private const val STRIDE = 5
+        private const val VERTEX_WORDS = STRIDE + 2
+        private const val INITIAL_VERTICES = 256
 
         fun color(r: Float, g: Float, b: Float, a: Float): Int =
             (a.coerceIn(0f, 1f) * 255).toInt().shl(24) or

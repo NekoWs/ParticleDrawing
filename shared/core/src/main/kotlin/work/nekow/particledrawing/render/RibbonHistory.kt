@@ -9,37 +9,65 @@ import kotlin.math.sqrt
 
 /** 固定长度的刻级世界坐标历史。首点由渲染器按分数刻插值。 */
 internal class RibbonHistory(private val ticks: Int, start: Vec3) {
-    private val samples = arrayOfNulls<Vec3>(ticks + 1)
+    // 一条尾迹一个环形缓冲。世界坐标一直保留 Double 精度，只在查询快照时创建向量。
+    private val samples = DoubleArray((ticks + 1) * 3)
     private var newest = 0
     var size = 1
         private set
 
     init {
-        samples[0] = start
+        reset(start)
     }
 
-    fun record(position: Vec3) {
-        val previous = sample(0)
-        newest = (newest + 1) % samples.size
-        samples[newest] = if (previous == position) previous else position
-        size = minOf(size + 1, samples.size)
+    fun record(position: Vec3) = record(position.x, position.y, position.z)
+
+    fun record(x: Double, y: Double, z: Double) {
+        newest += 3
+        if (newest == samples.size) newest = 0
+        samples[newest] = x
+        samples[newest + 1] = y
+        samples[newest + 2] = z
+        size = minOf(size + 1, ticks + 1)
     }
 
     fun reset(position: Vec3) {
-        samples.fill(null)
         newest = 0
-        samples[0] = position
+        samples[0] = position.x
+        samples[1] = position.y
+        samples[2] = position.z
         size = 1
     }
 
-    fun sample(age: Int): Vec3 = checkNotNull(samples[(newest - age + samples.size) % samples.size])
+    private fun offset(age: Int): Int {
+        val index = newest - age * 3
+        return if (index < 0) index + samples.size else index
+    }
 
-    fun hasPath(): Boolean = (1 until size).any { sample(it) != sample(0) }
+    fun sample(age: Int): Vec3 {
+        require(age in 0 until size)
+        val at = offset(age)
+        return Vec3(samples[at], samples[at + 1], samples[at + 2])
+    }
+
+    inline fun forEachPoint(visit: (Double, Double, Double) -> Unit) {
+        for (age in 0 until size) {
+            val at = offset(age)
+            visit(samples[at], samples[at + 1], samples[at + 2])
+        }
+    }
+
+    fun hasPath(): Boolean {
+        for (age in 1 until size) {
+            val at = offset(age)
+            for (axis in 0..2) if (samples[at + axis].toBits() != samples[newest + axis].toBits()) return true
+        }
+        return false
+    }
 
     fun oldestFirst(): List<Vec3> = List(size) { sample(size - 1 - it) }
 
     fun restore(points: List<Vec3>) {
-        require(points.size in 1..samples.size)
+        require(points.size in 1..ticks + 1)
         reset(points.first())
         for (i in 1 until points.size) record(points[i])
     }
@@ -66,46 +94,78 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
         bx: Double, by: Double, bz: Double,
     ): Vec3 = normalized(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx)
 
-    private inline fun walk(head: Vec3, partialTick: Float, style: ParticleTrailStyle, visit: (Vec3, Vec3, Float, Boolean) -> Unit) {
+    private fun distance(x: Double, y: Double, z: Double, at: Int): Double {
+        val dx = x - samples[at]
+        val dy = y - samples[at + 1]
+        val dz = z - samples[at + 2]
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private inline fun walk(
+        headX: Double, headY: Double, headZ: Double, partialTick: Float, style: ParticleTrailStyle,
+        distances: DoubleArray? = null,
+        visit: (x: Double, y: Double, z: Double, tx: Double, ty: Double, tz: Double, progress: Float, moved: Boolean) -> Unit,
+    ) {
         val limit = style.geometry.maxLength.toDouble()
         var length = 0.0
         if (style.byDistance) {
-            var last = head
+            var x = headX
+            var y = headY
+            var z = headZ
             for (i in 1 until size) {
-                val point = sample(i)
-                length += sqrt(last.distanceToSqr(point))
+                val at = offset(i)
+                val distance = distance(x, y, z, at)
+                if (distances != null) distances[i] = distance
+                length += distance
                 if (limit > 0.0 && length >= limit) {
                     length = limit
                     break
                 }
-                last = point
+                x = samples[at]
+                y = samples[at + 1]
+                z = samples[at + 2]
             }
         }
         var travelled = 0.0
-        var previous = head
+        var px = headX
+        var py = headY
+        var pz = headZ
         for (i in 0 until size) {
-            var point = if (i == 0) head else sample(i)
-            if (length > 0.0) {
-                val distance = sqrt(previous.distanceToSqr(point))
+            val at = offset(i)
+            var x = if (i == 0) headX else samples[at]
+            var y = if (i == 0) headY else samples[at + 1]
+            var z = if (i == 0) headZ else samples[at + 2]
+            if (i != 0 && length > 0.0) {
+                val distance = distances?.get(i) ?: distance(px, py, pz, at)
                 if (limit > 0.0 && travelled + distance > limit) {
-                    point = previous.lerp(point, (limit - travelled) / distance)
+                    val t = (limit - travelled) / distance
+                    x = px + (x - px) * t
+                    y = py + (y - py) * t
+                    z = pz + (z - pz) * t
                     travelled = limit
                 } else {
                     travelled += distance
                 }
             }
             val atLimit = limit > 0.0 && travelled >= limit
-            val older = if (!atLimit && i + 1 < size) sample(i + 1) else point
-            val tangent = normalized(
-                previous.x - older.x, previous.y - older.y, previous.z - older.z,
-            )
+            val older = if (!atLimit && i + 1 < size) offset(i + 1) else -1
+            val dx = px - if (older < 0) x else samples[older]
+            val dy = py - if (older < 0) y else samples[older + 1]
+            val dz = pz - if (older < 0) z else samples[older + 2]
+            val magnitude = sqrt(dx * dx + dy * dy + dz * dz)
             val age = if (i == 0) 0f else i - 1f + partialTick
             val progress = if (length > 0.0) {
                 (1.0 - travelled / length).toFloat().coerceIn(0f, 1f)
             } else (1f - age / ticks).coerceIn(0f, 1f)
-            visit(point, tangent, progress, point != previous)
+            val zero = magnitude < 1.0E-4
+            // 与 Vec3.equals 一致，包含带符号的零。
+            val moved = x.toBits() != px.toBits() || y.toBits() != py.toBits() || z.toBits() != pz.toBits()
+            visit(x, y, z, if (zero) 0.0 else dx / magnitude, if (zero) 0.0 else dy / magnitude,
+                if (zero) 0.0 else dz / magnitude, progress, moved)
             if (atLimit) break
-            previous = point
+            px = x
+            py = y
+            pz = z
         }
     }
 
@@ -113,34 +173,51 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
      * 相邻段共用一条边。切向量取两侧采样点，相机对准切向时用上一条边的方向。
      * 进度从尾端的 0 到头部的 1，同时供宽度、UV 和透明度使用。
      */
+    inline fun forEachEdge(
+        headX: Double, headY: Double, headZ: Double, camera: Vec3, width: Float, partialTick: Float, style: ParticleTrailStyle,
+        distances: DoubleArray?,
+        emit: (x: Double, y: Double, z: Double, ox: Double, oy: Double, oz: Double, progress: Float, moved: Boolean) -> Unit,
+    ) {
+        if (size < 2 || width <= 0f) return
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+        walk(headX, headY, headZ, partialTick, style, distances) { x, y, z, tx, ty, tz, progress, moved ->
+            val vx = camera.x - x
+            val vy = camera.y - y
+            val vz = camera.z - z
+            var nx = ty * vz - tz * vy
+            var ny = tz * vx - tx * vz
+            var nz = tx * vy - ty * vx
+            var length = sqrt(nx * nx + ny * ny + nz * nz)
+            if (length < 1.0E-4 && sx == 0.0 && sy == 0.0 && sz == 0.0) {
+                val up = if (kotlin.math.abs(ty) < 0.9) UP else RIGHT
+                nx = ty * up.z - tz * up.y
+                ny = tz * up.x - tx * up.z
+                nz = tx * up.y - ty * up.x
+                length = sqrt(nx * nx + ny * ny + nz * nz)
+            }
+            if (length >= 1.0E-4) {
+                nx /= length
+                ny /= length
+                nz /= length
+                val flip = sx * nx + sy * ny + sz * nz < 0.0
+                sx = if (flip) -nx else nx
+                sy = if (flip) -ny else ny
+                sz = if (flip) -nz else nz
+            }
+            val radius = width.toDouble() * style.widthAt(progress)
+            emit(x, y, z, sx * radius, sy * radius, sz * radius, progress, moved)
+        }
+    }
+
     fun forEachSegment(head: Vec3, camera: Vec3, width: Float, partialTick: Float,
                        style: ParticleTrailStyle = ParticleTrailStyle.DEFAULT, emit: (Edge, Edge) -> Unit) {
-        if (size < 2 || width <= 0f) return
-        var side = Vec3.ZERO
         var edge: Edge? = null
-        walk(head, partialTick, style) { point, tangent, progress, moved ->
-            val up = if (kotlin.math.abs(tangent.y) < 0.9) UP else RIGHT
-            var nextSide = crossNormalized(
-                tangent.x, tangent.y, tangent.z,
-                camera.x - point.x, camera.y - point.y, camera.z - point.z,
-            )
-            if (nextSide == Vec3.ZERO) {
-                nextSide = side
-                if (nextSide == Vec3.ZERO) {
-                    nextSide = crossNormalized(tangent.x, tangent.y, tangent.z, up.x, up.y, up.z)
-                }
-            }
-            if (side.x * nextSide.x + side.y * nextSide.y + side.z * nextSide.z < 0.0) {
-                nextSide = Vec3(-nextSide.x, -nextSide.y, -nextSide.z)
-            }
-            side = nextSide
-            val radius = width.toDouble() * style.widthAt(progress)
-            val ox = side.x * radius
-            val oy = side.y * radius
-            val oz = side.z * radius
+        forEachEdge(head.x, head.y, head.z, camera, width, partialTick, style, null) { x, y, z, ox, oy, oz, progress, moved ->
             val next = Edge(
-                Vec3(point.x + ox, point.y + oy, point.z + oz),
-                Vec3(point.x - ox, point.y - oy, point.z - oz),
+                Vec3(x + ox, y + oy, z + oz),
+                Vec3(x - ox, y - oy, z - oz),
                 progress,
             )
             edge?.let { if (moved) emit(it, next) }
@@ -155,7 +232,8 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
         var lastTangent = Vec3.ZERO
         var normal = Vec3.ZERO
         val twist = Math.toRadians(style.geometry.twistDegrees.toDouble())
-        walk(head, partialTick, style) { point, tangent, progress, moved ->
+        walk(head.x, head.y, head.z, partialTick, style) { px, py, pz, tx, ty, tz, progress, moved ->
+            val tangent = Vec3(tx, ty, tz)
             val forward = if (tangent != Vec3.ZERO) tangent else lastTangent
             if (forward != Vec3.ZERO) {
                 val along = normal.x * forward.x + normal.y * forward.y + normal.z * forward.z
@@ -179,10 +257,10 @@ internal class RibbonHistory(private val ticks: Int, start: Vec3) {
                 val vertices = profile.points.map { (x, y) ->
                     val side = (x * c - y * s) * radius
                     val up = (x * s + y * c) * radius
-                    point.add(
-                        normal.x * side + binormal.x * up,
-                        normal.y * side + binormal.y * up,
-                        normal.z * side + binormal.z * up,
+                    Vec3(
+                        px + (normal.x * side + binormal.x * up),
+                        py + (normal.y * side + binormal.y * up),
+                        pz + (normal.z * side + binormal.z * up),
                     )
                 }
                 val next = Ring(vertices, progress)

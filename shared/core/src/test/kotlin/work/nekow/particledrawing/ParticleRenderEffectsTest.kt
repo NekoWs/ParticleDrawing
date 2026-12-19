@@ -10,6 +10,28 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ParticleRenderEffectsTest {
+    @Test fun `拖尾历史回绕后复制与快照恢复保持顺序和双精度`() {
+        val trail = RibbonHistory(3, Vec3.ZERO)
+        val points = List(12) { Vec3(29_999_900.0 + it * 0.00001, if (it % 2 == 0) -0.0 else 0.0, it * -1.0) }
+        for (p in points) trail.record(p.x, p.y, p.z)
+        val copy = RibbonHistory(3, Vec3.ZERO)
+        copy.copyFrom(trail)
+        assertEquals(points.takeLast(4), copy.oldestFirst())
+        val reversed = buildList { copy.forEachPoint { x, y, z -> add(Vec3(x, y, z)) } }
+        assertEquals(points.takeLast(4).reversed(), reversed)
+        trail.reset(Vec3.ZERO)
+        assertFalse(trail.hasPath())
+        assertEquals(points.last(), copy.sample(0))
+        trail.restore(copy.oldestFirst())
+        assertTrue(trail.hasPath())
+        trail.record(Vec3.ZERO)
+        assertEquals(points.takeLast(3) + Vec3.ZERO, trail.oldestFirst())
+        copy.restore(listOf(Vec3.ZERO, Vec3.ZERO))
+        assertFalse(copy.hasPath())
+        copy.record(-0.0, 0.0, 0.0)
+        assertTrue(copy.hasPath())
+    }
+
     @Test
     fun `拖尾历史固定长度且传送切断旧轨迹`() {
         val trail = RibbonHistory(2, Vec3.ZERO)

@@ -5,9 +5,29 @@ import work.nekow.particledrawing.core.client.SceneParticleOrder.Range
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class SceneParticleOrderTest {
+    @Test fun `小批次继续提交时也能回收之前的排序峰值`() {
+        val order = SceneParticleOrder()
+        assertFalse(order.shouldRelease(200, active = false))
+        order.reset(0.0, 0.0, 1.0)
+        val small = order.addDraw(true)
+        val large = order.addDraw(true)
+        order.addQuad(small, 0.0)
+        repeat(70_000) { order.addQuad(large, it.toDouble()) }
+        order.sortSpans()
+        assertFalse(order.shouldRelease(201, active = true))
+        order.reset(0.0, 0.0, 1.0)
+        order.addQuad(order.addDraw(true), 1.0)
+        order.sortSpans()
+        assertFalse(order.shouldRelease(320, active = true))
+        assertTrue(order.shouldRelease(321, active = true))
+        assertContentEquals(intArrayOf(0), order.indices(0).copyOf(order.quadCount(0)))
+    }
+
     @Test fun `compact draws reuse indices across count and draw changes`() {
         val order = SceneParticleOrder()
         order.reset(0.0, 0.0, 1.0)

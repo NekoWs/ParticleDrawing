@@ -19,10 +19,13 @@ import org.lwjgl.opengl.GL11C
 import org.lwjgl.opengl.GL14C
 import org.lwjgl.opengl.GL45C
 import org.lwjgl.system.MemoryStack
+import org.lwjgl.system.MemoryUtil
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.perf.ParticlePerf
+import java.nio.ByteBuffer
+import java.nio.IntBuffer
 import java.util.Optional
 import java.util.OptionalDouble
 
@@ -30,10 +33,46 @@ import java.util.OptionalDouble
 internal const val SCENE_QUAD_PAGE_CAPACITY = 7680
 internal const val SCENE_QUAD_TEXTURE_SLOTS = 4
 
+/** 各 draw 在渲染线程依次上传，复用一份直接内存。只在场景材质实际提交时分配。 */
+internal class SceneQuadStaging {
+    private var bytes: ByteBuffer? = null
+    private var ints: IntBuffer? = null
+    private val usage = SceneBufferUsage()
+
+    fun reserve(words: Int): IntBuffer {
+        val previous = bytes
+        val size = words * Int.SIZE_BYTES
+        if (previous == null || previous.capacity() < size) {
+            val capacity = maxOf(4096, Integer.highestOneBit(size - 1) * 2)
+            val next = if (previous == null) MemoryUtil.memAlloc(capacity)
+                else MemoryUtil.memRealloc(previous.clear(), capacity)
+            bytes = next
+            ints = next.asIntBuffer()
+        }
+        val buffer = checkNotNull(ints)
+        usage.record(words.toLong(), buffer.capacity().toLong())
+        return buffer
+    }
+
+    fun view(words: Int): ByteBuffer = checkNotNull(bytes).clear().limit(words * Int.SIZE_BYTES)
+
+    fun trim(frame: Long) {
+        if (bytes != null && usage.expired(frame)) close()
+    }
+
+    fun close() {
+        bytes?.let { MemoryUtil.memFree(it) }
+        bytes = null
+        ints = null
+    }
+}
+
 internal interface SceneQuadBatch : VertexConsumer, SceneQuadReceiver {
     fun begin(order: SceneParticleOrder, draw: Int)
     fun material(material: ParticleSceneMaterial, textureSlot: Int, additive: Boolean)
-    fun upload(indices: IntArray, count: Int)
+    fun upload(indices: IntArray, count: Int, staging: SceneQuadStaging)
+    val usage: SceneBufferUsage
+    val pageCapacity: Int
     fun page(index: Int): SceneGpuBufferSlice
     fun close()
 }
@@ -161,8 +200,9 @@ object SceneParticlePass {
 
     private val scene = ParticleSceneBuffers()
     private val bloom = ParticleBloom()
-    private val order = SceneParticleOrder()
-    private val instanceStorage = arrayListOf<SceneQuadBatch>()
+    private var order = SceneParticleOrder()
+    private val instanceStorage = arrayListOf<SceneQuadBatch?>()
+    private val instanceStaging = SceneQuadStaging()
     private val perfLogger = LogUtils.getLogger()
     private var nextInstanceReport = 0L
     private var vertices: StagedVertexBuffer? = null
@@ -310,8 +350,10 @@ object SceneParticlePass {
                     draw.opaque = batch.opaque
 
                     if (groups != null) {
-                        while (instanceStorage.size <= index) instanceStorage += createSceneQuadInstances()
-                        draw.instances = instanceStorage[index].also { it.begin(order, index) }
+                        while (instanceStorage.size <= index) instanceStorage.add(null)
+                        val instances = instanceStorage[index] ?: createSceneQuadInstances().also { instanceStorage[index] = it }
+                        instances.begin(order, index)
+                        draw.instances = instances
                         groups.add(draw)
                     } else {
                         draw.vertices = if (batch.opaque) staged.appendDraw(vertexFormat, SceneTopology.QUADS)
@@ -348,7 +390,8 @@ object SceneParticlePass {
         }
         for (index in 0 until drawCount) {
             draws[index].instances?.let {
-                ParticlePerf.measure(ParticlePerf.INSTANCE_PACK) { it.upload(order.indices(index), order.quadCount(index)) }
+                val count = order.quadCount(index)
+                ParticlePerf.measure(ParticlePerf.INSTANCE_PACK) { it.upload(order.indices(index), count, instanceStaging) }
             }
         }
         if (ParticlePerf.enabled) {
@@ -357,10 +400,10 @@ object SceneParticlePass {
                 var quadCount = 0
                 var texelPages = 0
                 for (index in 0 until drawCount) {
-                    if (draws[index].instances == null) continue
+                    val instances = draws[index].instances ?: continue
                     val count = order.quadCount(index)
                     quadCount += count
-                    texelPages += (count + SCENE_QUAD_PAGE_CAPACITY - 1) / SCENE_QUAD_PAGE_CAPACITY
+                    texelPages += (count + instances.pageCapacity - 1) / instances.pageCapacity
                 }
                 if (quadCount > 0) {
                     perfLogger.info("[PD-perf] sceneInstances={} texelPages={}", quadCount, texelPages)
@@ -498,14 +541,16 @@ object SceneParticlePass {
                     }
                 }
                 if (instanced) {
+                    val instances = checkNotNull(draw.instances)
+                    val capacity = instances.pageCapacity
                     var start = firstQuad
                     val end = start + quadCount
                     while (start < end) {
-                        val page = start / SCENE_QUAD_PAGE_CAPACITY
-                        val offset = start % SCENE_QUAD_PAGE_CAPACITY
-                        val count = minOf(end - start, SCENE_QUAD_PAGE_CAPACITY - offset)
+                        val page = start / capacity
+                        val offset = start % capacity
+                        val count = minOf(end - start, capacity - offset)
                         if (previousPage != page) {
-                            pass.setUniform("PDSceneQuads", checkNotNull(draw.instances).page(page))
+                            pass.setUniform("PDSceneQuads", instances.page(page))
                             previousPage = page
                         }
                         ParticlePerf.draw()
@@ -569,23 +614,41 @@ object SceneParticlePass {
         ParticleOitPass.endFrame()
         opaqueTextures.clear()
         SceneParticleQuads.reset()
+        val frame = TextureCache.renderFrameSequence()
+        if (order.shouldRelease(frame, drawCount > 0)) order = SceneParticleOrder()
         clearDraws()
+        if (instanceStorage.isNotEmpty()) trimInstances(frame)
         vertices?.endFrame()
         opaqueVertices?.endFrame()
+    }
+
+    private fun trimInstances(frame: Long) {
+        instanceStaging.trim(frame)
+        for (index in instanceStorage.indices) {
+            val batch = instanceStorage[index] ?: continue
+            if (batch.usage.expired(frame)) {
+                batch.close()
+                instanceStorage[index] = null
+            }
+        }
+        while (instanceStorage.isNotEmpty() && instanceStorage.last() == null) instanceStorage.removeLast()
+        if (instanceStorage.isEmpty()) instanceStaging.close()
     }
 
     @JvmStatic fun close() {
         ParticleInstancePass.close()
         ParticleOitPass.close()
         opaqueTextures.clear()
-        SceneParticleQuads.reset()
+        SceneParticleQuads.reset(release = true)
         clearDraws()
         vertices?.close()
         vertices = null
         opaqueVertices?.close()
         opaqueVertices = null
-        instanceStorage.forEach(SceneQuadBatch::close)
+        instanceStorage.forEach { it?.close() }
         instanceStorage.clear()
+        instanceStaging.close()
+        order = SceneParticleOrder()
         scene.close()
         bloom.close()
         IrisParticleColor.close()

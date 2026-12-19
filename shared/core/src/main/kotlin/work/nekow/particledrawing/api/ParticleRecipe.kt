@@ -172,6 +172,12 @@ data class ParticleRecipe(
     }
 
     internal fun validatedExpressions(preferFast: Boolean): RecipeExpressions {
+        validateParameters()
+        return RecipeExpressions(this, preferFast)
+    }
+
+    /** 仅供紧接着构建 RecipeExpressions 的运行时使用，公式在编译时一并校验。 */
+    internal fun validateParameters() {
         requireLocalized(seeds is ProceduralSamples || seeds.size in 1..MAX_SEEDS) { translation("error.recipe.seed_count", MAX_SEEDS) }
         requireLocalized(rate in 1..MAX_RATE && interval in 1..MAX_EMIT_TICK) { translation("error.recipe.cadence", MAX_RATE) }
         requireLocalized(spacing == 0.0 || spacing in MIN_SPACING..MAX_SPACING) {
@@ -233,7 +239,6 @@ data class ParticleRecipe(
         subEmit?.validate()
         requireLocalized(emissions.size <= RecipeEmission.MAX_RULES) { translation("error.recipe.event_limit", RecipeEmission.MAX_RULES) }
         emissions.forEach(RecipeEmission::validate)
-        return RecipeExpressions(this, preferFast)
     }
 
     companion object {

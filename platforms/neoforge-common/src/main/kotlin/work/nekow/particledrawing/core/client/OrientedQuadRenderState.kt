@@ -18,24 +18,36 @@ import org.joml.Vector3f
  */
 class OrientedQuadRenderState(internal val compactScene: Boolean = false) : QuadParticleRenderState() {
 
-    /** 单层的宽度队列：数组只增不减地复用，稳态零分配。 */
-    private class Widths {
-        var values = FloatArray(1024)
-        var models = arrayOfNulls<ParticleModelRenderer.Model>(1024)
+    /** 普通正方形只计数。出现非等宽粒子或模型时，才补齐它之前的默认值。 */
+    private class Widths(val layer: SingleQuadParticle.Layer) {
+        var values = FloatArray(0)
+        var models = arrayOfNulls<ParticleModelRenderer.Model>(0)
         var count = 0
+        var written = 0
 
         fun add(width: Float, model: ParticleModelRenderer.Model?) {
-            if (count == values.size) {
-                values = values.copyOf(values.size * 2)
+            val slot = count++
+            if (width < 0f && model == null) return
+            if (slot >= values.size) {
+                values = values.copyOf(maxOf(64, slot + 1, values.size * 2))
                 models = models.copyOf(values.size)
             }
-            models[count] = model
-            values[count++] = width
+            if (slot > written) values.fill(-1f, written, slot)
+            models[slot] = model
+            values[slot] = width
+            written = slot + 1
+        }
+
+        fun clear() {
+            if (written > 0) models.fill(null, 0, written)
+            written = 0
+            count = 0
         }
     }
 
     // 按层排队：一次 buildLayer 只画一层，每层的加入顺序就是它顶点生成的顺序
     private val widths = HashMap<SingleQuadParticle.Layer, Widths>()
+    private var lastWidths: Widths? = null
     private val ribbons = HashMap<SingleQuadParticle.Layer, RibbonVertices>()
     private val combinedLayers = it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet<SingleQuadParticle.Layer>()
 
@@ -82,15 +94,19 @@ class OrientedQuadRenderState(internal val compactScene: Boolean = false) : Quad
     ) {
         val width = pendingWidth
         pendingWidth = -1f
-        widths.getOrPut(layer) { Widths() }.add(width, pendingModel)
+        val last = lastWidths
+        val queue = if (last != null && last.layer == layer) last
+            else widths.getOrPut(layer) { Widths(layer) }.also { lastWidths = it }
+        queue.add(width, pendingModel)
         pendingModel = null
-        super.add(layer, x, y, z, xRot, yRot, zRot, wRot, scale, u0, u1, v0, v1, color, lightCoords)
+        super.add(queue.layer, x, y, z, xRot, yRot, zRot, wRot, scale, u0, u1, v0, v1, color, lightCoords)
     }
 
     override fun buildLayer(layer: SingleQuadParticle.Layer, bufferBuilder: VertexConsumer) {
-        current = widths[layer]
+        val queue = widths[layer]
+        current = queue?.takeIf { it.written > 0 }
         cursor = 0
-        if ((current?.count ?: 0) > 0) super.buildLayer(layer, bufferBuilder)
+        if ((queue?.count ?: 0) > 0) super.buildLayer(layer, bufferBuilder)
         ribbons[layer]?.writeTo(bufferBuilder)
         current = null
     }
@@ -98,10 +114,8 @@ class OrientedQuadRenderState(internal val compactScene: Boolean = false) : Quad
     /** 每帧开头原版会调用本方法清存储，宽度队列跟着一起清，没画到的层也不留陈旧数据。 */
     override fun clear() {
         super.clear()
-        for (w in widths.values) {
-            w.models.fill(null, 0, w.count)
-            w.count = 0
-        }
+        for (w in widths.values) w.clear()
+        lastWidths = null
         for (ribbon in ribbons.values) ribbon.clear()
         current = null
         cursor = 0
@@ -116,11 +130,11 @@ class OrientedQuadRenderState(internal val compactScene: Boolean = false) : Quad
     ) {
         val queue = current
         val index = cursor++
-        val width = if (queue != null && index < queue.count) queue.values[index] else -1f
+        val width = if (queue != null && index < queue.written) queue.values[index] else -1f
         // 均匀四边形也自己画：原版那条路每颗粒子每帧会 new 一个 Quaternionf 加四个 Vector3f，
         // 两万颗粒子就是每秒几百万个临时对象，是帧时间抖动的主因。
         val uniform = width < 0f || width == scale
-        val model = if (queue != null && index < queue.count) queue.models[index] else null
+        val model = if (queue != null && index < queue.written) queue.models[index] else null
         if (model != null) {
             scratchQ.set(xRot, yRot, zRot, wRot)
             ParticleModelRenderer.draw(model, builder, modelPosition.set(x, y, z), scratchQ,

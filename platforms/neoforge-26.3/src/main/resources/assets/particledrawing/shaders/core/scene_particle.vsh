@@ -74,8 +74,8 @@ void main() {
     int quad = gl_VertexIndex / 6 + gl_InstanceIndex;
     int corner = quadCorners[gl_VertexIndex % 6];
     uint descriptor = quadWord(quad * 2);
-    int record = int(descriptor & 65535u);
-    textureSlot = (descriptor >> 16u) & 3u;
+    int record = int(descriptor & 0x1fffffffu);
+    textureSlot = (descriptor >> 29u) & 3u;
 #if PD_SCENE_PREMULTIPLIED
     addFlag = descriptor >> 31u;
 #endif
@@ -99,6 +99,13 @@ void main() {
         UV0 = vec2(right ? uv.y : uv.x, top ? uv.z : uv.w);
         argb = style.z;
         light = style.w;
+    } else if (head.w == 4u) {
+        // CPU-oriented trail. Corners are A-left, A-right, B-right, B-left.
+        vec4 uv = uintBitsToFloat(texelFetch(PDSceneQuads, record + 4));
+        Position = uintBitsToFloat(texelFetch(PDSceneQuads, record + corner).xyz);
+        UV0 = vec2(corner < 2 ? uv.x : uv.y, (corner == 0 || corner == 3) ? uv.w : uv.z);
+        argb = texelFetch(PDSceneQuads, record + (corner < 2 ? 1 : 2)).w;
+        light = texelFetch(PDSceneQuads, record + 3).w;
     } else if (head.w == 2u || head.w == 3u) {
         bool start = corner < 2;
         bool left = corner == 0 || corner == 3;

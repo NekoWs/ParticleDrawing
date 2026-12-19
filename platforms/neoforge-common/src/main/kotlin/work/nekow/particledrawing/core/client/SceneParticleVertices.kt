@@ -48,5 +48,5 @@ internal interface SceneQuadReceiver {
         width: Float, height: Float, u0: Float, u1: Float, v0: Float, v1: Float, color: Int, light: Int,
     )
 
-    fun centerline(section: IntArray, start: Int)
+    fun ribbon(section: IntArray, start: Int)
 }

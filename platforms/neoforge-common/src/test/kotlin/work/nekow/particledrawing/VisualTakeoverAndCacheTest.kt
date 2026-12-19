@@ -1,7 +1,10 @@
 package work.nekow.particledrawing
 
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.Color
+import work.nekow.particledrawing.core.client.ClientParticleEngine
 import work.nekow.particledrawing.core.client.LightCachePolicy
-import work.nekow.particledrawing.core.client.ParticleTakeover
+import work.nekow.particledrawing.core.client.RenderParticle
 import work.nekow.particledrawing.core.client.completionLedgerEndMs
 import java.util.UUID
 import kotlin.test.Test
@@ -17,47 +20,43 @@ class VisualTakeoverAndCacheTest {
 
     // 位置 / 外观接管
 
+    private val id = UUID.randomUUID()
+    private val particle = RenderParticle(id, Vec3.ZERO, Color.WHITE, 1f, false, 0, 20)
+    private val engine = ClientParticleEngine().also {
+        val field = ClientParticleEngine::class.java.getDeclaredField("particles").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        (field.get(it) as MutableMap<UUID, RenderParticle>)[id] = particle
+    }
+
     @Test
     fun `track 只接管位置：外观仍归寿命曲线管`() {
-        val takeover = ParticleTakeover()
-        val tracked = UUID.randomUUID()
-
-        takeover.markPosition(tracked)
-
-        assertTrue(takeover.hasPosition(tracked), "位置归直写管：分批缓动与速度积分要让位")
-        assertFalse(takeover.hasAppearance(tracked), "外观不该被一起接管，否则尺寸曲线会冻结在出生那一帧")
+        particle.takePosition()
+        assertTrue(particle.takeover.hasPosition, "位置归直写管：分批缓动与速度积分要让位")
+        assertFalse(particle.takeover.hasAppearance, "外观不该被一起接管，否则尺寸曲线会冻结在出生那一帧")
     }
 
     @Test
     fun `动画直写同时接管位置与最终外观`() {
-        val takeover = ParticleTakeover()
-        val direct = UUID.randomUUID()
-        takeover.markAppearance(direct)
-        assertTrue(takeover.hasPosition(direct))
-        assertTrue(takeover.hasAppearance(direct))
+        engine.updateParticleDirect(id, Vec3.ZERO, Color.WHITE, 1f, false, 0)
+        particle.takePosition()
+        assertTrue(particle.takeover.hasPosition)
+        assertTrue(particle.takeover.hasAppearance)
     }
 
     @Test
     fun `组程序写入基础外观后寿命曲线恢复采样`() {
-        val takeover = ParticleTakeover()
-        val id = UUID.randomUUID()
-        takeover.markAppearance(id)
-
-        takeover.markProgram(id)
-
-        assertTrue(takeover.hasPosition(id))
-        assertFalse(takeover.hasAppearance(id))
+        engine.updateParticleDirect(id, Vec3.ZERO, Color.WHITE, 1f, false, 0)
+        engine.applyProgramFrame(id, Vec3.ZERO, 1f, 1f, 1f, 1f, 1f)
+        assertTrue(particle.takeover.hasPosition)
+        assertFalse(particle.takeover.hasAppearance)
     }
 
     @Test
     fun `交还接管权后两者都清掉（缓动或速度重新接手）`() {
-        val takeover = ParticleTakeover()
-        val id = UUID.randomUUID()
-        takeover.markAppearance(id)
-        takeover.markPosition(id)
-        takeover.clear(id)
-        assertFalse(takeover.hasPosition(id))
-        assertFalse(takeover.hasAppearance(id))
+        engine.updateParticleDirect(id, Vec3.ZERO, Color.WHITE, 1f, false, 0)
+        engine.setVelocity(id, 0.0, 1.0, 0.0)
+        assertFalse(particle.takeover.hasPosition)
+        assertFalse(particle.takeover.hasAppearance)
     }
 
     // 光照缓存

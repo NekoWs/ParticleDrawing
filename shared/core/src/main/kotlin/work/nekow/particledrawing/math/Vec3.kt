@@ -17,8 +17,13 @@ data class Vec3(val x: Double, val y: Double, val z: Double) {
     fun length() = sqrt(lengthSqr())
     fun horizontalDistanceSqr() = x * x + z * z
     fun horizontalDistance() = sqrt(horizontalDistanceSqr())
-    fun distanceTo(other: Vec3) = subtract(other).length()
-    fun distanceToSqr(other: Vec3) = subtract(other).lengthSqr()
+    fun distanceTo(other: Vec3) = sqrt(distanceToSqr(other))
+    fun distanceToSqr(other: Vec3): Double {
+        val dx = x - other.x
+        val dy = y - other.y
+        val dz = z - other.z
+        return dx * dx + dy * dy + dz * dz
+    }
     fun normalize(): Vec3 {
         val length = length()
         return if (length < 1.0E-4) ZERO else Vec3(x / length, y / length, z / length)
