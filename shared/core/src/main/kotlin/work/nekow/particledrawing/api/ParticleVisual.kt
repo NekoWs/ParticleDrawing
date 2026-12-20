@@ -119,12 +119,22 @@ class ParticleVisual {
      */
     var alignVelocity: Boolean = false
 
+    /** 对齐和拉长的纹理局部正轴，缺省为 X（宽度）。Y 对应高度。 */
+    var velocityAxis: VelocityStretch.Axis = VelocityStretch.Axis.X
+
     /** 拉丝强度：长度系数 = 1 + stretch × 速度（格/刻），0 表示只对齐不拉长。 */
     var stretch: Double = 0.6
         set(value) {
             ParticleRenderOptions.validateStretch(value)
             field = value
         }
+
+    /** 开启速度对齐，指定纹理局部正轴和拉丝强度。 */
+    fun velocityStretch(axis: VelocityStretch.Axis, stretch: Double): ParticleVisual = apply {
+        this.stretch = stretch
+        velocityAxis = axis
+        alignVelocity = true
+    }
 
     /** 软粒子采样半径（格）：>0 时粒子贴近方块会淡出，消除插进地面的硬边。 */
     var softFade: Double = 0.0
@@ -352,6 +362,7 @@ class ParticleVisual {
         c.lightIntensity = lightIntensity
         c.lightShape = lightShape
         c.alignVelocity = alignVelocity
+        c.velocityAxis = velocityAxis
         c.stretch = stretch
         c.softFade = softFade
         c.sceneMaterial = sceneMaterial

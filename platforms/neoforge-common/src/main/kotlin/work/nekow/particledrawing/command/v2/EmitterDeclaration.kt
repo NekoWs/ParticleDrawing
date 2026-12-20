@@ -458,6 +458,9 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             if (action == "clear") return Change("on") { recipe = recipe.copy(emissions = emptyList()) }
             val event = ParticleEvent.valueOf(action.uppercase())
             val name = input.name(names)
+            val surface = if (event == ParticleEvent.CONTACT && input.take("surface")) {
+                collisions.getValue(input.choice(listOf("solid", "liquid", "entity")))
+            } else null
             val material = if (event == ParticleEvent.CONTACT && input.take("material")) material(input) else null
             val decal = if (event == ParticleEvent.CONTACT && input.take("decal")) {
                 input.number("decal").also {
@@ -467,9 +470,11 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
             val wrap = decal > 0 && input.take("wrap")
             val once = event != ParticleEvent.CONTACT || !input.take("repeat")
             val remove = event == ParticleEvent.CONTACT && once && input.take("remove_parent")
+            val stop = event == ParticleEvent.CONTACT && input.take("stop_propagation")
             return Change("on") { binding ->
                 binding.child(name)?.let {
-                    recipe = recipe.copy(emissions = recipe.emissions + RecipeEmission(event, it, material, once, remove, decal, wrap))
+                    recipe = recipe.copy(emissions = recipe.emissions +
+                        RecipeEmission(event, it, material, once, remove, decal, wrap, stop, surface))
                 }
             }
         }

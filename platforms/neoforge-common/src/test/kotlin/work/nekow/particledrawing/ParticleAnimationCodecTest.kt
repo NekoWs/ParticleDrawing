@@ -23,6 +23,7 @@ import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.ParticleTrailGeometry
 import work.nekow.particledrawing.core.easing.EasingType
@@ -40,7 +41,7 @@ import kotlin.test.assertTrue
  */
 class ParticleAnimationCodecTest {
 
-    private fun sample(): ParticleAnimation {
+    private fun sample(axis: VelocityStretch.Axis = VelocityStretch.Axis.X, align: Boolean = false): ParticleAnimation {
         val particle = AnimParticle(
             id = "p0",
             color = Color.of(0.1f, 0.2f, 0.3f, 0.4f),
@@ -59,7 +60,8 @@ class ParticleAnimationCodecTest {
             life = 20,
             billboard = false,     // v8
             spinLocal = false,     // v8
-            renderOptions = ParticleRenderOptions(trailTicks = 6, trailStyle = ParticleTrailStyle(2, 0.5f, 1.25f, Color.RED,
+            renderOptions = ParticleRenderOptions(alignVelocity = align, velocityAxis = axis,
+                trailTicks = 6, trailStyle = ParticleTrailStyle(2, 0.5f, 1.25f, Color.RED,
                 geometry = ParticleTrailGeometry(twistDegrees = 360f, maxLength = 8f, hideHead = true))),
         )
         val track = AnimTrack(
@@ -89,7 +91,8 @@ class ParticleAnimationCodecTest {
             spinLocal = true,
             rotLocal = false,
             frameSync = true,
-            renderOptions = ParticleRenderOptions(trailTicks = 8, trailSides = 6, trailStyle = ParticleTrailStyle(12, headColor = Color.BLUE)),
+            renderOptions = ParticleRenderOptions(alignVelocity = align, velocityAxis = axis,
+                trailTicks = 8, trailSides = 6, trailStyle = ParticleTrailStyle(12, headColor = Color.BLUE)),
         )
         val cam = AnimCamera("cam1", "Cam", doubleArrayOf(0.0, 10.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0), 0.0, 70.0, true)
         val text = TextObject(
@@ -292,6 +295,33 @@ class ParticleAnimationCodecTest {
         assertTrue(decoded.cameras.isEmpty())
         assertTrue(decoded.texts.isEmpty())
         assertTrue(decoded.audioAssets.isEmpty())
+    }
+
+    @Test
+    fun codeAnimationsPreserveBothAlignmentFlagsAndTrailGeometry() {
+        for (axis in VelocityStretch.Axis.entries) for (enabled in listOf(false, true)) {
+            val original = sample(axis, enabled)
+            val buf = FriendlyByteBuf(Unpooled.buffer())
+            try {
+                ParticleAnimationCodec.write(buf, original)
+                val decoded = ParticleAnimationCodec.read(buf)
+                assertEquals(original.particles.single().renderOptions, decoded.particles.single().renderOptions)
+                assertEquals(original.functions.single().renderOptions, decoded.functions.single().renderOptions)
+                assertEquals(0, buf.readableBytes())
+            } finally {
+                buf.release()
+            }
+        }
+    }
+
+    @Test
+    fun unknownVelocityAlignmentFlagsAreRejected() {
+        val buf = FriendlyByteBuf(Unpooled.wrappedBuffer(byteArrayOf(1, 4)))
+        try {
+            assertFailsWith<IllegalArgumentException> { ParticleAnimationCodec.readRenderOptions(buf) }
+        } finally {
+            buf.release()
+        }
     }
 
     @Test

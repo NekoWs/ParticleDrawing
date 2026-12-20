@@ -424,10 +424,10 @@ class BridgeParticle(
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
 
     fun sampledWidth(partialTick: Float): Float =
-        blend.widthAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
+        blend.widthAt(frameFactor(partialTick), effects?.widthStretchFactor ?: 1f, textureClock?.exitFade)
 
     fun sampledHeight(partialTick: Float): Float =
-        blend.heightAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
+        blend.heightAt(frameFactor(partialTick), effects?.widthStretchFactor ?: 1f, textureClock?.exitFade)
 
     /**
      * 返回 quad 高度（原版唯一的尺寸口）。宽度由 OrientedQuadRenderState 单独记着，

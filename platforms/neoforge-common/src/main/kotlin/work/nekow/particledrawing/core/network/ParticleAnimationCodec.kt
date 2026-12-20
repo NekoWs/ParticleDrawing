@@ -21,6 +21,7 @@ import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.animation.script.Keyframe
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.api.ParticleTrailGeometry
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
@@ -34,7 +35,9 @@ import work.nekow.particledrawing.platform.toCore
  */
 internal object ParticleAnimationCodec {
 
-    const val VERSION = 14
+    const val VERSION = 15
+    private const val ALIGN_VELOCITY = 1
+    private const val VELOCITY_AXIS_Y = 2
 
     // 载荷来自对端，所有计数/字节长度先卡上限，避免被伪造的 varint 骗出大分配。
     private const val MAX_PARTICLES = 131_072
@@ -321,7 +324,8 @@ internal object ParticleAnimationCodec {
     private fun writeRenderOptions(buf: FriendlyByteBuf, options: ParticleRenderOptions) {
         buf.writeBoolean(options != ParticleRenderOptions.DEFAULT)
         if (options == ParticleRenderOptions.DEFAULT) return
-        buf.writeBoolean(options.alignVelocity)
+        val alignment = if (options.alignVelocity) ALIGN_VELOCITY else 0
+        buf.writeByte(if (options.velocityAxis == VelocityStretch.Axis.Y) alignment or VELOCITY_AXIS_Y else alignment)
         buf.writeDouble(options.stretch)
         buf.writeDouble(options.softFade)
         buf.writeByte(options.trailTicks)
@@ -338,13 +342,17 @@ internal object ParticleAnimationCodec {
         if (geometry != ParticleTrailGeometry.DEFAULT) ParticleVisualCodec.writeTrailGeometry(buf, geometry)
     }
 
-    private fun readRenderOptions(buf: FriendlyByteBuf): ParticleRenderOptions {
+    internal fun readRenderOptions(buf: FriendlyByteBuf): ParticleRenderOptions {
         if (!buf.readBoolean()) return ParticleRenderOptions.DEFAULT
+        val flags = buf.readUnsignedByte().toInt()
+        if (flags and (ALIGN_VELOCITY or VELOCITY_AXIS_Y).inv() != 0)
+            throw LocalizedArgumentException(translation("error.packet.animation_alignment", flags))
         val options = ParticleRenderOptions(
-            buf.readBoolean(), buf.readDouble(), buf.readDouble(), buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt(),
+            flags and ALIGN_VELOCITY != 0, buf.readDouble(), buf.readDouble(), buf.readUnsignedByte().toInt(), buf.readUnsignedByte().toInt(),
             if (buf.readBoolean()) ParticleVisualCodec.readTrailStyle(buf) else ParticleTrailStyle.DEFAULT,
             if (buf.readBoolean()) ParticleVisualCodec.readSceneMaterial(buf) else ParticleSceneMaterial.NONE,
             if (buf.readBoolean()) ResourceId.parse(buf.readUtf(ParticleVisual.MAX_MODEL_ID)) else null,
+            if (flags and VELOCITY_AXIS_Y != 0) VelocityStretch.Axis.Y else VelocityStretch.Axis.X,
         )
         return if (buf.readBoolean()) {
             options.copy(trailStyle = options.trailStyle.copy(geometry = ParticleVisualCodec.readTrailGeometry(buf)))

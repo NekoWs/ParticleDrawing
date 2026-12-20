@@ -120,8 +120,9 @@ python tools/recording/gradle_job.py -- runClient -PpdClientSelfTest=local "-Ppd
 python tools/recording/gradle_job.py -- -p platforms/fabric -PminecraftVersion=26.3 runClient -PpdClientSelfTest=local "-PpdQuickConnect=127.0.0.1:25565" "-PpdRecordProfile=D:/test/pd-fabric"
 ```
 
-- `local` 检查本地生成、运动、组程序、发射器、预算、贴图、配方、关键帧和动画回收。
-- `server` 使用集成服务端。将 `-PpdQuickConnect` 换成 `-PpdQuickPlay=<测试存档名>`，检查服务端下发和本机创建的同 ID 组互不干扰。
+- `local` 确认没有协商 PD 通道，并检查本地生成、运动、组程序、发射器、预算、贴图、配方、关键帧和动画回收。
+- `dedicated` 使用同版本且安装了 PD 的专用服务器，确认已协商 PD 通道后运行同一组本地绘制测试。
+- `server` 使用集成服务端。将 `-PpdQuickConnect` 换成 `-PpdQuickPlay=<测试存档名>`，检查服务端下发和本机创建的同 ID 组互不干扰，验证液体接触、流动水投影和岸边裁剪。
 - `transition` 连接原版测试服。看到 `READY FOR LEVEL CHANGE` 后，通过测试服控制台把玩家传送到另一个维度，检查旧句柄失效、待执行操作清理和新关卡绘制。
 - NeoForge 的 `benchmark` 固定视角，依次测空场景、普通粒子、本地静态组、一组和四组旋转粒子。每组 1024 颗，预热 150 帧后记录 600 帧的帧间隔与渲染线程分配量。
 
@@ -140,7 +141,7 @@ python tools/recording/gradle_job.py -- -p platforms/fabric -PminecraftVersion=2
   26.2 继续使用 `serverconfig/`。[NeoForge 26.3 迁移说明](https://docs.neoforged.net/primer/docs/26.3/)
 - 共享播放使用相同游戏版本和加载器的构建。新增目标时分别验证仅客户端安装、双端渲染、Mixin 注入和专服加载。
 
-各目标共用动画格式与网络载荷。协议 65 的发射器声明携带可选的命名空间与客户端存活上限，粒子外观增加顺序混合标记。安装了 ParticleDrawing 的服务端仍要求客户端使用相同协议。NeoForge 通过可选通道允许客户端连接没有模组的服务器，装有模组的服务端在配置阶段校验通道。Fabric 保留服务端配置阶段的版本检查。两种加载器的本地绘制均不依赖服务端通道。
+各目标共用动画格式与网络载荷。协议 66 增加了接触类型筛选、停止后续匹配、液体贴花状态和速度拉伸轴。`.pdrawc` 文件格式不变。安装了 ParticleDrawing 的服务端仍要求客户端使用相同协议。NeoForge 通过可选通道允许客户端连接没有模组的服务器，装有模组的服务端在配置阶段校验通道。Fabric 保留服务端配置阶段的版本检查。两种加载器的本地绘制均不依赖服务端通道。
 命令 v2 的发射器颜色公式使用 RGB 向量输出，客户端使用与服务端相同的配方求值语义。平台功能差异见[已知限制](known-issues.md)。
 
 Iris 最终合成钩子由客户端 Mixin 插件按目标类和方法签名注册。缺少 Iris 或对应目标时跳过，读取目标字节码和注入过程中的错误仍由加载器报告。

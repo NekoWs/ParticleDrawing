@@ -615,6 +615,7 @@ class ParticleCommandV2InputTest {
             "with probe add solid direction 0 1 0 3 origin 1 0 0 halfsize .1",
             "with probe set 0 solid velocity 3", "with probe remove 0", "with probe clear",
             "with on birth child", "with on death child", "with on contact child decal .5 wrap repeat",
+            "with on contact child surface liquid decal .5 remove_parent stop_propagation",
             "with on clear",
         )
         val errors = mutableListOf<String>()
@@ -632,6 +633,12 @@ class ParticleCommandV2InputTest {
             }
         }
         assertTrue(errors.isEmpty(), errors.joinToString("\n"))
+    }
+
+    @Test fun liquidContactAcceptsMaterialAndRuleTermination() {
+        val input = CommandInput("with on contact child surface liquid material minecraft:water decal .5 remove_parent stop_propagation")
+        EmitterDeclaration.parse(input, emptyList())
+        input.finish()
     }
 
     @Test fun formulaDiagnosticMapsDecodedNewlinesBackToTheCommand() {

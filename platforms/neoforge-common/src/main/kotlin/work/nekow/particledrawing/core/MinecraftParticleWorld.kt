@@ -6,9 +6,11 @@ import net.minecraft.core.Direction
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.BlockGetter
+import net.minecraft.world.level.material.Fluid
 import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.HitResult
+import net.minecraft.world.phys.shapes.BooleanOp
 import net.minecraft.world.phys.shapes.Shapes
 import net.minecraft.world.phys.shapes.VoxelShape
 import work.nekow.particledrawing.animation.recipe.BoxSweep
@@ -54,7 +56,8 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
             val result = if (sweep.halfSize > 0.0) traceExpanded(from, to, sweep.halfSize, shapeAt)
             else traceShape(from, to, shapeAt)?.let { it.blockPos to surface(it, null) }
             val (pos, rawHit) = result ?: return null
-            val hit = if (solid) rawHit else rawHit.copy(kind = RecipeCollision.LIQUID)
+            val hit = if (solid) rawHit else rawHit.copy(kind = RecipeCollision.LIQUID,
+                position = liquidContact(rawHit.position, rawHit.normal, pos))
             if (!sweep.includeMaterial) return hit
             val id = if (solid) BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).block)
             else BuiltInRegistries.FLUID.getKey(level.getFluidState(pos).type)
@@ -70,6 +73,16 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
                 BoxSweep.nearer(from, traceMode(true), traceMode(false)), traceEntities(level, sweep, from, to))
 
         }
+    }
+
+    /** 扫掠盒的落点可能正好在岸边。切向坐标向命中格内移一个浮点单位，避免投影读到邻格。 */
+    internal fun liquidContact(point: Vec3, normal: Vec3, block: BlockPos): Vec3 {
+        fun tangent(value: Double, axis: Double, cell: Int): Double {
+            if (axis != 0.0 || value < cell + 1.0) return value
+            return Math.nextDown(cell + 1.0)
+        }
+        return Vec3(tangent(point.x, normal.x, block.x), tangent(point.y, normal.y, block.y),
+            tangent(point.z, normal.z, block.z))
     }
 
     private fun traceEntities(level: Level, sweep: ParticleSweep, from: Vec3, to: Vec3): SurfaceHit? {
@@ -118,13 +131,33 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
         BoxSweep.first(from, to, Vec3(box.minX, box.minY, box.minZ), Vec3(box.maxX, box.maxY, box.maxZ), halfSize)
 
     override fun blockShapes(region: WorldBounds): List<WorldBounds> {
+        return shapes(region, level() ?: return emptyList(), null)
+    }
+
+    /** 用碰撞法线向液面内退一点，避免在方块边界采到空气。 */
+    fun liquidShapes(region: WorldBounds, hit: Vec3, normal: Vec3): List<WorldBounds> {
         val level = level() ?: return emptyList()
+        val pos = BlockPos.containing(hit.subtract(normal.scale(1e-4)).toMinecraft())
+        if (!level.chunkSource.hasChunk(pos.x shr 4, pos.z shr 4)) return emptyList()
+        val fluid = level.getFluidState(pos)
+        if (fluid.isEmpty) return emptyList()
+        return shapes(region, level, fluid.type)
+    }
+
+    private fun shapes(region: WorldBounds, level: Level, liquid: Fluid?): List<WorldBounds> {
         val low = BlockPos.containing(region.low.toMinecraft())
         val high = BlockPos.containing(region.high.toMinecraft())
         val shapes = ArrayList<WorldBounds>()
         for (pos in BlockPos.betweenClosed(low, high)) {
             if (!level.chunkSource.hasChunk(pos.x shr 4, pos.z shr 4)) continue
-            for (box in level.getBlockState(pos).getCollisionShape(level, pos).toAabbs()) {
+            val shape = if (liquid == null) level.getBlockState(pos).getCollisionShape(level, pos) else {
+                val fluid = level.getFluidState(pos)
+                if (fluid.isEmpty || !liquid.isSame(fluid.type)) continue
+                val fluidShape = fluid.getShape(level, pos)
+                val solid = level.getBlockState(pos).getCollisionShape(level, pos)
+                if (solid.isEmpty) fluidShape else Shapes.joinUnoptimized(fluidShape, solid, BooleanOp.ONLY_FIRST)
+            }
+            for (box in shape.toAabbs()) {
                 val lower = Vec3(box.minX + pos.x, box.minY + pos.y, box.minZ + pos.z)
                 val upper = Vec3(box.maxX + pos.x, box.maxY + pos.y, box.maxZ + pos.z)
                 shapes += WorldBounds(lower, upper)

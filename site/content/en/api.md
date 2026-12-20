@@ -81,6 +81,26 @@ fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
 
 Java can also pass `ClientParticles.of(level)` to `Draw.circle`. Client-only NeoForge mods can set the dependency `side` to `"CLIENT"`. Client-only Fabric mods can set their own `environment` to `"client"`.
 
+## Choose an effect at the point of contact
+
+For raindrops that collide with both blocks and liquids, put the water ripple before the general splash. Both `ripple` and `splash` are child recipes.
+
+```kotlin
+val water = RecipeEmission(
+    ParticleEvent.CONTACT, ripple, surface = RecipeCollision.LIQUID,
+    decalRadius = 0.75, removeParent = true, stopPropagation = true
+).forMaterials(ResourceId.parse("minecraft:water"), ResourceId.parse("minecraft:flowing_water"))
+
+val rain = base.copy(
+    collision = RecipeCollision.SOLID_AND_LIQUID,
+    emissions = water + RecipeEmission(ParticleEvent.CONTACT, splash, removeParent = true)
+)
+```
+
+`removeParent` removes the parent particle. Set `stopPropagation` to skip subsequent rules for the same contact. Decals can land on blocks and liquids by default. Use `surface` to select one. Import `RecipeCollision` from `work.nekow.particledrawing.animation.recipe` and `ResourceId` from `work.nekow.particledrawing.math`.
+
+For a vertical rain texture, use `ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 0.6)`. Horizontal textures use the default X axis. Life curves multiply the birth alpha by default. `rain.withAbsoluteAlpha(curves)` returns a recipe with birth alpha set to 1 so the curve controls opacity directly.
+
 ## Embedded library mode
 
 NeoForge Jar-in-Jar and Fabric Loom `include` automatically use library mode for embedded builds. The particle API, networking, rendering, and runtime events are available. A standalone installation supplies chat commands, client command completion, automatic animation directory sync, and the block placement function tag. Server API playback sends animation data on demand. Continue with [particles and groups](groups.md) and [animation in code](effects.md).

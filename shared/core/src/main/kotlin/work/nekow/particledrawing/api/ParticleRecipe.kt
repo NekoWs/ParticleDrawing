@@ -167,6 +167,17 @@ data class ParticleRecipe(
     /** Optional block-emitter bindings and purely presentational per-frame outputs. */
     val phases: ParticleEmitterPhases? = null,
 ) {
+    /**
+     * 让曲线直接给出透明度。将出生 alpha 设为 1，替换传入的曲线通道，保留其余通道。
+     * 后续 motion 或外部操作仍可改变基础透明度。
+     */
+    fun withAbsoluteAlpha(curves: ParticleLifeCurve): ParticleRecipe {
+        requireLocalized(curves.has(CurveChannel.ALPHA)) { translation("error.recipe.alpha_curve") }
+        val retained = lifeCurve?.curves.orEmpty().filterNot { curves.has(it.channel) }
+        return copy(birth = birth + ("color.a" to "1.0"),
+            lifeCurve = if (retained.isEmpty()) curves else ParticleLifeCurve(retained + curves.curves))
+    }
+
     fun validate() {
         validatedExpressions(preferFast = false)
     }

@@ -156,7 +156,7 @@ internal object ClientSyncedRecipes {
         val row = member.row
         val visual = ResolvedVisual.of(member.look.visual, 1f)
         val decal = row.decal?.let {
-            ParticleModelRenderer.decal(row.position, it.position, it.normal, it.radius, it.wrap) ?: return null
+            ParticleModelRenderer.decal(row.position, it.position, it.normal, it.radius, it.wrap, it.liquid) ?: return null
         }
         val id = UUID.randomUUID()
         val p = row.position

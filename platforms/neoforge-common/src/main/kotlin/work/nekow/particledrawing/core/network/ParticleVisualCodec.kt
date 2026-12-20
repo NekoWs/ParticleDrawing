@@ -3,6 +3,7 @@ package work.nekow.particledrawing.core.network
 import net.minecraft.network.FriendlyByteBuf
 import work.nekow.particledrawing.api.ParticleUvGrid
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleTrailGeometry
@@ -50,6 +51,7 @@ internal object ParticleVisualCodec {
     private const val FLAG_TRAIL_GEOMETRY = 1 shl 21
     private const val FLAG_UV_GRID = 1 shl 22
     private const val FLAG_ORDERED_ALPHA = 1 shl 23
+    private const val FLAG_VELOCITY_AXIS_Y = 1 shl 24
 
     fun write(buf: FriendlyByteBuf, visual: ParticleVisual?) {
         if (visual == null) {
@@ -83,7 +85,10 @@ internal object ParticleVisualCodec {
         if (visual.emitsLight) flags = flags or FLAG_EMITS_LIGHT
         if (visual.lightOnly) flags = flags or FLAG_LIGHT_ONLY
         if (visual.lightShape != null) flags = flags or FLAG_LIGHT_SHAPE
-        if (visual.alignVelocity) flags = flags or FLAG_ALIGN_VELOCITY
+        if (visual.alignVelocity) {
+            flags = flags or FLAG_ALIGN_VELOCITY
+            if (visual.velocityAxis == VelocityStretch.Axis.Y) flags = flags or FLAG_VELOCITY_AXIS_Y
+        }
         if (visual.softFade > 0.0) flags = flags or FLAG_SOFT_FADE
 
         if (visual.trailTicks > 0) flags = flags or FLAG_TRAIL
@@ -171,6 +176,7 @@ internal object ParticleVisualCodec {
         if (flags and FLAG_LIGHT_SHAPE != 0) visual.lightShape = readLightShape(buf)
         if (flags and FLAG_ALIGN_VELOCITY != 0) {
             visual.alignVelocity = true
+            if (flags and FLAG_VELOCITY_AXIS_Y != 0) visual.velocityAxis = VelocityStretch.Axis.Y
             val stretch = buf.readFloat().toDouble()
             ParticleRenderOptions.validateStretch(stretch)
             visual.stretch = stretch

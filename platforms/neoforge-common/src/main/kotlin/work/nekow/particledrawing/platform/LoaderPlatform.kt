@@ -16,8 +16,10 @@ internal object LoaderPlatform {
 
     fun isModLoaded(id: String) = ModList.get()?.isLoaded(id) == true
 
+    fun canSendToServer(payload: CustomPacketPayload) = Minecraft.getInstance().connection?.hasChannel(payload) == true
+
     fun sendToServer(payload: CustomPacketPayload) {
-        if (Minecraft.getInstance().connection?.hasChannel(payload) == true) VersionPlatform.sendToServer(payload)
+        if (canSendToServer(payload)) VersionPlatform.sendToServer(payload)
     }
 
     fun sendToPlayer(player: ServerPlayer, payload: CustomPacketPayload) {

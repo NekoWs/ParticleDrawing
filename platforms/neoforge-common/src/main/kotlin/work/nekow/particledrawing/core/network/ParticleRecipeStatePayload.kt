@@ -93,6 +93,7 @@ internal data class ParticleRecipeStatePayload(val id: UUID, val content: Conten
                 StreamCodecs.writeVec(buf, it.normal)
                 buf.writeDouble(it.radius)
                 buf.writeBoolean(it.wrap)
+                buf.writeBoolean(it.liquid)
             }
             buf.writeVarInt(row.history.size)
             for (point in row.history) StreamCodecs.writeVec(buf, point)
@@ -118,7 +119,7 @@ internal data class ParticleRecipeStatePayload(val id: UUID, val content: Conten
                 val normal = readPoint(buf)
                 val radius = buf.readDouble()
                 requireState(radius > 0.0 && radius <= RecipeEmission.MAX_DECAL_RADIUS && normal.lengthSqr() in 0.99..1.01)
-                RecipeDecal(at, normal, radius, buf.readBoolean())
+                RecipeDecal(at, normal, radius, buf.readBoolean(), buf.readBoolean())
             } else null
             val history = List(count(buf, ParticleVisual.MAX_TRAIL_TICKS + 1)) { readPoint(buf) }
             requireState(history.isEmpty() || history.last() == position)

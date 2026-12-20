@@ -265,6 +265,8 @@ internal object RecipeCodec {
             buf.writeBoolean(rule.removeParent)
             buf.writeDouble(rule.decalRadius)
             buf.writeBoolean(rule.wrapDecal)
+            buf.writeBoolean(rule.stopPropagation)
+            buf.writeVarInt(rule.surface?.ordinal ?: RecipeCollision.NONE.ordinal)
             writeLevel(buf, rule.child, allowChildren = false)
         }
     }
@@ -436,7 +438,11 @@ internal object RecipeCodec {
             val removeParent = buf.readBoolean()
             val decalRadius = buf.readDouble()
             val wrapDecal = buf.readBoolean()
-            RecipeEmission(event, readLevel(buf, allowChildren = false), material, once, removeParent, decalRadius, wrapDecal)
+            val stopPropagation = buf.readBoolean()
+            val surface = RecipeCollision.entries[count(buf, RecipeCollision.entries.lastIndex)]
+                .takeUnless { it == RecipeCollision.NONE }
+            RecipeEmission(event, readLevel(buf, allowChildren = false), material, once, removeParent,
+                decalRadius, wrapDecal, stopPropagation, surface)
         }
         return recipe.copy(
             collision = RecipeCollision.entries[modeOrdinal],

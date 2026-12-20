@@ -13,7 +13,9 @@ import work.nekow.particledrawing.render.ParticleOutput
 
 internal data class RecipeLook(val visual: ParticleVisual, val curve: ParticleLifeCurve?)
 
-internal data class RecipeDecal(val position: Vec3, val normal: Vec3, val radius: Double, val wrap: Boolean)
+internal data class RecipeDecal(
+    val position: Vec3, val normal: Vec3, val radius: Double, val wrap: Boolean, val liquid: Boolean = false,
+)
 
 internal data class RecipeParticleSample(
     val id: Long, val look: RecipeLook, val position: Vec3, val color: Color, val scale: Float,
@@ -76,7 +78,7 @@ internal class SyncedRecipe(recipe: ParticleRecipe, burst: Boolean, world: Parti
             if (member == null) {
                 val event = particle.event
                 val decal = event?.takeIf { it.decalRadius > 0.0 }?.let {
-                    RecipeDecal(it.position, it.normal, it.decalRadius, it.wrapDecal)
+                    RecipeDecal(it.position, it.normal, it.decalRadius, it.wrapDecal, it.liquid)
                 }
                 val initial = if (validPosition) position else Vec3.ZERO
                 val history = look.visual.trailTicks.takeIf { it > 0 }?.let { RibbonHistory(it, initial) }

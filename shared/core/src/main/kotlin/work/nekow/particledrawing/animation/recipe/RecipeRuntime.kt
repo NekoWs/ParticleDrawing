@@ -47,7 +47,7 @@ class RecipeRuntime(
         internal var initBindings: Map<String, Any?> = emptyMap()
         internal var letCache: RecipeExpressions.SampleLetCache? = null
         internal var numericSample: RecipeNumericProgram.Sample? = null
-        internal var triggered = 0
+        internal var triggered = 0L
         internal var previousWorldPosition: Vec3? = null
         internal var motionOverride: MotionOverride? = null
 
@@ -129,7 +129,7 @@ class RecipeRuntime(
         }
         val ordered = next.copy(state = recipe.state.keys.associateWith(next.state::getValue))
         val compiled = RecipeExpressions(ordered, preferFast)
-        if (next.emissions != recipe.emissions) for (particle in particles) particle.triggered = 0
+        if (next.emissions != recipe.emissions) for (particle in particles) particle.triggered = 0L
         if (recipe.spacing != ordered.spacing) {
             distance = distanceAdvance(ordered)
             previousOrigin = null
@@ -419,20 +419,23 @@ class RecipeRuntime(
         if (!listens[kind.ordinal]) return
         for ((index, rule) in recipe.emissions.withIndex()) {
             if (rule.event != kind || (rule.material != null && surface?.material != rule.material)) continue
-            if (rule.decalRadius > 0.0 && surface?.kind != RecipeCollision.SOLID) continue
-            val bit = 1 shl index
-            if (rule.once && particle.triggered and bit != 0) continue
+            if (rule.surface != null && rule.surface != surface?.kind) continue
+            val liquid = surface?.kind == RecipeCollision.LIQUID
+            if (rule.decalRadius > 0.0 && !liquid && surface?.kind != RecipeCollision.SOLID) continue
+            val bit = 1L shl index
+            if (rule.once && particle.triggered and bit != 0L) continue
             if (triggers.size < MAX_EVENTS_PER_TICK) {
                 val position = surface?.position ?: space.position(particle.x, particle.y, particle.z)
                 val r = particle.regs
                 val velocity = incoming ?: space.velocity(r[Reg.VX], r[Reg.VY], r[Reg.VZ])
                 if (!ParticleOutput.position(position) || !ParticleOutput.position(velocity)) continue
                 triggers += Trigger(rule, EventInput(
-                    position, velocity, surface?.normal ?: Vec3.ZERO, surface?.material, rule.decalRadius, rule.wrapDecal,
+                    position, velocity, surface?.normal ?: Vec3.ZERO, surface?.material, rule.decalRadius, rule.wrapDecal, liquid,
                 ))
                 particle.triggered = particle.triggered or bit
             }
             if (rule.removeParent) particle.alive = false
+            if (rule.stopPropagation) break
         }
     }
 

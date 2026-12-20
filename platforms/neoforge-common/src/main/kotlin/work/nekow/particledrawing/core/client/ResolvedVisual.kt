@@ -5,6 +5,7 @@ import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.light.LightShape
 import work.nekow.particledrawing.math.ResourceId
 
@@ -42,9 +43,11 @@ internal class ResolvedVisual(
     val trailStyle: ParticleTrailStyle = ParticleTrailStyle.DEFAULT,
     val throughBlocks: Boolean = false,
     val orderedAlpha: Boolean = false,
+    val velocityAxis: VelocityStretch.Axis = VelocityStretch.Axis.X,
 ) {
     val renderOptions = if (alignVelocity || softFade > 0.0 || trailTicks > 0)
-        ParticleRenderOptions(alignVelocity, stretch, softFade, trailTicks, trailSides, trailStyle) else ParticleRenderOptions.DEFAULT
+        ParticleRenderOptions(alignVelocity, stretch, softFade, trailTicks, trailSides, trailStyle, velocityAxis = velocityAxis)
+    else ParticleRenderOptions.DEFAULT
 
     companion object {
         /** 无外观规格：纯白方块、广告牌、无自转、原始光强、不独立投光。 */
@@ -83,6 +86,7 @@ internal class ResolvedVisual(
                 visual.trailStyle,
                 visual.throughBlocks,
                 visual.orderedAlpha,
+                visual.velocityAxis,
             )
         }
     }

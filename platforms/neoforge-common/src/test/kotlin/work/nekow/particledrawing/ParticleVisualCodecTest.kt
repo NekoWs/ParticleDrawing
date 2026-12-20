@@ -8,6 +8,7 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.api.ParticleTrailGeometry
 import work.nekow.particledrawing.api.ParticleTrailProfile
@@ -32,6 +33,19 @@ import kotlin.test.assertTrue
 class ParticleVisualCodecTest {
 
     private val seq = AtomicInteger()
+
+    @Test
+    fun velocityAxisIsOptionalAndSurvivesCodec() {
+        val defaultAxis = ParticleVisual().apply { alignVelocity = true; stretch = 2.0 }
+        val decodedDefault = assertNotNull(roundTrip(defaultAxis).visual)
+        assertEquals(VelocityStretch.Axis.X, decodedDefault.velocityAxis)
+        val vertical = ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 2.0)
+        val decoded = assertNotNull(roundTrip(vertical).visual)
+        assertTrue(decoded.alignVelocity)
+        assertEquals(2.0, decoded.stretch)
+        assertEquals(VelocityStretch.Axis.Y, decoded.velocityAxis)
+        assertNull(roundTrip(vertical.apply { alignVelocity = false }).visual)
+    }
 
     @Test
     fun orderedAlphaIsSynchronizedIndependentlyOfOtherFlags() {

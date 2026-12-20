@@ -60,6 +60,10 @@ internal class ParticleRenderEffects(
     var stretchFactor = 1f
         private set
 
+    /** 宽度的倍率；高度使用其倒数，保持四边形面积。 */
+    val widthStretchFactor: Float
+        get() = if (visual.velocityAxis == VelocityStretch.Axis.Y) 1f / stretchFactor else stretchFactor
+
     private var softAlpha = 1f
     private var softStart = 1f
     private var lastSampleTick = Long.MIN_VALUE
@@ -82,9 +86,9 @@ internal class ParticleRenderEffects(
         if (spin == null) return
         val speed = sqrt(dx * dx + dy * dy + dz * dz)
         stretchFactor = VelocityStretch.lengthFactor(speed, visual.stretch).toFloat()
-        if (!VelocityStretch.spinDegrees(dx, dy, dz, spin)) return
+        if (!VelocityStretch.spinDegrees(dx, dy, dz, spin, visual.velocityAxis)) return
         val rotation = motionRotation ?: Quaternionf().also { motionRotation = it }
-        rotation.rotationZYX(Math.toRadians(spin[2]).toFloat(), Math.toRadians(spin[1]).toFloat(), 0f)
+        rotation.rotationZYX(Math.toRadians(spin[2]).toFloat(), Math.toRadians(spin[1]).toFloat(), Math.toRadians(spin[0]).toFloat())
         hasMotionOrientation = true
     }
 

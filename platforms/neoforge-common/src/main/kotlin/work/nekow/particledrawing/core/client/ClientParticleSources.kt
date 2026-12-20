@@ -510,7 +510,8 @@ internal object ClientParticleSources {
                 val event = p.event
                 val position = Vec3(x, y, z)
                 val decal = if (event != null && event.decalRadius > 0.0) {
-                    ParticleModelRenderer.decal(position.toCore(), event.position, event.normal, event.decalRadius, event.wrapDecal)
+                    ParticleModelRenderer.decal(position.toCore(), event.position, event.normal,
+                        event.decalRadius, event.wrapDecal, event.liquid)
                 } else null
                 if (event != null && event.decalRadius > 0.0 && decal == null) {
                     p.alive = false

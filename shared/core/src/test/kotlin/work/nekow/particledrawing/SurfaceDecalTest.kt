@@ -10,6 +10,29 @@ import kotlin.test.assertTrue
 import kotlin.math.abs
 
 class SurfaceDecalTest {
+    @Test fun largeLiquidProjectionKeepsContinuousUvsAndDoesNotFillHoles() {
+        val grid = buildList {
+            for (z in -6..5) for (x in -12..11) {
+                add(WorldBounds(Vec3(x.toDouble(), -1.0, z.toDouble()), Vec3(x + 1.0, 0.0, z + 1.0)))
+            }
+        }
+        fun project(boxes: List<WorldBounds>) =
+            SurfaceDecal.project(Vec3.ZERO, Vec3(0.0, 1.0, 0.0), 12.0, boxes, mergeCoplanar = true)
+        val plane = project(grid.reversed()).single().vertices
+        assertEquals(setOf(0f, 1f), plane.map { it.u }.toSet())
+        assertEquals(setOf(0.25f, 0.75f), plane.map { it.v }.toSet())
+        val bank = grid.filterNot { it.low.x == 0.0 && it.low.z == 0.0 }
+        val cut = project(bank)
+        assertEquals(4, cut.size)
+        assertEquals(287.0, cut.sumOf { patch ->
+            val diagonal = patch.vertices[2].position.subtract(patch.vertices[0].position)
+            abs(diagonal.x * diagonal.z)
+        })
+        val step = project(bank + WorldBounds(Vec3(0.0, -1.0, 0.0), Vec3(1.0, -0.2, 1.0)))
+        assertEquals(5, step.size)
+        assertTrue(step.last().vertices.all { it.position.y < -0.19 })
+    }
+
     @Test fun `印记跨两级台阶保持连续 UV 并裁掉被遮挡的面`() {
         val upper = WorldBounds(Vec3(-1.0, -1.0, -1.0), Vec3(0.0, 0.0, 1.0))
         val lower = WorldBounds(Vec3(-0.5, -1.0, -1.0), Vec3(1.0, -0.25, 1.0))

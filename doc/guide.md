@@ -562,7 +562,7 @@ val cometAppearance = particleVisual {
 manager.create().position(p).visual(cometAppearance).lifetime(80).spawn()
 ```
 
-移动的粒子会保留最多 32 刻的尾迹。配置全量绘制距离 `particleLodDistance` 可减少远处实例的绘制量。
+`velocityStretch(0.8)` 把贴图的局部 X 轴对齐速度。若素材是竖向雨线，把这一行换成 `velocityStretch(VelocityStretch.Axis.Y, 0.8)`，再把 `worldSize` 的宽度设得比高度小。移动的粒子会保留最多 32 刻的尾迹。配置全量绘制距离 `particleLodDistance` 可减少远处实例的绘制量。
 
 ```kotlin
 // 柔边圆点 + 免光照 + 加法混合
@@ -893,6 +893,10 @@ trail.isActive()
 `[PD-perf] tick=…ms`。这两行能把「粒子太多」和「单刻求值太慢」区分开。
 
 ### 配方生命周期
+
+落雨时可让同一配方分别响应岸边和水面。将父配方的 `collision` 设为 `RecipeCollision.SOLID_AND_LIQUID`，接触规则用 `surface` 区分方块和液体。先写专用规则，命中后用 `stopPropagation = true` 跳过通用规则。用 `removeParent = true` 同时移除雨滴。见[涟漪配方](api-reference.md#在液面画涟漪)和[命令示例](particle-commands.md#在液面投影贴花)。
+
+出生透明度会与寿命曲线相乘。如果曲线已经包含目标透明度，使用 `recipe.withAbsoluteAlpha(curves)` 返回的新配方，避免重复衰减。
 
 `ParticleSources.start` 启动客户端模拟。需要让晚进服的玩家看到已经发生的碰撞和仍在播放的尾迹时，调用
 `ParticleSources.startSynced(level, recipe, anchor)`。单轮播放传入 `burst = true`。服务端按同一套配方规则推进，

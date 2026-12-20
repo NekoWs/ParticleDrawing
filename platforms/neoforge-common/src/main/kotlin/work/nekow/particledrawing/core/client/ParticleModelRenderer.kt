@@ -189,13 +189,21 @@ internal object ParticleModelRenderer {
             face(0, 1, 5, 4, bottomLeft) + face(3, 7, 6, 2, topLeft)
     }
 
-    fun decal(position: Vec3, hit: Vec3, normal: Vec3, radius: Double, wrap: Boolean): Model? {
+    fun decal(position: Vec3, hit: Vec3, normal: Vec3, radius: Double, wrap: Boolean, liquid: Boolean): Model? {
         val range = radius + SurfaceDecal.DEPTH
-        val origin = if (wrap) hit else position
-        val box = WorldBounds(origin.add(-range, -range, -range), origin.add(range, range, range))
-        val shapes = ClientParticleWorld.blockShapes(box)
-        val patches = if (wrap) SurfaceDecalWrap.project(origin, normal, radius, shapes, position)
-            else SurfaceDecal.project(position, normal, radius, shapes)
+        // 包裹需要比较所有相邻面。大范围液体用平面投影，避免整片水体参与两两遮挡检查。
+        val fold = wrap && (!liquid || radius <= 4.0)
+        val origin = if (fold) hit else position
+        // 液体形状在一个方块内，正交贴花只查询命中平面附近的薄层。
+        val depth = if (liquid && !fold) minOf(range, SurfaceDecal.DEPTH + 1.0) else range
+        val x = if (normal.x == 0.0) range else depth
+        val y = if (normal.y == 0.0) range else depth
+        val z = if (normal.z == 0.0) range else depth
+        val box = WorldBounds(origin.add(-x, -y, -z), origin.add(x, y, z))
+        val shapes = if (liquid) ClientParticleWorld.liquidShapes(box, hit, normal) else ClientParticleWorld.blockShapes(box)
+        val patches = if (fold && (!liquid || shapes.size <= SurfaceDecal.MAX_PATCHES * 4))
+            SurfaceDecalWrap.project(origin, normal, radius, shapes, position)
+            else SurfaceDecal.project(position, normal, radius, shapes, mergeCoplanar = liquid)
         return if (patches.isEmpty()) null else Model(emptyList(), patches)
     }
 

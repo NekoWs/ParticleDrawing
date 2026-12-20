@@ -145,6 +145,37 @@
 
 发射器命令的 `both` 将同一公式写入配方的 `birth` 和 `motion`。命令模板的参数与 `all` 采样数量在构建配方时解析。 [命令写法](particle-commands.md#发射器与模板)
 
+### 在液面画涟漪
+
+假设 `rain` 是雨滴配方，`ripple` 和 `splash` 是两个子配方。先匹配水面，剩余接触再交给溅射规则。
+
+```kotlin
+import work.nekow.particledrawing.api.*
+import work.nekow.particledrawing.animation.recipe.RecipeCollision
+import work.nekow.particledrawing.math.ResourceId
+
+fun rainContacts(rain: ParticleRecipe, ripple: ParticleRecipe, splash: ParticleRecipe): ParticleRecipe {
+    val water = RecipeEmission(
+        ParticleEvent.CONTACT, ripple, surface = RecipeCollision.LIQUID,
+        decalRadius = 0.75, removeParent = true, stopPropagation = true
+    ).forMaterials(ResourceId.parse("minecraft:water"), ResourceId.parse("minecraft:flowing_water"))
+    return rain.copy(
+        collision = RecipeCollision.SOLID_AND_LIQUID,
+        emissions = water + RecipeEmission(ParticleEvent.CONTACT, splash, removeParent = true)
+    )
+}
+```
+
+- 父配方的 `collision` 决定检测哪些碰撞。`surface` 按实际命中类型筛选，接受 `SOLID`、`LIQUID` 或 `ENTITY`，省略时全部匹配。`material` 精确匹配注册名。要包含静止与流动岩浆，可用 `forMaterials` 同时传入 `minecraft:lava` 和 `minecraft:flowing_lava`。在 26.4，静止和流动共用 `minecraft:water` 或 `minecraft:lava`，上述多版本写法仍可用。
+- 规则按声明顺序执行。`removeParent` 只决定是否移除父粒子。默认继续匹配，便于在同一次接触叠加多个效果。`stopPropagation = true` 命中后跳过当前接触剩下的规则，死亡事件仍独立执行。
+- `decalRadius` 大于 0 时，贴花沿命中法线投影到方块或液体表面。旧配方如果只想给方块贴花，请加 `surface = RecipeCollision.SOLID`。实体不能贴花。液体投影使用客户端已加载的流体形状，避开含水方块的实体部分。单次投影最多生成 64 个面片，大面积平面投影会先合并连续的同高度区域。`wrapDecal` 开启包裹时，液面半径超过 4 格或候选包围盒超过 256 个会改用平面投影。
+
+### 速度拉伸与透明度
+
+开启速度对齐后，横向长条贴图默认沿局部 X 轴对齐并拉伸宽度。纵向长条可用 `ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 0.6)` 沿高度拉伸。构建器也支持同一重载。代码动画中的粒子和函数对象使用 `ParticleRenderOptions(alignVelocity = true, velocityAxis = VelocityStretch.Axis.Y)`。强度为 0 时只对齐方向。
+
+寿命曲线默认乘以基础值。例如出生透明度和当前曲线值都是 0.5 时，结果为 0.25。用 `recipe.withAbsoluteAlpha(curves)` 可让曲线直接指定透明度。它返回新配方，将出生的 `color.a` 设为 1，替换传入的曲线通道，保留其他通道。`curves` 必须包含 `ALPHA`。显式的 `color.a` 优先于组合颜色中的 alpha，后续运动公式仍可改写基础透明度。
+
 ### 配方和发射器签名
 
 | 调用 | 参数与返回值 |

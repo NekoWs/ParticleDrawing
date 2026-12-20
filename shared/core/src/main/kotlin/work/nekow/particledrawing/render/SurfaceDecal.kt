@@ -34,7 +34,9 @@ internal object SurfaceDecal {
 
     private data class Face(val rectangle: Rectangle, val offset: Double)
 
-    fun project(origin: Vec3, normal: Vec3, radius: Double, shapes: List<WorldBounds>): List<Patch> {
+    fun project(
+        origin: Vec3, normal: Vec3, radius: Double, shapes: List<WorldBounds>, mergeCoplanar: Boolean = false,
+    ): List<Patch> {
         val axisX = if (normal.x == 0.0) Vec3(1.0, 0.0, 0.0) else Vec3(0.0, 1.0, 0.0)
         val axisY = normal.cross(axisX)
         if (axisY.lengthSqr() != 1.0 || normal.lengthSqr() != 1.0) return emptyList()
@@ -49,11 +51,16 @@ internal object SurfaceDecal {
             val y0 = maxOf(-radius, minOf(low.dot(axisY), high.dot(axisY)))
             val y1 = minOf(radius, maxOf(low.dot(axisY), high.dot(axisY)))
             if (x0 >= x1 || y0 >= y1) null else Face(Rectangle(x0, y0, x1, y1), plane)
-        }.sortedByDescending(Face::offset)
+        }
+        // 水面通常每格一个形状。在面片预算生效前合并同一高度、共享完整边的矩形。
+        // 两轮各在输出时交换坐标轴，分别拼接行和列，最终 UV 坐标系不变。
+        val ordered = if (mergeCoplanar && faces.size > MAX_PATCHES) {
+            mergeRows(mergeRows(faces))
+        } else faces.sortedByDescending(Face::offset)
 
         val covered = arrayListOf<Rectangle>()
         val patches = arrayListOf<Patch>()
-        for ((rectangle, depth) in faces) {
+        for ((rectangle, depth) in ordered) {
             var remaining = listOf(rectangle)
             for (occupied in covered) {
                 remaining = remaining.flatMap { it.subtract(occupied) }
@@ -66,6 +73,25 @@ internal object SurfaceDecal {
             }
         }
         return patches
+    }
+
+    private fun mergeRows(faces: List<Face>): List<Face> {
+        val ordered = faces.sortedWith(compareByDescending<Face> { it.offset }
+            .thenBy { it.rectangle.y0 }.thenBy { it.rectangle.y1 }.thenBy { it.rectangle.x0 })
+        val result = arrayListOf<Face>()
+        var i = 0
+        while (i < ordered.size) {
+            val (row, depth) = ordered[i++]
+            var end = row.x1
+            while (i < ordered.size) {
+                val (next, nextDepth) = ordered[i]
+                if (nextDepth != depth || next.y0 != row.y0 || next.y1 != row.y1 || next.x0 != end) break
+                end = next.x1
+                i++
+            }
+            result += Face(Rectangle(row.y0, row.x0, row.y1, end), depth)
+        }
+        return result
     }
 
     internal fun patch(rect: Rectangle, center: Vec3, axisX: Vec3, axisY: Vec3, radius: Double): Patch {

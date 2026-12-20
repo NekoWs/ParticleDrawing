@@ -76,6 +76,12 @@ Nostalgia、Kappa 和 Chocapic13 在低内部分辨率下保留了裁剪后的�
 `[debug].forceLegacyPipelines` 用于对照测试旧绘制路径。加色、场景材质和地形动态照明仍可
 分别通过 `customAdditivePipeline`、`sceneMaterials` 和 `terrainDynamicLights` 单独控制。
 
+## 接触贴花
+
+贴花按客户端已加载的方块或流体形状投影。光影包额外生成的水波高度不参与碰撞。每次投影最多 64 个面片，平面液体投影优先合并相邻的同高度区域。液体包裹半径超过 4 格或候选包围盒超过 256 个时改用平面投影。
+
+旧配方开启了混合碰撞并且只想在岸边贴花时，需要为接触规则指定 `surface = RecipeCollision.SOLID`。参见[按接触类型分配子效果](api-reference.md#在液面画涟漪)。
+
 ## 方块表面软化
 
 `soft` 沿世界坐标六轴查询方块碰撞面，并按距离调整整颗粒子的透明度。

@@ -3,6 +3,7 @@ package work.nekow.particledrawing
 import work.nekow.particledrawing.math.Vec3
 import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.api.particleVisual
 import work.nekow.particledrawing.animation.UvData
 import work.nekow.particledrawing.util.VisualMath
@@ -16,6 +17,25 @@ import kotlin.test.assertTrue
  * 逐粒子外观规格：贴图/UV 解析、各向异性（含世界格口径）、朝向、复制语义。
  */
 class ParticleVisualTest {
+
+    @Test
+    fun `速度拉丝轴默认 X 且显式 Y 随视觉副本和构建器保留`() {
+        assertEquals(VelocityStretch.Axis.X, ParticleVisual().velocityAxis)
+        val visual = ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 2.0)
+        val copy = visual.copy()
+        assertTrue(copy.alignVelocity)
+        assertEquals(2.0, copy.stretch)
+        assertEquals(VelocityStretch.Axis.Y, copy.velocityAxis)
+        assertFalse(copy.isPristine())
+        assertEquals(VelocityStretch.Axis.Y, particleVisual { velocityStretch(VelocityStretch.Axis.Y, 0.0) }.velocityAxis)
+        assertEquals(VelocityStretch.Axis.X, particleVisual { velocityStretch(1.0) }.velocityAxis)
+        assertEquals(VelocityStretch.Axis.Y, particleVisual {
+            velocityAxis = VelocityStretch.Axis.Y
+            velocityStretch(1.0)
+        }.velocityAxis)
+        copy.alignVelocity = false
+        assertTrue(copy.isPristine())
+    }
 
     @Test
     fun orderedAlphaIsOptInAndSurvivesCopy() {

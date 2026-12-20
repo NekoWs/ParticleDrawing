@@ -325,7 +325,8 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
                 val v = g.runner.evalAny(ctx)
                 val color = g.names[0] == "color.r"
                 if (color && g.names.size == 3) {
-                    requireLocalized(v is Vec3) { translation("error.command.v2.color_range") }
+                    // An explicit color.a takes precedence over the vector's fourth component.
+                    requireLocalized(v is Vec3 || v is Vec4 || v is ColorVal) { translation("error.command.v2.color_range") }
                 }
                 val count = if (color && v is Vec3) 3 else g.names.size
                 for (k in 0 until count) {

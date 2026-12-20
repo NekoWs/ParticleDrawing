@@ -81,6 +81,26 @@ fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
 
 Java 同样可以调用 `ClientParticles.of(level)` 并传给 `Draw.circle`。NeoForge 的纯客户端模组可将依赖声明中的 `side` 设为 `"CLIENT"`。Fabric 的纯客户端模组可将自身 `environment` 设为 `"client"`。
 
+## 让同一颗雨滴按落点播放效果
+
+在开启方块和液体碰撞的配方中，把涟漪放在通用溅射规则前面。下面的 `ripple` 和 `splash` 都是子配方。
+
+```kotlin
+val water = RecipeEmission(
+    ParticleEvent.CONTACT, ripple, surface = RecipeCollision.LIQUID,
+    decalRadius = 0.75, removeParent = true, stopPropagation = true
+).forMaterials(ResourceId.parse("minecraft:water"), ResourceId.parse("minecraft:flowing_water"))
+
+val rain = base.copy(
+    collision = RecipeCollision.SOLID_AND_LIQUID,
+    emissions = water + RecipeEmission(ParticleEvent.CONTACT, splash, removeParent = true)
+)
+```
+
+`removeParent` 只负责移除父粒子。`stopPropagation` 才会跳过同一次接触的后续规则。贴花默认可以落在方块和液体上，用 `surface` 限定类型。[完整示例及导入](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md#在液面画涟漪)
+
+竖向雨线贴图可用 `ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 0.6)`。默认沿 X 轴拉伸横向贴图。寿命曲线默认乘以出生透明度，`rain.withAbsoluteAlpha(curves)` 返回出生透明度为 1 的新配方，让曲线直接给出透明度。
+
 ## 内嵌库模式
 
 NeoForge Jar-in-Jar 或 Fabric Loom `include` 加载内嵌构建时自动进入库模式。粒子 API、网络、渲染和运行时事件仍可用。聊天命令、客户端命令补全、动画目录自动同步和区块放置函数标签由独立加载的构建提供。服务端 API 播放仍按需发送动画数据。继续查看[粒子与组](groups.md)和[代码动画](effects.md)。

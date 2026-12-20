@@ -24,7 +24,8 @@ class ParticleRecipeStateCodecTest {
         val trail = List(ParticleVisual.MAX_TRAIL_TICKS + 1) { Vec3(it / 3.0, it.toDouble(), -300.0) }
         val decal = RecipeDecal(trail.first(), Vec3(0.0, 1.0, 0.0), 0.75, true)
         val rows = List(SyncedRecipe.MAX_PARTICLES) {
-            RecipeStateRow(it.toLong(), 7, trail.last(), Color.ORANGE, 0.75f, 38, 51, true, 12, decal, trail)
+            RecipeStateRow(it.toLong(), 7, trail.last(), Color.ORANGE, 0.75f, 38, 51, true, 12,
+                decal.copy(liquid = it % 2 == 0), trail)
         }
         for (rs in listOf(rows, rows.map { it.copy(history = emptyList()) })) {
             val original = ParticleRecipeStatePayload(id, Content.Frame(100L, rs))

@@ -5,6 +5,8 @@ import net.minecraft.world.phys.Vec3
 import net.minecraft.world.phys.shapes.Shapes
 import org.joml.Vector3f
 import work.nekow.particledrawing.api.ParticleRenderOptions
+import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.api.ParticleTrailStyle
 import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.animation.ParticleUvRegion
@@ -13,6 +15,8 @@ import work.nekow.particledrawing.api.ParticleTriangle
 import work.nekow.particledrawing.core.client.ClientParticleWorld
 import work.nekow.particledrawing.core.client.ParticleInstanceGeometry
 import work.nekow.particledrawing.core.client.ParticleRenderEffects
+import work.nekow.particledrawing.core.client.AppearanceBlend
+import work.nekow.particledrawing.core.client.ResolvedVisual
 import work.nekow.particledrawing.api.ParticleMeshUv
 import work.nekow.particledrawing.api.ParticleUvGrid
 import work.nekow.particledrawing.core.client.ParticleModelRenderer
@@ -119,6 +123,31 @@ class PlatformParticleRenderEffectsTest {
     }
 
     @Test
+    fun `竖纹理使用局部 Y 定向并拉长高边且保留面积`() {
+        val visual = ResolvedVisual.of(ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 1.0), 1f)
+        val effects = ParticleRenderEffects(visual.renderOptions, Vec3.ZERO)
+        val blend = AppearanceBlend().apply { initialize(1f, 1f, 1f, 1f, 0.5f, 2f) }
+        effects.syncPosition(0.0, 0.0, 0.0, 0.0, 0.0, 2.0, snap = false)
+        assertEquals(3f, effects.stretchFactor)
+        val axis = assertNotNull(effects.orientation()).transform(Vector3f(0f, 1f, 0f))
+        assertEquals(0f, axis.x, 1e-6f)
+        assertEquals(0f, axis.y, 1e-6f)
+        assertEquals(1f, axis.z, 1e-6f)
+        val width = blend.widthAt(1f, effects.widthStretchFactor)
+        val height = blend.heightAt(1f, effects.widthStretchFactor)
+        assertEquals(0.5f / 3f, width, 1e-6f)
+        assertEquals(6f, height, 1e-6f)
+        assertEquals(1f, width * height, 1e-6f)
+        // Same-tick displacement returning to the origin drops stretch and preserves orientation.
+        effects.syncPosition(0.0, 0.0, 2.0, 0.0, 0.0, 0.0, snap = false)
+        assertEquals(1f, effects.widthStretchFactor)
+        assertEquals(axis, assertNotNull(effects.orientation()).transform(Vector3f(0f, 1f, 0f)))
+        effects.syncPosition(0.0, 0.0, 0.0, 9.0, 0.0, 0.0, snap = true)
+        assertNull(effects.orientation())
+        assertEquals(1f, effects.widthStretchFactor)
+    }
+
+    @Test
     fun `实际台阶只挡下半格且包括线段端点`() {
         val slab = Shapes.box(0.0, 0.0, 0.0, 1.0, 0.5, 1.0)
         fun sweep(from: CoreVec3, to: CoreVec3) = ClientParticleWorld.trace(from, to) {
@@ -147,6 +176,23 @@ class PlatformParticleRenderEffectsTest {
         assertEquals(BlockPos.ZERO, block)
         assertEquals(CoreVec3(1.0, 0.5, 0.5), hit.position)
         assertEquals(CoreVec3(1.2, 0.75, 0.5), hit.center)
+    }
+
+    @Test
+    fun liquidSweepKeepsTheHitCellAtShorelineEdges() {
+        val fluid = Shapes.box(0.0, 0.0, 0.0, 1.0, 0.875, 1.0)
+        for (x in listOf(-4, -1, 0, 3)) {
+            val block = BlockPos(x, 0, 0)
+            val start = CoreVec3(x + 1.1, 2.0, 0.5)
+            val end = CoreVec3(x + 1.1, 0.0, 0.5)
+            val (cell, hit) = assertNotNull(ClientParticleWorld.traceExpanded(start, end, 0.2) {
+                if (it == block) fluid else Shapes.empty()
+            })
+            val point = ClientParticleWorld.liquidContact(hit.position, hit.normal, cell)
+            assertEquals(block, BlockPos.containing(point.x, point.y, point.z))
+            assertEquals(x + 1.0, point.x, 1e-9)
+            assertEquals(0.875, point.y)
+        }
     }
 
     @Test

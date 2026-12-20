@@ -324,6 +324,17 @@ pdraw particle emitter falling_dot at ~ ~2 ~ sample count 1 spawn set velocity v
 
 `start synced` 和 `burst synced` 在服务端模拟，适合需要向玩家同步同一段世界输入与状态的效果。每个同步实例沿用同步配方的约束，每个同步源的 `rate` 和 `max` 最多 256，全服最多同时运行 8192 个同步源。
 
+### 在液面投影贴花
+
+在创造模式下悬停于水面上方一格，依次执行下面两条命令。第一条保存淡蓝色贴花，第二条从玩家头顶发射一颗粒子。粒子落在液面时会在接触处画出半径 0.4 格的光斑，落在岸上时不会生成贴花。
+
+```mcfunction
+pdraw particle emitter mark sample count 1 look style soft_dot color aqua glow additive life 16
+pdraw particle emitter drop at ~ ~3 ~ sample count 1 spawn set velocity vec3(0,-0.38,0) life 30 collide both with on contact mark surface liquid decal 0.4 remove_parent stop_propagation burst
+```
+
+`collide both` 检测方块和液体，`surface liquid` 让这条规则只响应液体。`remove_parent` 移除雨滴。`stop_propagation` 让这次接触跳过后面的规则。如果还要叠加溅射，可以省略它。要区分水和岩浆，见[接触规则和材质匹配](command-v2-design.md#71-配方配置和原地修改)。
+
 ### 读取场景的粒子外观
 
 `look depth_fade <0..16>` 按深度距离淡出。`look distortion <0..32>` 在支持的平台使用场景折射。`look soft <0..4>` 按附近方块表面淡出。各平台限制见 [已知限制](known-issues.md)。

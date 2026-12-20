@@ -9,6 +9,7 @@ import work.nekow.particledrawing.api.*
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.client.ClientParticleEngine
 import work.nekow.particledrawing.core.client.TextureCache
+import work.nekow.particledrawing.core.network.ProgramCompletePayload
 import work.nekow.particledrawing.platform.LoaderPlatform
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
@@ -18,8 +19,9 @@ import javax.imageio.ImageIO
 
 /** Runs after the real client tick, using the same API as a consuming mod. */
 internal object LocalDrawingSmokeTest {
-    private val integrated = System.getProperty("pd.clientSelfTest") == "server"
-    private val changeLevel = System.getProperty("pd.clientSelfTest") == "transition"
+    private val mode = System.getProperty("pd.clientSelfTest")
+    private val integrated = mode == "server"
+    private val changeLevel = mode == "transition"
     private var lastTick = -1L
     private var age = -8
     private lateinit var manager: ParticleManager
@@ -55,6 +57,7 @@ internal object LocalDrawingSmokeTest {
         if (age > 80) return verifyLevelChange(level)
         LocalAnimationSmoke.tick(level, age)
         LocalRecipeSmoke.tick(level, age)
+        if (integrated) LocalLiquidSmoke.tick(level, age)
         if (age == 0) start(level)
         LocalIsolationSmoke.tick(level, age, origin)
         when (age) {
@@ -152,6 +155,10 @@ internal object LocalDrawingSmokeTest {
         origin = player.position().add(0.0, 2.0, 1.0)
         manager = ClientParticles.of(level, "pd_smoke", ParticleBudget(400, 1, 8))
         check(manager.isLocal && manager.world === level)
+        val negotiated = LoaderPlatform.canSendToServer(ProgramCompletePayload(UUID(0, 0)))
+        check(negotiated == (integrated || mode == "dedicated")) {
+            "Unexpected ParticleDrawing play channel in $mode (negotiated=$negotiated)"
+        }
         check(runCatching { ParticleManager.of(level) }.isFailure)
         check(runCatching { manager.getEngine() }.isFailure)
         val unscoped = ClientParticles.of(level)

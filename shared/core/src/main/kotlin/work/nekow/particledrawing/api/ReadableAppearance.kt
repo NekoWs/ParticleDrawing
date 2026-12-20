@@ -88,6 +88,7 @@ class ParticleVisualBuilder {
     var spin: Angle = Angle.radians(0.0)
     var spinLocal: Boolean = true
     var alignVelocity: Boolean = false
+    var velocityAxis: VelocityStretch.Axis = VelocityStretch.Axis.X
     var stretch: Double = 0.6
     var softFade: Length = Length.blocks(0.0)
     var sceneMaterial: ParticleSceneMaterial = ParticleSceneMaterial.NONE
@@ -97,7 +98,12 @@ class ParticleVisualBuilder {
     var model: ResourceId? = null
 
     fun velocityStretch(gain: Double): ParticleVisualBuilder {
+        return velocityStretch(velocityAxis, gain)
+    }
+
+    fun velocityStretch(axis: VelocityStretch.Axis, gain: Double): ParticleVisualBuilder {
         alignVelocity = true
+        velocityAxis = axis
         stretch = gain
         return this
     }
@@ -205,6 +211,7 @@ class ParticleVisualBuilder {
         visual.spinZDeg = Math.toDegrees(spin.radians)
         visual.spinLocal = spinLocal
         visual.alignVelocity = alignVelocity
+        visual.velocityAxis = velocityAxis
         visual.stretch = stretch
         visual.softFade = softFade.requireNonNegative(translation("field.length").resolve()).blocks
         visual.sceneMaterial = sceneMaterial

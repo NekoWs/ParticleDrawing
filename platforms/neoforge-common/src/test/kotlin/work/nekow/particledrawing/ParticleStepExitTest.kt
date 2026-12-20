@@ -7,6 +7,7 @@ import work.nekow.particledrawing.api.ParticleCurve
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleRenderOptions
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.VelocityStretch
 import work.nekow.particledrawing.core.client.AppearanceBlend
 import work.nekow.particledrawing.core.client.ClientExitWatches
 import work.nekow.particledrawing.core.client.ParticleRenderEffects
@@ -29,6 +30,29 @@ class ParticleStepExitTest {
     private val watches = ClientExitWatches(members::get, { rp, ticks, ease ->
         rp.startExitFade(size(rp), 0f, 0f, 1f, ticks, ease)
     }) { token, version -> reports.add(token to version) }
+
+    @Test
+    fun `Y stretch preserves captured width and height during exit`() {
+        val rp = member()
+        val blend = AppearanceBlend().apply { initialize(1f, 1f, 1f, 1f, 0.5f, 2f) }
+        val effects = ParticleRenderEffects(ParticleRenderOptions(alignVelocity = true, stretch = 1.0,
+            velocityAxis = VelocityStretch.Axis.Y), Vec3.ZERO)
+        fun width(f: Float) = blend.widthAt(f, effects.widthStretchFactor, rp.exitFade)
+        fun height(f: Float) = blend.heightAt(f, effects.widthStretchFactor, rp.exitFade)
+        effects.syncPosition(0.0, 0.0, 0.0, 0.0, 2.0, 0.0, snap = false)
+        val capturedW = width(1f)
+        val capturedH = height(1f)
+        assertEquals(0.5f / 3f, capturedW, 1e-6f)
+        assertEquals(6f, capturedH, 1e-6f)
+        rp.startExitFade(size(rp), capturedW, capturedH, 1f, 4, EasingType.LINEAR)
+        effects.syncPosition(0.0, 2.0, 0.0, 9.0, 2.0, 0.0, snap = true)
+        assertEquals(1f, effects.widthStretchFactor)
+        assertEquals(capturedW, width(1f))
+        assertEquals(capturedH, height(1f))
+        rp.advanceEngine()
+        assertEquals(capturedW * 0.875f, width(0.5f), 1e-6f)
+        assertEquals(capturedH * 0.875f, height(0.5f), 1e-6f)
+    }
 
     private fun member(onlyLight: Boolean = false): RenderParticle {
         val curve = ParticleLifeCurve.of(ParticleCurve.light(CurveKey.at(0f, 0.5f)))

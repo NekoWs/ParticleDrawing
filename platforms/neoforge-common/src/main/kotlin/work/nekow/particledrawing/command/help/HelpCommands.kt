@@ -55,6 +55,7 @@ internal object HelpCommands {
             HelpParam("let / both", "command.help.cmd.emitter.assignments"),
             HelpParam("formula", "command.help.formula_functions"),
             HelpParam("look", "command.help.cmd.emitter.p5"),
+            HelpParam("with on contact", "command.help.cmd.emitter.contact"),
             HelpParam("list / inspect / edit / apply / remove_selected", "command.help.cmd.emitter.operations"),
             HelpParam("motion", "command.help.cmd.emitter.motion"),
         )),

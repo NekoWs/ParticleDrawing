@@ -593,14 +593,17 @@ with probe clear
 
 with on birth <子配方>
 with on death <子配方>
-with on contact <子配方> [material <资源 ID>]
-                         [decal <半径> [wrap]] [repeat|remove_parent]
+with on contact <子配方> [surface solid|liquid|entity] [material <资源 ID>]
+                         [decal <半径> [wrap]] [repeat|remove_parent] [stop_propagation]
 with on clear
 ```
 
 - `apply` 与 `remove_selected` 的条件在粒子当前状态上求值。`with change` 和出生输出使用同一属性集合。已有实例的变量和状态保留各自的更新规则。改变状态初值用在新出生的粒子上，已有粒子继续使用自己的状态。
 - 探测使用 `ParticleProbe` 的范围、材质及数量校验，碰撞模式不能用 `none`。每个配方最多 64 组，索引从 0 开始。`set` 只允许替换已有索引。`remove` 和 `clear` 后按剩余各组顺序重新编号，引用缺失探测字段的配方校验失败。旧版设置首组的用法在空列表用 `add`，已有首组用 `set 0`。
 - 事件使用同维度已定义的子配方，在准备时冻结其采样和配方快照。每个配方最多 64 条事件规则，每个子配方最多 1024 个样本。子配方后续覆盖不影响已保存的事件定义。禁止自引用，子配方不得嵌套事件或子发射。碰撞事件默认单次触发，`repeat` 开启重复。`on clear` 清空原规则。
+
+- `surface` 只筛选已检测到的接触，父配方需要开启对应碰撞。`decal` 在方块或液体表面投影贴花，不能配合 `surface entity`。在 26.3 及更早的目标上，同时覆盖静止和流动的水需要分别写 `surface liquid material minecraft:water` 和 `surface liquid material minecraft:flowing_water` 两条规则。在 26.4，两种状态都匹配 `minecraft:water`。
+- `remove_parent` 移除父粒子，后面的规则仍可响应同一次接触。命中后只想播放当前效果时，在规则末尾追加 `stop_propagation`。死亡事件单独处理。
 
 ### 7.2 已有组
 

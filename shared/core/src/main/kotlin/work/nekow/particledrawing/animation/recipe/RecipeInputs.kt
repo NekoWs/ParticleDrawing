@@ -13,6 +13,7 @@ internal data class EventInput(
     val material: ResourceId? = null,
     val decalRadius: Double = 0.0,
     val wrapDecal: Boolean = false,
+    val liquid: Boolean = false,
 )
 
 internal enum class RecipeInput(val key: String, val worldField: ParticleWorldField? = null) {

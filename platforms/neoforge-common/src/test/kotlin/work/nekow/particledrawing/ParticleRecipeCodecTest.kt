@@ -15,6 +15,19 @@ import java.util.UUID
 import kotlin.test.*
 
 class ParticleRecipeCodecTest {
+    @Test fun velocityStretchYRoundTripsForInstancedRecipe() {
+        val recipe = ParticleRecipe(ParticleSampling.countSequence(1),
+            visual = ParticleVisual().velocityStretch(VelocityStretch.Axis.Y, 1.5))
+        val original = ParticleRecipePayload(UUID.randomUUID(), RecipeOperation.START, recipe,
+            RecipeAnchor(CoreVec3.ZERO), mode = ParticleRecipeMode.INSTANCED)
+        val decoded = roundTrip(original)
+        val visual = assertNotNull(decoded.recipe).visual
+        assertEquals(ParticleRecipeMode.INSTANCED, decoded.mode)
+        assertTrue(visual.alignVelocity)
+        assertEquals(VelocityStretch.Axis.Y, visual.velocityAxis)
+        assertEquals(1.5, visual.stretch)
+    }
+
     @Test fun replacementStartRoundTripsItsTargetOrderAndPredicate() {
         val targets = List(3) { UUID.randomUUID() }
         val recipe = ParticleRecipe(ParticleSampling.countSequence(2), rate = 2, maxAlive = 2, emitUntilTick = 1)
@@ -332,7 +345,8 @@ class ParticleRecipeCodecTest {
         val seeds = ParticleSampling.count(3).map { it.copy(normal = CoreVec3(0.0, 1.0, 0.0), meshUv = ParticleMeshUv(0.2, 0.65)) }
         val child = ParticleRecipe(seeds, lifetime = 13, birth = mapOf("velocity.y" to "event.normal.y * abs(event.velocity.y)"))
         val rule = RecipeEmission(ParticleEvent.CONTACT, child, ResourceId.parse("minecraft:iron_block"),
-            removeParent = true, decalRadius = 0.5, wrapDecal = true)
+            removeParent = true, decalRadius = 0.5, wrapDecal = true,
+            stopPropagation = true, surface = RecipeCollision.SOLID)
         val source = ParticleRecipe(
             seeds, collision = RecipeCollision.ALL, collisionHalfSize = 0.5, collisionSteps = 3,
             emissions = listOf(rule), spacing = 1.25, entityQuery = ParticleEntityQuery(6.0, ResourceId.parse("minecraft:bee")),
@@ -357,6 +371,8 @@ class ParticleRecipeCodecTest {
         assertEquals(rule.event, decoded.event)
         assertTrue(decoded.removeParent)
         assertEquals(0.5, decoded.decalRadius)
+        assertEquals(RecipeCollision.SOLID, decoded.surface)
+        assertTrue(decoded.stopPropagation)
         assertTrue(decoded.wrapDecal)
         assertEquals(child.birth, decoded.child.birth)
         assertEquals(child.seeds, decoded.child.seeds)

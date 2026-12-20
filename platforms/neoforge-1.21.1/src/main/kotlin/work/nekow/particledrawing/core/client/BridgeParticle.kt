@@ -382,10 +382,10 @@ class BridgeParticle(
 
     fun sampledAlpha(partialTick: Float): Float = blend.alphaAt(frameFactor(partialTick))
     fun sampledWidth(partialTick: Float): Float =
-        blend.widthAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
+        blend.widthAt(frameFactor(partialTick), effects?.widthStretchFactor ?: 1f, textureClock?.exitFade)
 
     fun sampledHeight(partialTick: Float): Float =
-        blend.heightAt(frameFactor(partialTick), effects?.stretchFactor ?: 1f, textureClock?.exitFade)
+        blend.heightAt(frameFactor(partialTick), effects?.widthStretchFactor ?: 1f, textureClock?.exitFade)
 
     override fun getQuadSize(partialTick: Float): Float = sampledHeight(partialTick)
 
