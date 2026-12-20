@@ -3,7 +3,7 @@
   "id": "${mod_id}",
   "version": "${mod_version}",
   "name": "${mod_name}",
-  "description": "A server-authoritative particle effects library.",
+  "description": "A particle effects library for local rendering and server-synchronized effects.",
   "license": "${mod_license}",
   "icon": "icon.png",
   "environment": "*",

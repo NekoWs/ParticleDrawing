@@ -111,6 +111,9 @@ sourceSets.main {
     if (project.hasProperty('pdClientSelfTest')) {
         kotlin.srcDir(new File(repositoryRoot, 'platforms/neoforge-common/src/clientTest/kotlin'))
         kotlin.srcDir(file('src/clientTest/kotlin'))
+        // Switching Minecraft versions reuses the same Gradle task history. Keep
+        // the test entrypoint and both fixtures out of the normal resource tree.
+        output.resourcesDir = layout.buildDirectory.dir('clientSelfTest/resources').get().asFile
     }
     java.setSrcDirs(sourceRoots.java.collect { it.toFile() })
     java.exclude { element -> excludedSource(element.file, 'java') }
@@ -132,7 +135,8 @@ sourceSets.test.kotlin {
 }
 
 tasks.named('jar') {
-    exclude 'work/nekow/particledrawing/clienttest/**'
+    exclude 'work/nekow/particledrawing/clienttest/**', 'editor-fixture/**',
+            'assets/particledrawing/particle_keyframes/local_smoke.pdg.gz'
     if (project.hasProperty('pdClientSelfTest')) {
         // Test runs use temporary client entrypoint metadata, never publish it.
         doFirst { throw new GradleException('Remove -PpdClientSelfTest before building a distribution jar.') }
@@ -281,6 +285,12 @@ tasks.register('verifyFabricJar') {
                 if (zip.getEntry(path) == null) throw new GradleException("Missing $path in ${archive.name}")
             }
             def metadata = new groovy.json.JsonSlurper().parse(zip.getInputStream(zip.getEntry('fabric.mod.json')))
+            if (metadata.entrypoints.client.any { it.toString().contains('.clienttest.') } ||
+                zip.entries().any { it.name.startsWith('work/nekow/particledrawing/clienttest/') ||
+                    it.name.startsWith('editor-fixture/') ||
+                    it.name == 'assets/particledrawing/particle_keyframes/local_smoke.pdg.gz' }) {
+                throw new GradleException("Client self-test content found in ${archive.name}")
+            }
             if (metadata.id != properties.mod_id || metadata.version != version ||
                 metadata.depends.minecraft != "=${minecraftVersion}" ||
                 !metadata.jars?.any { it.file.contains('kotlin-stdlib') }) {
