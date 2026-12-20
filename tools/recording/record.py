@@ -6,6 +6,7 @@ from datetime import datetime
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,9 @@ def parse_args():
     launch_options.add_argument("--version-json", type=Path, help="installed launcher version JSON for this game directory")
     launch_options.add_argument("--launch-args", type=Path, help="JSON array of Java launch arguments for a custom launcher")
     parser.add_argument("--minecraft-root", type=Path, help="launcher data root containing assets, libraries and versions or meta")
-    parser.add_argument("--shader-pack", help="select and verify an installed Iris shader pack")
+    parser.add_argument("--shader-pack", help="Iris shader pack name in the instance, or ZIP file for a development run")
+    parser.add_argument("--extra-mod", type=Path, action="append", default=[],
+                        help="copy an additional mod JAR into the temporary profile (repeatable)")
     parser.add_argument("--mod-jar", type=Path, help="replace ParticleDrawing in the temporary instance")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
@@ -95,7 +98,7 @@ def parse_args():
         parser.error("--width and --height must be positive even integers")
     if args.create_world and (not args.instance or args.launch_args):
         parser.error("--create-world requires --instance without --launch-args")
-    if not args.instance and any((args.version_json, args.launch_args, args.minecraft_root, args.shader_pack, args.mod_jar)):
+    if not args.instance and any((args.version_json, args.launch_args, args.minecraft_root, args.mod_jar)):
         parser.error("Installed-client options require --instance")
     if args.instance:
         from launcher_profiles import layout
@@ -132,15 +135,42 @@ def parse_args():
         parser.error("--output must be outside the source world")
     if args.instance and args.output.resolve().is_relative_to(args.instance):
         parser.error("--output must be outside the source instance")
-    if args.shader_pack:
+    for jar in args.extra_mod:
+        if jar.suffix.lower() != ".jar" or not jar.is_file():
+            parser.error(f"--extra-mod requires an existing JAR file: {jar}")
+    if args.shader_pack and args.instance:
         pack = Path(args.shader_pack)
         if pack.name != args.shader_pack or pack.name in ("", ".", ".."):
             parser.error("--shader-pack must be a name inside the instance's shaderpacks folder")
         if not (args.game_dir / "shaderpacks" / pack).exists():
             parser.error(f"Shader pack not found: {pack}")
+    elif args.shader_pack:
+        pack = Path(args.shader_pack)
+        if pack.suffix.lower() != ".zip" or not pack.is_file():
+            parser.error("Without --instance, --shader-pack must point to an existing shader pack ZIP.")
     if args.mod_jar and (not args.mod_jar.is_file() or args.mod_jar.suffix.lower() != ".jar"):
         parser.error("--mod-jar must be an existing JAR file")
     return args
+
+
+def configure_unattended_loading(profile):
+    # A warning dialog (e.g. Iris' old logoFile key) interrupts Quick Play on a hidden desktop.
+    # Warnings remain in the log. Loading errors still prevent capture.
+    config = profile / "config" / "neoforge-client.toml"
+    config.parent.mkdir(exist_ok=True)
+    lines = config.read_text(encoding="utf-8-sig").splitlines(keepends=True) if config.is_file() else []
+    pattern = re.compile(r"""^(\s*(?:showLoadWarnings|"showLoadWarnings"|'showLoadWarnings')\s*=\s*)(true|false)\b""")
+    replaced = False
+    for index, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            break
+        if pattern.match(line):
+            lines[index] = pattern.sub(r"\g<1>false", line)
+            replaced = True
+            break
+    if not replaced:
+        lines.insert(0, "showLoadWarnings = false\n")
+    config.write_text("".join(lines), encoding="utf-8")
 
 
 def prepare(args, session):
@@ -154,7 +184,7 @@ def prepare(args, session):
     options = {
         "enableVsync": "false", "maxFps": "260", "pauseOnLostFocus": "false", "inactivityFpsLimit": '"minimized"',
         "fullscreen": "false", "overrideWidth": "0", "overrideHeight": "0", "soundCategory_master": "0.0",
-        "musicToast": '"never"',
+        "musicToast": '"never"', "onboardAccessibility": "false",
     }
     source_options = args.game_dir / "options.txt" if args.instance else None
     previous = source_options.read_text(encoding="utf-8-sig").splitlines() if source_options and source_options.is_file() else []
@@ -175,6 +205,23 @@ def prepare(args, session):
     if args.instance:
         from installed_client import fallback_mod, prepare_profile
         prepare_profile(args.game_dir, profile, args.shader_pack, args.mod_jar, lambda: fallback_mod(args, ROOT))
+    elif args.shader_pack:
+        from installed_client import configure_shader
+        pack = Path(args.shader_pack)
+        destination = profile / "shaderpacks"
+        destination.mkdir()
+        shutil.copy2(pack, destination / pack.name)
+        configure_shader(profile, pack.name)
+    if args.extra_mod:
+        from installed_client import is_particle_drawing
+        mods = profile / "mods"
+        mods.mkdir(exist_ok=True)
+        for jar in args.extra_mod:
+            target = mods / jar.name
+            if target.exists() or is_particle_drawing(jar):
+                raise ValueError(f"Duplicate mod or ParticleDrawing supplied as --extra-mod: {jar.name}")
+            shutil.copy2(jar, target)
+    configure_unattended_loading(profile)
     return profile, capture
 
 
@@ -190,7 +237,8 @@ def wait_for(process, capture, marker, timeout):
         if code is not None:
             if marker is None and code == 0:
                 return
-            raise RuntimeError(f"Client launch exited with code {code} while waiting for {marker or 'shutdown'}")
+            status = f"{code} (0x{code & 0xffffffff:08X})" if code < 0 or code >= 0x80000000 else str(code)
+            raise RuntimeError(f"Client launch exited with code {status} while waiting for {marker or 'shutdown'}")
         time.sleep(0.05)
     raise RuntimeError(f"Timed out waiting for {marker or 'shutdown'}")
 
@@ -200,6 +248,32 @@ def signal_capture(capture, name):
     pending = capture / (name + ".pending")
     pending.write_bytes(b"")
     pending.replace(capture / name)
+
+
+def limit_background_threads(environment, *, installed=False):
+    # Limit parallel resource loading in the temporary 26.3 client. Installed clients
+    # also use JVM-sized worker pools during startup. Keep Gradle's CPU count intact.
+    keys = ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
+    defaults = ["-Dmax.bg.threads=3"]
+    if installed:
+        defaults.append("-XX:ActiveProcessorCount=4")
+    for option in defaults:
+        prefix = option.partition("=")[0] + "="
+        if not any(prefix in environment.get(key, "") for key in keys):
+            environment["JAVA_TOOL_OPTIONS"] = (environment.get("JAVA_TOOL_OPTIONS", "") + " " + option).strip()
+
+
+def verify_shader_pack(capture, requested):
+    expected = Path(requested).name
+    marker = capture / "capture.shaderpack"
+    if not marker.is_file():
+        # Older installed versions only signal that Iris has an active pack.
+        print(f"Iris is active. Requested {expected}, active pack name unavailable.", flush=True)
+        return
+    actual = marker.read_text(encoding="utf-8")
+    if actual != expected:
+        raise RuntimeError(f"Iris loaded {actual!r}, expected {expected!r}")
+    print(f"Iris is active with {actual}", flush=True)
 
 
 def record(args, profile, capture, log):
@@ -213,17 +287,21 @@ def record(args, profile, capture, log):
                        PD_CAPTURE_REQUIRE_SHADER="1" if args.shader_pack else "0",
                        PD_CAPTURE_DIAGNOSTICS="1" if args.diagnostics else "0")
     if args.instance:
-        from installed_client import java_launch
+        from installed_client import java_launch, minecraft_release
+        if args.installation and minecraft_release(args.installation) == "26.3":
+            limit_background_threads(environment, installed=True)
         executable, command = java_launch(args, profile)
         environment.update(SDL_WINDOW_ACTIVATE_WHEN_SHOWN="0", SDL_WINDOW_ACTIVATE_WHEN_RAISED="0")
     else:
+        if args.platform == "26.3":
+            limit_background_threads(environment)
         executable, command = gradle_launch(args, profile, environment)
     with launch(executable, command, profile if args.instance else ROOT, environment, log) as process:
         try:
             print("Waiting for the world on the hidden desktop...", flush=True)
             wait_for(process, capture, "capture.ready", args.timeout)
             if args.shader_pack:
-                print(f"Iris is active with {args.shader_pack}", flush=True)
+                verify_shader_pack(capture, args.shader_pack)
             time.sleep(args.warmup)
             signal_capture(capture, "capture.start")
             wait_for(process, capture, "capture.active", 30)
@@ -257,6 +335,7 @@ def gradle_launch(args, profile, environment):
         '-Pkotlin.compiler.execution.strategy=in-process '
         f'--max-workers=2 "-PpdRecordProfile=%PD_RECORD_PROFILE%" -PpdQuickPlay=recording '
         f'-PpdRecordWidth={args.width} -PpdRecordHeight={args.height}'
+        + (" -PpdIrisCapture" if args.platform == "26.3" and args.shader_pack else "")
         + (" --offline" if args.offline else "") + '"'
     )
     return shell, command

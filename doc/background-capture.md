@@ -41,6 +41,24 @@ python -B tools/recording/record.py --instance 'D:/Minecraft/instances/测试实
 - 实例内的 ParticleDrawing 若支持自动录制，工具直接使用它。需要补装时，工具查找同一 Minecraft 版本的本地构建，找不到就运行该目标的 Gradle `jar`。用 `--mod-jar` 可显式指定副本使用的 JAR。
 - 指定 `--output path.mp4` 可录制视频。普通 PNG 在执行场景命令后等待 `--warmup` 再截图。默认沿用实例光影配置，也可用 `--shader-pack '包名.zip'` 选择光影包并等待 Iris 确认生效。
 
+## 用其他模组和 Iris 验收
+
+开发客户端可以直接指定依赖模组和光影 ZIP。每个额外的 JAR 使用一个 `--extra-mod`。例如在 26.3 下验收一个调用 PD 的模组时，可以运行下面的命令。
+
+```powershell
+python -B tools/recording/record.py --platform 26.3 `
+  --world 'D:/Minecraft/saves/test' --setup path/to/rain.mcfunction `
+  --extra-mod path/to/consumer.jar --extra-mod path/to/iris.jar --extra-mod path/to/sodium.jar `
+  --shader-pack 'D:/Minecraft/shaderpacks/ComplementaryReimagined_r5.7.1.zip' `
+  --diagnostics --output local-examples/recordings/rain-iris.png
+```
+
+使用 `--instance` 时填实例已有的光影包名，例如 `--shader-pack 'ComplementaryReimagined_r5.7.1.zip'`。已安装在实例中的模组无需重复传入。工具只从 `[[mods]]` 判断哪个 JAR 提供 PD，依赖表中声明 PD 的模组会保留。额外模组不能与副本中的文件同名，也不能另带一份 PD。
+
+指定光影包时，录制端会等待 Iris 报告光影已启用，并在采集期间检查状态。能够读取实际包名时，名字不匹配会中止录制。旧版录制端或 Iris 无法提供包名时，日志会明确说明只确认了光影开关。26.3 的光影开发录制额外启用 `-PpdIrisCapture`，处理 Iris 的合成管线占位采样器、深度附件和未使用的顶点槽。常规构建不包含这段代码。
+
+录制工具只在临时副本中关闭 NeoForge 的加载警告弹窗，日志仍记录警告，加载错误仍会中止。开启自动录制时，PD 等待玩家进入世界并收到周围区块后再运行布景命令。26.3 录制进程默认设置 `-Dmax.bg.threads=3`。通过 `--instance` 启动 26.3 时，工具还为游戏 JVM 设置 `-XX:ActiveProcessorCount=4`，降低 Windows 客户端启动时发生原生崩溃的概率。这会影响并行度，做性能对比时请保持参数一致。可用 `JAVA_TOOL_OPTIONS` 显式指定其他值。原实例、源存档和系统设置不变。
+
 ## 胶片条
 
 ```powershell

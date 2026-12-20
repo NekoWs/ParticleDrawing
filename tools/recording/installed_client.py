@@ -10,19 +10,73 @@ import subprocess
 import sys
 from zipfile import BadZipFile, ZipFile
 
+try:
+    import tomllib
+except ImportError:  # Python 3.9 and 3.10
+    tomllib = None
+
 from launcher_profiles import cache_roots, find_version_json, is_neoforge_metadata, launcher_profile, read_json
 
 
 FEATURES = {"has_custom_resolution", "has_quick_plays_support", "is_quick_play_singleplayer"}
-MOD_ID = re.compile(rb'(?m)^\s*modId\s*=\s*["\']particledrawing["\']')
+TOML_TEXT = re.compile(
+    rb'"""(?:\\[\s\S]|(?!""")[\s\S])*?""""{0,2}'
+    rb"|'''(?:(?!''')[\s\S])*?''''{0,2}"
+    rb'|"(?:\\.|[^"\\\r\n])*"'
+    rb"|'[^'\r\n]*'|#[^\r\n]*"
+)
+MOD_TABLE = re.compile(rb'''\[\[\s*(?:mods|"mods"|'mods')\s*\]\]''')
+MOD_ID = re.compile(rb'''(?:modId|"modId"|'modId')\s*=\s*(?:"particledrawing"|'particledrawing')''')
 CAPTURE_CLASS = "work/nekow/particledrawing/dev/RecordingCapture.class"
+
+
+def declares_particle_drawing(metadata):
+    metadata = metadata.removeprefix(b"\xef\xbb\xbf")
+    if tomllib is not None:
+        try:
+            declarations = tomllib.loads(metadata.decode("utf-8")).get("mods", [])
+        except (UnicodeError, tomllib.TOMLDecodeError):
+            return False
+        return isinstance(declarations, list) and any(
+            isinstance(mod, dict) and mod.get("modId") == "particledrawing"
+            for mod in declarations
+        )
+    return declares_particle_drawing_legacy(metadata)
+
+
+def declares_particle_drawing_legacy(metadata):
+    # Forge and NeoForge declare each contained mod in a top-level [[mods]] table.
+    # Ignore comments and multiline text (which may contain sample metadata).
+    # Python 3.9 and 3.10 lack tomllib, so inspect only the loader's declaration tables.
+    def without_comment_or_multiline(match):
+        token = match.group()
+        if token.startswith(b"#"):
+            return b""
+        if token.startswith((b'"""', b"'''")):
+            value = token[3:-3]
+            return b'"particledrawing"' if value in (b"particledrawing", b"\nparticledrawing", b"\r\nparticledrawing") else b'""'
+        return token
+
+    in_mod_table = False
+    value_depth = 0
+    for line in TOML_TEXT.sub(without_comment_or_multiline, metadata).splitlines():
+        line = line.strip()
+        if not value_depth and line.startswith(b"["):
+            in_mod_table = MOD_TABLE.fullmatch(line) is not None
+        elif not value_depth and in_mod_table and MOD_ID.fullmatch(line):
+            return True
+        # A field can contain an array spanning multiple lines. Its nested
+        # brackets must not be interpreted as a switch to a different table.
+        unquoted = TOML_TEXT.sub(b"", line)
+        value_depth += unquoted.count(b"[") - unquoted.count(b"]")
+    return False
 
 
 def is_particle_drawing(jar):
     try:
         with ZipFile(jar) as archive:
             for name in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml"):
-                if name in archive.namelist() and MOD_ID.search(archive.read(name)):
+                if name in archive.namelist() and declares_particle_drawing(archive.read(name)):
                     return True
     except BadZipFile as error:
         raise ValueError(f"Invalid mod JAR: {jar}") from error

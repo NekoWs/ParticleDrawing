@@ -92,6 +92,15 @@ object RecordingCapture {
     private fun poll(dir: Path, client: Minecraft) {
         if (automation && client.level != null && client.player != null && !client.isPaused) {
             if (setup == null) {
+                // Quick Play 安装 ClientLevel 时，首批区块可能还在途。此时执行 fill
+                // 会让服务端布景成功，客户端却继续显示进场时的旧区块。
+                val player = client.player ?: return
+                val level = client.level ?: return
+                if (player.tickCount < 20 || level.getEntity(player.id) !== player) return
+                val center = player.chunkPosition()
+                for (x in center.x - 1..center.x + 1) for (z in center.z - 1..center.z + 1) {
+                    if (!level.chunkSource.hasChunk(x, z)) return
+                }
                 hideHud(client)
                 setup = commands(dir.resolve("setup.mcfunction"), client)
             }
@@ -100,7 +109,15 @@ object RecordingCapture {
                 if (requireShader) {
                     check(ModList.get().isLoaded("iris")) { "Shader recording requires Iris" }
                     if (!ShaderCompat.shaderpackActive()) return
-                    logger.info("PD recording confirmed an active Iris shader pack")
+                    // IrisApi only reports whether shaders are active. Some versions also
+                    // expose the selected name on Iris itself. Publish it before ready.
+                    val pack = try {
+                        Class.forName("net.irisshaders.iris.Iris").getMethod("getCurrentPackName").invoke(null) as? String
+                    } catch (_: ReflectiveOperationException) {
+                        null
+                    }
+                    if (!pack.isNullOrBlank()) Files.writeString(dir.resolve("capture.shaderpack"), pack)
+                    logger.info("PD recording confirmed an active Iris shader pack ({})", pack ?: "name unavailable")
                 }
                 Files.createFile(dir.resolve("capture.ready"))
             }

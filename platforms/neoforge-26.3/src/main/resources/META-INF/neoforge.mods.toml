@@ -30,7 +30,7 @@ config="${mod_id}.mixins.json"
 
 # Sodium 兼容（未安装 Sodium 时由配置插件跳过整组 mixin）。
 [[mixins]]
-config="${mod_id}.sodium.mixins.json"
+config="${mod_id}.sodium.mixins.json"${iris_capture_config}
 
 #[[accessTransformers]]
 #file="META-INF/accesstransformer.cfg"
