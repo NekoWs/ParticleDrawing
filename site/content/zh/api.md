@@ -1,6 +1,6 @@
 # 模组 API 入门
 
-在已有的模组工程里加入 ParticleDrawing，从服务端事件画出第一个圆环。
+在已有的模组工程里加入 ParticleDrawing，从服务端或客户端事件画出第一个圆环。
 
 ## 添加 Gradle 依赖
 
@@ -64,6 +64,23 @@ public final class RingEffect {
 }
 ```
 
+## 在客户端画圆
+
+从客户端主线程的回调传入当前关卡。`ClientParticles.of(level)` 返回同一套 `ParticleManager` API，可配合 `Draw`、粒子组、发射器和点源使用。效果只在本机显示，即使服务器未安装 ParticleDrawing 也能使用。更换关卡后重新取得管理器。
+
+```kotlin
+import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ClientParticles
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.ParticleGroup
+
+fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
+    Draw.circle(ClientParticles.of(level), center, radius = 1.5, count = 32, lifetime = 80)
+```
+
+Java 同样可以调用 `ClientParticles.of(level)` 并传给 `Draw.circle`。NeoForge 的纯客户端模组可将依赖声明中的 `side` 设为 `"CLIENT"`。Fabric 的纯客户端模组可将自身 `environment` 设为 `"client"`。
+
 ## 内嵌库模式
 
-NeoForge Jar-in-Jar 或 Fabric Loom `include` 加载内嵌构建时自动进入库模式。粒子 API、网络、渲染和运行时事件仍可用。聊天命令、客户端命令补全、动画目录自动同步和区块放置函数标签由独立加载的构建提供。API 播放仍按需发送动画数据。继续查看[粒子与组](groups.md)和[代码动画](effects.md)。
+NeoForge Jar-in-Jar 或 Fabric Loom `include` 加载内嵌构建时自动进入库模式。粒子 API、网络、渲染和运行时事件仍可用。聊天命令、客户端命令补全、动画目录自动同步和区块放置函数标签由独立加载的构建提供。服务端 API 播放仍按需发送动画数据。继续查看[粒子与组](groups.md)和[代码动画](effects.md)。

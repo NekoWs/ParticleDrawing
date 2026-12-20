@@ -1,6 +1,9 @@
 package work.nekow.particledrawing.api
 
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.Level
+import work.nekow.particledrawing.core.client.LocalParticleSession
+import work.nekow.particledrawing.core.server.ParticleStore
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.morph.MorphSlotFormulas
 import work.nekow.particledrawing.core.server.ServerParticleEngine
@@ -18,8 +21,22 @@ import java.util.UUID
 enum class PointFrame { RELATIVE, WORLD }
 
 /** 点源求值上下文：读取文件/资源、组快照与命名点集都要用到它。 */
-class PointSourceContext(val level: ServerLevel) {
-    val dimensionId: UUID = ParticleUtils.dimensionUUID(level)
+class PointSourceContext private constructor(val world: Level, private val local: LocalParticleSession?) {
+    constructor(level: ServerLevel) : this(level, null)
+    constructor(manager: ParticleManager) : this(manager.world, manager.local)
+
+    val level: ServerLevel get() = world as? ServerLevel
+        ?: throw LocalizedArgumentException(translation("error.manager.server_level"))
+
+    val dimensionId: UUID = ParticleUtils.dimensionUUID(world)
+    internal fun store(): ParticleStore? {
+        if (local == null) return ServerParticleEngine.get(dimensionId)?.store
+        local.requireActive()
+        return local.store
+    }
+
+    internal fun pointSet(name: String) =
+        if (local == null) PointSets.find(level, name) else ClientPointSets.find(world, name)
 }
 
 /**
@@ -91,7 +108,7 @@ interface PointSource {
         override val frame: PointFrame get() = PointFrame.RELATIVE
         override fun sample(context: PointSourceContext, fallbackCount: Int): PointSet =
             PointSet.of(
-                asset.open(context.level, "particleImages", "error.image.missing")
+                asset.open(context.world, "particleImages", "error.image.missing")
                     .use { ParticleImageSampler.sample(it, options) }.map { it.position },
             )
 
@@ -102,7 +119,7 @@ interface PointSource {
     data class Mesh(val asset: SampleAsset, override val count: Int?, val seed: Int) : PointSource {
         override val frame: PointFrame get() = PointFrame.RELATIVE
         override fun sample(context: PointSourceContext, fallbackCount: Int): PointSet {
-            val provider = asset.open(context.level, "particleMeshes", "error.mesh.missing").use(ParticleMeshSampler::objProvider)
+            val provider = asset.open(context.world, "particleMeshes", "error.mesh.missing").use(ParticleMeshSampler::objProvider)
             return PointSet.of(ParticleMeshSampler.surface(provider, count ?: fallbackCount, seed).map { it.position })
         }
 
@@ -121,7 +138,7 @@ interface PointSource {
         })
 
         override fun referenceCount(context: PointSourceContext): Int {
-            val engine = ServerParticleEngine.get(dimensionId) ?: return 0
+            val engine = context.store() ?: return 0
             return (engine.getGroup(groupId)?.size() ?: 0) + engine.pendingDrawCount(groupId)
         }
 
@@ -135,8 +152,8 @@ interface PointSource {
 
         override fun label(): String = display ?: "group $groupId"
 
-        private fun engine(context: PointSourceContext): ServerParticleEngine =
-            ServerParticleEngine.get(context.dimensionId)
+        private fun engine(context: PointSourceContext): ParticleStore =
+            context.store()
                 ?: throw LocalizedArgumentException(translation("error.group.not_found", label()))
     }
 
@@ -146,11 +163,12 @@ interface PointSource {
         override val frame: PointFrame get() = PointFrame.RELATIVE
         override val standalone: Boolean get() = false
 
-        override fun reference(context: PointSourceContext): PointSet = PointSets.get(context.level, name).points
+        override fun reference(context: PointSourceContext): PointSet = context.pointSet(name)?.points
+            ?: throw LocalizedArgumentException(translation("error.pointset.not_found", name))
 
         override fun definitionPoints(context: PointSourceContext, fallbackCount: Int): PointSet = reference(context)
 
-        override fun referenceCount(context: PointSourceContext): Int = PointSets.find(context.level, name)?.points?.size ?: 0
+        override fun referenceCount(context: PointSourceContext): Int = context.pointSet(name)?.points?.size ?: 0
 
         override fun label(): String = "pointset $name"
     }

@@ -9,6 +9,10 @@ import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.api.ParticleRecipeMode
+import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions
+import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.SubEmit
 import work.nekow.particledrawing.core.network.ParticleRecipeImpulsePayload
@@ -41,14 +45,15 @@ internal object ClientParticleSources {
         val needsAppearanceSync = binding.visual.renderOptions.active || binding.particle.hasAppearanceCurve()
         var settled = false
     }
-    private class Entry(val id: UUID, var runtime: RecipeRuntime, var anchor: RecipeAnchor, val instanced: Boolean) {
+    private class Entry(val id: UUID, var runtime: RecipeRuntime, var anchor: RecipeAnchor, val instanced: Boolean,
+        val local: Boolean = false, val burst: Boolean = false, val mode: ParticleRecipeMode = ParticleRecipeMode.STANDARD) {
         // 配方稳定移除旧成员、在末尾追加出生粒子，桥接按相同顺序保留存活项。
         val members = arrayListOf<Member>()
         val strandMembers = hashMapOf<Long, BridgeParticle>()
         var strandLayoutDirty = true
         var strandLength = 0
         var pairedStrands = false
-        val children = RecipeChildren(ClientParticleWorld)
+        val children = RecipeChildren(ClientParticleWorld.forOrigin(local))
         val childViews = linkedMapOf<RecipeRuntime, Entry>()
         val childOrder = arrayListOf<Entry>()
         var suspension = Suspension.ACTIVE
@@ -65,6 +70,7 @@ internal object ClientParticleSources {
     }
     private val sources = linkedMapOf<UUID, Entry>()
     private val sourceOrder = arrayListOf<Entry>()
+    private var localCount = 0
     private val translucentRibbons = hashSetOf<UUID>()
 
     fun hasTranslucentRibbon(): Boolean = translucentRibbons.isNotEmpty()
@@ -97,6 +103,7 @@ internal object ClientParticleSources {
     private val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
 
     fun handle(p: ParticleRecipePayload) {
+        if (p.id.version() == LOCAL_ID_VERSION) return
         try {
             when (p.operation) {
                 RecipeOperation.START, RecipeOperation.START_REPLACING -> {
@@ -116,7 +123,7 @@ internal object ClientParticleSources {
                     } else {
                         // RecipeRuntime 构造时就会编译并校验所有公式，不再额外创建一套解释器。
                         recipe.validateParameters()
-                        val runtime = ParticlePerf.measure(ParticlePerf.RECIPE_INIT) { RecipeRuntime(recipe, p.burst, world = ClientParticleWorld) }
+                        val runtime = ParticlePerf.measure(ParticlePerf.RECIPE_INIT) { RecipeRuntime(recipe, p.burst, world = ClientParticleWorld.forOrigin(false)) }
                         runtime.startCurveAt(p.curveElapsed)
                         sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED).also {
                             if (replacing) it.replacement = Replacement(p.replacementTargets, p.predicate)
@@ -163,11 +170,145 @@ internal object ClientParticleSources {
     fun impulse(payload: ParticleRecipeImpulsePayload) {
         for (id in payload.targets) {
             val entry = sources[id] ?: continue
+            if (entry.local) continue
             if (entry.attemptedFirstTick) payload.impulse.apply(entry.runtime.particles)
             else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it })
                 .add(payload.impulse)
         }
     }
+
+    private fun isLocal(id: UUID) = sources[id]?.local == true || ClientGpuParticles.isLocal(id)
+
+    fun activeLocal(id: UUID): Boolean = isLocal(id)
+
+    fun emittingLocal(id: UUID): Boolean = sources[id]?.let { it.local && !it.burst && it.runtime.emitting } == true
+
+    private fun mutableLocal(id: UUID): Entry {
+        requireLocalized(!ClientGpuParticles.isLocal(id)) { translation("error.recipe.gpu_immutable") }
+        val entry = sources[id]
+        requireLocalized(entry?.local == true) { translation("error.recipe.ended") }
+        val result = requireNotNull(entry)
+        requireLocalized(result.mode != ParticleRecipeMode.GPU) { translation("error.recipe.gpu_immutable") }
+        return result
+    }
+
+    fun validateLocalBatch(size: Int) {
+        requireLocalized(size <= MAX_LOCAL_SOURCES - localCount - ClientGpuParticles.localCount()) {
+            translation("error.recipe.active_limit", MAX_LOCAL_SOURCES)
+        }
+    }
+
+    fun prepareLocal(recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode,
+                     targets: List<UUID> = emptyList(), predicate: String? = null): () -> UUID {
+        recipe.validate()
+        RecipeRuntime.requireCadence(recipe, burst)
+        ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
+        if (predicate != null) {
+            requireLocalized(!burst && mode == ParticleRecipeMode.INSTANCED) { translation("error.command.v2.replace_launch") }
+            validateReplacement(recipe, anchor)
+            val selector = RecipeExpressions.SelectorCheck(predicate)
+            targets.forEach { selector.validateFor(mutableLocal(it).runtime.recipe) }
+        }
+        val frozen = freezeRecipe(recipe)
+        return {
+            validateLocalBatch(1)
+            val random = UUID.randomUUID()
+            val id = UUID((random.mostSignificantBits and -0xf001L) or (LOCAL_ID_VERSION.toLong() shl 12), random.leastSignificantBits)
+            if (mode == ParticleRecipeMode.GPU && !ShaderCompat.legacyPipelines()) {
+                ClientGpuParticles.start(id, frozen, anchor, local = true)
+            } else {
+                val runtime = ParticlePerf.measure(ParticlePerf.RECIPE_INIT) {
+                    RecipeRuntime(frozen, burst, world = ClientParticleWorld.forOrigin(true))
+                }
+                sources[id] = Entry(id, runtime, anchor, mode == ParticleRecipeMode.INSTANCED, true, burst, mode).also {
+                    if (predicate != null) it.replacement = Replacement(targets, predicate)
+                    trackRibbon(it)
+                    sourceOrder.add(it)
+                    localCount++
+                }
+            }
+            id
+        }
+    }
+
+    private fun validateReplacement(recipe: ParticleRecipe, anchor: RecipeAnchor) {
+        requireLocalized(anchor.entity == null && recipe.simulationRange == 0.0 && recipe.spacing == 0.0 &&
+            recipe.emitFromTick == 0 && recipe.emitUntilTick == 1 &&
+            recipe.seeds !is ProceduralSamples.Curve && recipe.seeds.size == minOf(recipe.rate, recipe.maxAlive)) {
+            translation("error.command.v2.replace_launch")
+        }
+    }
+
+    fun updateLocal(id: UUID, recipe: ParticleRecipe) {
+        val entry = mutableLocal(id)
+        val frozen = freezeRecipe(recipe)
+        frozen.validate()
+        ParticleRecipeExecution.validate(frozen, entry.anchor, entry.burst, entry.mode)
+        if (entry.replacement != null) validateReplacement(frozen, entry.anchor)
+        entry.runtime.update(frozen)
+        trackRibbon(entry)
+    }
+
+    fun anchorLocal(id: UUID, anchor: RecipeAnchor) {
+        val entry = mutableLocal(id)
+        ParticleRecipeExecution.validate(entry.runtime.recipe, anchor, entry.burst, entry.mode)
+        if (entry.replacement != null) validateReplacement(entry.runtime.recipe, anchor)
+        entry.anchor = anchor
+    }
+
+    fun variableLocal(id: UUID, name: String, value: Double) {
+        val entry = mutableLocal(id)
+        updateLocal(id, entry.runtime.recipe.copy(variables = entry.runtime.recipe.variables + (name to value)))
+    }
+
+    fun editLocal(id: UUID, predicate: String, changes: Map<String, String>, delete: Boolean) {
+        val entry = mutableLocal(id)
+        entry.runtime.edit(predicate, changes, delete)
+        ParticleInstanceDraws.invalidate()
+        trackRibbonEdit(entry, changes)
+        if (entry.suspension == Suspension.PRESERVED) {
+            ClientParticleEngine.instance()?.let { removeDead(it, entry, keepTrails = false) }
+        } else sync(entry, emitChildren = false)
+    }
+
+    fun motionLocal(id: UUID, predicate: String, motion: Map<String, String>?) {
+        val entry = mutableLocal(id)
+        entry.runtime.motionWhere(predicate, motion)
+        trackRibbonEdit(entry, motion.orEmpty())
+    }
+
+    fun impulseLocal(targets: List<UUID>, impulse: RecipeSegmentImpulse) {
+        val entries = targets.distinct().map(::mutableLocal)
+        for (entry in entries) {
+            if (entry.attemptedFirstTick) impulse.apply(entry.runtime.particles)
+            else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it }).add(impulse)
+        }
+    }
+
+    fun stopLocal(id: UUID, delete: Boolean) {
+        if (id.version() != LOCAL_ID_VERSION) return
+        if (delete) {
+            remove(id)
+            ClientGpuParticles.remove(id)
+        } else {
+            ClientGpuParticles.stop(id)
+            sources[id]?.let {
+                if (it.suspension != Suspension.ACTIVE) remove(id) else it.runtime.emitting = false
+            }
+        }
+    }
+
+    internal fun freezeRecipe(recipe: ParticleRecipe): ParticleRecipe = recipe.copy(
+        seeds = if (recipe.seeds is ProceduralSamples) recipe.seeds else recipe.seeds.toList(),
+        visual = recipe.visual.copy(),
+        variables = LinkedHashMap(recipe.variables), state = LinkedHashMap(recipe.state), lets = LinkedHashMap(recipe.lets),
+        birth = LinkedHashMap(recipe.birth), motion = LinkedHashMap(recipe.motion), emitterUpdate = LinkedHashMap(recipe.emitterUpdate),
+        probes = recipe.probes.toList(), emissions = recipe.emissions.map { it.copy(child = freezeRecipe(it.child)) },
+        phases = recipe.phases?.let {
+            it.copy(initLets = LinkedHashMap(it.initLets), tickLets = LinkedHashMap(it.tickLets),
+                frameLets = LinkedHashMap(it.frameLets), frame = LinkedHashMap(it.frame))
+        }
+    )
 
     fun tick() {
         var childBudget = CHILD_ATTEMPTS_PER_TICK
@@ -225,13 +366,14 @@ internal object ClientParticleSources {
                     }
                 }
                 childBudget -= e.children.tick(e.runtime.events, childBudget)
-                for (child in e.children.active) sync(e.childViews.getOrPut(child) { Entry(e.id, child, e.anchor, e.instanced) }, allowCapacityDrop = true)
+                for (child in e.children.active) sync(e.childViews.getOrPut(child) { Entry(e.id, child, e.anchor, e.instanced, e.local) }, allowCapacityDrop = true)
                 e.children.prune()
                 e.childViews.keys.retainAll(e.children.active)
                 e.childOrder.clear()
                 for (child in e.childViews.values) e.childOrder.add(child)
                 if (e.runtime.finished && e.children.active.isEmpty()) {
                     sources.remove(id)
+                    if (e.local) localCount--
                     sourceOrder.remove(e)
                     translucentRibbons.remove(id)
                 }
@@ -249,6 +391,7 @@ internal object ClientParticleSources {
         }
         val removals = replacement.targets.mapNotNull { id ->
             val target = sources[id] ?: return@mapNotNull null
+            if (target.local != entry.local) return@mapNotNull null
             target to target.runtime.prepareEdit(replacement.predicate, emptyMap(), remove = true)
         }
         if (removals.isNotEmpty()) ParticleInstanceDraws.invalidate()
@@ -495,7 +638,7 @@ internal object ClientParticleSources {
         e.childViews.clear()
         e.childOrder.clear()
         val elapsed = e.runtime.ticks
-        e.runtime = RecipeRuntime(e.runtime.recipe, burst = false, world = ClientParticleWorld)
+        e.runtime = RecipeRuntime(e.runtime.recipe, burst = false, world = ClientParticleWorld.forOrigin(e.local))
         e.runtime.startCurveAt(elapsed.toInt())
         e.suspension = Suspension.RESET
     }
@@ -506,7 +649,10 @@ internal object ClientParticleSources {
 
     private fun remove(id: UUID) {
         val e = sources.remove(id)
-        if (e != null) sourceOrder.remove(e)
+        if (e != null) {
+            sourceOrder.remove(e)
+            if (e.local) localCount--
+        }
         translucentRibbons.remove(id)
         ClientParticleEngine.instance()?.let {
             if (e != null) it.destroyParticles(e.particleIds().toTypedArray())
@@ -516,10 +662,14 @@ internal object ClientParticleSources {
 
     fun clear() {
         sources.clear()
+        localCount = 0
         sourceOrder.clear()
         translucentRibbons.clear()
     }
 
+    // Server recipe IDs are UUID v4; v8 reserves an independent client-only namespace.
+    private const val LOCAL_ID_VERSION = 8
+    private const val MAX_LOCAL_SOURCES = 1_000_000
     private const val CHILD_ATTEMPTS_PER_TICK = 65_536
 
     private fun burst(engine: ClientParticleEngine, e: Entry, p: RecipeRuntime.Particle, member: Member, sub: SubEmit) {

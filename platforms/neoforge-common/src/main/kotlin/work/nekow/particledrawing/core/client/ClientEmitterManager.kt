@@ -102,6 +102,7 @@ internal object ClientEmitterManager {
     // 生命周期消息已排入客户端线程。UUID 索引只在消息入口使用。
     private val emitters = ArrayList<Active>()
     private val populations = HashMap<String, EmitterPopulation.Shared>()
+    private val localPopulations = HashMap<String, EmitterPopulation.Shared>()
     private val tails = EmitterTailPopulations()
     private val emitterSlots = Object2IntOpenHashMap<UUID>().apply { defaultReturnValue(-1) }
     private var anchorPosition = DoubleArray(3)
@@ -109,11 +110,11 @@ internal object ClientEmitterManager {
     private val distancePoints by lazy { DoubleArray(MAX_DISTANCE_EMISSIONS_PER_FRAME * 3) }
     private val frameClock = EmitterFrameClock()
 
-    fun spawn(payload: EmitterSpawnPayload) {
+    fun spawn(payload: EmitterSpawnPayload, local: Boolean = false) {
         val p = payload.params
         val slot = emitterSlots.getInt(payload.emitterId)
         val shared = payload.limit?.let { limit ->
-            populations.getOrPut(limit.namespace) { EmitterPopulation.Shared(limit) }
+            (if (local) localPopulations else populations).getOrPut(limit.namespace) { EmitterPopulation.Shared(limit) }
         }
         val active = Active(
             payload.emitterId,
@@ -188,6 +189,7 @@ internal object ClientEmitterManager {
     fun clearAll() {
         emitters.clear()
         populations.clear()
+        localPopulations.clear()
         tails.clear()
         emitterSlots.clear()
         frameClock.reset()

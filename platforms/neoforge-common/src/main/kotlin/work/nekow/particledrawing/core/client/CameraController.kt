@@ -135,20 +135,46 @@ object CameraController {
     )
 
     @Volatile
-    private var freeTarget: FreeTarget? = null
+    private var remoteFreeTarget: FreeTarget? = null
+    @Volatile
+    private var localFreeTarget: FreeTarget? = null
+    private val freeTarget: FreeTarget? get() = localFreeTarget ?: remoteFreeTarget
     private var freeCurrent: FreeTarget? = null
     private var freeLastNanos = 0L
 
     /** 写入自由镜头目标姿态；[smooth] 是每秒逼近速率，0 表示直接跳到目标。 */
     @JvmStatic
     fun setFreeCamera(x: Double, y: Double, z: Double, yaw: Float, pitch: Float, fov: Float, smooth: Double) {
-        freeTarget = FreeTarget(x, y, z, yaw, pitch, fov, smooth.coerceIn(0.0, 60.0))
+        remoteFreeTarget = FreeTarget(x, y, z, yaw, pitch, fov, smooth.coerceIn(0.0, 60.0))
     }
 
     /** 退出自由镜头，恢复玩家视角。 */
     @JvmStatic
     fun clearFreeCamera() {
-        freeTarget = null
+        remoteFreeTarget = null
+        if (localFreeTarget == null) resetFreeInterpolation()
+    }
+
+    internal fun setLocalFreeCamera(x: Double, y: Double, z: Double, yaw: Float, pitch: Float, fov: Float, smooth: Double) {
+        if (localFreeTarget == null) resetFreeInterpolation()
+        localFreeTarget = FreeTarget(x, y, z, yaw, pitch, fov, smooth.coerceIn(0.0, 60.0))
+    }
+
+    internal fun clearLocalFreeCamera() {
+        if (localFreeTarget == null) return
+        localFreeTarget = null
+        resetFreeInterpolation()
+    }
+
+    internal fun clearAllFreeCameras() {
+        remoteFreeTarget = null
+        localFreeTarget = null
+        resetFreeInterpolation()
+    }
+
+    internal fun isLocalFreeCameraActive(): Boolean = localFreeTarget != null
+
+    private fun resetFreeInterpolation() {
         freeCurrent = null
         freeLastNanos = 0L
     }

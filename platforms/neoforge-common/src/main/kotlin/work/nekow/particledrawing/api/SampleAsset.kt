@@ -2,6 +2,7 @@ package work.nekow.particledrawing.api
 
 import net.minecraft.resources.Identifier
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.level.Level
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -16,9 +17,16 @@ import java.nio.file.Path
  */
 data class SampleAsset(val path: String, val resource: Boolean) {
 
-    fun open(level: ServerLevel, directory: String, missingKey: String): InputStream {
+    fun open(level: ServerLevel, directory: String, missingKey: String): InputStream =
+        open(level as Level, directory, missingKey)
+
+    fun open(level: Level, directory: String, missingKey: String): InputStream {
         if (resource) {
-            return level.server.resourceManager.getResource(Identifier.parse(path))
+            val resources = if (level is ServerLevel) level.server.resourceManager else {
+                LocalParticleWorld.requireCurrent(level)
+                net.minecraft.client.Minecraft.getInstance().resourceManager
+            }
+            return resources.getResource(Identifier.parse(path))
                 .orElseThrow { LocalizedArgumentException(translation(missingKey, path)) }.open()
         }
         val root = Path.of(directory)

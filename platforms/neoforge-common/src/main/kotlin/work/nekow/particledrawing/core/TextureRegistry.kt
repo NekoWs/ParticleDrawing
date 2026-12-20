@@ -34,7 +34,7 @@ object TextureRegistry {
     private const val MAX_USER_ID = 1 shl 20
 
     /** 登记表条数上限：再多就说明调用方没有回收，拒绝继续生长。 */
-    private const val MAX_ENTRIES = 4096
+    internal const val MAX_ENTRIES = 4096
 
     /** 一条登记：名字 + 协议 id；内置形状两端自带，字节可能缺失。 */
     class Entry internal constructor(

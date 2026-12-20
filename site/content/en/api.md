@@ -1,6 +1,6 @@
 # Mod API quickstart
 
-Add ParticleDrawing to an existing mod, then draw a ring from a server event.
+Add ParticleDrawing to an existing mod, then draw a ring from a server or client event.
 
 ## Add a Gradle dependency
 
@@ -64,6 +64,23 @@ public final class RingEffect {
 }
 ```
 
+## Draw a ring locally
+
+Pass the current level from a callback on the client thread. `ClientParticles.of(level)` exposes the same `ParticleManager` API for `Draw`, particle groups, emitters and point sources. Effects appear only on the local client, even on servers without ParticleDrawing. Get a new manager after changing levels.
+
+```kotlin
+import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ClientParticles
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.ParticleGroup
+
+fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
+    Draw.circle(ClientParticles.of(level), center, radius = 1.5, count = 32, lifetime = 80)
+```
+
+Java can also pass `ClientParticles.of(level)` to `Draw.circle`. Client-only NeoForge mods can set the dependency `side` to `"CLIENT"`. Client-only Fabric mods can set their own `environment` to `"client"`.
+
 ## Embedded library mode
 
-NeoForge Jar-in-Jar and Fabric Loom `include` automatically use library mode for embedded builds. The particle API, networking, rendering, and runtime events are available. A standalone installation supplies chat commands, client command completion, automatic animation directory sync, and the block placement function tag. API playback sends animation data on demand. Continue with [particles and groups](groups.md) and [animation in code](effects.md).
+NeoForge Jar-in-Jar and Fabric Loom `include` automatically use library mode for embedded builds. The particle API, networking, rendering, and runtime events are available. A standalone installation supplies chat commands, client command completion, automatic animation directory sync, and the block placement function tag. Server API playback sends animation data on demand. Continue with [particles and groups](groups.md) and [animation in code](effects.md).

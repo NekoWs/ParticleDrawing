@@ -177,6 +177,10 @@ sourceSets {
             directorySet.setSrcDirs(roots.collect { it.toFile() })
             directorySet.exclude { element -> excludeSource(element.file, roots, 'main', type) }
         }
+        if (project.hasProperty('pdClientSelfTest')) {
+            set.extensions.getByName('kotlin').srcDir(new File(commonSource, 'clientTest/kotlin'))
+            set.extensions.getByName('kotlin').srcDir(new File(commonSource, 'clientTestNeoForge/kotlin'))
+        }
         if (project.hasProperty('pdCaptureDir')) {
             def captureSources = new File(repositoryRoot, 'tools/framebuffer-capture')
             java.srcDir(new File(captureSources, 'common'))
@@ -236,7 +240,17 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
 java.withSourcesJar()
+if (project.hasProperty('pdClientSelfTest')) {
+    apply from: new File(repositoryRoot, 'gradle/client-self-test.gradle')
+    tasks.named('processResources') {
+        from(new File(coreSource, 'testFixtures/resources')) { include 'editor-fixture/effect-additive.pdrawc' }
+    }
+}
+tasks.named('jar') {
+    exclude 'work/nekow/particledrawing/clienttest/**', 'editor-fixture/**', 'assets/particledrawing/particle_keyframes/local_smoke.pdg.gz'
+}
 tasks.named('sourcesJar') {
+    exclude 'work/nekow/particledrawing/clienttest/**'
     exclude { element -> sourceTypes.any { type -> excludeSource(element.file, mainRoots[type], 'main', type) } }
 }
 
@@ -279,7 +293,12 @@ runs {
                 arguments '--gameDir', profile.absolutePath
             }
         }
-        if (project.hasProperty('pdBackgroundCapture') || project.hasProperty('pdCaptureDir') || project.hasProperty('pdRecordProfile')) {
+        if (project.hasProperty('pdClientSelfTest')) {
+            systemProperty 'pd.clientSelfTest', project.property('pdClientSelfTest').toString() ?: 'local'
+            systemProperty 'pd.clientSelfTestResult', project.layout.buildDirectory.file('clientSelfTest/result.txt').get().asFile.absolutePath
+            systemProperty 'pd.clientSelfTestTimeoutSeconds', providers.gradleProperty('pdClientSelfTestTimeoutSeconds').getOrElse('120')
+        }
+        if (project.hasProperty('pdBackgroundCapture') || project.hasProperty('pdCaptureDir') || project.hasProperty('pdRecordProfile') || project.hasProperty('pdClientSelfTest')) {
             systemProperty 'pd.backgroundCapture', 'true'
             if (minecraft_version in ['26.3', '26.4']) {
                 environmentVariables.put('SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0')

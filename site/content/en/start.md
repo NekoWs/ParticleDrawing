@@ -12,7 +12,7 @@ Drag to orbit the ring or edit the command directly. Double the radius from 1.5 
 
 ## Try it in game
 
-1. [Install ParticleDrawing](install.md) and join a world with commands enabled.
+1. [Install ParticleDrawing](install.md) and join a single-player world or a server with ParticleDrawing and commands enabled. For client-only installations, use the [local API](api.md) from your own mod.
 2. Stand on level ground. Paste the command above into chat and press Enter.
 3. Look down. The aqua ring lasts 100 ticks, about five seconds at normal speed. Step outside it and the center stays where you stood.
 

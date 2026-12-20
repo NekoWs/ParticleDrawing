@@ -63,4 +63,18 @@ fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
 
 ## 客户端本地播放
 
-在客户端登记同一个 key 的字节，然后在客户端关卡调用 `ClientEffects.play(key, anchor, EffectOptions())`。缺少资产或解析失败时返回空值。游戏内操作见[播放动画文件](animation.md)。
+客户端主线程可直接播放 `Animation.create` 构建的动画。保留构建代码中的 `Animation.create` 部分，使用下面的入口启动本地播放。
+
+```kotlin
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.Anchor
+import work.nekow.particledrawing.api.Animation
+import work.nekow.particledrawing.api.ClientEffectHandle
+import work.nekow.particledrawing.api.ClientEffects
+import work.nekow.particledrawing.api.EffectOptions
+
+fun playLocal(animation: Animation, origin: Vec3): ClientEffectHandle? =
+    ClientEffects.play(animation, Anchor.Fixed(origin), EffectOptions())
+```
+
+也可在客户端登记文件字节，然后调用 `ClientEffects.play(key, anchor, EffectOptions())`。缺少资产或解析失败时返回空值。播放句柄支持 `seek`、`pause`、`resume`、`setSpeed` 和 `stop`。效果仅在本机显示，无需服务端安装。

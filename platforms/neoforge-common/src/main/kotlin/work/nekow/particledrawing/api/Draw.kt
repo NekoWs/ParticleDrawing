@@ -13,7 +13,6 @@ import kotlin.math.sqrt
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.core.runtime.RuntimeServer
 import work.nekow.particledrawing.core.server.AnimationScheduler
-import work.nekow.particledrawing.core.server.ServerParticleEngine
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -613,13 +612,13 @@ object Draw {
     @JvmStatic
     @JvmOverloads
     fun availableCapacity(manager: ParticleManager, replacing: ParticleGroup? = null): Int {
-        require(replacing == null || replacing.manager.dimensionId == manager.dimensionId)
-        return manager.getEngine().availableDrawCapacity(replacing?.id, manager.budget)
+        replacing?.let { manager.requireSameOwner(it.manager) }
+        return manager.store.availableDrawCapacity(replacing?.id, manager.budget)
     }
 
     @JvmStatic
     fun pendingCount(group: ParticleGroup): Int =
-        ServerParticleEngine.get(group.manager.dimensionId)?.pendingDrawCount(group.id) ?: 0
+        group.manager.store.pendingDrawCount(group.id)
 
     /** 校验粒子的容量、范围，以及它们是否能存活到组程序开始。 */
     @JvmStatic
@@ -683,13 +682,13 @@ object Draw {
         val manager = group.manager
         val existingMembers = if (withProgram) group.size().toLong() + pendingCount(group) else 0L
         validate(manager, particles, null, withProgram, group.ticksUntilDrawReady(), existingMembers)
-        val engine = manager.getEngine()
+        val engine = manager.store
         if (engine.getGroup(group.id) == null) engine.createGroup(group.id, group.pivot).handle = group
         engine.reserveDraw(group.id, particles.size)
         group.markDrawDelay(particles.maxOf { it.delay })
         fun spawn(particle: Placement) {
             if (!engine.claimDraw(group.id)) {
-                RuntimeServer.metrics.increment("global", "draw_claims_missing")
+                if (!manager.isLocal) RuntimeServer.metrics.increment("global", "draw_claims_missing")
                 return
             }
             val handle = requireNotNullLocalized(spawnPlacement(manager, group, particle)) {
@@ -702,7 +701,7 @@ object Draw {
             if (particle.delay == 0) spawn(particle)
             else {
                 val scheduled = particle.copy(visual = particle.visual.copy())
-                AnimationScheduler.scheduleOwned(manager.dimensionId, scheduled.delay, group.id) {
+                manager.tasks.scheduleOwned(manager.dimensionId, scheduled.delay, group.id) {
                     try {
                         spawn(scheduled)
                     } catch (error: Throwable) {
@@ -772,12 +771,13 @@ object Draw {
     }
 
     private fun placePrepared(manager: ParticleManager, group: ParticleGroup, placement: Placement) {
+        if (group.manager !== manager) manager.requireSameOwner(group.manager)
         group.drawCollector?.let { it(placement); return }
         if (placement.delay <= 0) {
             spawnPlacement(manager, group, placement)
         } else {
             group.markDrawDelay(placement.delay)
-            AnimationScheduler.scheduleOwned(manager.dimensionId, placement.delay, group.id) {
+            manager.tasks.scheduleOwned(manager.dimensionId, placement.delay, group.id) {
                 spawnPlacement(manager, group, placement)
             }
         }

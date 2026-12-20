@@ -32,8 +32,8 @@ ParticleDrawing 是一个支持 NeoForge 和 Fabric 的 Minecraft 粒子效果�
 | 26.4 | 26.4.0.0-beta | 25 |
 
 1. 安装对应 Minecraft 版本的 NeoForge 或 Fabric Loader。Fabric 还需要 Fabric API。
-2. 将对应游戏版本和加载器的 ParticleDrawing JAR 放进 `mods/`。联机时，服务端与所有客户端使用同一构建。
-3. 进入游戏后，运行 `/pdraw` 打开绘图入门页。要实际绘制，请在单人世界开启命令，或在服务器使用有游戏管理员权限的账号。
+2. 将对应游戏版本和加载器的 ParticleDrawing JAR 放进 `mods/`。服务器未安装时，客户端模组仍能[通过 API 绘制本地效果](doc/getting-started.md#仅在本机绘制)，只有自己可见。
+3. 需要多人共享效果时，服务端与所有客户端使用同一构建。在单人世界或独立安装了模组的服务器中，输入 `/pdraw` 打开入门页。绘制需要单人世界开启命令或服务器游戏管理员权限。
 
 下载地址见 [Modrinth](https://modrinth.com/mod/particledrawing) 与 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
 
@@ -104,7 +104,7 @@ ordering = "AFTER"
 [Minecraft 26.2](https://central.sonatype.com/artifact/work.nekow/particledrawing-neoforge-26.2) ·
 [Minecraft 26.3](https://central.sonatype.com/artifact/work.nekow/particledrawing-neoforge-26.3)
 
-在服务端主线程调用绘制 API，传入 `ServerLevel`。示例中的圆环保留 100 个游戏刻。
+在客户端主线程把 `ClientParticles.of(clientLevel)` 传给同一套绘制代码，圆环就只在本机显示。下面的示例在服务端主线程使用 `ParticleManager.of(serverLevel)` 绘制共享圆环，保留 100 个游戏刻。
 
 ```kotlin
 import net.minecraft.world.phys.Vec3

@@ -24,8 +24,13 @@ internal object ClientParticleKeyframes {
     private val loader = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ParticleDrawing keyframes").apply { isDaemon = true }
     }
-    @Volatile private var revision = 0
-    private var playing: Playback? = null
+    private class Slot {
+        @Volatile var revision = 0
+        @Volatile var pending = false
+        @Volatile var playing: Playback? = null
+    }
+    private val remote = Slot()
+    private val local = Slot()
 
     private data class Clip(
         val fps: Int, val frames: Int, val next: IntArray, val coordinates: ShortArray, val colors: IntArray,
@@ -43,25 +48,47 @@ internal object ClientParticleKeyframes {
     }
 
     fun receive(payload: ParticleKeyframesPayload) {
-        clear()
-        val name = payload.asset ?: return
-        if (!payload.x.isFinite() || !payload.y.isFinite() || !payload.z.isFinite() || !payload.yaw.isFinite()) return
+        request(remote, payload)
+    }
+
+    fun playLocal(asset: Identifier, pos: net.minecraft.world.phys.Vec3, yaw: Float): Boolean =
+        request(local, ParticleKeyframesPayload(asset, pos.x, pos.y, pos.z, yaw))
+
+    fun isLocalActive(): Boolean = local.pending || local.playing != null
+
+    fun stopLocal() = clear(local)
+
+    private fun request(slot: Slot, payload: ParticleKeyframesPayload): Boolean {
+        clear(slot)
+        val name = payload.asset ?: return false
+        if (!payload.x.isFinite() || !payload.y.isFinite() || !payload.z.isFinite() || !payload.yaw.isFinite()) return false
         val client = Minecraft.getInstance()
+        val level = client.level ?: return false
         val resource = Identifier.fromNamespaceAndPath(name.namespace, "particle_keyframes/" + name.path + ".pdg.gz")
         val resources = client.resourceManager
-        val ticket = revision
+        val ticket = slot.revision
+        slot.pending = true
         loader.execute {
-            if (ticket != revision) return@execute
+            if (ticket != slot.revision) return@execute
             val clip = try {
                 resources.open(resource).use(::read)
             } catch (error: Exception) {
-                if (ticket == revision) logger.warn("Unable to read particle keyframes {}", name, error)
+                client.execute {
+                    if (ticket == slot.revision) {
+                        slot.pending = false
+                        logger.warn("Unable to read particle keyframes {}", name, error)
+                    }
+                }
                 return@execute
             }
             client.execute {
-                if (ticket == revision && client.level != null) start(clip, payload)
+                if (ticket == slot.revision) {
+                    slot.pending = false
+                    if (client.level === level) start(slot, clip, payload)
+                }
             }
         }
+        return true
     }
 
     private fun read(input: InputStream): Clip = DataInputStream(BufferedInputStream(GZIPInputStream(input))).use { data ->
@@ -83,7 +110,7 @@ internal object ClientParticleKeyframes {
         Clip(fps, frames, next, coordinates, colors)
     }
 
-    private fun start(clip: Clip, payload: ParticleKeyframesPayload) {
+    private fun start(slot: Slot, clip: Clip, payload: ParticleKeyframesPayload) {
         val engine = ClientParticleEngine.instance() ?: return
         val look = ResolvedVisual.of(ParticleVisual().texture(TextureCache.KEYFRAME_GLOW).apply { additive = true }, 1f)
         val ids = Array(clip.count) { UUID.randomUUID() }
@@ -104,19 +131,24 @@ internal object ClientParticleKeyframes {
                 )
             }
         }
-        playing = Playback(clip, payload, ids, particles)
+        slot.playing = Playback(clip, payload, ids, particles)
         logger.info("Playing {} particle keyframes using {} particle tracks", payload.asset, clip.count)
     }
 
     fun advance() {
-        val playback = playing ?: return
+        advance(remote)
+        advance(local)
+    }
+
+    private fun advance(slot: Slot) {
+        val playback = slot.playing ?: return
         val now = System.nanoTime()
         val elapsed = (now - playback.last) / 1_000_000_000.0
         playback.last = now
         if (Minecraft.getInstance().isPaused) return
         playback.position += elapsed * playback.clip.fps
         if (playback.position >= playback.clip.frames - 1) {
-            clear()
+            clear(slot)
             return
         }
         val clip = playback.clip
@@ -157,9 +189,15 @@ internal object ClientParticleKeyframes {
     }
 
     fun clear() {
-        revision++
-        val previous = playing ?: return
-        playing = null
+        clear(remote)
+        clear(local)
+    }
+
+    private fun clear(slot: Slot) {
+        slot.revision++
+        slot.pending = false
+        val previous = slot.playing ?: return
+        slot.playing = null
         ClientParticleEngine.instance()?.destroyParticles(previous.ids)
     }
 }

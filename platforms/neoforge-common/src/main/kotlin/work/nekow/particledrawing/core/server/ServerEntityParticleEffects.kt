@@ -7,6 +7,7 @@ import net.minecraft.world.phys.Vec3
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.api.ClientEntityParticleEffects
 import work.nekow.particledrawing.api.EntityParticleBurst
 import work.nekow.particledrawing.api.EntityParticleEffects
 import work.nekow.particledrawing.api.ParticleRecipe
@@ -100,9 +101,10 @@ internal object ServerEntityParticleEffects {
     }
     @JvmStatic
     fun onImpact(projectile: Entity, hit: HitResult, canceled: Boolean) {
-        if (!canceled && hit.type != HitResult.Type.MISS) {
-            trigger(projectile, EntityParticleEffects.IMPACT, hit.location)
-        }
+        if (canceled || hit.type == HitResult.Type.MISS) return
+        // 两种加载器的命中钩子也会收到客户端预测的命中，只通知各自世界的绑定。
+        if (projectile.level().isClientSide) ClientEntityParticleEffects.onImpact(projectile, hit.location)
+        else trigger(projectile, EntityParticleEffects.IMPACT, hit.location)
     }
     @JvmStatic
     fun onDeath(entity: Entity) {

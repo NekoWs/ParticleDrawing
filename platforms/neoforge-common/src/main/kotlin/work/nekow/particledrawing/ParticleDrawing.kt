@@ -1,5 +1,6 @@
 package work.nekow.particledrawing
 
+import net.minecraft.network.chat.Component
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.fml.ModContainer
 import net.neoforged.fml.common.Mod
@@ -10,6 +11,7 @@ import net.neoforged.neoforge.network.event.RegisterConfigurationTasksEvent
 import work.nekow.particledrawing.command.ParticleDrawCommands
 import work.nekow.particledrawing.config.ConfigPlatform
 import work.nekow.particledrawing.core.network.NeoForgeNetwork
+import work.nekow.particledrawing.core.network.NetworkHandler
 import work.nekow.particledrawing.core.server.AnimationSyncConfigTask
 import work.nekow.particledrawing.platform.InstallationMode
 
@@ -30,8 +32,8 @@ class ParticleDrawing(bus: IEventBus, container: ModContainer) {
         bus.addListener(NeoForgeNetwork::register)
         if (InstallationMode.isStandalone()) {
             NeoForge.EVENT_BUS.addListener(::registerCommands)
-            bus.addListener(::onRegisterConfigurationTasks)
         }
+        bus.addListener(::onRegisterConfigurationTasks)
     }
 
     private fun registerCommands(event: RegisterCommandsEvent) {
@@ -39,6 +41,12 @@ class ParticleDrawing(bus: IEventBus, container: ModContainer) {
     }
 
     private fun onRegisterConfigurationTasks(event: RegisterConfigurationTasksEvent) {
-        event.register(AnimationSyncConfigTask())
+        // A ParticleDrawing server, including an embedded library installation, still
+        // requires a matching client. NeoForge checks the protocol of the shared channel.
+        if (!NeoForgeNetwork.hasRequiredChannels(event.listener)) {
+            event.listener.disconnect(Component.literal("ParticleDrawing requires a matching NeoForge build (protocol ${NetworkHandler.PROTOCOL})."))
+            return
+        }
+        if (InstallationMode.isStandalone()) event.register(AnimationSyncConfigTask())
     }
 }

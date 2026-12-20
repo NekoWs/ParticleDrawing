@@ -7,7 +7,6 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.LightShapePart
-import work.nekow.particledrawing.core.server.AnimationScheduler
 import work.nekow.particledrawing.core.server.ParticleData
 import work.nekow.particledrawing.util.AttachMath
 import work.nekow.particledrawing.light.LightFalloff
@@ -24,7 +23,7 @@ import work.nekow.particledrawing.i18n.translation
 @Suppress("unused")
 class ParticleHandle(
     val id: UUID,
-    private val manager: ParticleManager
+    internal val manager: ParticleManager
 ) {
 
     // 延迟生成的到点 tick（Builder.delay）：到点前这颗粒子在 PD 侧还不存在
@@ -33,7 +32,7 @@ class ParticleHandle(
     internal val budget get() = manager.budget
 
     /** 是否处在已登记延迟、还没真正生成的窗口里。到点之后按普通粒子处理。 */
-    fun isPending(): Boolean = pendingDueTick > 0 && AnimationScheduler.currentTick() < pendingDueTick
+    fun isPending(): Boolean = pendingDueTick > 0 && manager.tasks.run { currentTick() < pendingDueTick && hasOwner(id) }
 
     internal fun markPending(dueTick: Long) {
         pendingDueTick = dueTick
@@ -45,8 +44,8 @@ class ParticleHandle(
      */
     fun cancelPending(): Boolean {
         if (pendingDueTick <= 0 || !isPending()) return false
-        AnimationScheduler.cancelOwned(id)
-        manager.getEngine().cancelPending(id)
+        manager.tasks.cancelOwned(id)
+        manager.store.cancelPending(id)
         pendingDueTick = 0
         return true
     }
@@ -59,14 +58,7 @@ class ParticleHandle(
      * @return 自身，支持链式调用
      */
     fun move(target: Vec3, durationTicks: Int, easing: EasingType): ParticleHandle {
-        val engine = manager.getEngine()
-        val data = engine.getParticle(id) ?: return this
-
-        engine.updateParticle(
-            id, target, data.color(), data.scale(),
-            updatePos = true, updateColor = false, updateScale = false,
-            durationTicks, easing, manager.getPlayers()
-        )
+        manager.actions.update(data() ?: return this, durationTicks, easing, position = target)
         return this
     }
 
@@ -99,7 +91,7 @@ class ParticleHandle(
      * @return 自身，支持链式调用
      */
     fun setVelocity(velocity: Vec3): ParticleHandle {
-        manager.getEngine().setVelocity(id, velocity, manager.getPlayers())
+        manager.actions.velocity(id, velocity)
         return this
     }
 
@@ -115,7 +107,7 @@ class ParticleHandle(
      * @return 自身，支持链式调用
      */
     fun track(target: Vec3): ParticleHandle {
-        manager.getEngine().trackParticle(id, target, manager.getPlayers())
+        manager.actions.track(id, target)
         return this
     }
 
@@ -129,7 +121,7 @@ class ParticleHandle(
      * @return 速度向量，不存在则返回 null
      */
     fun velocity(): Vec3? {
-        return manager.getEngine().getParticle(id)?.velocity()
+        return manager.store.getParticle(id)?.velocity()
     }
 
     /**
@@ -137,12 +129,12 @@ class ParticleHandle(
      * @return 位置，不存在则返回 null
      */
     fun position(): Vec3? {
-        return manager.getEngine().getParticle(id)?.position()
+        return manager.store.getParticle(id)?.position()
     }
 
     /** 集合簿记用：一次取到权威位置与速度；粒子已不存在时返回 null。 */
     internal fun state(): Pair<Vec3, Vec3>? {
-        val data = manager.getEngine().getParticle(id) ?: return null
+        val data = manager.store.getParticle(id) ?: return null
         return data.position() to data.velocity()
     }
 
@@ -158,7 +150,7 @@ class ParticleHandle(
      * @return 自身，支持链式调用
      */
     fun applyForce(acceleration: Vec3, ticks: Int = -1): ParticleHandle {
-        manager.getEngine().applyForce(id, acceleration, ticks, manager.getPlayers())
+        manager.actions.force(id, acceleration, ticks)
         return this
     }
 
@@ -197,8 +189,8 @@ class ParticleHandle(
 
     /** [attachTo] 的重载：按实体 UUID（服务端当拍解析网络 id）。 */
     fun attachTo(uuid: UUID, offset: Vec3): ParticleHandle {
-        val entity = manager.level.getEntity(uuid)
-        return attachTo(entity?.id ?: AttachMath.noEntity(), uuid, offset, false)
+        val entityId = manager.actions.entityId(uuid)
+        return attachTo(entityId ?: AttachMath.noEntity(), uuid, offset, false)
     }
 
     /** [attachTo] 的分量重载。 */
@@ -233,8 +225,8 @@ class ParticleHandle(
 
     /** [attachToLocal] 的重载：按实体 UUID。 */
     fun attachToLocal(uuid: UUID, offset: Vec3): ParticleHandle {
-        val entity = manager.level.getEntity(uuid)
-        return attachTo(entity?.id ?: AttachMath.noEntity(), uuid, offset, true)
+        val entityId = manager.actions.entityId(uuid)
+        return attachTo(entityId ?: AttachMath.noEntity(), uuid, offset, true)
     }
 
     /** [attachToLocal] 的分量重载。 */
@@ -254,7 +246,7 @@ class ParticleHandle(
 
     /** 锚点的统一实现：uuid 为主身份，[entityId] 只是当拍解析缓存。 */
     private fun attachTo(entityId: Int, uuid: UUID?, offset: Vec3, local: Boolean): ParticleHandle {
-        manager.getEngine().attachParticle(id, entityId, uuid, offset, local, manager.getPlayers())
+        manager.actions.attach(id, entityId, uuid, offset, local)
         return this
     }
 
@@ -264,7 +256,7 @@ class ParticleHandle(
      * @return 自身，支持链式调用
      */
     fun lightLevel(level: Int): ParticleHandle {
-        manager.getEngine().setLightLevel(id, level, manager.getPlayers())
+        manager.actions.lightLevel(id, level)
         return this
     }
 
@@ -283,9 +275,7 @@ class ParticleHandle(
         easing: EasingType = EasingType.LINEAR,
     ): ParticleHandle {
         requireLocalized(durationTicks >= 0) { translation("error.particle.light_intensity_duration") }
-        manager.getEngine().setLightIntensity(
-            id, multiplier, durationTicks, easing, manager.getPlayers(),
-        )
+        manager.actions.lightIntensity(id, multiplier, durationTicks, easing)
         return this
     }
 
@@ -300,7 +290,7 @@ class ParticleHandle(
      * null 清除显式形状；切换为彩色点光用 [LightShape.point]。
      */
     fun lightShape(shape: LightShape?): ParticleHandle = apply {
-        manager.getEngine().setLightShape(id, shape, manager.getPlayers())
+        manager.actions.lightShape(id, shape)
     }
 
     /** 调整世界朝向（度）；偏航走最短角距。时长为 0 时立即落地。 */
@@ -362,7 +352,7 @@ class ParticleHandle(
         if (part == LightShapePart.FOCUS && durationTicks > 0) {
             requireLocalized(shape.isSpot && target.isSpot) { translation("error.light.focus_spot") }
         }
-        manager.getEngine().setLightShape(id, target, manager.getPlayers(), part, durationTicks, easing)
+        manager.actions.lightShape(id, target, part, durationTicks, easing)
         return this
     }
 
@@ -378,14 +368,7 @@ class ParticleHandle(
         recolor(color, over.requireWholeTicks(translation("field.recolor_duration").resolve()), easing.toEasingType())
 
     fun recolor(color: Color, durationTicks: Int, easing: EasingType): ParticleHandle {
-        val engine = manager.getEngine()
-        val data = engine.getParticle(id) ?: return this
-
-        engine.updateParticle(
-            id, data.position(), color, data.scale(),
-            updatePos = false, updateColor = true, updateScale = false,
-            durationTicks, easing, manager.getPlayers()
-        )
+        manager.actions.update(data() ?: return this, durationTicks, easing, color = color)
         return this
     }
 
@@ -401,14 +384,7 @@ class ParticleHandle(
         resize(scale, over.requireWholeTicks(translation("field.scale_duration").resolve()), easing.toEasingType())
 
     fun resize(scale: Float, durationTicks: Int, easing: EasingType): ParticleHandle {
-        val engine = manager.getEngine()
-        val data = engine.getParticle(id) ?: return this
-
-        engine.updateParticle(
-            id, data.position(), data.color(), scale,
-            updatePos = false, updateColor = false, updateScale = true,
-            durationTicks, easing, manager.getPlayers()
-        )
+        manager.actions.update(data() ?: return this, durationTicks, easing, scale = scale)
         return this
     }
 
@@ -418,7 +394,7 @@ class ParticleHandle(
     fun remove() {
         // 延迟生成中的粒子尚未存在于引擎，destroyParticle 是 no-op；必须先撤销已排程的出生。
         if (cancelPending()) return
-        manager.getEngine().destroyParticle(id, manager.getPlayers())
+        manager.actions.remove(id)
     }
 
     /**
@@ -426,7 +402,7 @@ class ParticleHandle(
      * @return 粒子数据，不存在则返回 null
      */
     fun data(): ParticleData? {
-        return manager.getEngine().getParticle(id)
+        return manager.store.getParticle(id)
     }
 
     /**
@@ -693,28 +669,27 @@ class ParticleHandle(
          * @return 生成粒子的句柄；因达到维度粒子上限被拒绝时为 null
          */
         fun spawn(): ParticleHandle? {
-            val engine = manager.getEngine()
+            val actions = manager.actions
             val id = UUID.randomUUID()
-            val players = manager.getPlayers()
             val spec = visualForSpawn()
             // fadeOut/shrinkTo 要靠寿命算关键帧：在这里（寿命已定）展开，无限寿命会在这里明确报错
             val curve = resolvedLifeCurve()
 
             if (delayTicks > 0) {
                 val target = groupId
-                if (target != null && engine.getGroup(target) != null) {
-                    engine.associatePending(id, target, manager.budget)
+                if (target != null) {
+                    actions.store.associatePending(id, target, manager.budget)
                 }
-                val due = AnimationScheduler.currentTick() + delayTicks.coerceAtLeast(1)
-                AnimationScheduler.scheduleOwned(manager.dimensionId, delayTicks, id) {
-                    engine.spawnParticle(manager.budget, id, position, color, scale, lifetime,
-                        target, glowing, lightLevel, offsetFromPivot, players, spec, curve, null)
+                val due = manager.tasks.currentTick() + delayTicks.coerceAtLeast(1)
+                manager.tasks.scheduleOwned(manager.dimensionId, delayTicks, id) {
+                    actions.spawn(manager.budget, id, position, color, scale, lifetime,
+                        target, glowing, lightLevel, offsetFromPivot, spec, curve, null)
                 }
                 return ParticleHandle(id, manager).also { it.markPending(due) }
             }
 
-            engine.spawnParticle(manager.budget, id, position, color, scale, lifetime,
-                groupId, glowing, lightLevel, offsetFromPivot, players, spec, curve, prevPosition) ?: return null
+            actions.spawn(manager.budget, id, position, color, scale, lifetime,
+                groupId, glowing, lightLevel, offsetFromPivot, spec, curve, prevPosition) ?: return null
             return ParticleHandle(id, manager)
         }
     }

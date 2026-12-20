@@ -2,6 +2,9 @@ package work.nekow.particledrawing.core.client
 
 import work.nekow.particledrawing.platform.PlatformCompat
 import net.minecraft.client.Minecraft
+import work.nekow.particledrawing.api.ClientEntityParticleEffects
+import work.nekow.particledrawing.api.ClientForceFields
+import work.nekow.particledrawing.api.ClientPointSets
 import work.nekow.particledrawing.api.procedural.ClientProceduralScenes
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.lighting.DynamicLightManager
@@ -103,6 +106,8 @@ object ParticleRenderHandler {
         val engine = ClientParticleEngine.instance() ?: return
         val t0 = System.nanoTime()
         engine.frameUpdate()
+        LocalParticleSession.tick()
+        ClientEntityParticleEffects.tick()
         ClientProceduralScenes.tick(level)
         // 单刻推进超时就留一行：巨量粒子卡顿时，这行直接指到引擎推进而不是渲染
         val ms = (System.nanoTime() - t0) / 1_000_000.0
@@ -196,6 +201,10 @@ object ParticleRenderHandler {
         // 换关卡后清空旧关卡尚未消费的刻。
         particleClock.reset()
         ClientProceduralScenes.clear()
+        ClientEntityParticleEffects.clear()
+        LocalParticleSession.clear()
+        ClientForceFields.clear()
+        ClientPointSets.clear()
         ClientAnimationManager.onClientLevelUnload()
         ClientParticleKeyframes.clear()
         // 发射器声明随旧关卡一起作废，服务端会在新维度补发

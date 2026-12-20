@@ -8,7 +8,8 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.client.ClientTextureSyncManager
 import work.nekow.particledrawing.core.network.EmitterParams
-import work.nekow.particledrawing.core.server.ServerEmitterManager
+import work.nekow.particledrawing.core.client.LocalParticleSession
+import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.core.server.NamespaceBudget
 import work.nekow.particledrawing.core.server.ServerParticleEngine
 import work.nekow.particledrawing.core.server.TextureSyncService
@@ -23,14 +24,41 @@ import work.nekow.particledrawing.i18n.translation
  */
 @Suppress("unused")
 class ParticleManager private constructor(
-    val level: ServerLevel,
+    /** 效果所属的关卡，服务端和客户端绘制都可使用。 */
+    val world: Level,
     namespace: String? = null, limits: ParticleBudget? = null,
+    private val session: LocalParticleSession? = null,
 ) {
+    /** 旧版服务端入口。跨端绘制代码使用 [world]。 */
+    val level: ServerLevel get() = world as? ServerLevel
+        ?: throw LocalizedArgumentException(translation("error.manager.server_level"))
 
-    val dimensionId: UUID = ParticleUtils.dimensionUUID(level)
+    val isLocal: Boolean get() = session != null
+    val dimensionId: UUID = ParticleUtils.dimensionUUID(world)
 
-    private val registeredEngine = ServerParticleEngine.getOrCreate(dimensionId)
-    internal val budget: NamespaceBudget? = namespace?.let { registeredEngine.budget(it, requireNotNull(limits)) }
+    private val registeredEngine = if (session == null) ServerParticleEngine.getOrCreate(dimensionId) else null
+    private val backend: ParticleActions = session ?: ServerParticleActions(this)
+    internal val budget: NamespaceBudget? = namespace?.let {
+        (session?.store ?: checkNotNull(registeredEngine).store).budget(it, requireNotNull(limits))
+    }
+    internal val local: LocalParticleSession? get() = session?.also { it.requireActive() }
+    internal val actions: ParticleActions get() {
+        session?.requireActive()
+        return backend
+    }
+    internal val tasks get() = actions.tasks
+    internal val gameTime get() = actions.gameTime
+    internal val store get() = actions.store
+
+    internal fun requireSameWorld(other: ParticleManager) {
+        session?.requireActive()
+        requireLocalized(world === other.world && session === other.session) { translation("error.manager.world") }
+    }
+
+    internal fun requireSameOwner(other: ParticleManager) {
+        requireSameWorld(other)
+        requireLocalized(budget === other.budget) { translation("error.manager.group_namespace") }
+    }
 
     /**
      * 创建一个新的粒子构建器。
@@ -65,8 +93,8 @@ class ParticleManager private constructor(
      */
     fun spawnAllDetailed(specs: List<ParticleSpawnSpec>): List<SpawnResult> {
         if (specs.isEmpty()) return emptyList()
-        val players = getPlayers()
-        val created = getEngine().spawnParticles(budget, specs, players)
+        val backend = actions
+        val created = backend.spawnAll(budget, specs)
         val handles = created.map { data -> data?.let { ParticleHandle(it.id, this) } }
 
         // 出生运动与原始规格按成功项配对；每次只发一个批量载荷，不逐颗发。
@@ -88,9 +116,9 @@ class ParticleManager private constructor(
                 bucket.second.add(it)
             }
         }
-        if (velocityIds.isNotEmpty()) getEngine().setVelocities(velocityIds, velocities, players)
+        if (velocityIds.isNotEmpty()) backend.velocities(velocityIds, velocities)
         for ((ticks, pair) in accelerationByTicks) {
-            getEngine().applyForces(pair.first, pair.second, ticks, players)
+            backend.forces(pair.first, pair.second, ticks)
         }
 
         return specs.indices.map { i ->
@@ -99,30 +127,30 @@ class ParticleManager private constructor(
         }
     }
 
-    // 发射器的服务端登记，由 ParticleEmitter / EmitterHandle 调用
+    // 发射器登记由 ParticleEmitter / EmitterHandle 调用
 
     internal fun startEmitter(emitter: ParticleEmitter, anchor: Anchor, params: EmitterParams): EmitterHandle {
-        val id = ServerEmitterManager.start(getEngine().dimensionId, anchor, params, getPlayers(), budget)
+        val id = actions.startEmitter(anchor, params, budget)
         return EmitterHandle(id, this, emitter).init(anchor)
     }
 
     internal fun updateEmitterAnchor(id: UUID, anchor: Anchor) {
-        ServerEmitterManager.updateAnchor(id, anchor, getPlayers())
+        actions.updateEmitterAnchor(id, anchor)
     }
 
     internal fun updateEmitterCadence(id: UUID, mode: EmitMode, spacing: Double, intervalMs: Int) {
-        ServerEmitterManager.updateCadence(id, mode, spacing, intervalMs, getPlayers())
+        actions.updateEmitterCadence(id, mode, spacing, intervalMs)
     }
 
     internal fun updateEmitterParams(id: UUID, params: EmitterParams) {
-        ServerEmitterManager.updateParams(id, params, getPlayers())
+        actions.updateEmitterParams(id, params)
     }
 
     internal fun stopEmitter(id: UUID) {
-        ServerEmitterManager.stop(id, getPlayers())
+        actions.stopEmitter(id)
     }
 
-    internal fun isEmitterActive(id: UUID): Boolean = ServerEmitterManager.isActive(id)
+    internal fun isEmitterActive(id: UUID): Boolean = actions.isEmitterActive(id)
 
     /**
      * 创建一个新的空白粒子组。
@@ -130,7 +158,7 @@ class ParticleManager private constructor(
      */
     fun createGroup(pivot: Vec3): ParticleGroup {
         val groupId = UUID.randomUUID()
-        val engine = getEngine()
+        val engine = store
         val group = ParticleGroup(groupId, pivot, this)
         engine.createGroup(groupId, pivot).handle = group
         return group
@@ -146,16 +174,18 @@ class ParticleManager private constructor(
      * @param groupId 粒子组 UUID
      */
     fun getGroup(groupId: UUID): ParticleGroup? {
-        val engine = getEngine()
+        val engine = store
         val groupData = engine.getGroup(groupId) ?: return null
         if (groupData.budget !== budget) return null
         return groupData.handle ?: ParticleGroup(groupId, groupData.pivot(), this).also { groupData.handle = it }
     }
 
+    /** 只有服务端管理器提供服务端引擎。 */
     fun getEngine(): ServerParticleEngine {
+        checkLocalized(!isLocal) { translation("error.manager.server_level") }
         if (budget == null) return ServerParticleEngine.getOrCreate(dimensionId)
         checkLocalized(ServerParticleEngine.get(dimensionId) === registeredEngine) { translation("error.manager.unloaded") }
-        return registeredEngine
+        return checkNotNull(registeredEngine)
     }
 
     /**
@@ -169,7 +199,7 @@ class ParticleManager private constructor(
      */
     fun trackAll(ids: List<UUID>, positions: List<Vec3>): Int {
         if (ids.isEmpty() || positions.isEmpty()) return 0
-        return getEngine().trackParticles(ids, positions, getPlayers())
+        return actions.positions(ids, positions)
     }
 
     /**
@@ -183,7 +213,7 @@ class ParticleManager private constructor(
      */
     fun setVelocityAll(ids: List<UUID>, velocities: List<Vec3>): Int {
         if (ids.isEmpty() || velocities.isEmpty()) return 0
-        return getEngine().setVelocities(ids, velocities, getPlayers())
+        return actions.velocities(ids, velocities)
     }
 
     /**
@@ -197,7 +227,7 @@ class ParticleManager private constructor(
      */
     fun applyForceAll(ids: List<UUID>, accelerations: List<Vec3>, ticks: Int = 1): Int {
         if (ids.isEmpty() || accelerations.isEmpty()) return 0
-        return getEngine().applyForces(ids, accelerations, ticks, getPlayers())
+        return actions.forces(ids, accelerations, ticks)
     }
 
     internal fun getPlayers(): Collection<ServerPlayer> = level.players()
@@ -209,6 +239,9 @@ class ParticleManager private constructor(
          * [spawnAll] 现在会自动分段处理全部输入，不再按这个常量截断。
          */
         const val MAX_SPAWN_BATCH = 256
+
+        internal fun local(session: LocalParticleSession, namespace: String? = null, budget: ParticleBudget? = null) =
+            ParticleManager(session.world, namespace, budget, session)
 
         @JvmStatic
         fun of(level: ServerLevel) = ParticleManager(level)

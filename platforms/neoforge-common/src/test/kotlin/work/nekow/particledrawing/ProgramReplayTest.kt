@@ -25,7 +25,7 @@ class ProgramReplayTest {
             .newInstance(0f, 0f, 0f, 1f, 1f, Vec3(1.0, 0.0, 0.0), 1f)
         private val id = UUID.randomUUID()
         private val p = type.declaredConstructors.single().apply { isAccessible = true }
-            .newInstance(UUID.randomUUID(), listOf(id), Vec3.ZERO, 0L, 0L, hashMapOf(id to particle))
+            .newInstance(UUID.randomUUID(), listOf(id), Vec3.ZERO, 0L, 0L, hashMapOf(id to particle), null)
         private val append = manager.javaClass.getDeclaredMethod("addInstruction", type, Ins::class.java).apply { isAccessible = true }
         private val tick = manager.javaClass.getDeclaredMethod("advanceSlots", type, Long::class.javaPrimitiveType).apply { isAccessible = true }
         fun add(instructions: List<Ins>) = instructions.forEach { append.invoke(manager, p, it) }

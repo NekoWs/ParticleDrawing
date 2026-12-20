@@ -59,7 +59,9 @@ fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
 | 变更参数 | `setParam(name, value: Double)` 或 `setVariable(name, value: String)`，使用动画内已声明的变量名 |
 | 停止与回调 | `stop()` 主动停止。用 `onFinished { id -> … }` 监听结束，或用 `isActive()` 检查状态 |
 | 移动锚点 | 创建时可选 `Anchor.Entity(entityId, offset)` 或 `Anchor.Movable(pos, velocity, orient)`，后者用 `updateAnchor(pos, velocity)` 更新 |
-| 客户端本地播放 | 客户端先 `Effects.register(key, bytes)`，再 `ClientEffects.play(key, anchor, EffectOptions())`，在客户端关卡中调用。缺少资产或解析失败时返回空值 |
+| 客户端本地播放 | 在客户端关卡调用 `ClientEffects.play(animation, anchor, EffectOptions())`，可直接播放 `Animation.create` 或 `Animation.loadFile` 的结果。也可先用 `ClientEffects.register(key, bytes)` 登记签名资源，再用 `ClientEffects.play(key, anchor, EffectOptions())` 播放。缺少资产或解析失败时返回空值 |
+
+每次本地播放都返回独立的 `ClientEffectHandle`，时钟只在本机推进。用这个句柄停止或修改该次播放。远端的停止全部动画操作不会停止本地播放。`ClientEffects.unregister(key)` 释放本地登记的数据，已播放的实例继续运行。按名称查找时本地登记优先，同时兼容已有的 `Effects.register` 公共资源。
 
 每次播放都会保存一份选项。重用并修改同一个 `EffectOptions` 不会影响之前的播放。
 重连或返回原维度后，仍在播放的服务端权威特效会恢复当前位置、暂停状态和倍速。

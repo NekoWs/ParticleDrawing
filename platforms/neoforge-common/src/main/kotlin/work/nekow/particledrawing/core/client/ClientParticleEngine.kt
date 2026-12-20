@@ -16,6 +16,7 @@ import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.easing.EasingType
+import work.nekow.particledrawing.core.server.ParticleData
 import work.nekow.particledrawing.light.LightShape
 import work.nekow.particledrawing.core.network.LightShapePart
 import work.nekow.particledrawing.core.network.ParticleExitCompletePayload
@@ -92,8 +93,30 @@ class ClientParticleEngine {
             uv, billboard, spin, spinLocal, additive, scaleArray, lifeCurve, prev, lightIntensity, emitsLight, lightOnly, lightShape, orderedAlpha = false)
     }
 
+    internal fun spawnManaged(data: ParticleData, prev: Vec3?): Boolean {
+        val lifetime = if (data.lifetime() == 0) 1 else data.lifetime()
+        val particle = spawnWithVisual(
+            data.id, data.position(), data.color(), data.scale(), lifetime, data.groupId,
+            data.glowing(), data.lightLevel(), ResolvedVisual.of(data.visual(), data.scale()), data.lifeCurve(), prev, null,
+        ) ?: return false
+        particle.managedData = data
+        return true
+    }
+
+    internal fun removeManaged(id: UUID) {
+        if (particles[id]?.managedData != null) removeOne(id)
+    }
+
+    internal fun createLocalExitWatches(onComplete: (UUID, Int) -> Unit) =
+        ClientExitWatches(particles::get, ::startExitFade, onComplete)
+
+    internal fun unusedCapacity(): Int = ParticleDrawingConfig.CLIENT.maxRenderParticles.get() - activeCount()
+
+    // Draw.place 的每个延迟成员会在出生前归还自己的预订。所有来源都要为其余预订留位。
+    internal fun availableCapacity(): Int = unusedCapacity() - LocalParticleSession.pendingDrawCount()
+
     private fun canSpawn(): Boolean {
-        if (activeCount() < ParticleDrawingConfig.CLIENT.maxRenderParticles.get()) return true
+        if (availableCapacity() > 0) return true
         noteRenderCapDrop()
         return false
     }
@@ -424,6 +447,7 @@ class ClientParticleEngine {
             val pos = AttachMath.resolve(entity.position(), entity.yRot, entity.xRot, att.offset, att.local)
             val particle = particles[id] ?: continue
             particle.setPositionDirect(pos)
+            particle.managedData?.setPosition(pos)
             particle.frameBridge?.syncPosition(pos.x, pos.y, pos.z, snap = false)
         }
     }
@@ -548,6 +572,7 @@ class ClientParticleEngine {
         val bridge = removed?.frameBridge
         removed?.let { particle ->
             particle.emitterPopulation?.detach(particle)
+            particle.managedData?.let(LocalParticleSession::onRemoved)
             tickParticles.remove(particle)
             untrackMotion(particle)
             val slot = particle.curveSlot
@@ -562,7 +587,7 @@ class ClientParticleEngine {
             untrackScaleEase(particle)
             particle.frameBridge = null
         }
-        ClientAnimationProgramManager.onParticleRemoved(id)
+        ClientAnimationProgramManager.onParticleRemoved(id, local = removed?.managedData != null)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         if (bridge != null) {
             if (trailParticles.isNotEmpty()) trailParticles.remove(bridge)
@@ -723,6 +748,7 @@ class ClientParticleEngine {
                 }
                 val wasSnap = rp.consumeSnap()
                 rp.tick()
+                rp.managedData?.acceptMotion(rp.currentPosition(), rp.velocity())
                 syncStateToBridge(rp, wasSnap)
             }
             slot++
@@ -1186,7 +1212,7 @@ class ClientParticleEngine {
         /** 零自转向量（缺省参数复用，避免每次分配）。 */
         val ZERO_SPIN = DoubleArray(3)
 
-        fun init() { INSTANCE = ClientParticleEngine() }
+        fun init() { if (INSTANCE == null) INSTANCE = ClientParticleEngine() }
         @JvmStatic
         fun instance(): ClientParticleEngine? = INSTANCE
         @JvmStatic

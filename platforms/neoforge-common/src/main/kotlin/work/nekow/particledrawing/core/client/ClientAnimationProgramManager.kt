@@ -113,6 +113,7 @@ internal object ClientAnimationProgramManager {
         /** 程序原始起点（服务端 gameTime）；迟到补发时仍保留它，不能用接收时刻替代。 */
         val startAnchor: Long,
         val states: MutableMap<UUID, PState>,
+        val local: LocalParticleSession?,
     ) {
         val memberIds = particleIds.toHashSet()
         val slots = ArrayList<Slot>()
@@ -207,10 +208,14 @@ internal object ClientAnimationProgramManager {
         val out = DoubleArray(8)
     }
 
-    /** 同时运行的编排程序上限。 */
+    /** 本地与远端各自的编排程序上限。 */
     private const val MAX_PROGRAMS = 512
 
-    private val programs = ConcurrentHashMap<UUID, Program>()
+    // 调用方可以为组指定 UUID，单人世界的两端甚至可能使用同一个固定值。
+    private val remotePrograms = ConcurrentHashMap<UUID, Program>()
+    private val localPrograms = ConcurrentHashMap<UUID, Program>()
+
+    private fun programsFor(local: LocalParticleSession?) = if (local == null) remotePrograms else localPrograms
 
     /** 空程序巡检的节拍计数（每 [PRUNE_INTERVAL_TICKS] tick 走一次全量探活）。 */
     private var pruneCounter = 0
@@ -219,6 +224,12 @@ internal object ClientAnimationProgramManager {
 
     /** 程序变量名的长度上限；已在册的名字不受限，只有新名字会被挡下。 */
     private const val MAX_VAR_NAME_LENGTH = 64
+
+    fun requireLocalCapacity(id: UUID) {
+        if (localPrograms.size >= MAX_PROGRAMS && !localPrograms.containsKey(id)) {
+            throw IllegalStateException(translation("log.program.limit", MAX_PROGRAMS).resolve())
+        }
+    }
 
     fun arm(
         programId: UUID,
@@ -229,8 +240,11 @@ internal object ClientAnimationProgramManager {
         entitiesIn: List<EntityBinding>,
         varsIn: Map<String, Double>,
         instructions: List<AnimInstruction>,
+        local: LocalParticleSession? = null,
     ) {
+        val programs = programsFor(local)
         if (!programs.containsKey(programId) && programs.size >= MAX_PROGRAMS) {
+            if (local != null) requireLocalCapacity(programId)
             LOGGER.warn(translation("log.program.limit", MAX_PROGRAMS).resolve())
             return
         }
@@ -239,9 +253,9 @@ internal object ClientAnimationProgramManager {
             programId,
             particleIds,
             initialPivot,
-            anchorGameTime - (level?.gameTime ?: 0L),
+            if (local == null) anchorGameTime - (level?.gameTime ?: 0L) else 0L,
             programStartGameTime,
-            HashMap(),
+            HashMap(), local,
         )
         p.pivotFixed = initialPivot
         p.entityBindings.addAll(entitiesIn)
@@ -269,15 +283,16 @@ internal object ClientAnimationProgramManager {
      * 已应用过的旋转一次性补到 rel；缩放、轴心和平移仍由下一帧的当前值统一施加，
      * 因此不会重播入场、也不会回到满尺寸。表达式模式直接按当前 t 求值。
      */
-    fun onParticleSpawned(programId: UUID, particleId: UUID) {
-        val p = programs[programId] ?: return
+    fun onParticleSpawned(programId: UUID, particleId: UUID, local: LocalParticleSession? = null) {
+        val p = programsFor(local)[programId] ?: return
         if (particleId !in p.memberIds || p.states.containsKey(particleId)) return
         val engine = ClientParticleEngine.instance() ?: return
         addState(p, engine, particleId)
     }
 
     /** 粒子离开视野/销毁：去掉它的状态；程序本身由 pruneDeadPrograms 收尾。 */
-    fun onParticleRemoved(particleId: UUID) {
+    fun onParticleRemoved(particleId: UUID, local: Boolean) {
+        val programs = if (local) localPrograms else remotePrograms
         if (programs.isEmpty()) return
         for (p in programs.values) p.states.remove(particleId)
     }
@@ -292,14 +307,14 @@ internal object ClientAnimationProgramManager {
         }
         p.states[particleId] = st
         // 既有粒子从旧组改挂到新组：新程序接管后，旧程序不再写这颗粒子。
-        for ((otherId, other) in programs) {
+        for ((otherId, other) in programsFor(p.local)) {
             if (otherId != p.animationId) other.states.remove(particleId)
         }
         return true
     }
 
-    fun append(programId: UUID, instructions: List<AnimInstruction>) {
-        val p = programs[programId] ?: return
+    fun append(programId: UUID, instructions: List<AnimInstruction>, local: LocalParticleSession? = null) {
+        val p = programsFor(local)[programId] ?: return
         for (ins in instructions) addInstruction(p, ins)
     }
 
@@ -307,8 +322,8 @@ internal object ClientAnimationProgramManager {
      * 热更程序变量：expr 为公式，求值环境 = 其余变量 + 被动输入当前值。
      * 公式里的 get_* 调用先重写为合成变量再求值；求值失败则放弃热更。
      */
-    fun setVariable(programId: UUID, name: String, expr: String) {
-        val p = programs[programId] ?: return
+    fun setVariable(programId: UUID, name: String, expr: String, local: LocalParticleSession? = null) {
+        val p = programsFor(local)[programId] ?: return
         if (!acceptVariable(p, name)) return
         val v = evaluateVar(p, name, expr) ?: return
         val newName = name !in p.vars
@@ -385,25 +400,29 @@ internal object ClientAnimationProgramManager {
     /** 程序相对毫秒的当前值（按客户端的 gameTime 与程序时钟锚点算）。 */
     private fun programNowMs(p: Program): Long? {
         val level = Minecraft.getInstance().level ?: return null
-        return programElapsedMs(level.gameTime, p.anchorOffset, p.startAnchor)
+        return programElapsedMs(p.local?.gameTime ?: level.gameTime, p.anchorOffset, p.startAnchor)
     }
 
-    fun stop(programId: UUID, destroyParticles: Boolean) {
-        val p = programs.remove(programId) ?: return
+    fun stop(programId: UUID, destroyParticles: Boolean, local: LocalParticleSession? = null) {
+        val p = programsFor(local).remove(programId) ?: return
         if (destroyParticles) ClientParticleEngine.instance()?.destroyParticles(p.particleIds.toTypedArray())
     }
 
     /** 维度卸载 / 断线清理。 */
     @JvmStatic
-    fun clearAll() { programs.clear(); entityByUuid.clear() }
+    fun clearAll() {
+        localPrograms.clear()
+        remotePrograms.clear()
+        entityByUuid.clear()
+    }
 
     /**
      * 巡检并收掉「粒子已经全没了」的程序（每 [PRUNE_INTERVAL_TICKS] tick 一次）。
      * 成员寿命由 spawn 包定死，按 id 逐个探活，遇到第一个还在的就短路。
      */
     private fun pruneDeadPrograms(engine: ClientParticleEngine) {
-        if (programs.isEmpty()) return
-        val it = programs.entries.iterator()
+        if (remotePrograms.isEmpty()) return
+        val it = remotePrograms.entries.iterator()
         while (it.hasNext()) {
             val (programId, p) = it.next()
             if (p.particleIds.any { engine.containsParticle(it) }) continue
@@ -473,7 +492,8 @@ internal object ClientAnimationProgramManager {
         if (now < ledgerEndMs + COMPLETION_MARGIN_MS) return
         if (ledgerEndMs <= p.reportedEndMs) return
         p.reportedEndMs = ledgerEndMs
-        PlatformCompat.sendToServer(ProgramCompletePayload(p.animationId))
+        if (p.local != null) p.local.programCompleted(p.animationId)
+        else PlatformCompat.sendToServer(ProgramCompletePayload(p.animationId))
     }
 
     /**
@@ -497,8 +517,8 @@ internal object ClientAnimationProgramManager {
      * 移动轴心的相邻样本（服务端每 tick 一条）：位置直接采用本 tick 的样本，
      * 渲染帧之间的插值由桥接粒子的 `xo/x` 完成；[prev] 用于判断瞬移与断流恢复，两种情况按跳变处理。
      */
-    fun applyAnchor(programId: UUID, prev: Vec3, current: Vec3, velocity: Vec3) {
-        val p = programs[programId] ?: return
+    fun applyAnchor(programId: UUID, prev: Vec3, current: Vec3, velocity: Vec3, local: LocalParticleSession? = null) {
+        val p = programsFor(local)[programId] ?: return
         val now = System.nanoTime()
         val stale = p.anchorSampleNanos != 0L && now - p.anchorSampleNanos > MovableAnchorSamples.STALE_NANOS
         if (stale || current.distanceTo(prev) > MovableAnchorSamples.TELEPORT_LIMIT) {
@@ -514,8 +534,9 @@ internal object ClientAnimationProgramManager {
      * 热更变量并渐变到目标值：先按与 [setVariable] 相同的环境求出目标，
      * 再在 [durationMs] 内从当前值缓动过去。
      */
-    fun setVariableEased(programId: UUID, name: String, expr: String, durationMs: Int, easing: EasingType) {
-        val p = programs[programId] ?: return
+    fun setVariableEased(programId: UUID, name: String, expr: String, durationMs: Int, easing: EasingType,
+                         local: LocalParticleSession? = null) {
+        val p = programsFor(local)[programId] ?: return
         if (!acceptVariable(p, name)) return
         val target = evaluateVar(p, name, expr) ?: return
         val newName = name !in p.vars
@@ -664,7 +685,7 @@ internal object ClientAnimationProgramManager {
     /** 由本地玩家 game tick 事件调用。 */
     @JvmStatic
     fun tick() {
-        if (programs.isEmpty()) return
+        if (remotePrograms.isEmpty() && localPrograms.isEmpty()) return
         val level = Minecraft.getInstance().level ?: return
         val engine = ClientParticleEngine.instance() ?: return
         val nowClient = level.gameTime
@@ -672,10 +693,15 @@ internal object ClientAnimationProgramManager {
         // 巡检：程序控的粒子全没了（成员寿命到期、被别的路径销毁）就把程序也收掉
         if (++pruneCounter % PRUNE_INTERVAL_TICKS == 0) pruneDeadPrograms(engine)
 
-        for (p in programs.values) {
+        if (remotePrograms.isNotEmpty()) advance(remotePrograms.values, nowClient, engine)
+        if (localPrograms.isNotEmpty()) advance(localPrograms.values, nowClient, engine)
+    }
+
+    private fun advance(programs: Collection<Program>, nowClient: Long, engine: ClientParticleEngine) {
+        for (p in programs) {
             // 统一到「程序相对毫秒」域：clientGameTime + anchorOffset ≈ 服务端绝对 gameTime，
             // 再减程序起点、×50 得相对毫秒。指令 startMs 与公式变量 t 都落在该域。
-            val now = programElapsedMs(nowClient, p.anchorOffset, p.startAnchor)
+            val now = programElapsedMs(p.local?.gameTime ?: nowClient, p.anchorOffset, p.startAnchor)
             // 账本在推进缓动之前取：这一 tick 恰好结束的缓动还在表里
             val ledgerEnd = ledgerEndMs(p, now)
             // 先推进变量渐变、再形成表达式输入快照，否则公式读到的是上一 tick 的旧值

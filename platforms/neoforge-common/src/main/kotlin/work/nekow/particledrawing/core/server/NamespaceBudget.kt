@@ -2,7 +2,7 @@ package work.nekow.particledrawing.core.server
 
 import work.nekow.particledrawing.api.ParticleBudget
 
-/** 由维度引擎持有，只在服务端主线程记账。预订与已出生粒子共用额度。 */
+/** 由对应关卡持有，只在所属主线程记账。预订与已出生粒子共用额度。 */
 internal class NamespaceBudget(val namespace: String, val limits: ParticleBudget) {
     var available = limits.maxParticles
         private set

@@ -21,21 +21,23 @@ import java.util.UUID
 internal object ClientGpuParticles {
     private class Burst(
         val texture: Identifier, val origin: Vec3, val lifetime: Int, var lastBirth: Long,
-        val blocks: List<ParticleInstanceDraws.Block>, val count: Int, val throughBlocks: Boolean,
+        val blocks: List<ParticleInstanceDraws.Block>, val count: Int, val throughBlocks: Boolean, val local: Boolean,
     ) {
         var tick = -1L
     }
 
     private val bursts = linkedMapOf<UUID, Burst>()
+    private var localBursts = 0
     var reserved = 0
         private set
     var partialTick = 0f
 
-    fun start(id: UUID, recipe: ParticleRecipe, anchor: RecipeAnchor) {
+    fun start(id: UUID, recipe: ParticleRecipe, anchor: RecipeAnchor, local: Boolean = false) {
         val shots = ParticleRecipeExecution.bake(recipe, anchor)
         if (shots.isEmpty()) return
         val engine = ClientParticleEngine.instance()
-        requireLocalized(shots.size <= ParticleDrawingConfig.CLIENT.maxRenderParticles.get() - (engine?.activeCount() ?: reserved)) {
+        val available = engine?.availableCapacity() ?: (ParticleDrawingConfig.CLIENT.maxRenderParticles.get() - reserved)
+        requireLocalized(shots.size <= available) {
             translation("error.recipe.client_limit")
         }
         val texture = recipe.visual.texture?.let { name ->
@@ -59,8 +61,9 @@ internal object ClientGpuParticles {
             }
         }
         bursts[id] = Burst(texture.id, anchor.position.add(anchor.offset).toMinecraft(), recipe.lifetime,
-            shots.last().birthTick, blocks, shots.size, look.throughBlocks)
+            shots.last().birthTick, blocks, shots.size, look.throughBlocks, local)
         reserved += shots.size
+        if (local) localBursts++
     }
 
     fun tick() {
@@ -84,8 +87,13 @@ internal object ClientGpuParticles {
 
     private fun release(burst: Burst) {
         reserved -= burst.count
+        if (burst.local) localBursts--
         for (block in burst.blocks) block.close()
     }
+
+    fun isLocal(id: UUID) = bursts[id]?.local == true
+
+    fun localCount() = localBursts
 
     fun hasDraws() = bursts.isNotEmpty()
 

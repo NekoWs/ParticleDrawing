@@ -62,6 +62,27 @@ class CameraControllerTest {
     }
 
     @Test
+    fun remoteCameraUpdatesCannotOverrideOrStopLocalCamera() {
+        CameraController.clearAllFreeCameras()
+        try {
+            CameraController.setFreeCamera(10.0, 0.0, 0.0, 0f, 0f, 50f, 0.0)
+            assertEquals(10.0, CameraController.freeCameraPose()?.x)
+            CameraController.setLocalFreeCamera(20.0, 0.0, 0.0, 0f, 0f, 60f, 0.0)
+            assertEquals(20.0, CameraController.freeCameraPose()?.x)
+            CameraController.setFreeCamera(30.0, 0.0, 0.0, 0f, 0f, 70f, 0.0)
+            assertEquals(20.0, CameraController.freeCameraPose()?.x)
+            CameraController.clearFreeCamera()
+            assertEquals(20.0, CameraController.freeCameraPose()?.x)
+            CameraController.setFreeCamera(30.0, 0.0, 0.0, 0f, 0f, 70f, 0.0)
+            CameraController.clearLocalFreeCamera()
+            assertEquals(30.0, CameraController.freeCameraPose()?.x)
+        } finally {
+            CameraController.clearAllFreeCameras()
+        }
+        assertNull(CameraController.freeCameraPose())
+    }
+
+    @Test
     fun detachClearsPose() {
         CameraController.detach()
         CameraController.attach(UUID.randomUUID(), "cam1", Vec3.ZERO)

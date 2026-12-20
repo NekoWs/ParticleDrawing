@@ -2,13 +2,13 @@
 
 客户端自行计算动态几何时，可通过[程序化场景](procedural-scenes.md)提交面片、方粒与飘带，并为一次性视觉动作登记播放标记。
 
-在服务端主线程用代码创建粒子、编排粒子组和运行发射器。先复制[完整的 Kotlin 或 Java 入口](getting-started.md#在模组中调用-api)，
-再按任务添加下列操作。`level` 是 `net.minecraft.server.level.ServerLevel`，`m` 或 `manager` 是 `ParticleManager.of(level)`，
+先复制[完整的 Kotlin 或 Java 入口](getting-started.md#在模组中调用-api)，再按任务添加下列操作。
+示例中的 `m` 或 `manager` 是 `ParticleManager`。共享绘制在服务端主线程用 `ParticleManager.of(serverLevel)` 创建，本地绘制在客户端主线程用 `ClientParticles.of(clientLevel)` 创建。
 `center`、`pos`、`a/b/c/d` 和 `start/end` 是调用方选定的 Minecraft 世界坐标。
 本页的 `Vec3` 默认指 `net.minecraft.world.phys.Vec3`，配方和点集的核心坐标会另外注明。
 类型的包名、签名和生命周期见 [API 参考](api-reference.md)。
 
-- [按命名空间限制粒子](#按命名空间限制粒子) · [绘制形状](#绘制形状)
+- [本地绘制](#本地绘制) · [按命名空间限制粒子](#按命名空间限制粒子) · [绘制形状](#绘制形状)
 - [编排式动画](#编排式动画)
 - [单粒子](#单粒子)
 - [批量生成与粒子集](#批量生成与粒子集)
@@ -16,9 +16,24 @@
 - [单位、表达式与退场](#单位表达式与退场)
 - [动画文件与轨道](animation.md) · [动态光照](lighting.md) · [游戏命令](particle-commands.md)
 
+## 本地绘制
+
+只在本机播放时，把当前客户端关卡传给 `ClientParticles.of`。形状、单粒子、批次、组、发射器、曲线和表达式沿用相同写法。例如，将效果封装成下面这个函数，客户端和服务端只需要传入自己的管理器。
+
+```kotlin
+fun rise(manager: ParticleManager, center: Vec3): ParticleGroup =
+    Draw.circle(manager, center, 1.0, 16)
+        .move(0, 2, 0, 6)
+        .retire()
+```
+
+本地的延迟生成、追加编排、退场和完成回调由客户端推进，暂停时随游戏暂停，不会向服务器发出完成回报。切换关卡后重新获取管理器。单人世界也遵循这套规则。只选择一次触发入口，以免同一事件在两端各画一遍。
+
+配方用 `ClientSources.start(level, recipe, anchor)`，动画用 `ClientEffects.play(animation, Anchor.Fixed(center), EffectOptions())`。本地 PNG 用 `ClientParticles.registerTexture(name, pngBytes)` 登记，把返回的非空名字传给 `texture(...)`。这种登记不会把文件分享给其他玩家。更多入口见[本地绘制与共享绘制](api-reference.md#本地绘制与共享绘制)。
+
 ## 按命名空间限制粒子
 
-在服务端主线程为自己的模组获取管理器。所有使用同一维度和命名空间的调用共享三个上限。
+在对应主线程为自己的模组获取管理器。同一端、同一关卡和同一命名空间的调用共享三个上限。客户端使用 `ClientParticles.of(level, namespace, budget)`，与服务端同名的预算各自独立。
 
 ```kotlin
 val limits = ParticleBudget(maxParticles = 1200, maxEmitters = 8, maxEmitterParticles = 400)
@@ -38,7 +53,7 @@ Java 可用 `ParticleManager.of(level, "examplemod", new ParticleBudget(1200, 8,
 组与成员必须属于同一命名空间，跨命名空间调用 `getGroup` 返回空值。
 
 - 单颗、粒子组和批量生成共享 `maxParticles`。已满时 `spawn()` 返回空值，`spawnAllDetailed` 对应条目标为 `CAPACITY`。普通延迟出生到点检查，`Draw.place` 预订整批，可用 `Draw.availableCapacity(fx)` 预查。退场中的成员保留额度直到回收。
-- `maxEmitters` 限制服务端声明数。超额时返回的句柄 `isActive()` 为假。停止后可立即登记新发射器。
+- `maxEmitters` 限制该管理器所属命名空间的发射器声明数。超额时返回的句柄 `isActive()` 为假。停止后可立即登记新发射器。
 - 各客户端同时执行单台 `maxAlive` 和共享的 `maxEmitterParticles`。已停发的尾粒子直到自然回收才释放额度，满额期间跳过的出生不会积压。
 
 这些上限与整合包的维度、每玩家和客户端渲染上限同时生效。它们不会改写全局配置或预留全局资源。

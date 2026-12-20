@@ -21,7 +21,12 @@
 | 26.4 | 26.4.0.0-beta | 25 | `particledrawing-neoforge-26.4` |
 
 NeoForge 和 Fabric 均支持表中的 Minecraft 版本。Fabric 需要安装对应版本的 Fabric API。
-选择对应游戏版本和加载器的 JAR 放入 `mods/`，联机时客户端与服务端安装相同构建。进游戏后执行 `/pdraw` 打开入门帮助。有命令权限时，在聊天栏输入下面这条命令就能以脚下为圆心画圆。
+将对应游戏版本和加载器的 JAR 放入 `mods/`。两种用法共用同一份 JAR。
+
+- 服务器没有 ParticleDrawing 时，只需在客户端安装。由客户端模组[调用 API 绘制](#仅在本机绘制)，效果只对自己可见。服务器上没有 ParticleDrawing 的世界命令、数据包函数或动画目录同步。
+- 需要共享效果时，服务端和所有客户端安装匹配的构建。单人游戏随客户端一起运行集成服务端，保留原有命令和共享 API。
+
+在独立安装了 ParticleDrawing 的单人世界或服务器中，输入 `/pdraw` 打开入门帮助。有命令权限时，在聊天栏输入下面这条命令就能以脚下为圆心画圆。
 
 ```text
 /pdraw draw circle
@@ -77,13 +82,44 @@ ordering = "AFTER"
 side = "BOTH"
 ```
 
-依赖字段说明见 [NeoForge 模组文件](https://docs.neoforged.net/docs/gettingstarted/modfiles/)。需内嵌模组时，使用项目的 NeoForge Jar-in-Jar 配置和匹配目标的同一坐标。发布坐标与历史版本见[多版本构建](multiversion.md#发布)。
+上例适用于双端调用。仅在客户端使用时，把依赖的 `side` 改为 `"CLIENT"`，并将调用代码放在客户端入口。依赖字段说明见 [NeoForge 模组文件](https://docs.neoforged.net/docs/gettingstarted/modfiles/)。需内嵌模组时，使用项目的 NeoForge Jar-in-Jar 配置和匹配目标的同一坐标。发布坐标与历史版本见[多版本构建](multiversion.md#发布)。
 
 Fabric 模组使用对应版本的 Fabric JAR，在 Loom 中通过 `modImplementation(files("libs/<Fabric JAR>"))`
 引入 1.21 系列构建。26.x 的 Loom 工程使用 `implementation(files("libs/<Fabric JAR>"))`。
 在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。构建命令见 [Fabric 构建](multiversion.md#fabric)。
 
 NeoForge Jar-in-Jar 和 Fabric Loom `include` 内嵌加载时自动进入库模式。库模式保留粒子 API、联机载荷、运行时事件和渲染。独立加载时启用 `/pdraw`、客户端命令补全、`#particledrawing:block_place` 数据包函数和动画目录自动同步。API 播放动画仍会随播放请求下发所需动画数据。
+
+### 仅在本机绘制
+
+在客户端模组的按键或游戏事件中，取得当前的 `Minecraft.getInstance().level`。确认关卡非空，在客户端主线程调用一次下面的函数。圆环会在 80 刻后消失。换维度或断线后丢弃旧句柄，进入新关卡再创建。
+
+```kotlin
+import net.minecraft.client.multiplayer.ClientLevel
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ClientParticles
+import work.nekow.particledrawing.api.Draw
+import work.nekow.particledrawing.api.ParticleGroup
+
+fun localRing(level: ClientLevel, center: Vec3): ParticleGroup =
+    Draw.circle(ClientParticles.of(level), center, 1.5, 32, lifetime = 80)
+```
+
+```java
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.phys.Vec3;
+import work.nekow.particledrawing.api.ClientParticles;
+import work.nekow.particledrawing.api.Draw;
+import work.nekow.particledrawing.api.ParticleGroup;
+
+public final class LocalEffect {
+    public static ParticleGroup localRing(ClientLevel level, Vec3 center) {
+        return Draw.circle(ClientParticles.of(level), center, 1.5, 32).destroyAfter(80);
+    }
+}
+```
+
+把访问 `Minecraft` 和 `ClientLevel` 的代码放在客户端入口。共用的绘制函数只接收 `ParticleManager`，由调用端选择可见范围。即使服务器装了 ParticleDrawing，`ClientParticles.of(level)` 也始终只在本机绘制。需要共享时，在服务端事件中使用下面的入口。
 
 ### Kotlin 的第一个圆环
 

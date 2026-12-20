@@ -4,6 +4,7 @@ import net.fabricmc.api.EnvType
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
 import net.fabricmc.loader.api.FabricLoader
+import net.minecraft.client.Minecraft
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerPlayer
@@ -19,7 +20,7 @@ internal object LoaderPlatform {
     fun isModLoaded(id: String) = loader.isModLoaded(id)
 
     fun sendToServer(payload: CustomPacketPayload) {
-        if (ClientPlayNetworking.canSend(payload.type())) ClientPlayNetworking.send(payload)
+        if (Minecraft.getInstance().connection != null && ClientPlayNetworking.canSend(payload.type())) ClientPlayNetworking.send(payload)
     }
 
     fun sendToPlayer(player: ServerPlayer, payload: CustomPacketPayload) {

@@ -63,4 +63,18 @@ Choose `Authority.SERVER` at creation to synchronize `seek(ms)`, `pause()`, `res
 
 ## Play locally on a client
 
-Register the bytes under the same key on the client, then call `ClientEffects.play(key, anchor, EffectOptions())` in a client world. It returns null if the asset is missing or cannot be parsed. For in-game commands, see [playing animation files](animation.md).
+Play an animation constructed with `Animation.create` directly on the client thread. Keep the `Animation.create` portion of the earlier example and use the following entry point to start local playback.
+
+```kotlin
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.Anchor
+import work.nekow.particledrawing.api.Animation
+import work.nekow.particledrawing.api.ClientEffectHandle
+import work.nekow.particledrawing.api.ClientEffects
+import work.nekow.particledrawing.api.EffectOptions
+
+fun playLocal(animation: Animation, origin: Vec3): ClientEffectHandle? =
+    ClientEffects.play(animation, Anchor.Fixed(origin), EffectOptions())
+```
+
+You can also register file bytes on the client, then call `ClientEffects.play(key, anchor, EffectOptions())`. It returns null if the asset is missing or cannot be parsed. The playback handle supports `seek`, `pause`, `resume`, `setSpeed`, and `stop`. Effects are visible only to the local player and require no server installation.

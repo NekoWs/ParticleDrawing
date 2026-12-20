@@ -9,6 +9,7 @@
 | 类型或约定 | 用法 |
 | --- | --- |
 | `net.minecraft.server.level.ServerLevel` | 从服务端游戏事件、命令或物品逻辑取得，在服务端主线程创建、更新和移除 |
+| `net.minecraft.client.multiplayer.ClientLevel` | 从客户端事件取得当前关卡，在客户端主线程创建、更新和移除。只在客户端入口引用此类型 |
 | `net.minecraft.world.phys.Vec3` | 游戏世界坐标。用于 `Draw`、单粒子、组和 `Anchor` |
 | `work.nekow.particledrawing.math.Vec3` | 核心坐标。用于 `RecipeAnchor`、`ParticleSeed`、`PointSet` 和动画数据模型 |
 | `work.nekow.particledrawing.math.ResourceId` | 核心资源标识。用 `ResourceId("my_mod", "path")` 或 `ResourceId.parse("my_mod:path")` 创建 |
@@ -16,7 +17,27 @@
 | `work.nekow.particledrawing.platform.toCore` | Kotlin 的 `nativeVec.toCore()`。Java 可用 `VectorInteropKt.toCore(nativeVec)` |
 | 单位 | 位置为格，常规寿命、时长和错峰为游戏刻，速度为格/刻，加速度为格/刻²。动画关键帧和配方公式的 `t` 用毫秒。配方每模拟刻为 50 公式毫秒；普通客户端配方目标频率最多 20 Hz，`synced` 配方随服务端模拟刻推进。角度按各调用的参数约定 |
 
-`ParticleManager.of(level)` 需要服务端世界。客户端本地动画从客户端线程调用 `ClientEffects`。句柄与创建时的世界绑定，换维度需重新获取管理器。世界卸载后可丢弃对应的句柄。
+## 本地绘制与共享绘制
+
+选择入口时就确定了可见范围。客户端入口始终只对调用者可见，连接到装有 ParticleDrawing 的服务器也一样。单人游戏可以同时使用两种入口。管理器、组、粒子、发射器和配方句柄属于创建时的关卡，离开关卡后需要重新创建。
+
+| 用途 | 客户端主线程，仅自己可见 | 服务端主线程，共享给玩家 |
+| --- | --- | --- |
+| 绘制管理器 | `ClientParticles.of(level)` 或 `ClientParticles.of(level, namespace, budget)` | `ParticleManager.of(level)` 或 `ParticleManager.of(level, namespace, budget)` |
+| 形状、单粒子、批量、组编排、发射器 | 两端都使用 `Draw`、`ParticleHandle`、`ParticleBatch`、`ParticleGroup` 和 `manager.emitter(...)` | 同左，传入服务端管理器 |
+| PNG | `ClientParticles.registerTexture(name, pngBytes): String?` 返回用于 `texture(...)` 的本地名字，失败返回 `null` | `ParticleManager.registerTexture(name, pngBytes): Boolean` 登记并同步 |
+| 命名点集 / 力场 | `ClientPointSets` / `ClientForceFields` | `PointSets` / `ParticleForceFields` |
+| 配方、发射块、组合 | `ClientSources.start`、`startInstanced`、`burstGpu`、`startBlock`、`startComposition`、`startReplacing`、`impulse` | `ParticleSources`，另有由服务端模拟并补发的 `startSynced` |
+| 实体事件 | `ClientEntityParticleEffects.bind`、`trigger`、`unbind` | `EntityParticleEffects` |
+| 代码动画或文件 | `ClientEffects.play(animation, anchor, options)` | `animation.play(level, origin)` |
+| 已注册的特效 | `ClientEffects.register(key, bytes)`、`play(key, anchor, options)`、`unregister(key)` | `Effects.register`、`Effects.play` |
+| 关键帧与自由镜头 | `ClientKeyframes.play(asset, pos, yaw)`、`ClientParticleCameras.set` / `lookAt`，各用自己的 `stop()` 结束 | `ParticleKeyframes`、`ParticleCameras` |
+
+两种管理器都返回 `ParticleManager`。跨端代码用 `manager.world: Level` 和 `manager.isLocal`，`manager.level: ServerLevel` 和 `getEngine()` 仅供服务端使用。传错关卡、跨端组合成员或混用组的预算命名空间会报错。两端独立记账，最终显示仍受同一客户端的渲染容量和图形能力限制。组程序上限为本地和服务端下发各 512 个。
+
+`ClientSourceHandle` 支持 `update`、`anchor`、`variable`、`changeWhere`、`motionWhere`、`removeWhere`、`impulse`、`stop` 和 `remove`。本地实体绑定监听客户端能看到的生物死亡和投射物命中。若命中只在服务端判定，调用方可以在获知结果时调用 `ClientEntityParticleEffects.trigger(entity, ClientEntityParticleEffects.IMPACT, pos)`。未同步到客户端的实体、区块和服务端事件无法用作实时输入。
+
+本地播放由 `ClientEffectHandle` 独立控制，支持锚点、参数、时钟、`onParamChanged` 和 `onFinished`。本地关键帧的 `play` 返回值表示是否提交了读取请求，`isActive()` 包含异步加载阶段。本地自由镜头优先，停止后恢复仍有效的远端镜头。程序化场景继续用 `ClientProceduralScenes`。世界持久化、命令、数据包函数和玩家间同步需要服务端支持。
 
 ## 按目标选择入口
 

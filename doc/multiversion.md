@@ -95,7 +95,7 @@ python tools/recording/gradle_job.py -- -p platforms/fabric '-PminecraftVersion=
 在同一工作区并行构建不同 Fabric 版本时，为各版本传入独立的 `--project-cache-dir`，隔离 Gradle 的任务输出记录。
 
 Fabric 的 `runServer -PpdSelfTest` 运行与 NeoForge 共用的服务端契约自检，完成后停止服务器。
-Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及其客户端需要匹配 Fabric 构建。
+Fabric 联机使用相同的载荷定义和命令实现。安装了 ParticleDrawing 的 Fabric 服务器要求匹配的客户端构建。
 
 新增 Fabric 版本时，在 `platforms/fabric/targets/<版本>/target.properties` 声明依赖和 Java 工具链，
 并选择现有 Minecraft 源码适配。1.21 系列使用官方映射重映射，26.x 使用官方原生命名。CI 和 GitHub Release 自动读取这些目标。
@@ -111,6 +111,22 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
 | 1.21.9–1.21.11 | 从原版粒子渲染状态提取几何，复用同一 OpenGL 合成实现 |
 | 26.2、26.3、26.4 | 使用原版渲染设备提交粒子与加权透明 |
 
+## 客户端自检
+
+使用独立测试目录和同版本的本机原版服务器。将下面的地址和目录换成测试环境实际值。Windows 上通过隐藏桌面启动。
+
+```powershell
+python tools/recording/gradle_job.py -- runClient -PpdClientSelfTest=local "-PpdQuickConnect=127.0.0.1:25565" "-PpdRecordProfile=D:/test/pd-neo"
+python tools/recording/gradle_job.py -- -p platforms/fabric -PminecraftVersion=26.3 runClient -PpdClientSelfTest=local "-PpdQuickConnect=127.0.0.1:25565" "-PpdRecordProfile=D:/test/pd-fabric"
+```
+
+- `local` 检查本地生成、运动、组程序、发射器、预算、贴图、配方、关键帧和动画回收。
+- `server` 使用集成服务端。将 `-PpdQuickConnect` 换成 `-PpdQuickPlay=<测试存档名>`，检查服务端下发和本机创建的同 ID 组互不干扰。
+- `transition` 连接原版测试服。看到 `READY FOR LEVEL CHANGE` 后，通过测试服控制台把玩家传送到另一个维度，检查旧句柄失效、待执行操作清理和新关卡绘制。
+- NeoForge 的 `benchmark` 固定视角，依次测空场景、普通粒子、本地静态组、一组和四组旋转粒子。每组 1024 颗，预热 150 帧后记录 600 帧的帧间隔与渲染线程分配量。
+
+通过时日志显示 `[PD-CLIENT-SELFTEST] PASS`，客户端自行关闭。断言失败或未生成通过标记时 Gradle 任务失败。测试入口和夹具仅在传入 `-PpdClientSelfTest` 时编入，打包前移除该参数。
+
 ## 适配与迁移
 
 - `PlatformCompat` 封装发包、时钟、资源标识、实体查找、光图、区块标脏和权限的版本差异。
@@ -122,9 +138,9 @@ Fabric 联机使用相同的载荷定义和命令实现，同一个服务器及�
   服务端配置在 `config/particledrawing-server.toml`，世界可用 `syncedconfig/` 下的同名文件覆盖。
   迁移旧世界时将 `serverconfig/particledrawing-server.toml` 移到该世界的 `syncedconfig/`。
   26.2 继续使用 `serverconfig/`。[NeoForge 26.3 迁移说明](https://docs.neoforged.net/primer/docs/26.3/)
-- 客户端和专服使用相同游戏版本和加载器的构建。新增目标时分别验证客户端渲染、Mixin 注入和专服加载。
+- 共享播放使用相同游戏版本和加载器的构建。新增目标时分别验证仅客户端安装、双端渲染、Mixin 注入和专服加载。
 
-各目标共用动画格式与网络载荷。协议 65 的发射器声明携带可选的命名空间与客户端存活上限，粒子外观增加顺序混合标记。联机双方需使用相同协议。
+各目标共用动画格式与网络载荷。协议 65 的发射器声明携带可选的命名空间与客户端存活上限，粒子外观增加顺序混合标记。安装了 ParticleDrawing 的服务端仍要求客户端使用相同协议。NeoForge 通过可选通道允许客户端连接没有模组的服务器，装有模组的服务端在配置阶段校验通道。Fabric 保留服务端配置阶段的版本检查。两种加载器的本地绘制均不依赖服务端通道。
 命令 v2 的发射器颜色公式使用 RGB 向量输出，客户端使用与服务端相同的配方求值语义。平台功能差异见[已知限制](known-issues.md)。
 
 Iris 最终合成钩子由客户端 Mixin 插件按目标类和方法签名注册。缺少 Iris 或对应目标时跳过，读取目标字节码和注入过程中的错误仍由加载器报告。

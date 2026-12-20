@@ -28,7 +28,7 @@ This stops animations and anchored effects in the current dimension. For pausing
 
 ## Multiplayer sync and audio
 
-Install the same build on the server and clients. The server starts and synchronizes regular animations. Players who reconnect or return to a dimension can receive active animations at their current playback position. Prebaked `.pdg.gz` keyframes use a resource pack, so every receiving client needs the asset.
+Multiplayer playback through commands or automatic sync requires matching server and client builds. A client-only installation also supports playback through the [local API](effects.md) in your own mod. The server starts and synchronizes regular animations. Players who reconnect or return to a dimension can receive active animations at their current playback position. Prebaked `.pdg.gz` keyframes use a resource pack, so every receiving client needs the asset.
 
 Animation WAV and OGG tracks play through OpenAL on the client. Stereo panning depends on `AL_SOFT_source_panning`, and balance changes may be inaudible without the extension. If only sound is missing, check device and game volume, then read the client log.
 

@@ -6,6 +6,7 @@ ParticleDrawing 是面向 NeoForge 和 Fabric 的粒子绘制、编排和动画�
 | --- | --- | --- |
 | 迁移旧公式和动画脚本 | [属性名称迁移](formula-migration.md) | [实体和世界属性](guide.md#实体和世界属性参考) |
 | 安装或确认版本 | [快速开始](getting-started.md) | [版本与配置差异](known-issues.md) |
+| 只在自己的客户端绘制 | [本地 Kotlin 和 Java 示例](getting-started.md#仅在本机绘制) | [本地绘制与共享绘制](api-reference.md#本地绘制与共享绘制) |
 | 在聊天栏画出第一个图形 | [在聊天栏画圆](particle-commands.md#在聊天栏画圆) | [图元参数](command-v2-design.md#31-声明与几何) |
 | 用重复组和导轨组织曲线、刻度与光带 | [组合绘制](composed-drawing.md) | [命令入口](command-v2-design.md#1-范围与命令入口) |
 | 将出生参数、每刻状态和每帧外观分开 | [区块发射器](emitter-block.md) | [发射器命令和采样](particle-commands.md#采样与发射窗口) |

@@ -1,6 +1,5 @@
 package work.nekow.particledrawing.api
 
-import work.nekow.particledrawing.core.server.ServerExitCompletion
 import java.util.UUID
 import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -66,7 +65,7 @@ class ExitSpec internal constructor(
     val state: ExitState
         get() = when {
             !applied -> ExitState.NOT_STARTED
-            ServerExitCompletion.isPending(token) -> ExitState.RUNNING
+            manager.actions.isExiting(token) -> ExitState.RUNNING
             else -> ExitState.COMPLETED
         }
 
@@ -77,7 +76,7 @@ class ExitSpec internal constructor(
     }
 
     internal fun checkAvailable() {
-        checkLocalized(!ServerExitCompletion.isShrinking(token)) { translation("error.exit.shrinking") }
+        checkLocalized(!manager.actions.isShrinking(token)) { translation("error.exit.shrinking") }
     }
 
     internal fun apply() {
@@ -85,7 +84,7 @@ class ExitSpec internal constructor(
         checkAvailable()
         applied = true
         if (maxTicks <= 0) {
-            ServerExitCompletion.cancel(token)
+            manager.actions.cancelExit(token)
             if (removeAfter) {
                 val target = group
                 if (target != null) target.remove() else for (handle in handles) handle.remove()
@@ -100,14 +99,7 @@ class ExitSpec internal constructor(
         } else {
             null
         }
-        ServerExitCompletion.start(
-            token,
-            manager.dimensionId,
-            handles.map { it.id },
-            maxTicks,
-            manager.getPlayers(),
-            removeAction,
-        )
+        manager.actions.watchExit(token, handles.map { it.id }, maxTicks, null, removeAction)
     }
 }
 
@@ -115,7 +107,7 @@ class ExitSpec internal constructor(
 object Exits {
     @JvmStatic
     fun group(group: ParticleGroup): ExitSpec {
-        val engine = group.manager.getEngine()
+        val engine = group.manager.store
         val ids = engine.getGroup(group.id)?.memberIds() ?: emptyList()
         return ExitSpec(group.manager, ids.map { ParticleHandle(it, group.manager) }, group, group.exitToken)
     }

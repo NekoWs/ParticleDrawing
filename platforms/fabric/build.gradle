@@ -108,6 +108,10 @@ def excludedSource = { File file, String type ->
 sourceSets.main {
     kotlin.setSrcDirs(sourceRoots.kotlin.collect { it.toFile() })
     kotlin.exclude { element -> excludedSource(element.file, 'kotlin') }
+    if (project.hasProperty('pdClientSelfTest')) {
+        kotlin.srcDir(new File(repositoryRoot, 'platforms/neoforge-common/src/clientTest/kotlin'))
+        kotlin.srcDir(file('src/clientTest/kotlin'))
+    }
     java.setSrcDirs(sourceRoots.java.collect { it.toFile() })
     java.exclude { element -> excludedSource(element.file, 'java') }
     resources.setSrcDirs(sourceRoots.resources.collect { it.toFile() })
@@ -127,7 +131,15 @@ sourceSets.test.kotlin {
     }
 }
 
+tasks.named('jar') {
+    exclude 'work/nekow/particledrawing/clienttest/**'
+    if (project.hasProperty('pdClientSelfTest')) {
+        // Test runs use temporary client entrypoint metadata, never publish it.
+        doFirst { throw new GradleException('Remove -PpdClientSelfTest before building a distribution jar.') }
+    }
+}
 tasks.named('sourcesJar') {
+    exclude 'work/nekow/particledrawing/clienttest/**'
     exclude { element -> excludedSource(element.file, 'kotlin') || excludedSource(element.file, 'java') }
 }
 
@@ -166,6 +178,37 @@ loom {
         configureEach {
             runDir "../../run/fabric-${minecraftVersion}/${name}"
         }
+        client {
+            if (project.hasProperty('pdRecordProfile')) {
+                def profile = project.file(project.property('pdRecordProfile'))
+                runDir profile.absolutePath
+            }
+            if (project.hasProperty('pdClientSelfTest') || project.hasProperty('pdRecordProfile') ||
+                    project.hasProperty('pdRecordWidth') || project.hasProperty('pdRecordHeight')) {
+                programArg '--width'
+                programArg providers.gradleProperty('pdRecordWidth').getOrElse('1708')
+                programArg '--height'
+                programArg providers.gradleProperty('pdRecordHeight').getOrElse('960')
+            }
+            if (project.hasProperty('pdQuickPlay')) {
+                programArg '--quickPlaySingleplayer'
+                programArg project.property('pdQuickPlay').toString()
+            }
+            if (project.hasProperty('pdQuickConnect')) {
+                programArg '--quickPlayMultiplayer'
+                programArg project.property('pdQuickConnect').toString()
+            }
+            if ((project.hasProperty('pdClientSelfTest') || project.hasProperty('pdRecordProfile')) &&
+                    minecraftVersion in ['26.3', '26.4']) {
+                environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0'
+                environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_RAISED', '0'
+            }
+            if (project.hasProperty('pdClientSelfTest')) {
+                vmArg "-Dpd.clientSelfTest=${project.property('pdClientSelfTest').toString() ?: 'local'}"
+                vmArg "-Dpd.clientSelfTestResult=${project.layout.buildDirectory.file('clientSelfTest/result.txt').get().asFile.absolutePath}"
+                vmArg "-Dpd.clientSelfTestTimeoutSeconds=${providers.gradleProperty('pdClientSelfTestTimeoutSeconds').getOrElse('120')}"
+            }
+        }
         server {
             programArg '--nogui'
             if (providers.gradleProperty('pdSelfTest').isPresent()) {
@@ -186,8 +229,21 @@ def properties = [
     loader_version: target.getProperty('loader_version'),
     fabric_api_version: target.getProperty('fabric_api_version'),
 ]
+if (project.hasProperty('pdClientSelfTest')) {
+    apply from: new File(repositoryRoot, 'gradle/client-self-test.gradle')
+}
 tasks.named('processResources') {
     inputs.properties properties
+    inputs.property('pdClientSelfTest', project.hasProperty('pdClientSelfTest'))
+    if (project.hasProperty('pdClientSelfTest')) {
+        from(new File(repositoryRoot, 'shared/core/src/testFixtures/resources')) { include 'editor-fixture/effect-additive.pdrawc' }
+        filesMatching('fabric.mod.json') {
+            filter { line ->
+                line.replace('"work.nekow.particledrawing.fabric.ParticleDrawingFabricClient"]',
+                    '"work.nekow.particledrawing.fabric.ParticleDrawingFabricClient", "work.nekow.particledrawing.clienttest.FabricClientSmokeTestEntrypoint"]')
+            }
+        }
+    }
     filesMatching(['fabric.mod.json', 'particledrawing.fabric*.mixins.json']) { expand properties }
     if (familySources.any { it.name == 'program-shaders' }) {
         filesMatching('assets/particledrawing/shaders/core/*.json') {

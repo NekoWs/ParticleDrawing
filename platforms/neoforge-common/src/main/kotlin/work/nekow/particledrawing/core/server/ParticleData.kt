@@ -158,6 +158,13 @@ class ParticleData(
         }
     }
 
+    /** 本地绘制复用渲染引擎积分结果，避免对同一颗粒子积分两次。 */
+    internal fun acceptMotion(position: Vec3, velocity: Vec3) {
+        this.position = position
+        this.velocity = velocity
+        if (accelTicks > 0) accelTicks--
+    }
+
     fun isExpired(): Boolean = lifetime == 0
 
     @Suppress("unused")

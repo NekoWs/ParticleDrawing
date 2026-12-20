@@ -58,5 +58,6 @@ internal class ClientExitWatches(
         else rp.scaleCompletionAtMs()?.let { rp.engineTimeMs() >= it } == true
     }
 
+    fun cancel(id: UUID) { watches.remove(id) }
     fun clear() = watches.clear()
 }

@@ -1,6 +1,6 @@
 # Particles, groups, and emitters
 
-Choose a server API based on whether members change or particles need to spawn continuously.
+Choose a particle API based on whether members change or particles need to spawn continuously. The examples below use the server entry point. Client mods can get a local manager with [`ClientParticles.of(level)`](api.md) and reuse the same particle and group interfaces.
 
 ## Spawn one particle
 

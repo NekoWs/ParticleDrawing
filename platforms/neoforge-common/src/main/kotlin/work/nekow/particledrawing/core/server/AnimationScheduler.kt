@@ -5,13 +5,38 @@ import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
 import work.nekow.particledrawing.i18n.translation
 
-// 服务端动画调度器：按 game tick 驱动延迟与循环任务。
-// 所有方法只能在服务端主线程调用；队列无并发保护依赖这一前提。
+/** 服务端主线程使用的调度器。每个本地关卡另有独立队列。 */
 object AnimationScheduler {
-
     private val LOGGER: Logger = LogManager.getLogger("ParticleDrawing")
+    internal val tasks = ParticleTasks()
 
-    private var serverTick = 0L
+    internal fun pendingCount() = tasks.pendingCount()
+    internal fun nextDueTick() = tasks.nextDueTick()
+
+    @JvmStatic fun currentTick() = tasks.currentTick()
+    @JvmStatic fun schedule(dimensionId: UUID, delayTicks: Int, action: () -> Unit) =
+        tasks.schedule(dimensionId, delayTicks, action)
+
+    internal fun scheduleOwned(dimensionId: UUID, delayTicks: Int, owner: UUID, action: () -> Unit) =
+        tasks.scheduleOwned(dimensionId, delayTicks, owner, action)
+
+    internal fun scheduleOwned(dimensionId: UUID, delayTicks: Long, owner: UUID, action: () -> Unit) =
+        tasks.scheduleOwned(dimensionId, delayTicks, owner, action)
+
+    internal fun cancelOwned(owner: UUID) = tasks.cancelOwned(owner)
+    internal fun cancelOwned(owners: Set<UUID>) = tasks.cancelOwned(owners)
+    @JvmStatic fun tick() = tasks.tick()
+    @JvmStatic fun clearDimension(dimensionId: UUID) = tasks.clearDimension(dimensionId)
+    @JvmStatic fun clearAll() = tasks.clearAll()
+
+    internal fun reportFailure(error: Throwable) {
+        LOGGER.error(translation("log.scheduler.task_failed").resolve(), error)
+    }
+}
+
+/** 按逻辑刻执行延迟任务，只由所属游戏线程访问。 */
+internal class ParticleTasks {
+    private var tickNumber = 0L
 
     // 任务带维度标识：关卡卸载时只清这个维度的任务，别的维度刚排的编排不受影响
     private class Task(
@@ -24,14 +49,13 @@ object AnimationScheduler {
     private val byOwner = HashMap<UUID, MutableSet<Task>>()
 
     internal fun pendingCount(): Int = queue.size
+    internal fun hasOwner(id: UUID): Boolean = id in byOwner
     internal fun nextDueTick(): Long? = queue.firstOrNull()?.dueTick
 
-    /** 当前服务端累计 tick（调度器启动以来）。 */
-    @JvmStatic
-    fun currentTick(): Long = serverTick
+    /** 当前累计 tick（调度器启动以来）。 */
+    fun currentTick(): Long = tickNumber
 
     /** 安排一个 [dimensionId] 维度内的延迟任务；delayTicks<=0 表示下一 tick 执行。 */
-    @JvmStatic
     fun schedule(dimensionId: UUID, delayTicks: Int, action: () -> Unit) {
         enqueue(dimensionId, delayTicks.toLong(), null, action)
     }
@@ -45,7 +69,7 @@ object AnimationScheduler {
     }
 
     private fun enqueue(dimensionId: UUID, delayTicks: Long, owner: UUID?, action: () -> Unit) {
-        val task = Task(dimensionId, serverTick + delayTicks.coerceAtLeast(1), nextOrder++, owner, action)
+        val task = Task(dimensionId, tickNumber + delayTicks.coerceAtLeast(1), nextOrder++, owner, action)
         queue.add(task)
         if (owner != null) byOwner.getOrPut(owner) { HashSet() }.add(task)
     }
@@ -66,29 +90,23 @@ object AnimationScheduler {
         if (owned.isEmpty()) byOwner.remove(owner)
     }
 
-    /** 服务端每 tick 推进：到期任务按先后出队执行。 */
-    @JvmStatic
+    /** 每 tick 推进：到期任务按先后出队执行。 */
     fun tick() {
-        serverTick++
+        tickNumber++
         while (queue.isNotEmpty()) {
             val top = queue.first()
-            if (top.dueTick > serverTick) break
+            if (top.dueTick > tickNumber) break
             queue.pollFirst()
             unlink(top)
             try {
                 top.action()
             } catch (e: Exception) {
-                reportFailure(e)
+                AnimationScheduler.reportFailure(e)
             }
         }
     }
 
-    internal fun reportFailure(error: Throwable) {
-        LOGGER.error(translation("log.scheduler.task_failed").resolve(), error)
-    }
-
     /** 清掉 [dimensionId] 维度的待执行任务（关卡卸载时调用，别的维度不受影响）。 */
-    @JvmStatic
     fun clearDimension(dimensionId: UUID) {
         queue.removeIf {
             if (it.dimensionId != dimensionId) return@removeIf false
@@ -97,8 +115,7 @@ object AnimationScheduler {
         }
     }
 
-    /** 清空全部待执行任务（服务器关闭时调用）。 */
-    @JvmStatic
+    /** 清空全部待执行任务。 */
     fun clearAll() {
         queue.clear()
         byOwner.clear()

@@ -35,8 +35,8 @@ orientation, additive blending, and dynamic lighting.
 | 26.4 | 26.4.0.0-beta | 25 |
 
 1. Install NeoForge or Fabric Loader for your Minecraft version. Fabric also requires Fabric API.
-2. Place the ParticleDrawing JAR for your Minecraft version and loader in `mods/`. In multiplayer, install the same build on the server and each client.
-3. In game, run `/pdraw` to open the drawing tutorial. To draw, enable cheats in singleplayer or use an account with game master permissions on the server.
+2. Place the ParticleDrawing JAR for your Minecraft version and loader in `mods/`. A client mod can [draw local effects](doc/getting-started.md#仅在本机绘制) on a server without ParticleDrawing. Only you see them.
+3. For shared effects, install the same build on the server and every client. A standalone installation in singleplayer or on the server provides `/pdraw`. Enable commands in singleplayer or use an account with game master permissions to draw.
 
 Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases).
 
@@ -107,7 +107,7 @@ ordering = "AFTER"
 [Minecraft 26.2](https://central.sonatype.com/artifact/work.nekow/particledrawing-neoforge-26.2) ·
 [Minecraft 26.3](https://central.sonatype.com/artifact/work.nekow/particledrawing-neoforge-26.3)
 
-Call the drawing API on the server thread with a `ServerLevel`. The ring in this example lasts 100 game ticks.
+For a local ring, pass `ClientParticles.of(clientLevel)` to the same drawing code on the client thread. For a shared ring, use `ParticleManager.of(serverLevel)` on the server thread as shown below. The ring lasts 100 game ticks.
 
 ```kotlin
 import net.minecraft.world.phys.Vec3

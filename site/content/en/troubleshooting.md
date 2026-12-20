@@ -8,7 +8,8 @@ Try a short command in an open area. It uses a built-in style and needs no extra
 
 ## Missing command or red arguments
 
-- Enter `/pdraw`. If the whole command is unavailable, check [both installations](install.md), the standalone mod on the server and your permissions.
+- Servers without ParticleDrawing have no `/pdraw` world command. With a client-only installation, you can use the [local API](api.md) from your own mod.
+- To use world commands, check [both installations](install.md), the standalone mod on the server and your permissions.
 - If only part turns red, inspect the argument just before the error. Check missing values, repeated fields, quotes and order. Run `/pdraw help cmd draw` for drawing syntax.
 - If chat cuts off the command, move it to a [function](datapacks.md). Use one line per command and omit the leading `/`.
 

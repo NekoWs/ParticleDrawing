@@ -27,6 +27,10 @@ The server operator installs the same mod version in the server’s `mods/` dire
 
 The server creates the effect and clients display it. Only the account running a drawing command needs the corresponding permission. Server operators can use [data pack functions](datapacks.md) to trigger preset effects for players.
 
+## Client-only installation
+
+You can join servers without ParticleDrawing installed. Client mods can use the [local API](api.md) to draw particles, start emitters and play animations visible only to the local player. World commands, data pack functions and automatic animation directory sync require server support. If the server has ParticleDrawing installed, clients still need a matching build.
+
 ## Check the installation
 
-Type `/pdraw ` with a space and press Tab. If you see no suggestions, check account permissions, the server’s `logs/latest.log` and whether you installed the standalone mod. An [API library](api.md) bundled with another mod may only provide drawing features.
+In a single-player world or on a server with ParticleDrawing installed, type `/pdraw ` with a space and press Tab. If you see no suggestions, check account permissions, the server’s `logs/latest.log` and whether you installed the standalone mod. An [API library](api.md) bundled with another mod may only provide drawing features.

@@ -7,14 +7,14 @@ import java.util.UUID
  * 程序化粒子集：成员逐 tick 增删、每颗粒子各自运动与寿命、按位置/速度条件回收的粒子流。
  *
  * 与 [ParticleGroup] 的分工：组是编排式动画，成员基本固定、组级统一变换、指令流一次下发、
- * 客户端本地求值；本类成员随时增删，每颗粒子独立受力或直设位置，位置按服务端权威批量直设下发。
+ * 客户端本地求值；本类成员随时增删，每颗粒子独立受力或直设位置，批量操作在创建管理器的一端执行。
  *
  * 簿记规则：
  * - 位置与速度一律读 PD 的权威值（[ParticleHandle.position] / [ParticleHandle.velocity]）；
  * - PD 侧已过期/已销毁的成员在下次操作时自动出列（[evictDead]）；
  *   延迟生成（[ParticleHandle.Builder.delay]）的成员在到点前不算已死，不会被摘掉；
- * - [trackAll] / [setVelocityAll] / [applyForceAll] 都是一次网络包覆盖全组（每成员一个向量，
- *   按登记顺序对应）。
+ * - [trackAll] / [setVelocityAll] / [applyForceAll] 都按成员顺序更新（每成员一个向量，
+ *   本机直接应用，服务端按包容量分段）。
  *
  * @param manager 该粒子集所在维度的粒子管理器
  */
@@ -35,7 +35,7 @@ class ParticleBatch(internal val manager: ParticleManager) {
     )
 
     /** 登记一个已有粒子；`Builder.spawn()` 的返回值可直接传入，null 忽略。 */
-    fun add(handle: ParticleHandle?): ParticleHandle? = handle?.let { core.add(it) }
+    fun add(handle: ParticleHandle?): ParticleHandle? = handle?.let { manager.requireSameWorld(it.manager); core.add(it) }
 
     /**
      * 批量生成：内部按单包上限自动分段（[ParticleManager.spawnAllDetailed]），生成成功的成员登记进本集合。
@@ -65,6 +65,7 @@ class ParticleBatch(internal val manager: ParticleManager) {
         var added = 0
         for (handle in handles) {
             if (handle != null) {
+                manager.requireSameWorld(handle.manager)
                 core.add(handle)
                 added++
             }
@@ -88,6 +89,7 @@ class ParticleBatch(internal val manager: ParticleManager) {
 
     /** 直设一个成员的位置（单包）。 */
     fun track(handle: ParticleHandle, pos: Vec3): ParticleBatch {
+        manager.requireSameWorld(handle.manager)
         core.track(handle, pos)
         return this
     }
@@ -102,6 +104,7 @@ class ParticleBatch(internal val manager: ParticleManager) {
 
     /** 设置某成员的速度（blocks/tick）。 */
     fun setVelocity(handle: ParticleHandle, velocity: Vec3): ParticleBatch {
+        manager.requireSameWorld(handle.manager)
         handle.setVelocity(velocity)
         return this
     }
@@ -116,6 +119,7 @@ class ParticleBatch(internal val manager: ParticleManager) {
 
     /** 给某成员施力；只在开始施力时下发一次，两端按同一规则逐 tick 积分。 */
     fun applyForce(handle: ParticleHandle, acceleration: Vec3, ticks: Int = -1): ParticleBatch {
+        manager.requireSameWorld(handle.manager)
         handle.applyForce(acceleration, ticks)
         return this
     }
@@ -149,12 +153,12 @@ class ParticleBatch(internal val manager: ParticleManager) {
      * @return 实际新增的成员数
      */
     fun ensureSize(target: Int, spawner: (index: Int) -> ParticleHandle?): Int {
-        return core.ensureSize(target) { index -> spawner(index) }
+        return core.ensureSize(target) { index -> spawner(index)?.also { manager.requireSameWorld(it.manager) } }
     }
 
     /** 销毁全部成员并清空（已不存在的成员直接出列）。 */
     fun clear() {
-        work.nekow.particledrawing.core.server.ServerExitCompletion.cancel(exitToken)
+        manager.actions.cancelExit(exitToken)
         core.clear()
     }
 }

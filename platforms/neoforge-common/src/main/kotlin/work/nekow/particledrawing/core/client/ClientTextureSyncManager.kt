@@ -7,6 +7,8 @@ import work.nekow.particledrawing.api.ParticleStyle
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.network.ParticleTexturePayload
 import java.io.ByteArrayOutputStream
+import java.util.UUID
+import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.translation
 
 /**
@@ -24,6 +26,23 @@ object ClientTextureSyncManager {
 
     /** 正在累积的贴图（id → 字节流）。 */
     private val pending = LinkedHashMap<Int, ByteArrayOutputStream>()
+
+    private class LocalTexture(val key: String, val bytes: ByteArray)
+    private val localTextures = hashMapOf<String, LocalTexture>()
+
+    /** 本地程序化贴图不参加数字 ID 分配，集成服开局域网时也不会对外同步。 */
+    internal fun registerPrivate(name: String, bytes: ByteArray): String? {
+        checkLocalized(Minecraft.getInstance().isSameThread) { translation("error.manager.client_thread") }
+        if (!TextureRegistry.isValidName(name) || bytes.isEmpty() || bytes.size > TextureRegistry.MAX_BYTES) return null
+        localTextures[name]?.let { return it.key }
+        if (localTextures.size >= TextureRegistry.MAX_ENTRIES) return null
+        val key = "pd_local:" + UUID.randomUUID()
+        if (!loadLocal(key, bytes)) return null
+        localTextures[name] = LocalTexture(key, bytes.copyOf())
+        return key
+    }
+
+    internal fun reloadPrivate(): Int = localTextures.values.count { loadLocal(it.key, it.bytes) }
 
     /** 接收一个贴图块。 */
     @JvmStatic
@@ -94,7 +113,7 @@ object ClientTextureSyncManager {
     /** 重新加载全部有字节的登记（贴图缓存被清空后调用）。 */
     @JvmStatic
     fun reloadAll(): Int {
-        var loaded = 0
+        var loaded = reloadPrivate()
         for (entry in TextureRegistry.allWithBytes()) {
             val bytes = entry.bytes ?: continue
             if (loadLocal(entry.name, bytes)) loaded++
@@ -128,6 +147,7 @@ object ClientTextureLifecycle {
         ClientTextureSyncManager.clearRemote()
         // 换服务器：旧服的贴图与特效字节都作废
         TextureCache.clear()
+        ClientTextureSyncManager.reloadPrivate()
         ClientAnimationManager.clearNetworkCaches()
     }
     @JvmStatic

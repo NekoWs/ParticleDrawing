@@ -18,6 +18,8 @@ import work.nekow.particledrawing.math.Vec3 as CoreVec3
 import work.nekow.particledrawing.animation.PdrawcReader
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EffectOptions
+import work.nekow.particledrawing.api.EffectVarStore
+import work.nekow.particledrawing.api.LocalParticleWorld
 import work.nekow.particledrawing.api.playbackClock
 import work.nekow.particledrawing.core.network.EffectRequestPayload
 import work.nekow.particledrawing.core.network.PlayEffectPayload
@@ -32,7 +34,13 @@ import kotlin.math.floor
  */
 object ClientAnimationManager {
 
-    private class MountedParticle(val uuid: UUID, var live: Boolean = true, var lastSeen: Long = 0L)
+    private class MountedParticle(val uuid: UUID = UUID.randomUUID(), var live: Boolean = false, var lastSeen: Long = 0L)
+
+    private class LocalControl {
+        val vars = EffectVarStore()
+        val finishedCallbacks = mutableListOf<(UUID) -> Unit>()
+        val paramCallbacks = mutableListOf<(UUID, String, String) -> Unit>()
+    }
 
     private class Entry(
         val id: UUID,
@@ -49,12 +57,15 @@ object ClientAnimationManager {
         val audioPlayers: MutableMap<String, AudioStreamPlayer> = HashMap(),
         // 渲染帧 process 时刻的单调游标（防止 partialTick 与播放头口径不一致时往回跳）
         val processClock: ProcessClock = ProcessClock(),
+        val local: Boolean = false,
     ) {
         val textureNames = animationTextureNames(animation)
+        val localControl = if (local) LocalControl() else null
         var resetAtTick = false
         var resetAtFrame = false
         var lastFrameMs = Double.NaN
         var syncPass = 0L
+        var retryStaticMounts = anchor == null && player.isStatic() && mounted.values.any { !it.live }
 
         fun resetRenderHistory() {
             resetAtTick = true
@@ -132,7 +143,7 @@ object ClientAnimationManager {
     fun findCamera(camIdOrName: String): CameraTarget? {
         for ((animId, e) in entries) {
             val cam = e.animation.cameras.firstOrNull { it.id == camIdOrName || it.name == camIdOrName } ?: continue
-            val pose = e.player.cameraPoseAt(cam.id, e.player.timelineMs.toDouble()) ?: continue
+            val pose = cameraPose(e, cam.id) ?: continue
             return CameraTarget(animId, cam.id, cam.name, pose, e.origin)
         }
         return null
@@ -166,7 +177,8 @@ object ClientAnimationManager {
     /** 开始本地播放一个代码生成的 [ParticleAnimation]（结构化载荷，不验签）。 */
     @JvmStatic
     fun play(animationId: UUID, animation: ParticleAnimation, origin: Vec3, startGameTick: Long) {
-        if (!entries.containsKey(animationId) && entries.size >= MAX_ANIMATIONS) {
+        if (entries[animationId]?.local == true) return
+        if (!entries.containsKey(animationId) && entries.values.count { !it.local } >= MAX_ANIMATIONS) {
             LOGGER.warn("[ParticleDrawing] animation limit reached ({}); dropping {}", MAX_ANIMATIONS, animationId)
             return
         }
@@ -183,9 +195,9 @@ object ClientAnimationManager {
             for (state in player.currentStates()) {
                 // st 门控：未出场粒子不生成（隐藏 = 渲染管线中不存在）
                 if (!state.visible) continue
-                val uuid = UUID.randomUUID()
-                mounted[state.id] = MountedParticle(uuid)
-                ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, animationId) }
+                val member = MountedParticle()
+                mounted[state.id] = member
+                ClientParticleEngine.instance()?.let { spawnState(it, member, state, animationId) }
             }
         } catch (error: Exception) {
             ClientParticleEngine.instance()?.destroyParticles(mounted.values.map { it.uuid }.toTypedArray())
@@ -211,6 +223,7 @@ object ClientAnimationManager {
     /** 收到 PlayEffectPayload：缓存命中直接开播，否则请求服务端下发字节并挂起。 */
     @JvmStatic
     fun playEffect(payload: PlayEffectPayload) {
+        if (entries[payload.playbackId]?.local == true) return
         if (entries.containsKey(payload.playbackId)) stopInternal(payload.playbackId)
         val cached = effectCache[payload.key]
         if (cached == null) {
@@ -237,14 +250,16 @@ object ClientAnimationManager {
     /** 纯客户端本地播放入口（ClientEffects 使用）。 */
     @JvmStatic
     fun playLocal(playbackId: UUID, animation: ParticleAnimation, anchor: Anchor, options: EffectOptions) {
-        val startGameTick = Minecraft.getInstance().level?.gameTime ?: 0L
-        playAnchored(playbackId, animation, anchor, options, startGameTick)
+        val level = checkNotNull(Minecraft.getInstance().level)
+        LocalParticleWorld.requireCurrent(level)
+        if (entries.containsKey(playbackId)) return
+        playAnchored(playbackId, animation.localPlaybackCopy(playbackId), anchor, options, level.gameTime, local = true)
     }
 
     /** 更新可移动锚点（锚点更新包逐条调用）。 */
     @JvmStatic
     fun updateAnchor(playbackId: UUID, pos: Vec3, velocity: Vec3) {
-        entries[playbackId]?.anchor?.updateMovable(pos, velocity)
+        entries[playbackId]?.takeUnless { it.local }?.anchor?.updateMovable(pos, velocity)
             ?: pendingEffectPlays[playbackId]?.move(pos, velocity)
     }
 
@@ -252,6 +267,7 @@ object ClientAnimationManager {
     @JvmStatic
     fun applyClockSync(playbackId: UUID, position: Double, playing: Boolean, speed: Double, seek: Boolean = false) {
         val entry = entries[playbackId]
+        if (entry?.local == true) return
         val clock = entry?.clock ?: pendingEffectPlays[playbackId]?.clock ?: return
         if (seek) entry?.resetRenderHistory()
         clock.position = position
@@ -262,7 +278,7 @@ object ClientAnimationManager {
     /** 跳转到时间轴毫秒位置（纯本地）。 */
     @JvmStatic
     fun seekLocal(playbackId: UUID, ms: Double) {
-        val entry = entries[playbackId] ?: return
+        val entry = localEntry(playbackId) ?: return
         val clock = entry.clock ?: return
         clock.position = ms
         entry.resetRenderHistory()
@@ -270,21 +286,63 @@ object ClientAnimationManager {
 
     @JvmStatic
     fun pauseLocal(playbackId: UUID) {
-        entries[playbackId]?.clock?.playing = false
+        localEntry(playbackId)?.clock?.playing = false
     }
 
     @JvmStatic
     fun resumeLocal(playbackId: UUID) {
-        entries[playbackId]?.clock?.playing = true
+        localEntry(playbackId)?.clock?.playing = true
     }
 
     @JvmStatic
     fun setSpeedLocal(playbackId: UUID, speed: Double) {
-        entries[playbackId]?.clock?.speed = speed
+        localEntry(playbackId)?.clock?.speed = speed
     }
 
     @JvmStatic
     fun isActive(playbackId: UUID): Boolean = entries.containsKey(playbackId)
+
+    fun isLocalActive(playbackId: UUID): Boolean = entries[playbackId]?.local == true
+
+    private fun localEntry(id: UUID): Entry? {
+        val entry = entries[id]?.takeIf { it.local } ?: return null
+        LocalParticleWorld.requireCurrent(checkNotNull(Minecraft.getInstance().level))
+        return entry
+    }
+
+    internal fun updateAnchorLocal(id: UUID, pos: Vec3, velocity: Vec3) {
+        localEntry(id)?.anchor?.updateMovable(pos, velocity)
+    }
+
+    internal fun updateVariableLocal(id: UUID, name: String, value: String) {
+        val entry = localEntry(id) ?: return
+        val control = entry.localControl ?: return
+        control.vars.set(name, value)
+        entry.player.updateVariable(name, value)
+        for (callback in control.paramCallbacks.toList()) invokeLocalCallback { callback(id, name, value) }
+    }
+
+    internal fun getParamLocal(id: UUID, name: String): Double? = localEntry(id)?.localControl?.vars?.getDouble(name)
+
+    internal fun onFinishedLocal(id: UUID, callback: (UUID) -> Unit) {
+        localEntry(id)?.localControl?.finishedCallbacks?.add(callback)
+    }
+
+    internal fun onParamChangedLocal(id: UUID, callback: (UUID, String, String) -> Unit) {
+        localEntry(id)?.localControl?.paramCallbacks?.add(callback)
+    }
+
+    internal fun stopLocal(id: UUID) {
+        if (localEntry(id) != null) stopInternal(id, notify = true)
+    }
+
+    private fun invokeLocalCallback(action: () -> Unit) {
+        try {
+            action()
+        } catch (error: Exception) {
+            LOGGER.warn("[ParticleDrawing] local effect callback failed: {}", error.diagnosticSummary())
+        }
+    }
 
     private fun startEffect(payload: PlayEffectPayload, data: ByteArray, pending: PendingEffects.Play? = null) {
         val animation = try {
@@ -317,8 +375,10 @@ object ClientAnimationManager {
         options: EffectOptions,
         startGameTick: Long,
         clock: PlaybackClock = options.playbackClock(),
+        local: Boolean = false,
     ) {
-        if (!entries.containsKey(playbackId) && entries.size >= MAX_ANIMATIONS) {
+        if (entries[playbackId]?.local == true) return
+        if (!entries.containsKey(playbackId) && entries.values.count { it.local == local } >= MAX_ANIMATIONS) {
             LOGGER.warn("[ParticleDrawing] animation limit reached ({}); dropping {}", MAX_ANIMATIONS, playbackId)
             return
         }
@@ -342,9 +402,9 @@ object ClientAnimationManager {
             preloadTextures(animation)
             for (state in player.currentStates()) {
                 if (!state.visible) continue
-                val uuid = UUID.randomUUID()
-                mounted[state.id] = MountedParticle(uuid)
-                ClientParticleEngine.instance()?.let { spawnState(it, uuid, state, playbackId, resolver, clock) }
+                val member = MountedParticle()
+                mounted[state.id] = member
+                ClientParticleEngine.instance()?.let { spawnState(it, member, state, playbackId, resolver, clock) }
             }
         } catch (error: Exception) {
             ClientParticleEngine.instance()?.destroyParticles(mounted.values.map { it.uuid }.toTypedArray())
@@ -352,7 +412,7 @@ object ClientAnimationManager {
             LOGGER.warn("[ParticleDrawing] failed to mount effect {}: {}", playbackId, error.diagnosticSummary())
             return
         }
-        entries[playbackId] = Entry(playbackId, player, mounted, animation, Vec3.ZERO, resolver, clock)
+        entries[playbackId] = Entry(playbackId, player, mounted, animation, Vec3.ZERO, resolver, clock, local = local)
         initAudioPlayers(playbackId, animation)
     }
 
@@ -361,6 +421,7 @@ object ClientAnimationManager {
      */
     @JvmStatic
     fun onClientLevelUnload() {
+        CameraController.clearAllFreeCameras()
         pendingEffectPlays.cancel(null)
         if (entries.isEmpty()) {
             // 即使没有播放条目，也解除可能残留的摄像机预览（姿态属于旧世界）
@@ -419,12 +480,16 @@ object ClientAnimationManager {
                 entry.anchor?.resolveEntity(level)
                 // 静态动画（粒子状态恒定）跳过每刻的渲染同步；锚定播放即使静态也必须同步（锚点会动）
                 if (!entry.player.isStatic() || entry.anchor != null) sync(entry)
+                else if (entry.retryStaticMounts && (ClientParticleEngine.instance()?.availableCapacity() ?: 0) > 0) {
+                    sync(entry)
+                    entry.retryStaticMounts = entry.mounted.values.any { !it.live }
+                }
                 syncAudio(entry)
             } else {
                 toStop.add(animId)
             }
         }
-        for (id in toStop) stopInternal(id)
+        for (id in toStop) stopInternal(id, notify = true)
         updateCameraPreview()
     }
 
@@ -476,14 +541,23 @@ object ClientAnimationManager {
         val animId = CameraController.activeAnimationId() ?: run { CameraController.updatePose(null); return }
         val entry = entries[animId] ?: run { CameraController.detach(); return }
         val camId = CameraController.activeCameraId() ?: return
-        val pose = entry.player.cameraPoseAt(camId, entry.player.timelineMs.toDouble())
-        CameraController.updatePose(pose)
+        CameraController.updatePose(cameraPose(entry, camId))
+    }
+
+    private fun cameraPose(entry: Entry, cameraId: String): ClientAnimationPlayer.CameraPose? {
+        val pose = entry.player.cameraPoseAt(cameraId, entry.player.timelineMs.toDouble()) ?: return null
+        val resolver = entry.anchor?.takeIf { entry.local } ?: return pose
+        fun world(vector: DoubleArray): DoubleArray {
+            val position = resolver.apply(Vec3(vector[0], vector[1], vector[2]))
+            return doubleArrayOf(position.x, position.y, position.z)
+        }
+        return pose.copy(pos = world(pose.pos), target = world(pose.target))
     }
 
     /** 更新某次播放的变量。 */
     @JvmStatic
     fun updateVariable(animationId: UUID, name: String, value: String) {
-        entries[animationId]?.player?.updateVariable(name, value)
+        entries[animationId]?.takeUnless { it.local }?.player?.updateVariable(name, value)
             ?: pendingEffectPlays[animationId]?.variables?.update(name, value)
     }
 
@@ -492,9 +566,9 @@ object ClientAnimationManager {
     fun stop(animationId: UUID?) {
         pendingEffectPlays.cancel(animationId)
         if (animationId == null) {
-            for (id in entries.keys) stopInternal(id)
+            for ((id, entry) in entries) if (!entry.local) stopInternal(id)
         } else {
-            stopInternal(animationId)
+            if (entries[animationId]?.local != true) stopInternal(animationId)
         }
     }
 
@@ -513,9 +587,9 @@ object ClientAnimationManager {
             val member = entry.mounted[state.id]
             if (member == null) {
                 if (state.visible) {
-                    val uuid = UUID.randomUUID()
-                    entry.mounted[state.id] = MountedParticle(uuid, lastSeen = pass)
-                    spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
+                    val created = MountedParticle(lastSeen = pass)
+                    entry.mounted[state.id] = created
+                    spawnState(engine, created, state, entry.id, entry.anchor, entry.clock)
                 }
                 continue
             }
@@ -528,8 +602,7 @@ object ClientAnimationManager {
                     member.live = false
                 }
             } else if (!member.live) {
-                spawnState(engine, uuid, state, entry.id, entry.anchor, entry.clock)
-                member.live = true
+                if (engine.availableCapacity() > 0) spawnState(engine, member, state, entry.id, entry.anchor, entry.clock)
             } else {
                 val local = state.pos.toMinecraft()
                 val pos = entry.anchor?.apply(local) ?: local
@@ -555,7 +628,7 @@ object ClientAnimationManager {
         if (removed.isNotEmpty()) entry.retire(engine, removed.toTypedArray(), atMs, reset)
     }
 
-    private fun stopInternal(animationId: UUID) {
+    private fun stopInternal(animationId: UUID, notify: Boolean = false) {
         val entry = entries.remove(animationId) ?: return
         if (CameraController.activeAnimationId() == animationId) CameraController.detach()
         ClientParticleEngine.instance()?.let { engine ->
@@ -564,6 +637,11 @@ object ClientAnimationManager {
         }
         for (ap in entry.audioPlayers.values) ap.close()
         releaseUnusedEmbeddedTextures(entry.textureNames)
+        entry.localControl?.let { control ->
+            if (notify) for (callback in control.finishedCallbacks) invokeLocalCallback { callback(animationId) }
+            control.finishedCallbacks.clear()
+            control.paramCallbacks.clear()
+        }
     }
 
     /** 音频播放位置与内容位置的漂移上限（毫秒）：超过就按内容位置 seek 回来。 */
@@ -608,12 +686,13 @@ object ClientAnimationManager {
 
     private fun spawnState(
         engine: ClientParticleEngine,
-        uuid: UUID,
+        member: MountedParticle,
         state: ClientAnimationPlayer.ParticleState,
         owner: UUID,
         resolver: EffectAnchorResolver? = null,
         clock: PlaybackClock? = null,
     ) {
+        val uuid = member.uuid
         val pos = resolver?.apply(state.pos.toMinecraft()) ?: state.pos.toMinecraft()
         val emitsLight = state.lightShape != null || state.glowing && state.lightLevel > 0 ||
             state.lightIntensity != 1f
@@ -625,6 +704,9 @@ object ClientAnimationManager {
             lightIntensity = state.lightIntensity, lightShape = state.lightShape,
             emitsLight = emitsLight,
         )
+        // 达到渲染上限时引擎会拒绝出生。保留同一 UUID，腾出容量后再挂载。
+        if (!engine.containsParticle(uuid)) return
+        member.live = true
         engine.configureAnimationAppearance(uuid, state.renderOptions)
         engine.configureRenderEffects(uuid, state.renderOptions, trailOwner = owner, clock = clock)
     }

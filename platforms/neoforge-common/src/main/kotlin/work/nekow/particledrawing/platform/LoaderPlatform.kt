@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.platform
 
+import net.minecraft.client.Minecraft
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.fml.ModList
@@ -15,7 +16,9 @@ internal object LoaderPlatform {
 
     fun isModLoaded(id: String) = ModList.get()?.isLoaded(id) == true
 
-    fun sendToServer(payload: CustomPacketPayload) = VersionPlatform.sendToServer(payload)
+    fun sendToServer(payload: CustomPacketPayload) {
+        if (Minecraft.getInstance().connection?.hasChannel(payload) == true) VersionPlatform.sendToServer(payload)
+    }
 
     fun sendToPlayer(player: ServerPlayer, payload: CustomPacketPayload) {
         PacketDistributor.sendToPlayer(player, payload)

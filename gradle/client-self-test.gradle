@@ -1,0 +1,36 @@
+// Only the opt-in development client receives the generated keyframe resource.
+def fixture = tasks.register('generateClientKeyframeFixture') {
+    def directory = layout.buildDirectory.dir('generated/clientSelfTest')
+    outputs.dir(directory)
+    doLast {
+        def target = directory.get().file('assets/particledrawing/particle_keyframes/local_smoke.pdg.gz').asFile
+        target.parentFile.mkdirs()
+        target.withOutputStream { out ->
+            new DataOutputStream(new java.util.zip.GZIPOutputStream(out)).withCloseable { data ->
+                data.writeInt(0x50444731) // PDG1
+                [1, 8, 3, 1, 2, -1].each { data.writeShort(it) } // fps, frames, tracks, links
+                8.times { frame ->
+                    3.times { index ->
+                        [256 + 64 * frame, 128 * index, 0, 128, 128].each { data.writeShort(it) }
+                        data.writeInt(-16711681)
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named('processResources') { from(fixture) }
+
+// Minecraft.stop() exits successfully even after a failed in-game assertion.
+def result = layout.buildDirectory.file('clientSelfTest/result.txt')
+tasks.matching { it.name == 'runClient' }.configureEach {
+    doFirst {
+        result.get().asFile.parentFile.mkdirs()
+        result.get().asFile.text = 'RUNNING'
+    }
+    doLast {
+        if (result.get().asFile.text != 'PASS') {
+            throw new GradleException('Client smoke test failed. Check the [PD-CLIENT-SELFTEST] log.')
+        }
+    }
+}

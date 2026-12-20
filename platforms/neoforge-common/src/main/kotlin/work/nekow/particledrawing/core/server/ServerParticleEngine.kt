@@ -40,7 +40,6 @@ import java.util.concurrent.ConcurrentHashMap
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
 import work.nekow.particledrawing.i18n.requireLocalized
-import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.translation
 
 private val LOGGER: Logger = LogManager.getLogger("ParticleDrawing")
@@ -52,58 +51,23 @@ class ServerParticleEngine(
     val dimensionId: UUID
 ) {
 
-    private val particles: MutableMap<UUID, ParticleData> = ConcurrentHashMap()
-    private val groups: MutableMap<UUID, ParticleGroupData> = ConcurrentHashMap()
+    internal val store = ParticleStore(AnimationScheduler.tasks, ServerExitCompletion::isShrinking) { count ->
+        ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get() - count
+    }
+    private val particles = store.particles
+    private val groups = store.groups
 
     // 粒子 -> 已同步的玩家集合，以及反查用的玩家 -> 已同步的粒子集合（每玩家粒子数限制与可见性重检）
     private val visibleTo: MutableMap<UUID, MutableSet<UUID>> = ConcurrentHashMap()
     private val playerParticles: MutableMap<UUID, MutableSet<UUID>> = ConcurrentHashMap()
     /** playerId → groupId → 已追踪成员数；程序投递只靠计数判断，避免大组逐个扫集合。 */
     private val playerGroupCounts: MutableMap<UUID, MutableMap<UUID, Int>> = ConcurrentHashMap()
-    /** 延迟生成、尚未落到 [particles] 的成员 → 已通过 `ParticleGroup.add` 指定的组。 */
-    private val pendingGroups: MutableMap<UUID, UUID> = ConcurrentHashMap()
-    private val drawReservations = hashMapOf<UUID, Int>()
-    private var reservedDrawCount = 0
-    private val budgets = hashMapOf<String, NamespaceBudget>()
-
-    internal fun budget(namespace: String, limits: ParticleBudget): NamespaceBudget {
-        val current = budgets.getOrPut(namespace) {
-            ParticleBudget.validateNamespace(namespace)
-            NamespaceBudget(namespace, limits)
-        }
-        requireLocalized(current.limits == limits) { translation("error.manager.budget_conflict", namespace) }
-        return current
-    }
-
-    private fun requireOwner(groupId: UUID, budget: NamespaceBudget?) {
-        requireLocalized(groups[groupId]?.budget === budget) { translation("error.manager.group_namespace") }
-    }
-
-    internal fun availableDrawCapacity(replacing: UUID?, budget: NamespaceBudget? = null): Int {
-        val freed = replacing?.let { id ->
-            val group = groups[id] ?: return@let 0
-            requireOwner(id, budget)
-            group.memberIds().count { particles.containsKey(it) } + (drawReservations[id] ?: 0)
-        } ?: 0
-        val global = ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get() - particles.size - reservedDrawCount
-        return minOf(global, budget?.available ?: Int.MAX_VALUE) + freed
-    }
-
-    internal fun reserveDraw(groupId: UUID, count: Int) {
-        groups[groupId]?.budget?.occupy(count)
-        drawReservations[groupId] = (drawReservations[groupId] ?: 0) + count
-        reservedDrawCount += count
-    }
-
-    internal fun claimDraw(groupId: UUID): Boolean {
-        val remaining = drawReservations[groupId] ?: return false
-        if (remaining == 1) drawReservations.remove(groupId) else drawReservations[groupId] = remaining - 1
-        reservedDrawCount--
-        groups[groupId]?.budget?.release()
-        return true
-    }
-
-    internal fun pendingDrawCount(groupId: UUID) = drawReservations[groupId] ?: 0
+    internal fun budget(namespace: String, limits: ParticleBudget) = store.budget(namespace, limits)
+    internal fun availableDrawCapacity(replacing: UUID?, budget: NamespaceBudget? = null) =
+        store.availableDrawCapacity(replacing, budget)
+    internal fun reserveDraw(groupId: UUID, count: Int) = store.reserveDraw(groupId, count)
+    internal fun claimDraw(groupId: UUID) = store.claimDraw(groupId)
+    internal fun pendingDrawCount(groupId: UUID) = store.pendingDrawCount(groupId)
     private var visibilityTickCounter = 0
     private var lastCapacityWarnNanos = 0L
 
@@ -130,25 +94,19 @@ class ServerParticleEngine(
                                playersInDimension: Collection<ServerPlayer>,
                                visual: ParticleVisual? = null, lifeCurve: ParticleLifeCurve? = null,
                                prev: Vec3? = null): ParticleData? {
-        val effectiveGroupId = pendingGroups[id] ?: groupId
-        if (effectiveGroupId != null) requireOwner(effectiveGroupId, budget)
+        val effectiveGroupId = store.pendingGroups[id] ?: groupId
+        if (effectiveGroupId != null) store.requireOwner(effectiveGroupId, budget)
         val maxTotal = ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
-        if (budget?.available == 0 || particles.size + reservedDrawCount >= maxTotal) {
+        if (budget?.available == 0 || particles.size + store.reservedDrawCount >= maxTotal) {
             cancelPending(id)
             if (budget?.available != 0) warnWhenOverCapacity()
             return null
         }
 
-        pendingGroups.remove(id)
+        store.pendingGroups.remove(id)
         val data = ParticleData.create(id, position, color, scale,
             lifetime, effectiveGroupId, glowing, lightLevel, offsetFromPivot, visual, lifeCurve)
-        data.budget = budget
-        budget?.occupy()
-        particles[id] = data
-
-        if (effectiveGroupId != null) {
-            groups[effectiveGroupId]?.addMember(id)
-        }
+        store.add(data, budget)
 
         val payload = ParticleSpawnPayload(
             id, position.x, position.y, position.z,
@@ -175,14 +133,14 @@ class ServerParticleEngine(
                                 playersInDimension: Collection<ServerPlayer>,
                                 groupId: UUID? = null): List<ParticleData?> {
         if (specs.isEmpty()) return emptyList()
-        if (groupId != null) requireOwner(groupId, budget)
+        if (groupId != null) store.requireOwner(groupId, budget)
         val maxTotal = ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
 
         val created = ArrayList<ParticleData?>(specs.size)
         val hasPlayers = playersInDimension.isNotEmpty()
         val payloads = ArrayList<ParticleSpawnPayload>(if (hasPlayers) specs.size else 0)
         for (spec in specs) {
-            if (budget?.available == 0 || particles.size + reservedDrawCount >= maxTotal) {
+            if (budget?.available == 0 || particles.size + store.reservedDrawCount >= maxTotal) {
                 if (budget?.available != 0) warnWhenOverCapacity()
                 created.add(null)
                 continue
@@ -193,10 +151,7 @@ class ServerParticleEngine(
                 id, spec.position, spec.color, spec.scale, spec.lifetime,
                 groupId, spec.glowing, spec.lightLevel, null, visual, spec.resolvedLifeCurve(),
             )
-            data.budget = budget
-            budget?.occupy()
-            particles[id] = data
-            if (groupId != null) groups[groupId]?.addMember(id)
+            store.add(data, budget)
             created.add(data)
             if (!hasPlayers) continue
             payloads.add(
@@ -615,11 +570,7 @@ class ServerParticleEngine(
         ServerProgramCompletion.cancel(groupId)
         ServerProgramDelivery.clear(groupId)
         AnimationScheduler.cancelOwned(groupId)
-        val group = groups.remove(groupId) ?: return
-        group.handle?.releaseReplay()
-        val reserved = drawReservations.remove(groupId) ?: 0
-        reservedDrawCount -= reserved
-        group.budget?.release(reserved)
+        val group = store.removeGroup(groupId) ?: return
 
         val ids = ArrayList(group.memberIds())
         for (id in ids) {
@@ -699,7 +650,7 @@ class ServerParticleEngine(
         // 普通错峰图元不预订容量，前一批可能在下一批出生前就已到期。
         val maintain = AnimationScheduler.currentTick() % 20L == 0L
         groups.entries.removeIf { (id, group) ->
-            if (!group.isEmpty() || id in drawReservations || (group.handle?.ticksUntilDrawReady() ?: 0L) > 0L) {
+            if (!store.readyToPrune(group)) {
                 if (maintain) group.handle?.maintainReplay()
                 return@removeIf false
             }
@@ -719,11 +670,7 @@ class ServerParticleEngine(
     fun getGroup(groupId: UUID): ParticleGroupData? = groups[groupId]
 
     /** 创建粒子组（[work.nekow.particledrawing.api.ParticleManager.createGroup] 的引擎侧实现）。 */
-    fun createGroup(groupId: UUID, pivot: Vec3): ParticleGroupData {
-        val group = ParticleGroupData.create(groupId, pivot)
-        groups[groupId] = group
-        return group
-    }
+    fun createGroup(groupId: UUID, pivot: Vec3): ParticleGroupData = store.createGroup(groupId, pivot)
 
     /** @return 指定 ID 的粒子数据，不存在则返回 null */
     fun getParticle(id: UUID): ParticleData? = particles[id]
@@ -748,18 +695,10 @@ class ServerParticleEngine(
             }
         }
 
-        particles.clear()
-        for (budget in budgets.values) budget.clearParticles()
-        AnimationScheduler.cancelOwned(pendingGroups.keys)
-        AnimationScheduler.cancelOwned(groups.keys)
-        for (group in groups.values) group.handle?.releaseReplay()
-        groups.clear()
-        drawReservations.clear()
-        reservedDrawCount = 0
+        store.clear()
         playerParticles.clear()
         visibleTo.clear()
         playerGroupCounts.clear()
-        pendingGroups.clear()
         ServerProgramDelivery.clearDimension(dimensionId)
         ServerProgramCompletion.clearDimension(dimensionId)
         ServerExitCompletion.clearDimension(dimensionId)
@@ -794,40 +733,15 @@ class ServerParticleEngine(
      */
     fun associatePending(particleId: UUID, groupId: UUID) = associatePending(particleId, groupId, null)
 
-    internal fun cancelPending(particleId: UUID) {
-        val groupId = pendingGroups.remove(particleId) ?: return
-        groups[groupId]?.removeMember(particleId)
-    }
+    internal fun cancelPending(particleId: UUID) = store.cancelPending(particleId)
 
-    internal fun associatePending(particleId: UUID, groupId: UUID, budget: NamespaceBudget?) {
-        requireOwner(groupId, budget)
-        val oldGroupId = pendingGroups[particleId]
-        if (oldGroupId == groupId) return
-        checkGroupTransfer(oldGroupId, groupId)
-        if (oldGroupId != null) groups[oldGroupId]?.removeMember(particleId)
-        pendingGroups[particleId] = groupId
-        groups[groupId]?.addMember(particleId)
-    }
+    internal fun associatePending(particleId: UUID, groupId: UUID, budget: NamespaceBudget?) =
+        store.associatePending(particleId, groupId, budget)
 
-    private fun checkGroupTransfer(from: UUID?, to: UUID) {
-        checkLocalized(!ServerExitCompletion.isShrinking(to) && (from == null || !ServerExitCompletion.isShrinking(from))) {
-            translation("error.exit.shrinking")
-        }
-    }
-
-    /** 既有粒子改挂到新组：同步组清单与每个玩家的组计数，后续出生/可见性钩子才能找到它。 */
+    /** 既有粒子改挂到新组时同步更新玩家追踪计数。 */
     fun reassignGroup(particleId: UUID, groupId: UUID): Boolean {
-        val data = particles[particleId] ?: return false
-        requireOwner(groupId, data.budget)
-        val oldGroupId = data.groupId
-        if (oldGroupId == groupId) {
-            groups[groupId]?.addMember(particleId)
-            return false
-        }
-        checkGroupTransfer(oldGroupId, groupId)
-        if (oldGroupId != null) groups[oldGroupId]?.removeMember(particleId)
-        data.groupId = groupId
-        groups[groupId]?.addMember(particleId)
+        val oldGroupId = particles[particleId]?.groupId
+        if (!store.reassignGroup(particleId, groupId)) return false
         visibleTo[particleId]?.forEach { playerId ->
             if (oldGroupId != null) releaseGroupCount(playerId, oldGroupId)
             addGroupCount(playerId, groupId)
@@ -835,17 +749,7 @@ class ServerParticleEngine(
         return true
     }
 
-    /** 组已移除：丢掉尚未出生成员的预挂关系。 */
-    fun clearPendingGroup(groupId: UUID) {
-        val pendingIds = pendingGroups.entries.filter { it.value == groupId }.map { it.key }
-        pendingGroups.entries.removeIf { it.value == groupId }
-        if (pendingIds.isNotEmpty()) {
-            // 已排程的延迟出生任务必须一起撤销，否则到点仍会生出没有组归属的粒子。
-            AnimationScheduler.cancelOwned(pendingIds.toHashSet())
-            val group = groups[groupId]
-            if (group != null) pendingIds.forEach { group.removeMember(it) }
-        }
-    }
+    fun clearPendingGroup(groupId: UUID) = store.clearPendingGroup(groupId)
 
     internal fun track(playerId: UUID, particleId: UUID, groupId: UUID? = null) {
         if (!playerParticles.computeIfAbsent(playerId) { ConcurrentHashMap.newKeySet() }.add(particleId)) return

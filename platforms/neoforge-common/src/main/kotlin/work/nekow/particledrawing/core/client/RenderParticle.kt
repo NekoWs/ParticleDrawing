@@ -119,6 +119,8 @@ class RenderParticle(
 ) {
     @Volatile internal var frameBridge: BridgeParticle? = null
     internal var emitterPopulation: EmitterPopulation? = null
+    /** 仅由本机绘制句柄管理时持有，直接复用引擎的运动和寿命结果。 */
+    internal var managedData: work.nekow.particledrawing.core.server.ParticleData? = null
     internal var tickSlot = -1
     internal var motionSlot = -1
     internal var curveSlot = -1
@@ -738,7 +740,10 @@ class RenderParticle(
     fun advanceEngine() {
         engineMs += 50L
         exitFade?.advance()
-        if (lifetimeTicks > 0) ticksAlive++
+        if (lifetimeTicks > 0) {
+            ticksAlive++
+            managedData?.tick()
+        }
     }
 
     /** 设置位置/颜色/缩放的缓动目标（标量缩放）。 */
