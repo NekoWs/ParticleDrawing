@@ -17,6 +17,31 @@ import kotlin.test.*
 class ParticleRecipeRuntimeTest {
     private fun recipe(count: Int = 1, rate: Int = 1) = ParticleRecipe(ParticleSampling.count(count), rate = rate)
 
+    @Test fun `配方切换寄存器布局后新旧成员都能访问新增槽位`() {
+        val original = recipe(4, 4).copy(lifetime = 12, maxAlive = 16)
+        val changed = original.copy(
+            variables = linkedMapOf("first" to 2.0, "second" to 5.0),
+            emitterUpdate = linkedMapOf("first" to "first + 1", "second" to "second + 2"),
+            birth = mapOf("pos.x" to "second + i"),
+            motion = mapOf("pos.x" to "second + i"),
+        )
+        for (fast in listOf(true, false)) {
+            val runtime = RecipeRuntime(original, burst = false, preferFast = fast)
+            runtime.tick()
+            val first = runtime.particles.first()
+            runtime.update(changed)
+            runtime.tick()
+            assertSame(first, runtime.particles.first())
+            assertEquals((0..7).map { 7.0 + it }, runtime.particles.map { it.x })
+            runtime.update(original)
+            runtime.tick()
+            assertEquals(12, runtime.particles.size)
+            assertEquals(0.0, runtime.particles.last().x)
+            assertEquals(RecipeRuntime(original, false, fast).apply { tick() }.particles.first().regs.size,
+                runtime.particles.last().regs.size)
+        }
+    }
+
     @Test fun invalidUpdateRejectsParametersAndFormulasBeforeChangingTheLiveRecipe() {
         val original = recipe().copy(motion = mapOf("pos.y" to "age"))
         for (fast in listOf(true, false)) {
@@ -356,6 +381,24 @@ class ParticleRecipeRuntimeTest {
         assertEquals(listOf(2.0, 3.0, 4.0), r.particles.map { it.position.x })
         r.tick(); assertEquals(8, r.particles.size)
         assertEquals(2, r.particles.count { it.value("velocity.y") == 0.2 })
+    }
+
+    @Test fun `间隔删除和自然到期都保留存活成员顺序并在末尾补齐`() {
+        val runtime = RecipeRuntime(recipe(6, 6).copy(lifetime = 2, maxAlive = 6), burst = false)
+        runtime.tick()
+        val first = runtime.particles.toList()
+        assertEquals(3, runtime.edit("i % 2 == 0", emptyMap(), true))
+        assertEquals(listOf(first[0], first[2], first[4]), runtime.removedParticles)
+        val survivors = listOf(first[1], first[3], first[5])
+        assertEquals(survivors, runtime.particles)
+        runtime.tick()
+        assertEquals(survivors, runtime.particles.take(3))
+        val refill = runtime.particles.drop(3)
+        assertEquals(listOf(6L, 7L, 8L), refill.map { it.index })
+        runtime.tick()
+        assertEquals(survivors, runtime.removedParticles)
+        assertEquals(refill, runtime.particles.take(3))
+        assertEquals(listOf(9L, 10L, 11L), runtime.particles.drop(3).map { it.index })
     }
 
     @Test fun `公式可以使用向量和矩阵变换`() {

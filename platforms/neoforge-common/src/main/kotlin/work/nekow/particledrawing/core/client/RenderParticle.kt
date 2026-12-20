@@ -117,7 +117,7 @@ class RenderParticle(
     /** 光源形状（射灯锥角、半径、衰减）；null = 点光。 */
     private var lightShape: LightShape? = null,
 ) {
-    internal var frameBridge: BridgeParticle? = null
+    @Volatile internal var frameBridge: BridgeParticle? = null
     internal var emitterPopulation: EmitterPopulation? = null
     internal var tickSlot = -1
     internal var motionSlot = -1

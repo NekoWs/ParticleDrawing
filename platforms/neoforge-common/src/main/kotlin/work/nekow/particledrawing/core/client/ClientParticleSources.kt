@@ -42,8 +42,8 @@ internal object ClientParticleSources {
         var settled = false
     }
     private class Entry(val id: UUID, var runtime: RecipeRuntime, var anchor: RecipeAnchor, val instanced: Boolean) {
-        val members = linkedMapOf<RecipeRuntime.Particle, Member>()
-        val memberOrder = arrayListOf<Member>()
+        // 配方稳定移除旧成员、在末尾追加出生粒子，桥接按相同顺序保留存活项。
+        val members = arrayListOf<Member>()
         val strandMembers = hashMapOf<Long, BridgeParticle>()
         var strandLayoutDirty = true
         var strandLength = 0
@@ -58,7 +58,7 @@ internal object ClientParticleSources {
         var attemptedFirstTick = false
         var mayHaveOverRibbon = false
 
-        fun particleIds(): List<UUID> = members.values.map { it.id } + childViews.values.flatMap(Entry::particleIds)
+        fun particleIds(): List<UUID> = members.map { it.id } + childViews.values.flatMap(Entry::particleIds)
     }
     private class Replacement(val targets: List<UUID>, val predicate: String) {
         var spawnEpoch: Long? = null
@@ -244,7 +244,7 @@ internal object ClientParticleSources {
 
     private fun completeReplacement(engine: ClientParticleEngine, entry: Entry, replacement: Replacement) {
         if (entry.members.size != entry.runtime.recipe.seeds.size ||
-            entry.members.values.any { it.binding.bridge?.isAlive != true }) {
+            entry.members.any { it.binding.bridge?.isAlive != true }) {
             localizedError(translation("error.command.v2.replace_births"))
         }
         val removals = replacement.targets.mapNotNull { id ->
@@ -280,7 +280,7 @@ internal object ClientParticleSources {
         val runtime = entry.runtime
         if (runtime.recipe.phases?.frame.isNullOrEmpty() || entry.suspension != Suspension.ACTIVE ||
             (runtime.recipe.follow && runtime.frame == null)) return
-        val members = entry.memberOrder
+        val members = entry.members
         for (index in members.indices) {
             val member = members[index]
             val particle = member.particle
@@ -323,16 +323,15 @@ internal object ClientParticleSources {
         var birthVisual: ResolvedVisual? = null
         var birthColor: Color? = null
         val particles = e.runtime.particles
-        val order = e.memberOrder
-        val reuseOrder = dead.isEmpty() && order.size == particles.size
-        if (!reuseOrder) {
-            order.clear()
-            order.ensureCapacity(particles.size)
-        }
+        val order = e.members
+        if (particles.size > order.size) order.ensureCapacity(particles.size)
+        var slot = 0
 
         for (index in particles.indices) {
             val p = particles[index]
-            var member = if (reuseOrder) order[index] else e.members[p]
+            // 贴花未命中或子发射达到容量时，未入场的粒子不占用桥接槽。
+            val member = order.getOrNull(slot)?.takeIf { it.particle === p }
+            if (member != null) slot++
             if (member == null && frame == null) continue
             if (hidden && member != null) {
                 posOut[0] = member.x
@@ -341,7 +340,6 @@ internal object ClientParticleSources {
             } else e.runtime.frameOf(p).positionInto(p.x, p.y, p.z, posOut)
             val validPosition = ParticleOutput.position(posOut[0], posOut[1], posOut[2])
             if (!validPosition && member != null) {
-                if (!reuseOrder) order.add(member)
                 member.binding.particle.formulaPositionHidden = true
                 member.settled = false
                 continue
@@ -375,9 +373,8 @@ internal object ClientParticleSources {
                     p.alive = false
                     continue
                 }
-                engine.spawnParticle(id, position, color, scale, p.lifetime, null, glow, light,
-                    look, e.runtime.recipe.lifeCurve, decal = decal)
-                val binding = engine.bindRecipeParticle(id, look)
+                val binding = engine.spawnRecipeParticle(id, position, color, scale, p.lifetime, glow, light,
+                    look, e.runtime.recipe.lifeCurve, decal)
                 if (binding == null) {
                     if (allowCapacityDrop) {
                         p.alive = false
@@ -394,15 +391,12 @@ internal object ClientParticleSources {
                     }
                     if (look.trailStyle.lingerTicks > 0) it.trailOwner = e.id
                 }
-                member = Member(p, binding, x, y, z, r, g, b, alpha, scale, glow, light)
-                e.members[p] = member
+                order.add(slot++, Member(p, binding, x, y, z, r, g, b, alpha, scale, glow, light))
                 e.strandLayoutDirty = true
-                order.add(member)
                 if (validPosition) engine.applyRecipeFrame(binding, position, color, scale, glow, light)
                 else binding.particle.formulaPositionHidden = true
                 continue
             }
-            if (!reuseOrder) order.add(member)
             val samePosition = member.x == x && member.y == y && member.z == z
             val sameColor = member.r == r && member.g == g && member.b == b && member.a == alpha
             val same = !member.binding.particle.formulaPositionHidden && samePosition && sameColor &&
@@ -447,9 +441,9 @@ internal object ClientParticleSources {
         val byIndex = entry.strandMembers
         if (length == 0 && byIndex.isEmpty()) return
         byIndex.clear()
-        for ((particle, member) in entry.members) {
+        for (member in entry.members) {
             val bridge = member.binding.bridge ?: continue
-            if (length == 0) bridge.recipeStrand = null else byIndex[particle.index] = bridge
+            if (length == 0) bridge.recipeStrand = null else byIndex[member.particle.index] = bridge
         }
         if (length == 0) return
         for ((index, bridge) in byIndex) {
@@ -464,14 +458,14 @@ internal object ClientParticleSources {
                            keepTrails: Boolean): List<Member> {
         val removed = entry.runtime.removedParticles
         if (removed.isEmpty()) return emptyList()
-        entry.memberOrder.clear()
         // 仅死亡触发子发射时才保留父粒子，等主发射器补齐后再按原顺序处理。
         val dead = if (keepTrails && entry.runtime.recipe.subEmit != null) ArrayList<Member>(removed.size) else null
-        for (particle in removed) {
-            val member = entry.members.remove(particle) ?: continue
+        entry.members.removeAll { member ->
+            if (member.particle.alive) return@removeAll false
             entry.strandLayoutDirty = true
             engine.releaseRecipeParticle(member.binding, keepTrails)
             dead?.add(member)
+            true
         }
         return dead.orEmpty()
     }
@@ -479,11 +473,11 @@ internal object ClientParticleSources {
     private fun setPresentationSuspended(entry: Entry, suspend: Boolean) {
         val engine = ClientParticleEngine.instance() ?: return
         engine.suspendDetachedTrails(entry.id, suspend)
-        for (member in entry.members.values) {
+        for (member in entry.members) {
             member.settled = false
             engine.setRecipeSuspended(member.binding, suspend)
         }
-        for (child in entry.childViews.values) for (member in child.members.values) {
+        for (child in entry.childViews.values) for (member in child.members) {
             member.settled = false
             engine.setRecipeSuspended(member.binding, suspend)
         }
@@ -495,7 +489,6 @@ internal object ClientParticleSources {
             it.clearDetachedTrails(e.id)
         }
         e.members.clear()
-        e.memberOrder.clear()
         e.strandMembers.clear()
         e.strandLayoutDirty = true
         e.children.clear()

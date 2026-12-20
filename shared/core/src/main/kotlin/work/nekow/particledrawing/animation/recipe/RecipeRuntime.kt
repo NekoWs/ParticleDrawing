@@ -76,6 +76,7 @@ class RecipeRuntime(
 
     internal var formulaExecutionCounts: FormulaExecutionCounts? = null
     private var expressions = RecipeExpressions(recipe, preferFast)
+    private var registerCount = regSize()
     private var variables = recipe.variables.toMutableMap()
     private val emitterOutput = linkedMapOf<String, Double>()
     private var variableSlots = variableSlots()
@@ -145,9 +146,9 @@ class RecipeRuntime(
         refreshNeighbors()
         rebuildLayout()
         // 新的临时槽可能更多：按需扩容已有粒子的寄存器
-        val need = regSize()
+        registerCount = regSize()
         for (p in particles) {
-            if (p.regs.size < need) p.regs = p.regs.copyOf(need)
+            if (p.regs.size < registerCount) p.regs = p.regs.copyOf(registerCount)
             p.slots = compiled.slots
             p.letCache = null
             p.numericSample = null
@@ -359,7 +360,7 @@ class RecipeRuntime(
         seed: ParticleSeed, frame: RecipeFrame, event: EventInput? = null, followerFrame: RecipeFrame = frame,
     ) {
         val fast = expressions.fast
-        val regs = fast?.newRegs() ?: DoubleArray(regSize())
+        val regs = DoubleArray(registerCount)
         initRegs(regs, seed, cursor)
         val lifetime = curve?.let { (it.duration - ticks).toInt() } ?: recipe.lifetime
         val particle = Particle(cursor, seed, lifetime, regs, expressions.slots)
