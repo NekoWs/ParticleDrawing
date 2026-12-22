@@ -44,10 +44,19 @@ jobs:
           cd "$SOURCE_DIR"
           python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_gradle.py" build core shared/core
 
-  build-neoforge-all:
+  build-platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {loader: neoforge, index: 1, total: 3}
+          - {loader: neoforge, index: 2, total: 3}
+          - {loader: neoforge, index: 3, total: 3}
+          - {loader: fabric, index: 1, total: 2}
+          - {loader: fabric, index: 2, total: 2}
     needs: shared-test
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,19 +70,19 @@ jobs:
       - uses: ./.github/actions/setup-ci-gradle
         id: gradle
         with:
-          loader: neoforge
+          loader: ${{ matrix.loader }}
           cache-read-only: true
-          cache-scope: full
-      - name: Build and test all NeoForge targets
+          cache-scope: full-${{ matrix.index }}-of-${{ matrix.total }}
+      - name: Build and test ${{ matrix.loader }} targets
         env:
-          PUBLISH_CENTRAL: ${{ github.event_name == 'push' }}
+          PUBLISH_CENTRAL: ${{ matrix.loader == 'neoforge' && github.event_name == 'push' }}
         run: |
           cd "$SOURCE_DIR"
           args=()
           if [[ "$PUBLISH_CENTRAL" == true ]]; then
             args+=(--central "$RUNNER_TEMP/pdraw-maven")
           fi
-          python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_platforms.py" neoforge full \
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_platforms.py" ${{ matrix.loader }} full --shard ${{ matrix.index }}/${{ matrix.total }} --shared-tested \
             --tag "$RELEASE_TAG" --artifacts "$RUNNER_TEMP/pdraw-release" "${args[@]}"
       - uses: actions/cache/save@v4
         if: inputs.tag == '' && github.ref_name == github.event.repository.default_branch && steps.gradle.outputs.loader-cache-hit != 'true'
@@ -82,58 +91,21 @@ jobs:
           key: ${{ steps.gradle.outputs.loader-cache-key }}
       - uses: actions/upload-artifact@v4
         with:
-          name: release-neoforge
+          name: release-${{ matrix.loader }}-${{ matrix.index }}
           path: ${{ runner.temp }}/pdraw-release/*.jar
           if-no-files-found: error
           compression-level: 0
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.loader == 'neoforge'
         with:
-          name: maven-staging
+          name: maven-staging-${{ matrix.index }}
           path: ${{ runner.temp }}/pdraw-maven
-          if-no-files-found: error
-          compression-level: 0
-
-  build-fabric-all:
-    needs: shared-test
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        if: inputs.tag != ''
-        with:
-          ref: refs/tags/${{ inputs.tag }}
-          path: source
-          persist-credentials: false
-      - uses: ./.github/actions/setup-ci-gradle
-        id: gradle
-        with:
-          loader: fabric
-          cache-read-only: true
-          cache-scope: full
-      - name: Build and test all Fabric targets
-        run: |
-          cd "$SOURCE_DIR"
-          python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_platforms.py" fabric full \
-            --tag "$RELEASE_TAG" --artifacts "$RUNNER_TEMP/pdraw-release"
-      - uses: actions/cache/save@v4
-        if: inputs.tag == '' && github.ref_name == github.event.repository.default_branch && steps.gradle.outputs.loader-cache-hit != 'true'
-        with:
-          path: ${{ steps.gradle.outputs.loader-cache-paths }}
-          key: ${{ steps.gradle.outputs.loader-cache-key }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-fabric
-          path: ${{ runner.temp }}/pdraw-release/*.jar
           if-no-files-found: error
           compression-level: 0
 
   publish:
     if: github.event_name == 'push' || inputs.tag != ''
-    needs: [build-neoforge-all, build-fabric-all]
+    needs: build-platforms
     runs-on: ubuntu-latest
     # Allow the full Central polling window plus signing, artifact transfers and Modrinth.
     timeout-minutes: 90
@@ -162,9 +134,9 @@ jobs:
           pattern: release-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.loader == 'neoforge'
         with:
-          name: maven-staging
+          name: maven-staging-${{ matrix.index }}
           path: ${{ runner.temp }}/pdraw-maven
       - name: Publish GitHub Release
         id: github-release

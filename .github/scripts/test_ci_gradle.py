@@ -1,3 +1,4 @@
+from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 import os
@@ -9,7 +10,7 @@ from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
-from ci_gradle import build, check_server
+from ci_gradle import build, check_server, run_build
 
 
 FOOJAY_DIAGNOSTIC = (
@@ -24,6 +25,11 @@ def python(code, *args):
 
 
 class CiGradleTest(unittest.TestCase):
+    def test_stops_a_hung_build(self):
+        command = python("import time; time.sleep(30)")
+        with redirect_stdout(StringIO()):
+            self.assertEqual(run_build(command, lambda line: None, timeout=0.3), 124)
+
     def setUp(self):
         output = patch("sys.stdout", new_callable=StringIO)
         output.start()

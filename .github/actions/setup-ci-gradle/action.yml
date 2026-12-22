@@ -70,7 +70,7 @@ runs:
           '.github/scripts/ci_platforms.py', 'platforms/**/settings.gradle',
           'platforms/**/build.gradle', 'platforms/**/target.properties') }}
         restore-keys: |
-          ${{ inputs.cache-scope == 'full' && format('pd-loader-v1-{0}-{1}-full-', runner.os, inputs.loader) || '' }}
+          ${{ startsWith(inputs.cache-scope, 'full') && format('pd-loader-v1-{0}-{1}-{2}-', runner.os, inputs.loader, inputs.cache-scope) || '' }}
           pd-loader-v1-${{ runner.os }}-${{ inputs.loader }}-quick-
 outputs:
   loader-cache-paths:

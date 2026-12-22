@@ -74,7 +74,7 @@ def build(command, run=None):
         sleep(delay)
 
 
-def run_build(command, record):
+def run_build(command, record, timeout=1200):
     def read_output(stream):
         for line in stream:
             print(line, end="", flush=True)
@@ -84,14 +84,19 @@ def run_build(command, record):
         output = Thread(target=read_output, args=(process.stdout,), daemon=True)
         output.start()
         try:
-            return process.wait()
+            return process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            print(f"::error::Gradle exceeded {timeout}s. Stopping the build.", flush=True)
+            return 124
         finally:
             stop_process_tree(process)
-            output.join()
+            output.join(timeout=5)
 
 
 def server_output(stream, events, record):
     for line in stream:
+        if "/DEBUG]" in line and "Masking access to " in line and "[PD-SELFTEST]" not in line:
+            continue
         print(line, end="", flush=True)
         record(line)
         if "[PD-SELFTEST] FAIL" in line:
@@ -170,7 +175,7 @@ def check_server(command, game_test, timeout=720, shutdown_grace=30, record=lamb
                     return 1
         finally:
             stop_process_tree(process)
-            output.join()
+            output.join(timeout=5)
 
 
 def gradle(project, loader, minecraft=None):

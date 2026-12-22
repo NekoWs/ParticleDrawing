@@ -4,10 +4,34 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from ci_platforms import Target, build_order, build_target, targets
+from ci_platforms import Target, build_order, build_target, shard_targets, targets
 
 
 class CiPlatformsTest(unittest.TestCase):
+    def test_release_shards_cover_each_target_once(self):
+        for loader, total in (("neoforge", 3), ("fabric", 2)):
+            full = build_order(loader, "full")
+            groups = [shard_targets(full, f"{i}/{total}") for i in range(1, total + 1)]
+            self.assertCountEqual([t for group in groups for t in group], full)
+            self.assertTrue(all(groups))
+            for bad in ("0/2", "2/1", "1/0", "1/999", "abc"):
+                with self.assertRaises(ValueError):
+                    shard_targets(full, bad)
+
+    @patch("ci_platforms.server", return_value=1)
+    @patch("ci_platforms.build", return_value=0)
+    def test_release_keeps_baseline_tests_and_all_server_checks(self, build, server):
+        baseline = build_order("neoforge", "quick")
+        for target in targets("neoforge"):
+            with redirect_stdout(StringIO()):
+                result = build_target(target, "full", {}, None, "repo", "init", shared_tested=True)
+            self.assertEqual(result, 1)
+            command = build.call_args.args[0]
+            self.assertIn(":pdraw-core:test", command)
+            self.assertIn("publishMavenPublicationToCiStagingRepository", command)
+            self.assertEqual(":test" not in command, target in baseline or (target.project / "src/test").is_dir())
+            server.assert_called_with(target.project, target.loader, target.minecraft)
+
     def test_quick_covers_both_sides_of_texture_api_change_and_legacy(self):
         for loader in ("fabric", "neoforge"):
             with self.subTest(loader=loader):

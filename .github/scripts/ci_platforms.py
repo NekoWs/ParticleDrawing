@@ -66,10 +66,25 @@ def check_tag(tag, mod):
         raise ValueError(f"Tag {tag!r} does not match mod_version {mod['mod_version']!r}")
 
 
-def build_target(target, mode, mod, artifacts, central, staging_init):
+def shard_targets(found, shard):
+    if not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", shard):
+        raise ValueError(f"Invalid shard {shard}")
+    index, total = map(int, shard.split("/"))
+    if not index <= total <= len(found):
+        raise ValueError(f"Invalid shard {shard} for {len(found)} targets")
+    return found[index - 1::total]
+
+
+def build_target(target, mode, mod, artifacts, central, staging_init, shared_tested=False):
     print(f"::group::{target.loader} / Minecraft {target.minecraft}", flush=True)
     try:
         tasks = ["compileKotlin", "compileJava", "test"] if mode == "quick" else ["build"]
+        if shared_tested and mode == "full" and target.loader == "neoforge":
+            # The prerequisite job already ran the core suite. Keep platform tests
+            # on every baseline and any target with its own tests.
+            tasks += ["-x", ":pdraw-core:test"]
+            if target not in build_order(target.loader, "quick") and not (target.project / "src/test").is_dir():
+                tasks += ["-x", ":test"]
         if central:
             tasks += ["--init-script", str(staging_init), f"-PpdCiMavenRepository={central}",
                       "publishMavenPublicationToCiStagingRepository"]
@@ -102,6 +117,8 @@ def main():
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--central", type=Path)
     parser.add_argument("--tag", default="")
+    parser.add_argument("--shard", default="1/1")
+    parser.add_argument("--shared-tested", action="store_true")
     args = parser.parse_args()
     if args.mode == "full" and args.artifacts is None:
         parser.error("Full builds need an artifact directory")
@@ -110,13 +127,13 @@ def main():
     mod = properties(Path("gradle.properties"))
     if args.tag:
         check_tag(args.tag, mod)
-    found = build_order(args.loader, args.mode)
+    found = shard_targets(build_order(args.loader, args.mode), args.shard)
     if args.artifacts:
         args.artifacts.mkdir(parents=True, exist_ok=True)
     staging_init = Path(__file__).resolve().with_name("maven-staging.init.gradle")
     for index, target in enumerate(found, 1):
         print(f"[{index}/{len(found)}] {target.loader} / Minecraft {target.minecraft} ({args.mode})", flush=True)
-        result = build_target(target, args.mode, mod, args.artifacts, args.central, staging_init)
+        result = build_target(target, args.mode, mod, args.artifacts, args.central, staging_init, args.shared_tested)
         if result:
             return result
         if args.mode == "full" and "GITHUB_ACTIONS" in os.environ:
