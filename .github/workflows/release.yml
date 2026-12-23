@@ -134,9 +134,10 @@ jobs:
           pattern: release-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'push' && matrix.loader == 'neoforge'
+        if: github.event_name == 'push'
         with:
-          name: maven-staging-${{ matrix.index }}
+          pattern: maven-staging-*
+          merge-multiple: true
           path: ${{ runner.temp }}/pdraw-maven
       - name: Publish GitHub Release
         id: github-release
