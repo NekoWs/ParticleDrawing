@@ -1,0 +1,71 @@
+import java.util.zip.GZIPInputStream
+
+// 用连续码点段保存字宽。16 像素字形的左右两半分开存放，便于 JAR 压缩相同的偏旁。
+@CacheableTask
+abstract class PackUnifont extends DefaultTask {
+    @InputFile @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getSourceFont()
+
+    @OutputFile
+    abstract RegularFileProperty getBitmap()
+
+    @TaskAction
+    void pack() {
+        new GZIPInputStream(sourceFont.get().asFile.newInputStream()).withReader('US-ASCII') { reader ->
+            bitmap.get().asFile.withDataOutputStream { out -> PackUnifont.encode(new BufferedReader(reader), out) }
+        }
+    }
+
+    @groovy.transform.CompileStatic
+    private static void encode(BufferedReader reader, DataOutputStream out) {
+        def narrow = new ByteArrayOutputStream()
+        def left = new ByteArrayOutputStream()
+        def right = new ByteArrayOutputStream()
+        def hex = HexFormat.of()
+        int start = 0, last = -1, width = 0
+        String line
+        while ((line = reader.readLine()) != null) {
+            int colon = line.indexOf(':')
+            int code = Integer.parseInt(line.substring(0, colon), 16)
+            byte[] rows = hex.parseHex(line, colon + 1, line.length())
+            if (code <= last || !Character.isValidCodePoint(code) || (rows.length != 16 && rows.length != 32)) {
+                throw new GradleException("Invalid Unifont glyph: $line")
+            }
+            if (code != last + 1 || rows.length != width) {
+                if (width != 0) out.writeInt(width == 16 ? last - start + 1 : -(last - start + 1))
+                out.writeInt(code)
+                start = code
+                width = rows.length
+            }
+            last = code
+            if (width == 16) {
+                narrow.write(rows)
+            } else {
+                for (int i = 0; i < 32; i += 2) {
+                    left.write(rows[i])
+                    right.write(rows[i + 1])
+                }
+            }
+        }
+        if (width == 0) throw new GradleException('Empty Unifont')
+        out.writeInt(width == 16 ? last - start + 1 : -(last - start + 1))
+        out.writeInt(-1)
+        narrow.writeTo(out)
+        left.writeTo(out)
+        right.writeTo(out)
+    }
+}
+
+def fonts = 'assets/particledrawing/fonts'
+def original = "${fonts}/unifont_all-17.0.04.hex.gz"
+def packed = tasks.register('packUnifont', PackUnifont) {
+    sourceFont.set(sourceSets.main.resources.matching { include original }.singleFile)
+    bitmap.set(layout.buildDirectory.file('generated/unifont/unifont.bin'))
+}
+tasks.named('processResources') {
+    exclude original
+    from(packed) { into fonts }
+}
+tasks.named('sourcesJar') {
+    exclude original
+}

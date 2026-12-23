@@ -245,6 +245,8 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
 java.withSourcesJar()
+apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
+apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
 if (irisCapture) {
     tasks.withType(Jar).configureEach {
         doFirst { throw new GradleException('Remove -PpdIrisCapture before building a distribution jar.') }
@@ -489,6 +491,7 @@ tasks.register('verifyPackagedCore') {
     doLast {
         def archive = new java.util.zip.ZipFile(modJar.get().archiveFile.get().asFile)
         try {
+            verifyModContents(archive)
             def requireEntry = { String path ->
                 def entry = archive.getEntry(path)
                 if (entry == null) throw new GradleException("模组 JAR 缺少 $path")

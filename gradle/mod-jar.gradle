@@ -1,0 +1,39 @@
+// 开发运行从 classes 和 resources 加载自检。组合执行 build 和自检时，分发包仍只含运行时代码。
+def serverChecks = ['work/nekow/particledrawing/selftest/', 'selftest/']
+tasks.withType(Jar).configureEach {
+    serverChecks.each { prefix -> exclude "${prefix}**" }
+}
+
+ext.verifyModContents = { java.util.zip.ZipFile archive, boolean sources = false ->
+    def fonts = 'assets/particledrawing/fonts/'
+    if (!sources) {
+        ['unifont.bin', 'unifont-license.txt'].each { name ->
+            if (archive.getEntry(fonts + name) == null) throw new GradleException("Missing $name in ${archive.name}")
+        }
+    }
+    archive.entries().each { entry ->
+        def name = entry.name
+        if (name.toLowerCase(Locale.ROOT).contains('selftest') ||
+            (name.startsWith(fonts) && (name.endsWith('.hex.gz') || (sources && name.endsWith('.bin'))))) {
+            throw new GradleException("Unexpected $name in ${archive.name}")
+        }
+        // Kotlin 顶层函数会在模块索引里另存包名。也检查加载器入口和剩余类的直接引用。
+        if (name.endsWith('.kotlin_module') || name.endsWith('.class') || name == 'fabric.mod.json') {
+            def contents = archive.getInputStream(entry).withCloseable { it.getText('ISO-8859-1') }
+            if (contents.contains('work.nekow.particledrawing.selftest') || contents.contains('work/nekow/particledrawing/selftest/')) {
+                throw new GradleException("Server self-test reference in $name in ${archive.name}")
+            }
+        }
+    }
+}
+
+def publishedSources = tasks.named(tasks.names.contains('remapSourcesJar') ? 'remapSourcesJar' : 'sourcesJar')
+tasks.register('verifyModSources') {
+    inputs.file(publishedSources.flatMap { it.archiveFile })
+    doLast {
+        new java.util.zip.ZipFile(publishedSources.get().archiveFile.get().asFile).withCloseable {
+            verifyModContents(it, true)
+        }
+    }
+}
+tasks.named('check') { dependsOn 'verifyModSources' }

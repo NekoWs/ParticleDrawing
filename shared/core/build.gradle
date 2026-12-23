@@ -16,6 +16,10 @@ java {
     withSourcesJar()
 }
 kotlin { jvmToolchain(21) }
+apply from: '../../gradle/pack-font.gradle'
+tasks.named('processTestResources') {
+    from('src/main/resources') { include 'assets/particledrawing/fonts/*.hex.gz' }
+}
 
 dependencies {
     // 游戏宿主提供自己的 Gson，核心只按较低 API 基线编译，避免覆盖宿主版本。

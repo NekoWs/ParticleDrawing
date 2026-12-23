@@ -9,6 +9,7 @@
   "environment": "*",
   "entrypoints": {
     "main": ["work.nekow.particledrawing.fabric.ParticleDrawingFabric"],
+    "server": ["work.nekow.particledrawing.selftest.FabricSelfTest"],
     "client": ["work.nekow.particledrawing.fabric.ParticleDrawingFabricClient"]
   },
   "mixins": [

@@ -1,7 +1,8 @@
 package work.nekow.particledrawing.animation.recipe
 
 import work.nekow.particledrawing.math.Vec3
-import java.util.zip.GZIPInputStream
+import java.io.DataInputStream
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
@@ -9,30 +10,51 @@ internal object ComposeTextSampler {
     private const val ROWS = 16
     private const val LINE_ADVANCE = 18
     private const val TILE = 4
-    private const val FONT = "/assets/particledrawing/fonts/unifont_all-17.0.04.hex.gz"
+    private const val FONT = "/assets/particledrawing/fonts/unifont.bin"
     private val newline = Regex("\r\n|\r|\n")
 
-    private data class Glyph(val width: Int, val rows: IntArray)
-    private val blank = Glyph(8, IntArray(ROWS))
-    private val tab = Glyph(32, IntArray(ROWS))
+    internal class Glyph(val width: Int, val rows: CharArray = CharArray(ROWS))
+    private val blank = Glyph(8)
+    private val tab = Glyph(32)
 
-    private val font: Map<Int, Glyph> by lazy {
+    // pack-font.gradle 按码点段写入索引，正数表示 8 像素，负数表示 16 像素。
+    private val font by lazy {
+        val pages = arrayOfNulls<Array<Glyph?>>((Character.MAX_CODE_POINT + 1) / 256)
         val resource = checkNotNull(ComposeTextSampler::class.java.getResourceAsStream(FONT))
-        GZIPInputStream(resource).bufferedReader(Charsets.US_ASCII).useLines { lines ->
-            buildMap {
-                for (line in lines) {
-                    val separator = line.indexOf(':')
-                    if (separator < 1) continue
-                    val codepoint = line.substring(0, separator).toIntOrNull(16) ?: continue
-                    val hex = line.substring(separator + 1)
-                    if (hex.length != ROWS * 2 && hex.length != ROWS * 4) continue
-                    val digits = hex.length / ROWS
-                    val rows = IntArray(ROWS) { y -> hex.substring(y * digits, (y + 1) * digits).toInt(16) }
-                    put(codepoint, Glyph(digits * 4, rows))
+        DataInputStream(resource.buffered()).use { input ->
+            val narrow = ArrayList<Glyph>()
+            val wide = ArrayList<Glyph>()
+            while (true) {
+                val start = input.readInt()
+                if (start == -1) break
+                val count = input.readInt()
+                val group = if (count > 0) narrow else wide
+                repeat(abs(count)) { i ->
+                    val code = start + i
+                    val page = pages[code ushr 8] ?: arrayOfNulls<Glyph>(256).also { pages[code ushr 8] = it }
+                    val glyph = Glyph(if (count > 0) 8 else 16)
+                    page[code and 255] = glyph
+                    group.add(glyph)
                 }
             }
+            val bytes = ByteArray(ROWS)
+            fun readPlane(glyphs: List<Glyph>) {
+                for (glyph in glyphs) {
+                    input.readFully(bytes)
+                    for (y in 0 until ROWS) {
+                        glyph.rows[y] = ((glyph.rows[y].code shl 8) or (bytes[y].toInt() and 255)).toChar()
+                    }
+                }
+            }
+            readPlane(narrow)
+            readPlane(wide)
+            readPlane(wide)
+            check(input.read() == -1)
         }
+        pages
     }
+
+    internal fun fontGlyph(codepoint: Int): Glyph? = font[codepoint ushr 8]?.get(codepoint and 255)
 
     fun sample(text: String, count: Int, height: Double): List<Vec3> {
         require(text.length in 1..512) { "text must contain 1 to 512 UTF-16 code units" }
@@ -55,7 +77,7 @@ internal object ComposeTextSampler {
             val top = index * LINE_ADVANCE
             for (glyph in line) {
                 for (row in 0 until ROWS) for (col in 0 until glyph.width) {
-                    if (((glyph.rows[row] ushr (glyph.width - 1 - col)) and 1) == 0) continue
+                    if (((glyph.rows[row].code ushr (glyph.width - 1 - col)) and 1) == 0) continue
                     val x = left + col
                     val y = top + row
                     mask[y * width + x] = true
@@ -94,6 +116,6 @@ internal object ComposeTextSampler {
     private fun glyph(codepoint: Int): Glyph = when (codepoint) {
         '\t'.code -> tab
         in 0..0x1F, in 0x7F..0x9F -> blank
-        else -> font[codepoint] ?: font.getValue(0xFFFD)
+        else -> fontGlyph(codepoint) ?: checkNotNull(fontGlyph(0xFFFD))
     }
 }

@@ -18,7 +18,6 @@ import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.core.server.ServerParticleHandler
 import work.nekow.particledrawing.platform.InstallationMode
 import work.nekow.particledrawing.platform.LoaderPlatform
-import work.nekow.particledrawing.selftest.RuntimeSelfTest
 
 class ParticleDrawingFabric : ModInitializer {
     override fun onInitialize() {
@@ -31,13 +30,7 @@ class ParticleDrawingFabric : ModInitializer {
             LoaderPlatform.currentServer = server
             ConfigPlatform.loadServer(server.getWorldPath(LevelResource.ROOT))
         }
-        ServerLifecycleEvents.SERVER_STARTED.register { server ->
-            RuntimeServer.onServerStarted(server)
-            if (standalone && server.isDedicatedServer && java.lang.Boolean.getBoolean("pd.selftest.exit")) {
-                RuntimeSelfTest.onServerStarted(server)
-                server.halt(false)
-            }
-        }
+        ServerLifecycleEvents.SERVER_STARTED.register(RuntimeServer::onServerStarted)
         ServerLifecycleEvents.SERVER_STOPPING.register {
             RuntimeServer.onServerStopping()
             ServerParticleHandler.onServerStopping()

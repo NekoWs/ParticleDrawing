@@ -61,6 +61,10 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 `[PD-SELFTEST] PASS`。CI 的 GameTest 步骤会检查这行标记——26.x 没有注解式 GameTest，
 只靠框架自带的计数无法证明我们的代码真的跑通。
 
+服务端自检使用开发环境的类和资源。即使将 `build` 与自检放在同一条命令里，主 JAR 和源码 JAR
+也会排除自检入口、用例和夹具。组合文字的 Unifont 字库在构建时转成二进制点阵，主 JAR 保留全部字形和许可，
+源码 JAR 省去字库数据。核心测试逐字核对原始字宽和每行像素。
+
 Windows 上的自动化验证使用 `tools/recording/gradle_job.py`。它关闭可复用的 Gradle 和 Kotlin daemon，将 Gradle、Minecraft 和其他子进程绑定到同一个 Windows Job。任务完成、异常、超时或启动器被结束时，系统会清理该任务的进程树。日志位于 `build/guarded-gradle/`，默认超时 30 分钟，可用 `--timeout <秒数>` 调整。
 
 ```powershell

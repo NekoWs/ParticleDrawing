@@ -83,6 +83,7 @@ def loaderFiles = [
     'platform/LoaderPlatform.kt',
     'platform/NeoForgeGameplayEvents.kt',
     'platform/VersionPlatform.kt',
+    'selftest/NeoForgeSelfTest.kt',
 ]
 def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
 def sharedGameRoots = [sharedSource] + nativeSources
@@ -131,6 +132,16 @@ sourceSets.test.kotlin {
         if (index <= 0) return false
         def relative = testRoots[index].relativize(path)
         testRoots.take(index).any { it.resolve(relative).toFile().isFile() }
+    }
+}
+
+apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
+apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
+
+// Loom 的开发专服使用完整入口表，重映射和分发只使用打包后的入口表。
+tasks.withType(Jar).configureEach {
+    filesMatching('fabric.mod.json') {
+        filter { line -> line.trim() == '"server": ["work.nekow.particledrawing.selftest.FabricSelfTest"],' ? null : line }
     }
 }
 
@@ -273,6 +284,7 @@ tasks.register('verifyFabricJar') {
     doLast {
         def archive = releaseJar.get().archiveFile.get().asFile
         new java.util.zip.ZipFile(archive).withCloseable { zip ->
+            verifyModContents(zip)
             [
                 'fabric.mod.json',
                 'particledrawing.fabric.mixins.json',
