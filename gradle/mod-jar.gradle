@@ -1,10 +1,17 @@
+def licenseFile = new File(project.ext.pdrawRepositoryRoot as File, 'LICENSE')
+
 // 开发运行从 classes 和 resources 加载自检。组合执行 build 和自检时，分发包仍只含运行时代码。
 def serverChecks = ['work/nekow/particledrawing/selftest/', 'selftest/']
 tasks.withType(Jar).configureEach {
+    from(licenseFile) { into 'META-INF' }
     serverChecks.each { prefix -> exclude "${prefix}**" }
 }
 
 ext.verifyModContents = { java.util.zip.ZipFile archive, boolean sources = false ->
+    def license = archive.getEntry('META-INF/LICENSE')
+    if (license == null || !archive.getInputStream(license).withCloseable { Arrays.equals(it.bytes, licenseFile.bytes) }) {
+        throw new GradleException("Missing or incorrect META-INF/LICENSE in ${archive.name}")
+    }
     def fonts = 'assets/particledrawing/fonts/'
     if (!sources) {
         ['unifont.bin', 'unifont-license.txt'].each { name ->

@@ -16,6 +16,9 @@ java {
     withSourcesJar()
 }
 kotlin { jvmToolchain(21) }
+tasks.withType(Jar).configureEach {
+    from(file('../../LICENSE')) { into 'META-INF' }
+}
 apply from: '../../gradle/pack-font.gradle'
 tasks.named('processTestResources') {
     from('src/main/resources') { include 'assets/particledrawing/fonts/*.hex.gz' }
