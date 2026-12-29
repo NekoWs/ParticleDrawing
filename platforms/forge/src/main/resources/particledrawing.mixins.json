@@ -20,6 +20,7 @@
     "ParticleFrustumInvoker",
     "SceneParticlePassMixin",
     "ShaderBlendAccessor",
+    "ParticleQuadBufferMixin",
     "BackgroundMouseMixin"
   ],
   "injectors": {

@@ -35,7 +35,7 @@
 | Fabric 1.20.4、1.20.6 | Iris 1.7.2，分别使用 Sodium 0.5.8、0.5.11 |
 | NeoForge 1.20.4、1.20.6 | 分别使用 Embeddium 0.3.25、0.3.20 |
 
-1.20 系列装有 Sodium 时，PD 仍复用渲染线程的向量，直接计算普通粒子的四个顶点，再按材质合批提交。1.21.1 可以把等宽高的普通粒子交给 Sodium 优化的 `renderRotatedQuad`。两代游戏的这部分开销需要分别测量。CPU 实例和 GPU 弹道沿用各自的提交路径。
+1.20 系列在原版粒子缓冲区中一次写入整个四边形。只对标准的 28 字节粒子顶点启用，空间不足、顶点格式不匹配、启用兼容回退或使用 Sodium、Embeddium、Rubidium、Iris、Oculus 等渲染模组时沿用逐顶点提交。1.21.1 可以把等宽高的普通粒子交给 Sodium 优化的 `renderRotatedQuad`。两代游戏的这部分开销需要分别测量。CPU 实例和 GPU 弹道沿用各自的提交路径。
 
 Fabric 1.20.1 的 Iris 测试包需要提供 `gbuffers_terrain`。只写合成阶段时，装与不装 ParticleDrawing 都遇到过地形不显示。补上地形程序后，遮挡墙与粒子的深度关系正常。
 

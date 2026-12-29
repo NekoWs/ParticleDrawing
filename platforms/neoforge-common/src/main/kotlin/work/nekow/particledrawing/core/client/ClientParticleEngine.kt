@@ -906,6 +906,16 @@ class ClientParticleEngine {
      */
     fun activeCount(): Int = particles.size + detachedTrails.size + ClientGpuParticles.reserved
 
+    /** 渲染线程按存活槽位快速判定整帧是否只含普通不透明粒子。 */
+    internal fun allBridgesMatch(test: (BridgeParticle) -> Boolean): Boolean {
+        if (detachedTrails.isNotEmpty()) return false
+        tickParticles.forEach { particle ->
+            val bridge = particle.frameBridge
+            if (bridge != null && bridge.isAlive && !test(bridge)) return false
+        }
+        return true
+    }
+
     /** 1.21.1 的透明通道直接访问桥接对象，包括已脱离发射器的尾迹。 */
     internal fun forEachBridgeParticle(action: (BridgeParticle) -> Unit) {
         for (particle in particles.values) {

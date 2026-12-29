@@ -6,6 +6,8 @@ import com.mojang.blaze3d.vertex.MeshData
 import com.mojang.blaze3d.vertex.VertexFormat
 import com.mojang.blaze3d.vertex.VertexFormatElement
 
+internal const val packedParticleQuads = false
+
 internal typealias LegacyStorage = ByteBufferBuilder
 internal typealias LegacyMeshData = MeshData
 

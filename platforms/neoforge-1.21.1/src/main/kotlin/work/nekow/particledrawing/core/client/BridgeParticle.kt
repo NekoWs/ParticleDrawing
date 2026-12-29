@@ -432,10 +432,21 @@ class BridgeParticle(
      * 原版在 `renderRotatedQuad` 里直接读 `rCol/alpha`，没有 partialTick 口，只能临时替换、读完还原。
      */
     override fun render(consumer: VertexConsumer, camera: Camera, partialTick: Float) {
+        if (packedParticleQuads && plainOpaque(partialTick)) {
+            renderGeometry(consumer, camera, partialTick)
+            return
+        }
         if (deferredSceneMaterial() || postShaderAdditive() || deferredDistantDepth() || deferredSortedAlpha(partialTick) ||
             (ParticleOitPass.enabled() && weightedAlpha(partialTick))) return
         if (!deferredThroughBlocks() || usesInstancePipeline()) renderGeometry(consumer, camera, partialTick)
     }
+
+    // 默认白贴图完全不透明。Alpha 插值、贴图或外观一旦变化，立即重新判定。
+    internal fun plainOpaque(partialTick: Float): Boolean =
+        uv == null && seenTexVersion == TextureCache.version() && texEntry?.translucent == false &&
+            effects == null && !additive && !usesOrderedAlpha && !throughBlocks &&
+            !instanced && recipeStrand == null && !sceneMaterial.active && !deferredLegacyDistantDepth() &&
+            sampledAlpha(partialTick) >= 1f
 
     internal fun deferredThroughBlocks(): Boolean = throughBlocks && !ShaderCompat.legacyPipelines()
 
@@ -565,6 +576,9 @@ class BridgeParticle(
         val pz = (Mth.lerp(partialTick.toDouble(), zo, z) - cam.z).toFloat()
         val u0 = getU0(); val u1 = getU1(); val v0 = getV0(); val v1 = getV1()
         val light = getLightColor(partialTick)
+        if (packedParticleQuads && consumer is ParticleQuadBuffer && !ShaderCompat.legacyPipelines() &&
+            !ShaderCompat.shaderpackActive() && consumer.pdWriteQuad(scratch, q, px, py, pz, w, h,
+                u0, u1, v0, v1, rCol, gCol, bCol, alpha, light)) return
         // 四角顺序与原版一致：(+,-) (+,+) (-,+) (-,-)，长边走 X、短边走 Y
         emitCorner(consumer, q, px, py, pz, 1f, -1f, w, h, u1, v1, light, vanillaUniform)
         emitCorner(consumer, q, px, py, pz, 1f, 1f, w, h, u1, v0, light, vanillaUniform)
@@ -677,6 +691,14 @@ class BridgeParticle(
         fun orientationQuaternion(spinDeg: DoubleArray, spinLocal: Boolean, out: Quaternionf) =
             particleOrientationQuaternion(spinDeg, spinLocal, out)
     }
+}
+
+/** 接收完整粒子面。返回 false 时保留原来的逐顶点路径。 */
+internal interface ParticleQuadBuffer {
+    fun pdWriteQuad(
+        scratch: Vector3f, rotation: Quaternionf, x: Float, y: Float, z: Float, width: Float, height: Float,
+        u0: Float, u1: Float, v0: Float, v1: Float, r: Float, g: Float, b: Float, a: Float, light: Int,
+    ): Boolean
 }
 
 internal fun deferredLegacyDistantDepth(): Boolean = DistantTerrainDepth.enabled && !ShaderCompat.legacyPipelines() &&

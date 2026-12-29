@@ -11,7 +11,7 @@ ext.minecraft120Sources = { String version ->
 
 // 记录展开后的钩子列表，Gradle 增量构建才能发现共享 JSON 之外的注册变更。
 ext.configureMinecraft120Mixins = { ProcessResources task, String config ->
-    def hooks = ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor']
+    def hooks = ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor', 'ParticleQuadBufferMixin']
     // Fabric 的共享清单没有视锥钩子。1.20 的 OIT 与场景批次复用同一套无分配裁剪。
     if (config == 'particledrawing.fabric.mixins.json') hooks.add('ParticleFrustumInvoker')
     task.inputs.property('minecraft120Mixins', hooks)
@@ -46,7 +46,7 @@ ext.verifyMinecraft120 = { java.util.zip.ZipFile archive, String version ->
     def mixins = archive.getEntry(archive.getEntry('fabric.mod.json') ?
             'particledrawing.fabric.mixins.json' : 'particledrawing.mixins.json')
     def client = archive.getInputStream(mixins).withCloseable { new groovy.json.JsonSlurper().parse(it).client }
-    ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor', 'ParticleFrustumInvoker'].each { hook ->
+    ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor', 'ParticleQuadBufferMixin', 'ParticleFrustumInvoker'].each { hook ->
         if (!client.contains(hook) || !archive.getEntry("work/nekow/particledrawing/mixin/${hook}.class")) {
             throw new GradleException("Missing $hook for Minecraft $version")
         }

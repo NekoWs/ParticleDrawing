@@ -9,6 +9,13 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.Tesselator
 import com.mojang.blaze3d.vertex.VertexFormat
 import org.joml.Matrix4f
+import work.nekow.particledrawing.platform.LoaderPlatform
+
+// 第三方顶点实现沿用 VertexConsumer，避免跳过渲染模组添加的属性。
+internal val packedParticleQuads by lazy {
+    listOf("sodium", "embeddium", "rubidium", "iris", "oculus", "immediatelyfast", "vulkanmod", "canvas", "optifine")
+        .none(LoaderPlatform::isModLoaded)
+}
 
 // 同一个 BufferBuilder 持有本帧所有批次的分段，上传后逐段释放。
 internal typealias LegacyStorage = BufferBuilder
