@@ -281,13 +281,15 @@ object RecordingCapture {
     private class StageIndex(dir: Path) : AutoCloseable {
         private val stream = java.io.DataOutputStream(Files.newOutputStream(dir.resolve("stages.bin")).buffered(65536))
         private val stages = LongArray(ParticlePerf.names.size)
+        private val instances = LongArray(ParticlePerf.instanceNames.size)
         private val allocation = java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
         private val threadId = Thread.currentThread().id
         private var lastBytes = bytes()
 
         init {
             Files.writeString(dir.resolve("stages.names"),
-                (listOf("stamp", "allocated", "draws", "render_event", "game_tick") + ParticlePerf.names).joinToString(" "))
+                (listOf("stamp", "allocated", "draws", "render_event", "game_tick") +
+                    ParticlePerf.names + ParticlePerf.instanceNames).joinToString(" "))
             ParticlePerf.attach()
         }
 
@@ -302,6 +304,8 @@ object RecordingCapture {
             stream.writeLong(renderEventTime)
             stream.writeLong(gameTick)
             for (stage in stages) stream.writeLong(stage)
+            ParticlePerf.drainInstances(instances)
+            for (count in instances) stream.writeLong(count)
             lastBytes = current
         }
 

@@ -248,8 +248,8 @@ internal object ParticleInstancePass {
                     pass.setUniform("PDFrame", checkNotNull(draw.frame))
                 }
                 pass.setUniform(if (draw.texels) "PDInstanceTexels" else "PDInstances", checkNotNull(draw.data))
-                ParticlePerf.draw()
                 pass.draw(ParticleInstanceGeometry.count(material.model), draw.count, 0, 0)
+                ParticlePerf.instanceDraw(draw.count, draw.texels)
             }
         }
         ParticlePerf.end(ParticlePerf.DRAW_SUBMIT, submitStart)

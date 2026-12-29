@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.perf.ParticlePerf
 import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.world.phys.Vec3
 import org.lwjgl.opengl.GL33C.*
@@ -147,6 +148,7 @@ internal object ParticleInstancePass {
                     }
                     val topology = if (model == null) GL_TRIANGLE_STRIP else GL_TRIANGLES
                     glDrawArraysInstanced(topology, 0, ParticleInstanceGeometry.count(model), count)
+                    ParticlePerf.instanceDraw(count, texels = false)
                 }
             }
         } finally {

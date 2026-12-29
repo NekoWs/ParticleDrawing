@@ -30,10 +30,13 @@ internal object ParticlePerf {
     private val networkTimes = AtomicLongArray(2)
     private var owner: Thread? = null
     private var renderDraws = 0L
+    private val instanceCounts = LongArray(3)
+    val instanceNames = arrayOf("instance_draws", "instance_count", "instance_texel_draws")
 
     fun attach() {
         java.util.Arrays.fill(renderTimes, 0L)
         renderDraws = 0L
+        instanceCounts.fill(0L)
         owner = Thread.currentThread()
     }
 
@@ -48,6 +51,20 @@ internal object ParticlePerf {
 
     fun draw(count: Int = 1) {
         if (enabled && Thread.currentThread() === owner) renderDraws += count
+    }
+
+    /** 在后端实际提交时计数，包括深度与排序拆分出的 draw。 */
+    fun instanceDraw(count: Int, texels: Boolean) {
+        if (!enabled || Thread.currentThread() !== owner) return
+        renderDraws++
+        instanceCounts[0]++
+        instanceCounts[1] += count.toLong()
+        if (texels) instanceCounts[2]++
+    }
+
+    fun drainInstances(values: LongArray) {
+        instanceCounts.copyInto(values)
+        instanceCounts.fill(0L)
     }
 
     fun drainDraws(): Long {

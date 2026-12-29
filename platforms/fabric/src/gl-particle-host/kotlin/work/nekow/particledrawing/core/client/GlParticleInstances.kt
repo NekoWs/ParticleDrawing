@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.core.client
 
+import work.nekow.particledrawing.perf.ParticlePerf
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
 import org.lwjgl.opengl.GL33C.*
@@ -59,6 +60,7 @@ internal class GlParticleInstances : AutoCloseable {
                 glBindVertexArray(geometry.getOrPut(model) { createGeometry(model) }.vao)
                 val mode = if (model == null) GL_TRIANGLE_STRIP else GL_TRIANGLES
                 glDrawArraysInstanced(mode, 0, ParticleInstanceGeometry.count(model), count)
+                ParticlePerf.instanceDraw(count, texels = false)
             }
             if (throughBlocks) glEnable(GL_DEPTH_TEST)
         }

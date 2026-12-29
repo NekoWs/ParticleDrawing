@@ -124,6 +124,14 @@ for ($i = 0; $i -lt 500; $i++) {
 `latest.log` 里每个 `PD framebuffer capture saved to ...` 带毫秒时间戳，可以据此生成每帧的显示时长，
 用 ffmpeg 的 concat 分隔符按真实节奏回放，不会因为截帧抖动而变慢或变快。
 
+## 实例计数和分段计时
+
+在开发客户端设置 `PD_CAPTURE_DIR` 为新的空目录，启动前同时设置 `PD_CAPTURE_TIMING=1`、`PD_CAPTURE_STAGES=1`。在该目录创建 `capture.start` 开始采样，创建 `capture.stop` 结束。等 `frames.meta` 写完，确认 `format=timing`，再读取 `stages.names` 和 `stages.bin`。每帧按字段名顺序存放大端 64 位整数。计时字段的单位是纳秒，`allocated` 记录渲染线程的分配字节数。
+
+- `instance_draws` 统计实际发出的实例绘制调用，`instance_texel_draws` 是其中使用纹理缓冲区的调用次数。`instance_count` 累加这些调用提交的实例数。多次绘制同一实例会重复计数，裁剪、容量限制和延迟入场都会影响它与存活数的对应关系。
+- `core_tick`、`bridge_sync` 分别记录配方模拟和客户端表现同步的 CPU 侧耗时。一帧可能推进多个游戏刻，按相邻行的 `game_tick` 差值判断是否发生追赶。
+- `instance_pack`、`staging_copy`、`buffer_upload`、`draw_submit` 分别计装页、临时复制、上传和提交的 CPU 侧耗时。后端没有相应阶段或复用缓存时可为零。GPU 执行时间需另测。
+
 ## 正式客户端后台录制
 
 手动控制正式实例的录制时，把 `platforms/<目标>/build/libs/*.jar` 放进实例的
