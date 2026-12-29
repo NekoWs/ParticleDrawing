@@ -57,7 +57,9 @@ internal object RecipeNumericCache {
 
     // A null key bypasses caching. A cached null is a deterministic compiler rejection.
     private class KernelCache<T> {
-        private val entries = LinkedHashMap<String, Result<T>>(16, 0.75f, true)
+        private val entries = object : LinkedHashMap<String, Result<T>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Result<T>>) = size > CAPACITY
+        }
 
         fun get(key: String?, compile: () -> T?): T? {
             if (key == null) return compileMiss(compile)
@@ -65,7 +67,6 @@ internal object RecipeNumericCache {
                 entries[key]?.let { return it.kernel }
                 val kernel = compileMiss(compile)
                 entries[key] = Result(kernel)
-                if (entries.size > CAPACITY) entries.pollFirstEntry()
                 kernel
             }
         }

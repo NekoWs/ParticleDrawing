@@ -22,6 +22,7 @@ internal object ClientSmokeTestRunner {
         }
         val minecraft = Minecraft.getInstance()
         try {
+            check(!minecraft.mouseHandler.isMouseGrabbed) { "Background client grabbed the mouse" }
             check(now - startedAt < timeoutNanos) {
                 "Timed out waiting for smoke test completion"
             }

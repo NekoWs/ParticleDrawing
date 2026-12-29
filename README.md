@@ -7,7 +7,7 @@
 [![Modrinth](https://img.shields.io/modrinth/dt/particledrawing?label=Modrinth&logo=modrinth)](https://modrinth.com/mod/particledrawing)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/NekoWs/ParticleDrawing/blob/master/LICENSE)
 
-ParticleDrawing is a particle effects library for Minecraft on NeoForge and Fabric. Use `/pdraw` in chat, command
+ParticleDrawing is a particle effects library for Minecraft on NeoForge, Forge and Fabric. Use `/pdraw` in chat, command
 blocks, or data pack functions to draw shapes, animate particle groups, and run emitters. Mod
 developers can build effects with the Kotlin and Java API. The mod also plays `.pdrawc` animations
 exported from the ParticleDrawing editor.
@@ -27,14 +27,23 @@ orientation, additive blending, and dynamic lighting.
 
 ## Installation
 
-| Minecraft | Minimum NeoForge | Java |
+| Minecraft | Loaders | Java |
 | --- | --- | --- |
-| 1.21–1.21.11 | [See the version table](doc/getting-started.md) | 21 |
-| 26.2 | 26.2.0.59 | 25 |
-| 26.3 | 26.3.0.101 | 25 |
-| 26.4 | 26.4.0.0-beta | 25 |
+| 1.20 | Forge, Fabric | 17 |
+| 1.20.1–1.20.4 | Forge, NeoForge, Fabric | 17 |
+| 1.20.5 | NeoForge, Fabric | 21 |
+| 1.20.6 | Forge, NeoForge, Fabric | 21 |
+| 1.21–1.21.11 | NeoForge, Fabric | 21 |
+| 26.2 | NeoForge, Fabric | 25 |
+| 26.3 | NeoForge, Fabric | 25 |
+| 26.4 | NeoForge, Fabric | 25 |
 
-1. Install NeoForge or Fabric Loader for your Minecraft version. Fabric also requires Fabric API.
+For **Minecraft 1.20.1**, use the same `1.20.1-forge` JAR on Forge and NeoForge. Install it once.
+For 1.20.2 and later, choose the JAR for your loader. See [tested builds and minimum versions](doc/getting-started.md).
+
+On Forge and NeoForge 1.20–1.20.4, use the main JAR by default. If you already have **Kotlin for Forge 4.10 or later in the 4.x series**, choose the `-kff.jar` file instead. Install only one ParticleDrawing file. 1.20.5 and 1.20.6 use the main JAR with or without Kotlin for Forge 5.
+
+1. Install a loader listed for your Minecraft version. Fabric also requires Fabric API.
 2. Place the ParticleDrawing JAR for your Minecraft version and loader in `mods/`. A client mod can [draw local effects](doc/getting-started.md#仅在本机绘制) on a server without ParticleDrawing. Only you see them.
 3. For shared effects, install the same build on the server and every client. A standalone installation in singleplayer or on the server provides `/pdraw`. Enable commands in singleplayer or use an account with game master permissions to draw.
 
@@ -180,6 +189,7 @@ cd ParticleDrawing
 
 After cloning, you can record effects from an existing NeoForge instance with a version of ParticleDrawing that supports automated capture, without running Gradle. See the [recording guide](doc/background-capture.md).
 
+For Minecraft 1.20.x, see the [loader build commands](doc/multiversion.md#构建-120-系列).
 The root build targets Minecraft 26.3 and requires JDK 25. Use
 `./gradlew -p platforms/neoforge-26.2 build` or `./gradlew -p platforms/neoforge-26.3 build` or `./gradlew -p platforms/neoforge-26.4 build`
 to build a specific 26.x target. The Minecraft 1.21.1 target
@@ -188,8 +198,9 @@ to build a specific 26.x target. The Minecraft 1.21.1 target
 
 ## Releasing
 
-Pull requests and pushes to `master` normally test the shared core and compile NeoForge 1.21.1,
-NeoForge 26.4 and Fabric 26.4. A push containing only the version bump leaves the build to its release tag.
+Pull requests and pushes to `master` normally test the shared core and
+[representative versions](doc/multiversion.md) of Forge, NeoForge and Fabric.
+A push containing only the version bump leaves the build to its release tag.
 
 Set `mod_version` in `gradle.properties` and push the matching `v<mod_version>` tag on that commit.
 **Full build and release** tests the shared core, builds and runs server self-tests for every loader target,

@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.world.phys.Vec3
 import org.apache.logging.log4j.LogManager
 import org.joml.Matrix4fc
@@ -326,7 +327,7 @@ internal object ParticleInstanceDraws {
     private val strandB0 = RecipeStrand.Endpoint()
     private val strandB1 = RecipeStrand.Endpoint()
     // This mutable key is only a lookup probe. Keys retained by pages use their own values.
-    private val keyProbe = Key(Material(Identifier.fromNamespaceAndPath("minecraft", "textures/atlas/particles.png"), null, Blend.OPAQUE), 0.0, 0.0, 0.0)
+    private val keyProbe = Key(Material(minecraftId("minecraft", "textures/atlas/particles.png"), null, Blend.OPAQUE), 0.0, 0.0, 0.0)
     private val transparent = TransparentDepthOrder(::compareIds)
     private var transparentDirty = true
     private var transparentRuns: TransparentInstanceRuns? = null

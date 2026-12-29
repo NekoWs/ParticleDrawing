@@ -191,7 +191,7 @@ class ParticleGroup(
         else sendUpdate(SetProgramVarPayload(id, name, formula))
     }
 
-    private fun sendUpdate(payload: net.minecraft.network.protocol.common.custom.CustomPacketPayload) {
+    private fun sendUpdate(payload: work.nekow.particledrawing.core.network.CustomPacketPayload) {
         ServerProgramDelivery.sendAppendToSent(id, manager.getPlayers()) { LoaderPlatform.sendToPlayer(it, payload) }
     }
 

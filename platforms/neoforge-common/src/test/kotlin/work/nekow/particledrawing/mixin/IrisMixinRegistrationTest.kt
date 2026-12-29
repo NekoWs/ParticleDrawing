@@ -5,7 +5,6 @@ import org.objectweb.asm.Opcodes
 import org.spongepowered.asm.mixin.MixinEnvironment.Side
 import java.io.IOException
 import java.io.UncheckedIOException
-import java.net.URI
 import java.net.URL
 import java.net.URLConnection
 import java.net.URLStreamHandler
@@ -14,8 +13,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class IrisMixinRegistrationTest {
+    @Suppress("DEPRECATION")
     private fun resource(read: () -> ByteArray): URL =
-        URL.of(URI.create("test:/class"), object : URLStreamHandler() {
+        URL(null, "test:/class", object : URLStreamHandler() {
             override fun openConnection(url: URL) = object : URLConnection(url) {
                 override fun connect() {}
                 override fun getInputStream() = read().inputStream()

@@ -1,5 +1,5 @@
 name: Set up ParticleDrawing Gradle CI
-description: Install both toolchains and configure Gradle and loader caches.
+description: Install toolchains and configure Gradle and loader caches.
 inputs:
   cache-read-only:
     description: Disable writes to the shared Gradle cache.
@@ -14,9 +14,15 @@ runs:
   using: composite
   steps:
     - uses: actions/setup-java@v4
+      if: inputs.loader == 'forge'
+      with:
+        distribution: temurin
+        java-version: '8'
+    - uses: actions/setup-java@v4
       with:
         distribution: temurin
         java-version: |
+          17
           21
           25
     - uses: gradle/actions/setup-gradle@v4
@@ -25,6 +31,7 @@ runs:
         gradle-home-cache-excludes: |
           caches/fabric-loom
           caches/minecraft
+          caches/minecraftforge
           caches/ng_execute
     - name: Configure Gradle network resilience
       shell: bash
@@ -53,6 +60,7 @@ runs:
           echo 'paths<<EOF'
           case "$LOADER" in
             fabric) echo "$home/caches/fabric-loom" ;;
+            forge) echo "$home/caches/minecraftforge" ;;
             neoforge) printf '%s\n' "$home/caches/minecraft" "$home/caches/ng_execute" ;;
             *) exit 1 ;;
           esac

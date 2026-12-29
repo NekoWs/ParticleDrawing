@@ -1,6 +1,6 @@
 # ParticleDrawing 文档
 
-ParticleDrawing 是面向 NeoForge 和 Fabric 的粒子绘制、编排和动画播放模组。选择当前任务的入口，再按需查参数参考。
+ParticleDrawing 是面向 NeoForge、Forge 和 Fabric 的粒子绘制、编排和动画播放模组。选择当前任务的入口，再按需查参数参考。
 
 | 要完成的任务 | 从哪里开始 | 需要查参数时 |
 | --- | --- | --- |

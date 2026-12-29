@@ -63,6 +63,17 @@ class HiddenDesktopJobTest(unittest.TestCase):
     def launch_parent(self):
         return launch(sys.executable, subprocess.list2cmdline(self.command), self.root, os.environ, self.log)
 
+    def test_only_hidden_descendants_receive_mouse_guard(self):
+        previous = os.environ.get("PD_HIDDEN_DESKTOP")
+        command = [sys.executable, "-c", "import os; print(os.environ['PD_HIDDEN_DESKTOP'])"]
+        with launch(sys.executable, subprocess.list2cmdline(command), self.root, os.environ, self.log) as child:
+            deadline = time.monotonic() + 10
+            while child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(0, child.poll())
+        self.assertEqual("1", self.log.read_text().strip())
+        self.assertEqual(previous, os.environ.get("PD_HIDDEN_DESKTOP"))
+
     def test_parent_can_exit_before_its_child(self):
         with self.launch_parent() as parent:
             processes = self.wait_for_processes()

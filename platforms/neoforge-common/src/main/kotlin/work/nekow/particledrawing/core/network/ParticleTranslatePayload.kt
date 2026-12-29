@@ -1,10 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.ByteBufCodecs
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.core.easing.EasingType
 import java.util.UUID
@@ -31,9 +27,7 @@ data class ParticleTranslatePayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<ParticleTranslatePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "particle_translate")
-        )
+        val TYPE = payloadType<ParticleTranslatePayload>("particle_translate")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ParticleTranslatePayload> =
@@ -90,7 +84,7 @@ data class ParticleTranslatePayload(
         }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 
     fun easingType(): EasingType = EasingType.deserialize(doubleArrayOf(e0, e1, e2, e3, e4))
 }

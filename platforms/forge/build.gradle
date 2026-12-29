@@ -1,0 +1,299 @@
+plugins {
+    id 'org.jetbrains.kotlin.jvm' version '2.4.10'
+    id 'net.minecraftforge.gradle' version '7.0.42'
+    id 'net.minecraftforge.renamer' version '1.1.8' apply false
+}
+
+def repositoryRoot = rootDir.parentFile.parentFile
+ext.pdrawRepositoryRoot = repositoryRoot
+def minecraftVersion = providers.gradleProperty('minecraftVersion').getOrElse('1.20.1')
+def targetDir = file("targets/${minecraftVersion}")
+def target = new Properties()
+new File(targetDir, 'target.properties').withInputStream { target.load(it) }
+def mod = new Properties()
+new File(repositoryRoot, 'gradle.properties').withInputStream { mod.load(it) }
+def forgeVersion = target.getProperty('forge_version')
+def javaVersion = target.getProperty('java_version') as int
+def srg = javaVersion == 17
+if (srg) apply plugin: 'net.minecraftforge.renamer'
+
+version = mod.getProperty('mod_version')
+group = mod.getProperty('mod_group_id')
+base.archivesName = "${mod.getProperty('mod_id')}-${minecraftVersion}-forge"
+layout.buildDirectory.set(layout.projectDirectory.dir("build/${minecraftVersion}"))
+java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+java.withSourcesJar()
+kotlin.jvmToolchain(javaVersion)
+
+minecraft {
+    mappings channel: 'official', version: minecraftVersion
+    runs {
+        configureEach {
+            workingDir = layout.projectDirectory.dir("../../run/forge-${minecraftVersion}/${name}")
+            args '-mixin.config=particledrawing.mixins.json', '-mixin.config=particledrawing.sodium-terrain.mixins.json'
+        }
+        register('client') {
+            if (project.hasProperty('pdRecordProfile')) workingDir = file(project.property('pdRecordProfile'))
+            if (project.hasProperty('pdQuickPlay')) args '--quickPlaySingleplayer', project.property('pdQuickPlay')
+            if (project.hasProperty('pdQuickConnect')) args '--quickPlayMultiplayer', project.property('pdQuickConnect')
+            if (project.hasProperty('pdClientSelfTest') || project.hasProperty('pdRecordProfile') ||
+                    project.hasProperty('pdBackgroundCapture')) {
+                systemProperty 'pd.backgroundCapture', 'true'
+            }
+            if (project.hasProperty('pdClientSelfTest')) {
+                systemProperty 'pd.clientSelfTest', project.property('pdClientSelfTest')
+                systemProperty 'pd.clientSelfTestResult', layout.buildDirectory.file('clientSelfTest/result.txt').get().asFile.absolutePath
+                systemProperty 'pd.clientSelfTestTimeoutSeconds', providers.gradleProperty('pdClientSelfTestTimeoutSeconds').getOrElse('120')
+                args '--width', providers.gradleProperty('pdRecordWidth').getOrElse('1708'),
+                        '--height', providers.gradleProperty('pdRecordHeight').getOrElse('960')
+            }
+        }
+        register('server') {
+            if (project.hasProperty('pdServerProfile')) workingDir = file(project.property('pdServerProfile'))
+            args '--nogui'
+            if (project.hasProperty('pdSelfTest')) {
+                systemProperty 'pd.selftest', '1'
+                systemProperty 'pd.selftest.exit', 'true'
+            }
+        }
+    }
+}
+
+apply from: new File(repositoryRoot, 'gradle/distant-horizons-api.gradle')
+repositories {
+    minecraft.mavenizer(it)
+    mavenCentral()
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+}
+
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:${minecraftVersion}-${forgeVersion}")
+    testImplementation 'org.jetbrains.kotlin:kotlin-test'
+}
+
+if (srg) {
+    tasks.named('jar') { archiveClassifier = 'unobfuscated' }
+    renamer.mappings.from minecraft.dependency.toSrgFile
+    renamer.enableMixinRefmaps {
+        config 'particledrawing.mixins.json'
+        refMap = 'particledrawing.refmap.json'
+    }
+    renamer.classes(tasks.named('jar', Jar)) {
+        archiveClassifier = ''
+        mappings renamer.mixin.generatedMappings
+    }
+    tasks.named('assemble') { dependsOn 'renameJar' }
+    // Renamer collects refmaps from every source set. Test compilation must use
+    // the classes directory, otherwise the mod jar ends up depending on itself.
+    tasks.named('compileTestKotlin') {
+        friendPaths.setFrom(sourceSets.main.output.classesDirs)
+    }
+}
+
+apply from: new File(repositoryRoot, 'gradle/minecraft-1.20.gradle')
+
+def common = new File(repositoryRoot, 'platforms/neoforge-common/src')
+def legacy = new File(repositoryRoot, 'platforms/neoforge-1.21.1')
+def core = new File(repositoryRoot, 'shared/core/src')
+def adapter = new Properties()
+new File(legacy, 'target.properties').withInputStream { adapter.load(it) }
+def excludedShared = ['shared_exclusions', 'shared_replacements'].collectMany {
+    adapter.getProperty(it).tokenize(',')
+}.toSet()
+def neoOnly = [
+    'platform/NeoForgeGameplayEvents.kt', 'platform/FramePartialTick.kt', 'core/network/NeoForgeNetwork.kt',
+    'core/client/NeoForgeLegacyShaders.kt', 'core/client/LegacyEventBus.kt', 'core/server/AnimationSyncConfigTask.kt',
+    'core/runtime/NeoForgeBlockBreakEvents.kt', 'selftest/NeoForgeSelfTest.kt',
+    'platform/VersionPlatform.kt', 'dev/RecordingCapture.kt', 'dev/RecordingEvents.kt',
+].collect { "work/nekow/particledrawing/$it".toString() }.toSet()
+def simpleChannel = (forgeVersion.tokenize('.')[0] as int) < 48
+def layers = [new File(targetDir, 'src/main'), file(simpleChannel ? 'src/simple' : 'src/channel'), file('src/main'),
+              new File(repositoryRoot, 'platforms/render-adapters/src/sodium-05'),
+              new File(repositoryRoot, 'platforms/minecraft-adapters/src/legacy-chat'),
+              new File(repositoryRoot, 'platforms/minecraft-1.20/src/simple-channel'),
+              new File(repositoryRoot, 'platforms/minecraft-1.20/src/forge-cull')] +
+        minecraft120Sources(minecraftVersion) +
+        [new File(legacy, 'src/main'), new File(common, 'main'), new File(core, 'main')]
+def testClient = project.hasProperty('pdClientSelfTest')
+if (testClient) layers.addAll([file('src/clientTest'), new File(common, 'clientTest')])
+def roots = ['kotlin', 'java', 'resources'].collectEntries { type ->
+    [(type): layers.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
+}
+def excludeSource = { File file, String type ->
+    def path = file.toPath().toAbsolutePath().normalize()
+    def dirs = roots[type]
+    int i = dirs.findIndexOf { path.startsWith(it) }
+    if (i < 0) return false
+    def rel = dirs[i].relativize(path)
+    def name = rel.toString().replace(File.separator, '/')
+    if (name in neoOnly || (layers[i] == new File(common, 'main') && name in excludedShared)) return true
+    dirs.take(i).any { it.resolve(rel).toFile().isFile() }
+}
+sourceSets.test.kotlin.srcDir(new File(repositoryRoot, 'platforms/minecraft-1.20/src/test/kotlin'))
+if (!simpleChannel) sourceSets.test.kotlin.srcDir('src/channelTest/kotlin')
+sourceSets.main {
+    kotlin.setSrcDirs(roots.kotlin.collect { it.toFile() })
+    kotlin.exclude { excludeSource(it.file, 'kotlin') }
+    java.setSrcDirs(roots.java.collect { it.toFile() })
+    java.exclude { excludeSource(it.file, 'java') }
+    if (testClient) output.resourcesDir = layout.buildDirectory.dir('clientSelfTest/resources').get().asFile
+    resources.setSrcDirs(roots.resources.collect { it.toFile() })
+    resources.exclude { excludeSource(it.file, 'resources') }
+    resources.exclude 'META-INF/neoforge.mods.toml', 'particledrawing.sodium.mixins.json'
+}
+apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
+apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
+def stdlibVersion = '2.4.10'
+def embedded = configurations.create('pdEmbedded') { transitive = false }
+def extras = configurations.create('pdMixinExtras') { transitive = false }
+dependencies {
+    pdEmbedded "org.jetbrains.kotlin:kotlin-stdlib:$stdlibVersion"
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.4.1'
+    if (srg) {
+        annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+        annotationProcessor 'io.github.llamalad7:mixinextras-common:0.4.1'
+    }
+    pdMixinExtras 'io.github.llamalad7:mixinextras-forge:0.4.1'
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(Test).configureEach { workingDir repositoryRoot }
+tasks.named('compileKotlin') {
+    incremental = false
+    doLast { delete new File(destinationDirectory.get().asFile, 'net/minecraft') }
+}
+
+def properties = [
+    mod_id: mod.getProperty('mod_id'), mod_name: mod.getProperty('mod_name'),
+    mod_version: version, mod_license: mod.getProperty('mod_license'),
+    minecraft_version: minecraftVersion,
+    mixin_refmap: srg ? '"refmap": "particledrawing.refmap.json",' : '',
+    view_distance_mixin: minecraftVersion in ['1.20', '1.20.1'] ? '"PlayerViewDistanceMixin"' : '',
+    forge_major: forgeVersion.tokenize('.')[0], pack_format: target.getProperty('pack_format'),
+]
+tasks.named('processResources') {
+    configureMinecraft120Shaders(delegate, minecraftVersion)
+    inputs.properties(properties)
+    from(extras) { into 'META-INF/jarjar' }
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta', 'particledrawing.mixins.json']) { expand properties }
+    filesMatching('META-INF/jarjar/metadata.json') { expand jarjar_kotlin: false, kotlin_version: stdlibVersion }
+    from({ embedded.collect { zipTree(it) } }) { include 'kotlin/**' }
+    if (testClient) {
+        from(new File(core, 'testFixtures/resources')) { include 'editor-fixture/effect-additive.pdrawc' }
+    }
+}
+tasks.named('sourcesJar') {
+    exclude 'work/nekow/particledrawing/clienttest/**'
+    exclude { excludeSource(it.file, 'kotlin') || excludeSource(it.file, 'java') }
+}
+tasks.named('jar') {
+    exclude 'net/minecraft/**', 'work/nekow/particledrawing/clienttest/**', 'editor-fixture/**',
+            'assets/particledrawing/particle_keyframes/local_smoke.pdg.gz'
+    if (!srg) {
+        // Kotlin for Forge 5 declares the same nested dependency. JarJar selects one version.
+        exclude 'kotlin/**'
+        from(embedded) { into 'META-INF/jarjar' }
+        exclude { it.file == new File(sourceSets.main.output.resourcesDir, 'META-INF/jarjar/metadata.json') }
+        from('src/main/resources') {
+            include 'META-INF/jarjar/metadata.json'
+            expand jarjar_kotlin: true, kotlin_version: stdlibVersion
+        }
+    }
+    manifest.attributes(['MixinConfigs': 'particledrawing.mixins.json,particledrawing.sodium-terrain.mixins.json'])
+    if (testClient) doFirst { throw new GradleException('Remove -PpdClientSelfTest before building a distribution jar.') }
+}
+if (testClient) apply from: new File(repositoryRoot, 'gradle/client-self-test.gradle')
+
+// ForgeGradle merges Java and resources but leaves Kotlin in a second module.
+// Launch the complete dev mod from one directory, with only its bundled stdlib.
+// Jar tasks still consume the original outputs and strip the development tests.
+def runMod = tasks.register('prepareRunMod', Sync) {
+    from(sourceSets.main.output)
+    into(layout.buildDirectory.dir('runMod/particledrawing'))
+}
+tasks.matching { it.name in ['runClient', 'runServer'] }.configureEach { task ->
+    dependsOn runMod
+    doFirst {
+        def originalOutputs = sourceSets.main.output.files
+        def dependencies = task.classpath.files.findAll {
+            !(it in originalOutputs) && !it.name.startsWith('kotlin-stdlib-')
+        }
+        def modDir = runMod.get().destinationDir
+        task.classpath = files(modDir, dependencies)
+        if (minecraftVersion in ['1.20', '1.20.1', '1.20.2']) {
+            // 48.1 still reads MOD_CLASSES but omits source_roots from its run metadata.
+            task.environment 'MOD_CLASSES', "particledrawing%%$modDir.absolutePath"
+        }
+    }
+}
+
+// Old Forge ships SRG classes. Inspect the final renamed file as well as the
+// unremapped 1.20.6 artifact so an empty refmap cannot slip past dev runs.
+def distribution = tasks.named(srg ? 'renameJar' : 'jar')
+def binary = distribution.map { srg ? it.file : it.archiveFile.get().asFile }
+if (srg) registerKffVariant(binary, false)
+tasks.register('verifyForgeJar') {
+    inputs.file(binary)
+    doLast {
+        new java.util.jar.JarFile(binary.get()).withCloseable { archive ->
+            verifyModContents(archive)
+            verifyMinecraft120(archive, minecraftVersion)
+            def requireEntry = { String path ->
+                def entry = archive.getEntry(path)
+                if (!entry) throw new GradleException("Missing $path in ${archive.name}")
+                entry
+            }
+            def json = { String path ->
+                archive.getInputStream(requireEntry(path)).withCloseable { new groovy.json.JsonSlurper().parse(it) }
+            }
+            [
+                'META-INF/mods.toml', 'pack.mcmeta',
+                'work/nekow/particledrawing/ParticleDrawing.class',
+                'work/nekow/particledrawing/animation/PdrawcReader.class',
+                'META-INF/services/work.nekow.particledrawing.animation.script.ScriptWavePcm$OggReader',
+                'assets/particledrawing/shaders/core/particle_instances.vsh',
+            ].each(requireEntry)
+            def libraries = json('META-INF/jarjar/metadata.json').jars
+            if (srg) {
+                requireEntry('kotlin/jvm/internal/Intrinsics.class')
+            } else {
+                def stdlib = libraries.find { it.identifier.artifact == 'kotlin-stdlib' }
+                if (!stdlib || archive.getEntry('kotlin/jvm/internal/Intrinsics.class')) {
+                    throw new GradleException('Expected only the nested Kotlin standard library')
+                }
+                requireEntry(stdlib.path)
+            }
+            def extrasEntry = libraries.find { it.identifier.artifact == 'mixinextras-forge' }
+            if (!extrasEntry) throw new GradleException('Missing embedded MixinExtras')
+            requireEntry(extrasEntry.path)
+            def configs = ['particledrawing.mixins.json', 'particledrawing.sodium-terrain.mixins.json']
+            if (archive.manifest.mainAttributes.getValue('MixinConfigs')?.tokenize(',') != configs) {
+                throw new GradleException('Missing Forge mixin manifest')
+            }
+            configs.each { path ->
+                def config = json(path)
+                requireEntry(config.plugin.replace('.', '/') + '.class')
+                ['mixins', 'client', 'server'].each { side ->
+                    config[side]?.each { mixin ->
+                        requireEntry("${config.package.replace('.', '/')}/${mixin.replace('.', '/')}.class")
+                    }
+                }
+            }
+            if (srg) {
+                def refmap = json(configs.first()).refmap
+                if (!refmap) throw new GradleException('Missing Forge SRG refmap')
+                def mappings = json(refmap).mappings
+                // These hooks work under development names even when their production
+                // targets are absent. Check the invocation as well as the method.
+                [BackgroundMouseMixin: 'grabMouse', BrightnessGetterMixin: 'getLightColor(', TerrainLightMixin: 'VertexConsumer;putBulkData(',
+                 SceneParticlePassMixin: 'PoseStack;mulPoseMatrix(', CameraRollMixin: 'Camera;getXRot('].each { mixin, selector ->
+                    def entries = mappings["work/nekow/particledrawing/mixin/$mixin"]
+                    if (!entries?.any { key, value -> key.contains(selector) && value.contains(';m_') }) {
+                        throw new GradleException("Missing SRG mapping for $mixin $selector")
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn 'verifyForgeJar' }

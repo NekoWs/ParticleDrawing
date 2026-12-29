@@ -54,6 +54,8 @@ jobs:
           - {loader: neoforge, index: 3, total: 3}
           - {loader: fabric, index: 1, total: 2}
           - {loader: fabric, index: 2, total: 2}
+          - {loader: forge, index: 1, total: 2}
+          - {loader: forge, index: 2, total: 2}
     needs: shared-test
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -74,6 +76,7 @@ jobs:
           cache-read-only: true
           cache-scope: full-${{ matrix.index }}-of-${{ matrix.total }}
       - name: Build and test ${{ matrix.loader }} targets
+        if: matrix.loader != 'forge' || inputs.tag == '' || hashFiles('source/platforms/forge/targets/*/target.properties') != ''
         env:
           PUBLISH_CENTRAL: ${{ matrix.loader == 'neoforge' && github.event_name == 'push' }}
         run: |
@@ -90,6 +93,7 @@ jobs:
           path: ${{ steps.gradle.outputs.loader-cache-paths }}
           key: ${{ steps.gradle.outputs.loader-cache-key }}
       - uses: actions/upload-artifact@v4
+        if: matrix.loader != 'forge' || inputs.tag == '' || hashFiles('source/platforms/forge/targets/*/target.properties') != ''
         with:
           name: release-${{ matrix.loader }}-${{ matrix.index }}
           path: ${{ runner.temp }}/pdraw-release/*.jar

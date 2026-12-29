@@ -1,0 +1,123 @@
+// 1.20–1.20.6 共用旧顶点格式。命令回调、视距、时钟和协议的切换点不同。
+ext.minecraft120Sources = { String version ->
+    int patch = version == '1.20' ? 0 : version.tokenize('.')[2] as int
+    def root = new File(pdrawRepositoryRoot, 'platforms/minecraft-1.20/src')
+    def names = ['main']
+    names.add(patch < 5 ? 'legacy-network' : 'modern')
+    if (patch < 3) names.add('fixed-ticks')
+    if (patch < 2) names.add('legacy-login')
+    names.collect { new File(root, it) }
+}
+
+// 记录展开后的钩子列表，Gradle 增量构建才能发现共享 JSON 之外的注册变更。
+ext.configureMinecraft120Mixins = { ProcessResources task, String config ->
+    def hooks = ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor']
+    // Fabric 的共享清单没有视锥钩子。1.20 的 OIT 与场景批次复用同一套无分配裁剪。
+    if (config == 'particledrawing.fabric.mixins.json') hooks.add('ParticleFrustumInvoker')
+    task.inputs.property('minecraft120Mixins', hooks)
+    task.filesMatching(config) {
+        filter { line -> line.replace('"CameraMixin"', hooks.collect { '"' + it + '"' }.join(', ')) }
+    }
+}
+
+// 旧 ShaderInstance 只在 JSON 声明 attributes 时按 VertexFormat 绑定位置。
+// 依赖驱动自动分配会把角点坐标读成模型 UV，导致实例偏移、缩小。
+def attributes = [
+    particle_instances: ['Corner', 'FaceNormal', 'ModelUV'],
+    scene_particle: ['Position', 'UV0', 'Color', 'UV2', 'UV1'],
+    oit_accumulate: ['Position', 'UV0', 'Color', 'UV2'],
+    oit_composite: ['Position'],
+]
+def shaderRoot = 'assets/particledrawing/shaders/core'
+def legacyShaders = { String version -> version in ['1.20', '1.20.1', '1.20.2', '1.20.3', '1.20.4'] }
+ext.configureMinecraft120Shaders = { ProcessResources task, String version ->
+    if (!legacyShaders(version)) return
+    task.inputs.property('minecraft120Attributes', attributes)
+    attributes.each { program, names ->
+        def json = groovy.json.JsonOutput.toJson(names)
+        task.filesMatching("$shaderRoot/${program}.json") {
+            filter { line -> line == '{' ? "{\"attributes\": $json," : line }
+        }
+    }
+}
+
+// 1.20.5 更改了 fog.glsl 的签名。资源层选错在正式客户端首次编译着色器时才暴露。
+ext.verifyMinecraft120 = { java.util.zip.ZipFile archive, String version ->
+    def mixins = archive.getEntry(archive.getEntry('fabric.mod.json') ?
+            'particledrawing.fabric.mixins.json' : 'particledrawing.mixins.json')
+    def client = archive.getInputStream(mixins).withCloseable { new groovy.json.JsonSlurper().parse(it).client }
+    ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor', 'ParticleFrustumInvoker'].each { hook ->
+        if (!client.contains(hook) || !archive.getEntry("work/nekow/particledrawing/mixin/${hook}.class")) {
+            throw new GradleException("Missing $hook for Minecraft $version")
+        }
+    }
+
+    boolean legacy = legacyShaders(version)
+    if (legacy) {
+        attributes.each { program, names ->
+            def entry = archive.getEntry("$shaderRoot/${program}.json")
+            if (!entry) throw new GradleException("Missing ${program}.json in ${archive.name}")
+            def bound = archive.getInputStream(entry).withCloseable { new groovy.json.JsonSlurper().parse(it).attributes }
+            if (bound != names) throw new GradleException("Wrong vertex attributes for $program in ${archive.name}")
+        }
+    }
+    ['particle_instances.vsh', 'scene_particle.vsh'].each { file ->
+        def shader = archive.getEntry("assets/particledrawing/shaders/core/$file")
+        if (!shader) throw new GradleException("Missing $file in ${archive.name}")
+        def source = archive.getInputStream(shader).withCloseable { it.getText('UTF-8') }
+        if (!source.contains('fog_distance(') || source.contains('fog_distance(ModelViewMat,') != legacy) {
+            throw new GradleException("Wrong fog_distance signature for Minecraft $version in $file")
+        }
+    }
+}
+
+// Kotlin for Forge 4 把标准库合并进自己的模块，无法与另一份 kotlin.* 共存。
+// 从最终发行包生成可选的 -kff 变体，保留 SRG 映射、Mixin 清单、服务和资源。
+ext.registerKffVariant = { Provider binary, boolean typedDependencies ->
+    def requirement = typedDependencies ? 'type="required"' : 'mandatory=true'
+    def dependency = """[[dependencies.particledrawing]]
+modId="kotlinforforge"
+$requirement
+versionRange="[4.10.0,5)"
+ordering="NONE"
+side="BOTH"
+"""
+    def variant = tasks.register('kffJar', Zip) {
+        archiveExtension.set('jar')
+        archiveClassifier.set('kff')
+        destinationDirectory.set(layout.buildDirectory.dir('libs'))
+        inputs.file(binary)
+        inputs.property('kffDependency', dependency)
+        from(binary.map { zipTree(it) }) {
+            exclude 'kotlin/**'
+            filesMatching('META-INF/mods.toml') {
+                filter { line -> line.startsWith('[[mods]]') ? dependency + '\n' + line : line }
+            }
+        }
+    }
+    tasks.named('assemble') { dependsOn variant }
+    def verify = tasks.register('verifyKffJar') {
+        inputs.file(variant.flatMap { it.archiveFile })
+        inputs.file(binary)
+        doLast {
+            new java.util.jar.JarFile(variant.get().archiveFile.get().asFile).withCloseable { slim ->
+                verifyModContents(slim)
+                def descriptor = 'META-INF/mods.toml'
+                def toml = slim.getInputStream(slim.getEntry(descriptor)).withCloseable { it.getText('UTF-8') }
+                if (!toml.replace('\r\n', '\n').contains(dependency)) {
+                    throw new GradleException("Missing Kotlin for Forge dependency in ${slim.name}")
+                }
+                // 同一份主包的两种安装方式应只相差 Kotlin 运行库和依赖声明。
+                def contents = { zip ->
+                    zip.entries().findAll { !it.directory && it.name != descriptor }.collectEntries { [(it.name): it.crc] }
+                }
+                new java.util.jar.JarFile(binary.get()).withCloseable { original ->
+                    if (contents(slim) != contents(original).findAll { key, value -> !key.startsWith('kotlin/') }) {
+                        throw new GradleException("Unexpected Kotlin for Forge variant contents in ${slim.name}")
+                    }
+                }
+            }
+        }
+    }
+    tasks.named('check') { dependsOn verify }
+}

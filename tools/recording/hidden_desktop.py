@@ -162,7 +162,10 @@ def launch(executable, commandline, cwd, environment, log):
         startup.info.desktop = desktop_name
         startup.info.flags = STARTF_USESTDHANDLES
         # Gradle must not hand the client off to a daemon outside this job.
-        environment = dict(environment)
+        # ClipCursor is shared across desktops. Mark this process tree so the
+        # game never requests pointer capture, including direct JAR launches.
+        environment = {k: v for k, v in environment.items() if k.upper() != "PD_HIDDEN_DESKTOP"}
+        environment["PD_HIDDEN_DESKTOP"] = "1"
         gradle_opts = next((key for key in environment if key.upper() == "GRADLE_OPTS"), "GRADLE_OPTS")
         environment[gradle_opts] = (environment.get(gradle_opts, "") + " -Dorg.gradle.daemon=false").strip()
         env = ct.create_unicode_buffer("\0".join(

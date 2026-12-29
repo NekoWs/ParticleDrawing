@@ -86,7 +86,11 @@ public abstract class CommandSuggestionsMixin {
             lines = List.of(lines.get(0), lines.get(1),
                 FormattedCharSequence.forward("…", diagnostic.getStyle()));
         }
-        commandUsage.addAll(anchorToBottom ? lines.reversed() : lines);
+        if (anchorToBottom) {
+            for (int i = lines.size() - 1; i >= 0; i--) commandUsage.add(lines.get(i));
+        } else {
+            commandUsage.addAll(lines);
+        }
     }
 
     @Inject(method = "updateUsageInfo", at = @At("RETURN"))

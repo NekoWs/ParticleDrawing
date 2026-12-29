@@ -410,14 +410,15 @@ class BridgeParticle(
     }
 
     internal fun visibleInFrustum(frustum: Frustum, partialTick: Float): Boolean {
-        val fast = frustum as? ParticleFrustumBounds ?: return frustum.isVisible(getRenderBoundingBox(partialTick))
+        if (frustum !is ParticleFrustumBounds) return frustum.isVisible(getRenderBoundingBox(partialTick))
         recipeStrand?.visible(this, partialTick, mitered = !additive, frustum)?.let { return it }
         val half = maxOf(frameWidth(partialTick), frameHeight(partialTick), 0.5f, model?.fixedRadius ?: 0f)
         val px = sampledX(partialTick)
         val py = sampledY(partialTick)
         val pz = sampledZ(partialTick)
         effects?.let { if (it.trail != null) return it.visibleInFrustum(frustum, px, py, pz, half) }
-        return fast.`pd$intersectBounds`(px - half, py - half, pz - half, px + half, py + half, pz + half) == -2
+        // 1.21.2 起边缘相交和完全在内是两种可见结果。与光带共用同一套判定。
+        return frustum.visibleBounds(px - half, py - half, pz - half, px + half, py + half, pz + half)
     }
 
     override fun tick() {
@@ -511,10 +512,10 @@ class BridgeParticle(
         try {
             if (!submitInstances && !hideHead && (alpha > 0f || effect == null)) {
                 // Sodium 可在原版入口直接写正方形，桥接粒子需要自己的宽高和朝向。
-                val rotation = camera.rotation()
+                val rotation = camera.rotation().billboardRotation()
                 val facing = if (roll == 0f) rotation else
                     rolledRotation.get().set(rotation).rotateZ(Mth.lerp(partialTick, oRoll, roll))
-                renderRotatedQuad(consumer, camera, facing, partialTick)
+                renderFacingQuad(consumer, camera, facing, partialTick)
             }
             if (trail != null) {
                 ribbonVertices.clear()
@@ -534,7 +535,7 @@ class BridgeParticle(
     /**
      * 非广告牌时用自转四元数替换相机朝向；长宽不等时自己写四个顶点（原版只认单一半宽）。
      */
-    override fun renderRotatedQuad(
+    private fun renderFacingQuad(
         consumer: VertexConsumer,
         camera: Camera,
         rotation: Quaternionf,
@@ -557,10 +558,7 @@ class BridgeParticle(
         }
         // 场景缓冲需要自定义顶点字段，Sodium 的原版快路径只接受其批量写入接口。
         val vanillaUniform = w == h && consumer !is SceneParticleVertices
-        if (vanillaUniform && sodiumLoaded) {
-            super.renderRotatedQuad(consumer, camera, q, partialTick)
-            return
-        }
+        if (vanillaUniform && sodiumLoaded && renderSodiumQuad(consumer, camera, q, partialTick)) return
         val cam = camera.position
         val px = (Mth.lerp(partialTick.toDouble(), xo, x) - cam.x).toFloat()
         val py = (Mth.lerp(partialTick.toDouble(), yo, y) - cam.y).toFloat()
@@ -582,10 +580,8 @@ class BridgeParticle(
     ) {
         if (vanillaUniform) scratch.set(nx, ny, 0f).rotate(q).mul(w)
         else scratch.set(nx * w, ny * h, 0f).rotate(q)
-        consumer.addVertex(scratch.x + px, scratch.y + py, scratch.z + pz)
-            .setUv(u, v)
-            .setColor(rCol, gCol, bCol, alpha)
-            .setLight(light)
+        consumer.particleVertex(scratch.x + px, scratch.y + py, scratch.z + pz,
+            u, v, rCol, gCol, bCol, alpha, light)
     }
 
     /**

@@ -262,7 +262,7 @@ internal class RecipeNumericCompiler(
         private var code: MethodVisitor
 
         init {
-            writer.visit(V21, ACC_FINAL or ACC_SUPER, KERNEL, null, "java/lang/Object", arrayOf(STAGE))
+            writer.visit(CLASS_VERSION, ACC_FINAL or ACC_SUPER, KERNEL, null, "java/lang/Object", arrayOf(STAGE))
             writer.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null).apply {
                 visitCode()
                 visitVarInsn(ALOAD, 0)
@@ -829,6 +829,7 @@ internal class RecipeNumericCompiler(
         private val MATH = Type.getInternalName(RecipeNumericMath::class.java)
         private val FORMULA_MATH = Type.getInternalName(FormulaMath::class.java)
         private const val JAVA_MATH = "java/lang/Math"
+        private val CLASS_VERSION = if (Runtime.version().feature() >= 21) V21 else V17
         private val KERNEL = STAGE + "Kernel"
         private val NO_STAGE = RecipeNumericStage { _, _, _, _, _, _ -> }
         private val VECTOR_OPERATORS = setOf("+", "-", "*")

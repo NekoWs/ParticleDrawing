@@ -72,6 +72,20 @@ class CiGradleTest(unittest.TestCase):
             pause.assert_called_once()
         self.assertEqual(calls, [["gradlew"], ["gradlew"]])
 
+    def test_forge_mavenizer_retries_interrupted_http_streams(self):
+        for message in ("Received RST_STREAM: Protocol error", "BUFFER_UNDERFLOW with EOF, 5378 bytes non decrypted."):
+            with self.subTest(message=message), patch("ci_gradle.sleep") as pause:
+                attempts = iter([1, 0])
+
+                def run(command, record):
+                    result = next(attempts)
+                    if result:
+                        record("Caused by: java.io.IOException: " + message)
+                    return result
+
+                self.assertEqual(build(["gradlew"], run), 0)
+                pause.assert_called_once()
+
     def test_loom_http_404_is_not_a_transient_download(self):
         with patch("ci_gradle.sleep") as pause:
             command = python("import sys; print('Failed to download https://example.invalid/mappings "

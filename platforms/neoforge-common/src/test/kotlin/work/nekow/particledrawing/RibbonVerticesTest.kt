@@ -55,9 +55,10 @@ class RibbonVerticesTest {
         val type = VertexConsumer::class.java
         val consumer = Proxy.newProxyInstance(type.classLoader, arrayOf(type, SceneQuadReceiver::class.java)) { proxy, method, args ->
             when (method.name) {
-                "addVertex", "setUv" -> args.forEach { words.add((it as Float).toRawBits()) }
-                "setColor", "setLight" -> words.add(args.single() as Int)
-                "setUv1" -> Unit
+                "addVertex", "setUv", "uv" -> args.forEach { words.add((it as Float).toRawBits()) }
+                "vertex" -> args.forEach { words.add((it as Double).toFloat().toRawBits()) }
+                "setColor", "setLight", "color", "uv2" -> words.add(args.single() as Int)
+                "setUv1", "overlayCoords", "endVertex" -> Unit
                 "ribbon" -> {
                     val buffer = args[0] as IntArray
                     val start = args[1] as Int

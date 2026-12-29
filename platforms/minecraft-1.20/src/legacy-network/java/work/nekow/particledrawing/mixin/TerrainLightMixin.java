@@ -1,0 +1,37 @@
+package work.nekow.particledrawing.mixin;
+
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import net.minecraft.client.renderer.block.ModelBlockRenderer;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.block.state.BlockState;
+import work.nekow.particledrawing.lighting.TerrainVertexConsumer;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import work.nekow.particledrawing.lighting.DynamicLightManager;
+import work.nekow.particledrawing.platform.LegacyTerrainAccessKt;
+
+@Mixin(value = ModelBlockRenderer.class, priority = 900)
+public abstract class TerrainLightMixin {
+    // Forge's SRG refmap generator needs the full invocation descriptor here.
+    @WrapOperation(method = "putQuadData", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/vertex/VertexConsumer;putBulkData(" +
+                    "Lcom/mojang/blaze3d/vertex/PoseStack$Pose;Lnet/minecraft/client/renderer/block/model/BakedQuad;[FFFF[IIZ)V"))
+    private void particleDrawing$lightVertices(
+            VertexConsumer consumer, PoseStack.Pose pose, BakedQuad quad, float[] shades,
+            float red, float green, float blue, int[] lights, int overlay, boolean readColor,
+            Operation<Void> original, BlockAndTintGetter level,
+            BlockState state, BlockPos pos
+    ) {
+        if (DynamicLightManager.hasTerrainLightsAt(pos.getX(), pos.getY(), pos.getZ())) {
+            int[] data = quad.getVertices();
+            var offset = LegacyTerrainAccessKt.legacyModelOffset(state, level, pos);
+            consumer = new TerrainVertexConsumer(consumer, data, pos, offset);
+        }
+        original.call(consumer, pose, quad, shades, red, green, blue, lights, overlay, readColor);
+    }
+}

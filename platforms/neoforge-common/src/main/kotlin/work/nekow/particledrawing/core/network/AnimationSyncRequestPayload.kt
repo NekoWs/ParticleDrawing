@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
 import work.nekow.particledrawing.i18n.translation
 
@@ -21,9 +18,7 @@ data class AnimationSyncRequestPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<AnimationSyncRequestPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "animation_sync_request")
-        )
+        val TYPE = payloadType<AnimationSyncRequestPayload>("animation_sync_request")
 
         /** 单次上报的哈希条目上限，防超大 varint 触发内存分配。 */
         private const val MAX_HASHES = 100_000
@@ -53,5 +48,5 @@ data class AnimationSyncRequestPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

@@ -40,8 +40,11 @@ class ParticleDrawingFabric : ModInitializer {
         ServerPlayConnectionEvents.JOIN.register { listener, _, _ ->
             ServerParticleHandler.onPlayerLoggedIn(listener.player)
         }
-        ServerPlayConnectionEvents.DISCONNECT.register { listener, _ ->
-            ServerParticleHandler.onPlayerLoggedOut(listener.player)
+        ServerPlayConnectionEvents.DISCONNECT.register { listener, server ->
+            onPlayDisconnect(server, listener, { server.playerList.getPlayer(listener.player.uuid)?.connection }) {
+                // 停服已经整体清理运行时，不能再为离服事件重建状态。
+                if (server.isRunning) ServerParticleHandler.onPlayerLoggedOut(listener.player)
+            }
         }
         ServerPlayerEvents.AFTER_RESPAWN.register { _, player, _ -> ServerParticleHandler.onPlayerRespawn(player) }
         ServerChunkEvents.CHUNK_UNLOAD.register(FabricRuntimeEvents::chunkUnloaded)

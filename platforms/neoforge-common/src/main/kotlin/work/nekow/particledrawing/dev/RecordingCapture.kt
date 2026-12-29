@@ -4,13 +4,9 @@ import com.mojang.blaze3d.platform.NativeImage
 import com.mojang.logging.LogUtils
 import net.minecraft.client.Minecraft
 import net.minecraft.commands.CommandSource
-import net.minecraft.commands.CommandResultCallback
 import net.minecraft.network.chat.Component
 import net.neoforged.fml.ModList
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
-import net.neoforged.neoforge.client.event.RenderFrameEvent
+import work.nekow.particledrawing.platform.recordingCallback
 import work.nekow.particledrawing.core.client.ShaderCompat
 import work.nekow.particledrawing.perf.ParticlePerf
 import java.io.BufferedWriter
@@ -27,7 +23,6 @@ import java.util.concurrent.TimeUnit
 import java.util.function.Consumer
 
 /** 从游戏自己的帧缓冲录制 RGBA。设置 PD_CAPTURE_FPS=0 时读取每个渲染帧。 */
-@EventBusSubscriber(modid = "particledrawing", value = [Dist.CLIENT])
 object RecordingCapture {
     private val logger = LogUtils.getLogger()
     private val directory = System.getenv("PD_CAPTURE_DIR")?.takeIf(String::isNotBlank)?.let(Path::of)
@@ -46,15 +41,11 @@ object RecordingCapture {
     private var failed = false
     private var frameStart = 0L
 
-    @SubscribeEvent
-    @JvmStatic
-    fun beforeFrame(event: RenderFrameEvent.Pre) {
+    fun beforeFrame() {
         if (timingOnly && ParticlePerf.enabled) frameStart = System.nanoTime()
     }
 
-    @SubscribeEvent
-    @JvmStatic
-    fun onFrame(event: RenderFrameEvent.Post) {
+    fun onFrame() {
         val dir = directory ?: return
         if (failed) return
         val client = Minecraft.getInstance()
@@ -169,7 +160,7 @@ object RecordingCapture {
                     }
                     val source = requireNotNull(server.createCommandSourceStack()).withSource(output).withEntity(player)
                         .withPosition(playerSource.position).withRotation(playerSource.rotation).withLevel(playerSource.level)
-                        .withCallback(CommandResultCallback { ok, result ->
+                        .withCallback(recordingCallback { ok, result ->
                             callbackSuccess = callbackSuccess || ok
                             callbackResult = result
                             callbackCount++

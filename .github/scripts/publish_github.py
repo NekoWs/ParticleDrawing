@@ -69,9 +69,9 @@ def publish(tag, assets):
     check_tag(tag, mod)
     expected = sorted(
         target.artifact(mod) + suffix
-        for loader in ("neoforge", "fabric")
+        for loader in ("neoforge", "fabric", "forge")
         for target in targets(loader)
-        for suffix in (".jar", "-sources.jar")
+        for suffix in target.release_suffixes
     )
     if sorted(path.name for path in assets.glob("*.jar")) != expected:
         raise ValueError("The downloaded files do not match the tagged platform targets")

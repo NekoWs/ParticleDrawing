@@ -3,18 +3,17 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.platform.GlStateManager
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.VertexFormat
-import com.mojang.blaze3d.vertex.VertexFormatElement
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.world.phys.Vec3
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.ParticleDrawing
 
 internal object ParticleInstancePass {
-    private val format = VertexFormat.builder().add("Corner", VertexFormatElement.POSITION)
-        .add("FaceNormal", VertexFormatElement.NORMAL).add("ModelUV", VertexFormatElement.UV0).build()
+    private val format = instanceFormat()
     private var shader: LegacyShaderProvider? = null
     private var boundShader: LegacyShader? = null
     private var frame = 0
@@ -28,7 +27,7 @@ internal object ParticleInstancePass {
     private val usedGeometry = hashSetOf<ParticleModelRenderer.Model?>()
 
     @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
-        shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "particle_instances"), format)
+        shader = register.register(minecraftId(ParticleDrawing.MODID, "particle_instances"), format)
         boundShader = null
     }
 

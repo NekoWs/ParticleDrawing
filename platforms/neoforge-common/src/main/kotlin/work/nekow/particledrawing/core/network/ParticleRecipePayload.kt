@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.animation.recipe.ParticleEntityQuery
 import work.nekow.particledrawing.animation.recipe.ParticleProbe
 import work.nekow.particledrawing.animation.recipe.RecipeCollision
@@ -37,10 +34,10 @@ data class ParticleRecipePayload(
     val curveElapsed: Int = 0,
     val replacementTargets: List<UUID> = emptyList(),
 ) : CustomPacketPayload {
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 
     companion object {
-        @JvmField val TYPE = CustomPacketPayload.Type<ParticleRecipePayload>(Identifier.fromNamespaceAndPath("particledrawing", "particle_recipe"))
+        @JvmField val TYPE = payloadType<ParticleRecipePayload>("particle_recipe")
         @JvmField val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ParticleRecipePayload> = object : StreamCodec<FriendlyByteBuf, ParticleRecipePayload> {
             override fun encode(buf: FriendlyByteBuf, p: ParticleRecipePayload) {
                 buf.writeUUID(p.id); buf.writeVarInt(p.operation.ordinal)

@@ -13,9 +13,17 @@
 | `net.minecraft.world.phys.Vec3` | 游戏世界坐标。用于 `Draw`、单粒子、组和 `Anchor` |
 | `work.nekow.particledrawing.math.Vec3` | 核心坐标。用于 `RecipeAnchor`、`ParticleSeed`、`PointSet` 和动画数据模型 |
 | `work.nekow.particledrawing.math.ResourceId` | 核心资源标识。用 `ResourceId("my_mod", "path")` 或 `ResourceId.parse("my_mod:path")` 创建 |
-| Minecraft 原生资源标识 | `Effects` 的 key 用 `net.minecraft.resources.Identifier`（26.x）或 `net.minecraft.resources.ResourceLocation`（1.21.1）。两端都可用该类型的静态 `fromNamespaceAndPath("my_mod", "path")` |
+| Minecraft 原生资源标识 | `Effects` 的 key 使用对应游戏版本的原生类型。下表使用 Mojang 映射 |
 | `work.nekow.particledrawing.platform.toCore` | Kotlin 的 `nativeVec.toCore()`。Java 可用 `VectorInteropKt.toCore(nativeVec)` |
 | 单位 | 位置为格，常规寿命、时长和错峰为游戏刻，速度为格/刻，加速度为格/刻²。动画关键帧和配方公式的 `t` 用毫秒。配方每模拟刻为 50 公式毫秒；普通客户端配方目标频率最多 20 Hz，`synced` 配方随服务端模拟刻推进。角度按各调用的参数约定 |
+
+| Minecraft | 原生类型（`net.minecraft.resources` 包） | Java 创建方式 |
+| --- | --- | --- |
+| 1.20 至 1.20.6 | `ResourceLocation` | `new ResourceLocation("my_mod", "path")` |
+| 1.21 至 1.21.10 | `ResourceLocation` | `ResourceLocation.fromNamespaceAndPath("my_mod", "path")` |
+| 1.21.11 和 26.x | `Identifier` | `Identifier.fromNamespaceAndPath("my_mod", "path")` |
+
+Kotlin 调用构造器时省略 `new`。
 
 ## 本地绘制与共享绘制
 

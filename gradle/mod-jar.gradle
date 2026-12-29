@@ -14,6 +14,14 @@ ext.verifyModContents = { java.util.zip.ZipFile archive, boolean sources = false
     }
     def fonts = 'assets/particledrawing/fonts/'
     if (!sources) {
+        def mixinName = archive.getEntry('fabric.mod.json') ? 'particledrawing.fabric.mixins.json' : 'particledrawing.mixins.json'
+        def config = archive.getEntry(mixinName)
+        def guard = 'work/nekow/particledrawing/mixin/BackgroundMouseMixin.class'
+        if (!config || archive.getEntry(guard) == null || !archive.getInputStream(config).withCloseable {
+            new groovy.json.JsonSlurper().parse(it).client?.contains('BackgroundMouseMixin')
+        }) {
+            throw new GradleException("Missing background mouse guard in ${archive.name}")
+        }
         ['unifont.bin', 'unifont-license.txt'].each { name ->
             if (archive.getEntry(fonts + name) == null) throw new GradleException("Missing $name in ${archive.name}")
         }
@@ -27,6 +35,9 @@ ext.verifyModContents = { java.util.zip.ZipFile archive, boolean sources = false
         // Kotlin 顶层函数会在模块索引里另存包名。也检查加载器入口和剩余类的直接引用。
         if (name.endsWith('.kotlin_module') || name.endsWith('.class') || name == 'fabric.mod.json') {
             def contents = archive.getInputStream(entry).withCloseable { it.getText('ISO-8859-1') }
+            if (archive.name.endsWith('-kff.jar') && contents.contains('kotlin/coroutines/jvm/internal/SpillingKt')) {
+                throw new GradleException("Coroutine requires a newer Kotlin runtime than Kotlin for Forge 4.10 in $name")
+            }
             if (contents.contains('work.nekow.particledrawing.selftest') || contents.contains('work/nekow/particledrawing/selftest/')) {
                 throw new GradleException("Server self-test reference in $name in ${archive.name}")
             }

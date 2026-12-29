@@ -12,7 +12,7 @@ import net.fabricmc.fabric.api.resource.ResourceManagerHelper
 import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.RenderType
-import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.server.network.ConfigurationTask
 import net.minecraft.server.network.ServerConfigurationPacketListenerImpl
 import net.minecraft.server.packs.PackType
@@ -44,7 +44,7 @@ internal object FabricMinecraftHooks {
 
     fun registerClientEvents() {
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(object : SimpleSynchronousResourceReloadListener {
-            override fun getFabricId() = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "particle_textures")
+            override fun getFabricId() = minecraftId(ParticleDrawing.MODID, "particle_textures")
             override fun onResourceManagerReload(manager: ResourceManager) = FabricTextureReload.invalidate()
         })
         registerLegacyShaderPrograms()

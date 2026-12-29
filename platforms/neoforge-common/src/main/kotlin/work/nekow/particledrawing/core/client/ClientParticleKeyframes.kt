@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.client
 
 import net.minecraft.client.Minecraft
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.core.network.ParticleKeyframesPayload
@@ -64,7 +65,7 @@ internal object ClientParticleKeyframes {
         if (!payload.x.isFinite() || !payload.y.isFinite() || !payload.z.isFinite() || !payload.yaw.isFinite()) return false
         val client = Minecraft.getInstance()
         val level = client.level ?: return false
-        val resource = Identifier.fromNamespaceAndPath(name.namespace, "particle_keyframes/" + name.path + ".pdg.gz")
+        val resource = minecraftId(name.namespace, "particle_keyframes/" + name.path + ".pdg.gz")
         val resources = client.resourceManager
         val ticket = slot.revision
         slot.pending = true

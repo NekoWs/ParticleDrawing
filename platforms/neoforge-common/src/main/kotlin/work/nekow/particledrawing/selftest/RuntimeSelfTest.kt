@@ -4,7 +4,6 @@ import com.mojang.brigadier.StringReader
 import com.mojang.brigadier.suggestion.Suggestions
 import io.netty.buffer.Unpooled
 import net.minecraft.commands.CommandSource
-import net.minecraft.network.RegistryFriendlyByteBuf
 import net.minecraft.network.chat.Component
 import net.minecraft.network.protocol.game.ClientboundCommandSuggestionsPacket
 import net.minecraft.core.BlockPos
@@ -186,15 +185,8 @@ object RuntimeSelfTest {
                     message = Component.literal("preview"), usageStart = length,
                 )
                 val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(Suggestions.empty().join(), length))
-                val buffer = RegistryFriendlyByteBuf(Unpooled.buffer(), server.registryAccess())
-                try {
-                    ClientboundCommandSuggestionsPacket.STREAM_CODEC.encode(buffer, packet)
-                    val marker = ClientboundCommandSuggestionsPacket.STREAM_CODEC.decode(buffer)
-                        .toSuggestions().list.single(CommandPreview::isMarker)
-                    CommandPreview.decode(marker, length) == preview
-                } finally {
-                    buffer.release()
-                }
+                val marker = SuggestionPacket.roundTrip(server, packet).list.single(CommandPreview::isMarker)
+                CommandPreview.decode(marker, length) == preview
             }
 
             check("Composed draw command with ribbon batches and path attachments") {

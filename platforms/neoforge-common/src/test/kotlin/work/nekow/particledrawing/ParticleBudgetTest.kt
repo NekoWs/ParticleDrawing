@@ -2,7 +2,7 @@ package work.nekow.particledrawing
 
 import io.netty.buffer.Unpooled
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.Color

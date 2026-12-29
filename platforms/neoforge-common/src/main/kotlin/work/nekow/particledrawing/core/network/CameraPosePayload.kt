@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 
 /**
  * 自由镜头姿态：`/pdraw camera` 把目标位置、朝向和 FOV 发给客户端，由客户端逐渲染帧向目标插值。
@@ -22,9 +19,7 @@ data class CameraPosePayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<CameraPosePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "camera_pose"),
-        )
+        val TYPE = payloadType<CameraPosePayload>("camera_pose")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, CameraPosePayload> =
@@ -50,5 +45,5 @@ data class CameraPosePayload(
         fun stop(): CameraPosePayload = CameraPosePayload(false, 0.0, 0.0, 0.0, 0.0f, 0.0f, 0.0f, 0.0f)
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

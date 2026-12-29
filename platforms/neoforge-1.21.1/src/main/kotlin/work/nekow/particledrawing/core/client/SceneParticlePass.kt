@@ -2,17 +2,14 @@ package work.nekow.particledrawing.core.client
 
 import com.mojang.blaze3d.platform.GlStateManager
 import com.mojang.blaze3d.systems.RenderSystem
-import com.mojang.blaze3d.vertex.BufferBuilder
 import com.mojang.blaze3d.vertex.BufferUploader
-import com.mojang.blaze3d.vertex.ByteBufferBuilder
-import com.mojang.blaze3d.vertex.MeshData
 import com.mojang.blaze3d.vertex.VertexFormat
-import com.mojang.blaze3d.vertex.VertexFormatElement
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryStack
@@ -24,24 +21,18 @@ import work.nekow.particledrawing.config.ParticleDrawingConfig
 /** 在世界合成后绘制场景材质与穿透方块的粒子。 */
 object SceneParticlePass {
     internal const val supportsSceneTexels = false
-    private val format = VertexFormat.builder()
-        .add("Position", VertexFormatElement.POSITION)
-        .add("UV0", VertexFormatElement.UV0)
-        .add("Color", VertexFormatElement.COLOR)
-        .add("UV2", VertexFormatElement.UV2)
-        .add("UV1", VertexFormatElement.UV1)
-        .build()
+    private val format = sceneFormat()
     private var shader: LegacyShaderProvider? = null
     private val scene = ParticleSceneBuffers()
     private val sceneDepth = GlSceneDepth()
     private val bloom = GlParticleBloom()
     private var irisFramebuffer: GlParticleFramebuffer? = null
-    private var vertices: ByteBufferBuilder? = null
+    private var vertices: LegacyStorage? = null
     private var mesh: LegacySceneMesh? = null
     private val order = SceneParticleOrder()
 
     internal fun registerShaders(register: LegacyShaderRegistrar) {
-        shader = register.register(Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "scene_particle"), format)
+        shader = register.register(minecraftId(ParticleDrawing.MODID, "scene_particle"), format)
     }
 
     private data class Batch(
@@ -106,7 +97,7 @@ object SceneParticlePass {
         val useOit = ParticleOitPass.enabled()
         val activeShader = shader?.get()
         val batches = linkedMapOf<Batch, MutableList<BridgeParticle>>()
-        val probe = Batch(Identifier.withDefaultNamespace("missingno"), false, false, false, false)
+        val probe = Batch(minecraftId("missingno"), false, false, false, false)
         val customAdditive = ParticleDrawingConfig.CLIENT.customAdditivePipeline.get()
         fun collect(particle: BridgeParticle) {
             if (particle.visibleInFrustum(frustum, partialTick)) {
@@ -153,18 +144,18 @@ object SceneParticlePass {
     private fun uploadMeshes(
         batches: Map<Batch, List<BridgeParticle>>, camera: Camera, partialTick: Float, sceneMaterials: Boolean,
     ): Plan? {
-        val buffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
+        val buffer = vertices ?: LegacyStorage(16384).also { vertices = it }
         val view = RenderSystem.getModelViewMatrix()
         order.reset(-view.m02().toDouble(), -view.m12().toDouble(), -view.m22().toDouble())
         val draws = ArrayList<Draw>(batches.size)
         val solids = arrayListOf<SceneParticleOrder.Range>()
-        val meshes = ArrayList<MeshData?>(batches.size)
+        val meshes = ArrayList<LegacyMeshData?>(batches.size)
         try {
             for ((batch, particles) in batches) {
                 val index = order.addDraw()
                 var depthFade = false
                 var emissive = false
-                val builder = BufferBuilder(buffer, VertexFormat.Mode.QUADS, format)
+                val builder = buffer.beginBatch(VertexFormat.Mode.QUADS, format)
                 val consumers = hashMapOf<ParticleSceneMaterial, SceneParticleVertices>()
                 for (particle in particles) {
                     val material = if (sceneMaterials) particle.sceneMaterial else ParticleSceneMaterial.NONE
@@ -176,7 +167,7 @@ object SceneParticlePass {
                     particle.renderGeometry(consumer, camera, partialTick, scenePass = true,
                         forceScene = particle.deferredSceneMaterial() || particle.deferredSortedAlpha(partialTick))
                 }
-                val data = builder.build()
+                val data = builder.finishBatch()
                 meshes += data
                 draws += Draw(batch, depthFade && data != null, emissive && data != null)
                 if (data != null && batch.opaque) solids += SceneParticleOrder.Range(index)
@@ -187,7 +178,7 @@ object SceneParticlePass {
             renderer.upload(format, meshes, order)
             return Plan(draws, solids, translucent)
         } finally {
-            for (data in meshes) data?.close()
+            for (data in meshes) data?.releaseBatch()
         }
     }
 
@@ -262,7 +253,7 @@ object SceneParticlePass {
     @JvmStatic fun close() {
         ParticleInstancePass.close()
         ParticleOitPass.close()
-        vertices?.close()
+        vertices?.releaseStorage()
         vertices = null
         mesh?.close()
         mesh = null
@@ -365,7 +356,7 @@ private class LegacySceneMesh : AutoCloseable {
     private var indexOffsets = IntArray(0)
     private var indexCounts = IntArray(0)
 
-    fun upload(format: VertexFormat, draws: List<MeshData?>, order: SceneParticleOrder) {
+    fun upload(format: VertexFormat, draws: List<LegacyMeshData?>, order: SceneParticleOrder) {
         bind()
         GlStateManager._glBindBuffer(GL_ARRAY_BUFFER, vertices)
         format.setupBufferState()
@@ -380,7 +371,7 @@ private class LegacySceneMesh : AutoCloseable {
             var offset = 0
             for ((draw, mesh) in draws.withIndex()) {
                 if (mesh == null) continue
-                val data = mesh.vertexBuffer()
+                val data = checkNotNull(mesh.vertexBuffer())
                 glBufferSubData(GL_ARRAY_BUFFER, offset.toLong(), data)
                 val base = offset / format.vertexSize
                 offset += data.remaining()

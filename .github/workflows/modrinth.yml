@@ -11,7 +11,7 @@ on:
         description: 'Loader to publish'
         type: choice
         default: all
-        options: [all, fabric, neoforge]
+        options: [all, fabric, neoforge, forge]
 
 permissions:
   contents: read

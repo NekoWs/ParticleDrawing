@@ -1,7 +1,7 @@
 package work.nekow.particledrawing.clienttest
 
 import net.minecraft.client.Minecraft
-import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.TrackPr
@@ -122,7 +122,7 @@ internal object LocalAnimationSmoke {
         check(!ClientAnimationManager.isActive(remoteId) && first.isActive() && second.isActive())
 
         checkNotNull(LocalAnimationSmoke::class.java.getResourceAsStream("/editor-fixture/effect-additive.pdrawc")).use { input ->
-            val key = Identifier.fromNamespaceAndPath("particledrawing", "local_smoke_fixture")
+            val key = minecraftId("particledrawing", "local_smoke_fixture")
             val bytes = input.readBytes()
             check(ClientEffects.register(key, bytes))
             bytes.fill(0)
@@ -163,8 +163,8 @@ internal object LocalAnimationSmoke {
 
 /** Uses actual resource-pack loading and the engine's public particle observation API. */
 private object LocalKeyframeSmoke {
-    private val asset = Identifier.fromNamespaceAndPath("particledrawing", "local_smoke")
-    private val resource = Identifier.fromNamespaceAndPath("particledrawing", "particle_keyframes/local_smoke.pdg.gz")
+    private val asset = minecraftId("particledrawing", "local_smoke")
+    private val resource = minecraftId("particledrawing", "particle_keyframes/local_smoke.pdg.gz")
     private lateinit var localOrigin: Vec3
     private lateinit var remoteOrigin: Vec3
     private var stage = 0

@@ -1,6 +1,6 @@
 package work.nekow.particledrawing.core.server
 
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import net.minecraft.server.level.ServerPlayer

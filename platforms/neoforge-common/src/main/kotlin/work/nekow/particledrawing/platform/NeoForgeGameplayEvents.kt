@@ -89,7 +89,7 @@ internal object NeoForgeClientEvents {
 
     @SubscribeEvent @JvmStatic
     fun render(event: RenderFrameEvent.Pre) =
-        ParticleRenderHandler.onRenderFrame(event.partialTick.getGameTimeDeltaPartialTick(false))
+        ParticleRenderHandler.onRenderFrame(framePartialTick(event))
 
     @SubscribeEvent @JvmStatic
     fun localPlayerTick(event: PlayerTickEvent.Post) {

@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 
 /**
  * 服务器 → 客户端「动画同步完成」信号（playToClient）。
@@ -19,9 +16,7 @@ data class AnimationSyncDonePayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<AnimationSyncDonePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "animation_sync_done")
-        )
+        val TYPE = payloadType<AnimationSyncDonePayload>("animation_sync_done")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, AnimationSyncDonePayload> =
@@ -35,5 +30,5 @@ data class AnimationSyncDonePayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

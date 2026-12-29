@@ -12,88 +12,18 @@ import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.reply
 import work.nekow.particledrawing.i18n.replyFailure
 import work.nekow.particledrawing.i18n.translation
-import java.lang.reflect.Constructor
 
 /** 点击行为：执行命令或把命令填进聊天框。 */
 internal enum class HelpClick { RUN, SUGGEST }
 
-/**
- * 聊天帮助的组件构造层。
- *
- * 26.x 把 ClickEvent / HoverEvent 改成了带 record 的接口，1.21.1 还是带 Action 枚举的类；
- * 这里用少量反射把两种形状统一成一套入口，帮助内容的代码不必分版本。
- */
+/** 聊天帮助的组件构造层。 */
 internal object HelpChat {
     /** 帮助页的版心宽度（GUI 像素），页眉和页脚按这个宽度对齐。 */
     private const val PAGE_WIDTH = 300
 
-    private val clickEventClass = ClickEvent::class.java
-    private val hoverEventClass = HoverEvent::class.java
+    fun click(kind: HelpClick, value: String): ClickEvent = HelpEvents.click(kind, value)
 
-    private val modernClick = clickEventClass.isInterface
-    private val modernHover = hoverEventClass.isInterface
-
-    private val clickConstructors: Map<HelpClick, Constructor<*>> by lazy {
-        if (modernClick) {
-            mapOf(
-                HelpClick.RUN to classOf("net.minecraft.network.chat.ClickEvent\$RunCommand").getConstructor(String::class.java),
-                HelpClick.SUGGEST to classOf("net.minecraft.network.chat.ClickEvent\$SuggestCommand").getConstructor(String::class.java),
-            )
-        } else {
-            val actionClass = classOf("net.minecraft.network.chat.ClickEvent\$Action")
-            val constructor = clickEventClass.getConstructor(actionClass, String::class.java)
-            mapOf(
-                HelpClick.RUN to constructor,
-                HelpClick.SUGGEST to constructor,
-            )
-        }
-    }
-
-    private val legacyClickActions: Map<HelpClick, Any> by lazy {
-        if (modernClick) {
-            emptyMap()
-        } else {
-            val constants = classOf("net.minecraft.network.chat.ClickEvent\$Action").enumConstants
-            val names = mapOf(
-                HelpClick.RUN to "RUN_COMMAND",
-                HelpClick.SUGGEST to "SUGGEST_COMMAND",
-            )
-            names.mapValues { (_, name) -> constants.first { (it as Enum<*>).name == name } }
-        }
-    }
-
-    private val modernHoverConstructor: Constructor<*> by lazy {
-        classOf("net.minecraft.network.chat.HoverEvent\$ShowText").getConstructor(Component::class.java)
-    }
-
-    private val legacyHoverConstructor: Constructor<*> by lazy {
-        hoverEventClass.declaredConstructors.first { constructor ->
-            constructor.parameterCount == 2 &&
-                constructor.parameterTypes[0].name == "net.minecraft.network.chat.HoverEvent\$Action"
-        }.also { it.isAccessible = true }
-    }
-
-    private val legacyHoverAction: Any by lazy {
-        // 1.21.1 的 HoverEvent.Action 是普通类，SHOW_TEXT 是静态字段而不是枚举常量。
-        classOf("net.minecraft.network.chat.HoverEvent\$Action").getField("SHOW_TEXT").get(null)
-    }
-
-    private fun classOf(name: String): Class<*> = Class.forName(name)
-
-    fun click(kind: HelpClick, value: String): ClickEvent {
-        val constructor = clickConstructors.getValue(kind)
-        return if (modernClick) {
-            constructor.newInstance(value) as ClickEvent
-        } else {
-            constructor.newInstance(legacyClickActions.getValue(kind), value) as ClickEvent
-        }
-    }
-
-    fun hover(text: Component): HoverEvent = if (modernHover) {
-        modernHoverConstructor.newInstance(text) as HoverEvent
-    } else {
-        legacyHoverConstructor.newInstance(legacyHoverAction, text) as HoverEvent
-    }
+    fun hover(text: Component): HoverEvent = HelpEvents.hover(text)
 
     fun text(
         content: String,

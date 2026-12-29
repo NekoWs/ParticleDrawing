@@ -128,11 +128,12 @@ internal object SpotlightBeams {
         val lateralY = right.y * c + up.y * s
         val lateralZ = right.z * c + up.z * s
         val origin = beam.origin
-        vertices.addVertex(
+        vertices.lightVertex(
             pose,
             (origin.x + distance * (axis.x + radial * lateralX)).toFloat(),
             (origin.y + distance * (axis.y + radial * lateralY)).toFloat(),
             (origin.z + distance * (axis.z + radial * lateralZ)).toFloat(),
-        ).setColor((alpha shl 24) or beam.light.rgb)
+            (alpha shl 24) or beam.light.rgb,
+        )
     }
 }

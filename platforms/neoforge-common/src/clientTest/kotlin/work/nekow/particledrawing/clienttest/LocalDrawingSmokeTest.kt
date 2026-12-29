@@ -1,14 +1,17 @@
 package work.nekow.particledrawing.clienttest
 
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
 import org.apache.logging.log4j.LogManager
+import org.joml.Matrix4f
 import work.nekow.particledrawing.animation.morph.MorphOptions
 import work.nekow.particledrawing.api.*
 import work.nekow.particledrawing.core.TextureRegistry
 import work.nekow.particledrawing.core.client.ClientParticleEngine
 import work.nekow.particledrawing.core.client.TextureCache
+import work.nekow.particledrawing.core.client.visibleBounds
 import work.nekow.particledrawing.core.network.ProgramCompletePayload
 import work.nekow.particledrawing.platform.LoaderPlatform
 import java.awt.image.BufferedImage
@@ -150,7 +153,15 @@ internal object LocalDrawingSmokeTest {
         return checkNotNull(engine.positionOf(handle.id)).distanceTo(target)
     }
 
+    // Exercise the actual transformed Frustum, including a box crossing the right clip plane.
+    private fun checkFrustum() {
+        val view = Frustum(Matrix4f(), Matrix4f())
+        fun visible(x: Double) = view.visibleBounds(x - 0.25, -0.25, -0.25, x + 0.25, 0.25, 0.25)
+        check(visible(0.0) && visible(1.1) && !visible(1.5)) { "Particle frustum clipped the wrong bounds" }
+    }
+
     private fun start(level: Level) {
+        checkFrustum()
         val player = Minecraft.getInstance().player!!
         origin = player.position().add(0.0, 2.0, 1.0)
         manager = ClientParticles.of(level, "pd_smoke", ParticleBudget(400, 1, 8))

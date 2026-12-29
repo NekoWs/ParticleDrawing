@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import java.util.UUID
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -15,9 +12,7 @@ internal data class ParticleRecipeImpulsePayload(val targets: List<UUID>, val im
 
     companion object {
         const val MAX_TARGETS = 4096
-        val TYPE = CustomPacketPayload.Type<ParticleRecipeImpulsePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "recipe_impulse"),
-        )
+        val TYPE = payloadType<ParticleRecipeImpulsePayload>("recipe_impulse")
         val CODEC: StreamCodec<FriendlyByteBuf, ParticleRecipeImpulsePayload> =
             object : StreamCodec<FriendlyByteBuf, ParticleRecipeImpulsePayload> {
                 override fun decode(buf: FriendlyByteBuf): ParticleRecipeImpulsePayload {

@@ -1,0 +1,9 @@
+{
+  "minVersion": "0.8",
+  "required": true,
+  "package": "work.nekow.particledrawing.mixin.sodium.terrain",
+  "plugin": "work.nekow.particledrawing.mixin.fabric.sodium.SodiumTerrainMixinPlugin",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "client": ["SodiumBlockContextMixin", "SodiumBlockRendererMixin", "SodiumChunkVertexMixin"],
+  "injectors": {"defaultRequire": 1}
+}

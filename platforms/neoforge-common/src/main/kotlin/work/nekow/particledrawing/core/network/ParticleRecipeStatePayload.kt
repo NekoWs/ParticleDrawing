@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.animation.recipe.RecipeDecal
 import work.nekow.particledrawing.animation.recipe.RecipeLook
 import work.nekow.particledrawing.animation.recipe.RecipeParticleSample
@@ -38,10 +35,10 @@ internal data class ParticleRecipeStatePayload(val id: UUID, val content: Conten
         data class Frame(val tick: Long, val rows: List<RecipeStateRow>) : Content
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 
     companion object {
-        val TYPE = CustomPacketPayload.Type<ParticleRecipeStatePayload>(Identifier.fromNamespaceAndPath("particledrawing", "recipe_state"))
+        val TYPE = payloadType<ParticleRecipeStatePayload>("recipe_state")
         val CODEC: StreamCodec<FriendlyByteBuf, ParticleRecipeStatePayload> = object : StreamCodec<FriendlyByteBuf, ParticleRecipeStatePayload> {
             override fun encode(buf: FriendlyByteBuf, payload: ParticleRecipeStatePayload) {
                 buf.writeUUID(payload.id)

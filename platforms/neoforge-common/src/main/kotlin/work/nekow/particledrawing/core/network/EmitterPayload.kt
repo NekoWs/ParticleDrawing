@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.EmitMode
@@ -125,9 +122,7 @@ data class EmitterSpawnPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<EmitterSpawnPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "emitter_spawn")
-        )
+        val TYPE = payloadType<EmitterSpawnPayload>("emitter_spawn")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, EmitterSpawnPayload> =
@@ -155,7 +150,7 @@ data class EmitterSpawnPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 /**
@@ -179,9 +174,7 @@ data class EmitterUpdatePayload(
         private const val FLAG_PARAMS = 1 shl 2
 
         @JvmField
-        val TYPE = CustomPacketPayload.Type<EmitterUpdatePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "emitter_update")
-        )
+        val TYPE = payloadType<EmitterUpdatePayload>("emitter_update")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, EmitterUpdatePayload> =
@@ -219,7 +212,7 @@ data class EmitterUpdatePayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 /** 停掉一个发射器：已生成的粒子不受影响，各自走完寿命。 */
@@ -229,9 +222,7 @@ data class EmitterStopPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<EmitterStopPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "emitter_stop")
-        )
+        val TYPE = payloadType<EmitterStopPayload>("emitter_stop")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, EmitterStopPayload> =
@@ -245,5 +236,5 @@ data class EmitterStopPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import java.util.UUID
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -29,9 +26,7 @@ data class ParticleDestroyPayload(
         const val MAX_BATCH = 512
 
         @JvmField
-        val TYPE = CustomPacketPayload.Type<ParticleDestroyPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "particle_destroy")
-        )
+        val TYPE = payloadType<ParticleDestroyPayload>("particle_destroy")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ParticleDestroyPayload> =
@@ -73,7 +68,7 @@ data class ParticleDestroyPayload(
         }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

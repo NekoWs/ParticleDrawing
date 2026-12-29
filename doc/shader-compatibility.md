@@ -18,6 +18,27 @@
 
 光影包的曝光、泛光和水面折射发生在世界合成阶段。水和玻璃的遮挡取决于光影包提供的深度。远景模组可以有自己的深度纹理和投影矩阵。[Iris 世界合成阶段](https://shaders.properties/current/reference/programs/final/) · [Distant Horizons 深度纹理](https://shaders.properties/current/reference/mod-support/distant_horizons/#depth-textures)
 
+## Minecraft 1.20 系列
+
+用打包后的模组连接同版本专服，在固定机位下核对普通粒子、半透明叠层、加法混合、CPU 与 GPU 实例、方块遮挡、动态光、镜头滚转与清除。启用光影时使用最小测试包，检查活动渲染路径。不同光影的水面、曝光和抗锯齿还需单独验证。
+
+验证混合时，在同一深度叠放半透明红、蓝粒子并交换创建顺序，两次叠色应保持一致。再把单颗普通粒子与同色、同透明度的 CPU 和 GPU 实例放在相同背景下，检查实例是否意外变为不透明。加法混合单独比较两次叠加后的亮度。
+
+| 游戏与加载器 | 通过上述检查的组合 |
+| --- | --- |
+| Fabric 1.20 | Sodium 0.4.10 |
+| Fabric 1.20.1 | 单独使用 Sodium 0.4.10、0.5.0 或 0.5.13，也可用 Sodium 0.5.13 与 Iris 1.7.6、Indium 1.0.36 同装 |
+| Forge 1.20 | Rubidium 0.6.5 |
+| Forge 1.20.1 | Rubidium 0.6.5、0.7.1，或 Embeddium 0.1.0、0.2.18、0.3.31 |
+| NeoForge 1.20.1 | Rubidium 0.7.1，或 Embeddium 0.3.31 |
+| Forge、NeoForge 1.20.1 | Embeddium 0.3.31 与 Oculus 1.8.0 同装 |
+| Fabric 1.20.4、1.20.6 | Iris 1.7.2，分别使用 Sodium 0.5.8、0.5.11 |
+| NeoForge 1.20.4、1.20.6 | 分别使用 Embeddium 0.3.25、0.3.20 |
+
+1.20 系列装有 Sodium 时，PD 仍复用渲染线程的向量，直接计算普通粒子的四个顶点，再按材质合批提交。1.21.1 可以把等宽高的普通粒子交给 Sodium 优化的 `renderRotatedQuad`。两代游戏的这部分开销需要分别测量。CPU 实例和 GPU 弹道沿用各自的提交路径。
+
+Fabric 1.20.1 的 Iris 测试包需要提供 `gbuffers_terrain`。只写合成阶段时，装与不装 ParticleDrawing 都遇到过地形不显示。补上地形程序后，遮挡墙与粒子的深度关系正常。
+
 ## 客户端实测
 
 iterationRP Alpha 0.8.31 的内置 FSR2 将手持物和场景深度写入纹理左下角的低分辨率区域，并在投影上加逐帧抖动。ParticleDrawing 从 Iris 读取当前帧的缩放和抖动，将深度映射到最终画面的坐标后绘制粒子。NeoForge 26.3 搭配 Iris 1.11.7，在 50% 渲染比例下验证了钻石剑与半透明、加色粒子交叠的边缘。带独立投影或输出裁切的自定义分辨率另有坐标变换。

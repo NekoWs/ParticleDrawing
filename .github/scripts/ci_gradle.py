@@ -19,6 +19,7 @@ TRANSIENT_DOWNLOAD = re.compile(
     r"java\.(?:nio\.channels\.ClosedChannel|net\.(?:Connect|SocketTimeout|UnknownHost)|net\.http\.HttpTimeout)Exception\b"
     r"|(?:Could not (?:GET|HEAD)|Caused by:|java\.(?:net|io)\.).*"
     r"(?:timed out|Connection reset|Connection refused|UnknownHostException|Temporary failure in name resolution"
+    r"|Received RST_STREAM: Protocol error|BUFFER_UNDERFLOW with EOF"
     r"|Remote host terminated the handshake|Unexpected end of file from server|No route to host)",
     re.IGNORECASE,
 )
@@ -181,7 +182,7 @@ def check_server(command, game_test, timeout=720, shutdown_grace=30, record=lamb
 def gradle(project, loader, minecraft=None):
     command = ["bash", "./gradlew", "-p", str(project), "--console=plain", "--max-workers=2",
                "-Dorg.gradle.jvmargs=-Xmx2G", "-Pkotlin.compiler.execution.strategy=in-process"]
-    if loader == "fabric":
+    if loader in ("fabric", "forge"):
         command.append(f"-PminecraftVersion={minecraft}")
     return command
 
@@ -191,7 +192,7 @@ def server(project, loader, minecraft):
         (project / "src/gameTest").is_dir() or Path("platforms/neoforge-common/src/gameTest").is_dir()
     )
     if not game_test:
-        target = project.name if loader == "neoforge" else f"fabric-{minecraft}"
+        target = project.name if loader == "neoforge" else f"{loader}-{minecraft}"
         run_dir = Path("run") / target / "server"
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "eula.txt").write_text("eula=true\n", encoding="utf-8")
@@ -208,12 +209,12 @@ def main():
     if os.name != "posix":
         parser.error("This runner uses POSIX process groups. On Windows, use tools/recording/gradle_job.py.")
     parser.add_argument("task", choices=("build", "server"))
-    parser.add_argument("loader", choices=("core", "neoforge", "fabric"))
+    parser.add_argument("loader", choices=("core", "neoforge", "fabric", "forge"))
     parser.add_argument("project", type=Path)
     parser.add_argument("minecraft", nargs="?")
     args = parser.parse_args()
-    if args.loader == "fabric" and not args.minecraft:
-        parser.error("Fabric builds require a Minecraft version")
+    if args.loader in ("fabric", "forge") and not args.minecraft:
+        parser.error(f"{args.loader} builds require a Minecraft version")
     if args.task == "server":
         if args.loader == "core":
             parser.error("The core has no Minecraft server entry point")

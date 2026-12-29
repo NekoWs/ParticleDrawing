@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.platform
 
+import work.nekow.particledrawing.core.network.FragmentedPayloads
 import net.fabricmc.api.EnvType
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
@@ -8,7 +9,6 @@ import net.minecraft.client.Minecraft
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerPlayer
-import work.nekow.particledrawing.fabric.FabricLargePayloads
 
 internal object LoaderPlatform {
     private val loader = FabricLoader.getInstance()
@@ -27,8 +27,8 @@ internal object LoaderPlatform {
     }
 
     fun sendToPlayer(player: ServerPlayer, payload: CustomPacketPayload) {
-        if (ServerPlayNetworking.canSend(player, FabricLargePayloads.channel(payload))) {
-            FabricLargePayloads.send(payload) { ServerPlayNetworking.send(player, it) }
+        if (ServerPlayNetworking.canSend(player, FragmentedPayloads.channel(payload))) {
+            FragmentedPayloads.send(payload) { ServerPlayNetworking.send(player, it) }
         }
     }
 }

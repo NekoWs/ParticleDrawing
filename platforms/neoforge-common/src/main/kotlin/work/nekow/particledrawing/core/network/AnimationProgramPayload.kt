@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.program.AnimInstruction
 import work.nekow.particledrawing.animation.program.EntityBinding
@@ -34,19 +31,26 @@ internal object AnimationProgramCodecs {
     }
 
     // 形变坐标表最多 3 MiB，路径和公式也有变长正文，单独发送以免重复动作挤进同一份载荷。
-    fun instructionChunks(instructions: List<AnimInstruction>): Sequence<List<AnimInstruction>> = sequence {
-        var start = 0
-        for ((index, instruction) in instructions.withIndex()) {
-            if (instruction is AnimInstruction.Morph || instruction is AnimInstruction.MovePath) {
-                if (start < index) yield(instructions.subList(start, index))
-                yield(listOf(instruction))
-                start = index + 1
-            } else if (index - start + 1 == MAX_INSTRUCTIONS_PER_PAYLOAD) {
-                yield(instructions.subList(start, index + 1))
-                start = index + 1
+    // 显式迭代保留按需分包，避免协程状态机依赖较新标准库的 SpillingKt。
+    fun instructionChunks(instructions: List<AnimInstruction>): Sequence<List<AnimInstruction>> = Sequence {
+        object : Iterator<List<AnimInstruction>> {
+            private val cursor = instructions.listIterator()
+
+            override fun hasNext() = cursor.hasNext()
+
+            override fun next(): List<AnimInstruction> {
+                val start = cursor.nextIndex()
+                do {
+                    val instruction = cursor.next()
+                    if (instruction is AnimInstruction.Morph || instruction is AnimInstruction.MovePath) {
+                        if (cursor.previousIndex() == start) return listOf(instruction)
+                        cursor.previous() // 留给下一个包
+                        break
+                    }
+                } while (cursor.nextIndex() - start < MAX_INSTRUCTIONS_PER_PAYLOAD && cursor.hasNext())
+                return instructions.subList(start, cursor.nextIndex())
             }
         }
-        if (start < instructions.size) yield(instructions.subList(start, instructions.size))
     }
 
     fun snapshotInstructions(instructions: List<AnimInstruction>): List<AnimInstruction> {
@@ -147,9 +151,7 @@ class AnimationProgramPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<AnimationProgramPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "anim_program")
-        )
+        val TYPE = payloadType<AnimationProgramPayload>("anim_program")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, AnimationProgramPayload> =
@@ -179,7 +181,7 @@ class AnimationProgramPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 /** 追加指令到已激活程序（增量、保序）。 */
@@ -192,9 +194,7 @@ class AnimationProgramAppendPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<AnimationProgramAppendPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "anim_program_append")
-        )
+        val TYPE = payloadType<AnimationProgramAppendPayload>("anim_program_append")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, AnimationProgramAppendPayload> =
@@ -212,7 +212,7 @@ class AnimationProgramAppendPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 /** 热更程序变量：[value] 为公式字符串，在现有变量与实体通道环境下求值。 */
@@ -224,9 +224,7 @@ data class SetProgramVarPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<SetProgramVarPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "anim_program_set_var")
-        )
+        val TYPE = payloadType<SetProgramVarPayload>("anim_program_set_var")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, SetProgramVarPayload> =
@@ -242,7 +240,7 @@ data class SetProgramVarPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 /** 停止程序；[destroyParticles] 为 true 时同时销毁受控粒子。 */
@@ -253,9 +251,7 @@ data class StopAnimationProgramPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<StopAnimationProgramPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "anim_program_stop")
-        )
+        val TYPE = payloadType<StopAnimationProgramPayload>("anim_program_stop")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, StopAnimationProgramPayload> =
@@ -270,6 +266,6 @@ data class StopAnimationProgramPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 

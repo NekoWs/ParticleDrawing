@@ -3,6 +3,7 @@ package work.nekow.particledrawing.core.runtime
 import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.ParticleDrawing
@@ -13,7 +14,7 @@ import work.nekow.particledrawing.runtime.Pos3i
 
 /** Runs data pack functions once placement has committed to the world. */
 internal object BlockPlacementFunctions {
-    private val tag = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "block_place")
+    private val tag = minecraftId(ParticleDrawing.MODID, "block_place")
     private val pending = LinkedHashMap<Pair<ServerLevel, BlockPos>, Identifier>()
 
     fun enqueue(level: ServerLevel, position: Pos3i, block: ResourceId?) {

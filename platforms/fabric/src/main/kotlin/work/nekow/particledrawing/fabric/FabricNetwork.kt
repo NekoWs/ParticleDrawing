@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.fabric
 
+import work.nekow.particledrawing.core.network.FragmentedPayloads
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents
@@ -10,7 +11,7 @@ import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.chat.Component
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.server.network.ConfigurationTask
 import work.nekow.particledrawing.ParticleDrawing
@@ -28,10 +29,10 @@ internal object FabricNetwork : PayloadRegistry {
 
     fun register() {
         NetworkHandler.register(this)
-        FabricMinecraftHooks.clientboundPlay.register(FabricLargePayloads.Fragment.TYPE, FabricLargePayloads.Fragment.CODEC)
-        FabricMinecraftHooks.serverboundConfiguration.register(FabricLargePayloads.Fragment.TYPE, FabricLargePayloads.Fragment.CODEC)
-        ServerConfigurationNetworking.registerGlobalReceiver(FabricLargePayloads.Fragment.TYPE) { fragment, context ->
-            FabricLargePayloads.receive(fragment, serverConfigurationContext(context), toClient = false)
+        FabricMinecraftHooks.clientboundPlay.register(FragmentedPayloads.Fragment.TYPE, FragmentedPayloads.Fragment.CODEC)
+        FabricMinecraftHooks.serverboundConfiguration.register(FragmentedPayloads.Fragment.TYPE, FragmentedPayloads.Fragment.CODEC)
+        ServerConfigurationNetworking.registerGlobalReceiver(FragmentedPayloads.Fragment.TYPE) { fragment, context ->
+            FragmentedPayloads.receive(fragment, serverConfigurationContext(context), toClient = false)
         }
         FabricMinecraftHooks.clientboundConfiguration.register(ProtocolPayload.TYPE, StreamCodec.unit(ProtocolPayload))
         ServerConfigurationConnectionEvents.CONFIGURE.register { listener, _ ->
@@ -45,16 +46,16 @@ internal object FabricNetwork : PayloadRegistry {
 
     fun registerClient() {
         ClientConfigurationNetworking.registerGlobalReceiver(ProtocolPayload.TYPE) { _, _ -> }
-        ClientPlayNetworking.registerGlobalReceiver(FabricLargePayloads.Fragment.TYPE) { fragment, context ->
+        ClientPlayNetworking.registerGlobalReceiver(FragmentedPayloads.Fragment.TYPE) { fragment, context ->
             val connection = (context.player().connection as ClientConnectionAccessor).pdrawGetConnection()
-            FabricLargePayloads.receive(fragment, Context({ context.client().execute(it) }, connection), toClient = true)
+            FragmentedPayloads.receive(fragment, Context({ context.client().execute(it) }, connection), toClient = true)
         }
         clientReceivers.forEach { it() }
         clientReceivers.clear()
     }
 
     override fun <T : CustomPacketPayload> playToClient(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit) {
-        if (FabricLargePayloads.register(type, codec, toClient = true, handler)) return
+        if (FragmentedPayloads.register(type, codec, toClient = true, handler)) return
         FabricMinecraftHooks.clientboundPlay.register(type, codec)
         clientReceivers += {
             ClientPlayNetworking.registerGlobalReceiver(type) { payload, context ->
@@ -75,13 +76,13 @@ internal object FabricNetwork : PayloadRegistry {
         clientReceivers += {
             ClientConfigurationNetworking.registerGlobalReceiver(type) { payload, context ->
                 val connection = FabricMinecraftHooks.clientConnection(context)
-                handler(payload, Context({ context.client().execute(it) }, connection, send = { FabricLargePayloads.send(it, context.responseSender()::sendPacket) }))
+                handler(payload, Context({ context.client().execute(it) }, connection, send = { FragmentedPayloads.send(it, context.responseSender()::sendPacket) }))
             }
         }
     }
 
     override fun <T : CustomPacketPayload> configurationToServer(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit) {
-        if (FabricLargePayloads.register(type, codec, toClient = false, handler)) return
+        if (FragmentedPayloads.register(type, codec, toClient = false, handler)) return
         FabricMinecraftHooks.serverboundConfiguration.register(type, codec)
         ServerConfigurationNetworking.registerGlobalReceiver(type) { payload, context ->
             handler(payload, serverConfigurationContext(context))
@@ -113,7 +114,7 @@ internal object FabricNetwork : PayloadRegistry {
 
     private object ProtocolPayload : CustomPacketPayload {
         val TYPE = CustomPacketPayload.Type<ProtocolPayload>(
-            Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "protocol_${NetworkHandler.PROTOCOL}"),
+            minecraftId(ParticleDrawing.MODID, "protocol_${NetworkHandler.PROTOCOL}"),
         )
         override fun type() = TYPE
     }

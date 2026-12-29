@@ -17,9 +17,11 @@ class ParticleDrawingFabricClient : ClientModInitializer {
         ClientEntityEvents.ENTITY_LOAD.register { entity, _ -> ClientAnimationProgramManager.onEntityJoin(entity) }
         ClientEntityEvents.ENTITY_UNLOAD.register { entity, _ -> ClientAnimationProgramManager.onEntityLeave(entity) }
         ClientPlayConnectionEvents.JOIN.register { _, _, _ -> ClientTextureLifecycle.onLoggingIn() }
-        ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
-            ClientTextureLifecycle.onLoggingOut()
-            ParticleRenderHandler.onClientLevelUnload()
+        ClientPlayConnectionEvents.DISCONNECT.register { listener, client ->
+            onPlayDisconnect(client, listener, { client.connection }) {
+                ClientTextureLifecycle.onLoggingOut()
+                ParticleRenderHandler.onClientLevelUnload()
+            }
         }
         FabricMinecraftHooks.registerClientEvents()
     }

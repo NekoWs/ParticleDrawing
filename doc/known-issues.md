@@ -6,6 +6,16 @@
 
 本地效果能读取当前客户端已加载的世界与实体。脱离追踪范围的实体、服务器私有数据和只在服务端发生的事件需要调用方提供替代输入。渲染后端、光影和平台限制与同版本的共享效果一致。
 
+## Minecraft 1.20 系列
+
+- 1.20.1 的 Forge 和 NeoForge 共用 Forge 包。1.20.2 起分别构建。1.20 没有 NeoForge 目标，1.20.5 没有 Forge 目标。NeoForge 1.20.3 和 1.20.5 使用对应的 Beta 构建。
+- 1.20 至 1.20.4 的 Forge 和 NeoForge 主包与 Kotlin for Forge 4 同装会重复导出 `kotlin.*`。如果启动时提示 `ResolutionException` 并提到这两个模块，按[安装说明](getting-started.md#安装)换用 `-kff.jar`。
+- Forge 的全部 1.20 系列目标、NeoForge 1.20.2 和 1.20.3、Fabric 1.20 至 1.20.4 都在玩家进入后同步磁盘动画目录。大目录可能在进服后继续写入本地缓存。服务端播放已有动画时仍直接下发播放数据。
+- 数据包函数和标签使用复数目录。1.20、1.20.1 不支持宏和续行，1.20 至 1.20.2 不支持 `return run`。参照[各版本的函数写法](datapacks.md#从空目录建包)。
+- 1.20.1 三种加载器在本机用 `--quickPlayMultiplayer` 快速连接测试专服时，都遇到过登录握手超时。NeoForge 47.1.106 不装任何模组也复现过。重新连接后可进入并同步动画。
+- Forge 49.0.2（1.20.3）扫描内嵌依赖时，Mixin 0.8.5 可能打印 `MainAttributes.getNioAttributes` 的 `FileSystemNotFoundException`。PD 会在插件加载时初始化 MixinExtras。该组合已通过专服启动、客户端渲染和联机验证。
+- Embeddium 0.3.31 检测到 PD 向区块顶点写入动态光照时，会记录 `Embeddium-MixinTaintDetector` 提示。该提示说明 Embeddium 的内部类被修改。如果画面异常，排查时请注明两个模组的版本，并在移除 PD 后复查。已验证的组合见[渲染兼容性](shader-compatibility.md#minecraft-120-系列)。
+
 ## Minecraft 1.21 系列
 
 - 制作数据包和资源包时，按目标版本设置包元数据。格式编号见[编写数据包](datapacks.md#从空目录建包)。
@@ -15,7 +25,7 @@
 ## 顺序无关透明（OIT）
 
 - `ParticleVisual.orderedAlpha(true)` 可单独把普通 Alpha 粒子送入按深度排序的场景批次。该批次与 OIT、水面、玻璃及其他模组的半透明几何分别合成，彼此之间没有统一排序。标记的实例粒子按四边形提交，排序会增加 CPU 开销。`forceLegacyPipelines` 调试回退会跳过自定义排序。
-- Fabric 及 NeoForge 1.21 系列、26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
+- 三个加载器的 1.20 系列、Fabric 及 NeoForge 的 1.21 系列和 26.2 通过客户端配置 `[compatibility].weightedParticleTransparency`（默认开）
   为 ParticleDrawing 的普通半透明粒子启用加权 OIT。场景深度仍遮挡粒子，重叠粒子的颜色按不透明度混合。
   这是合成近似，颜色可能与逐层排序略有差异。
 - NeoForge 26.3 使用游戏视频设置中的「改进的透明度」。启用后，普通半透明和加色粒子参加原版 OIT。启用 Iris 光影包时，普通半透明粒子使用
@@ -45,7 +55,7 @@ Fabric 的 Indigo、Sodium，以及 NeoForge 1.21 系列和 26.2 的 Sodium 都�
 ## 音频声像
 
 编辑器使用 Web Audio 的等功率声像。播放端用 OpenAL，立体声平衡需要 `AL_SOFT_source_panning`。
-缺少扩展时，立体声会退回原有播放路径，声像调节可能听不出变化。
+缺少扩展时，立体声会退回原有播放路径，声像调节可能听不出变化。Windows 下测试的 1.20 和 1.21 系列运行库均出现过这种情况，动画和声音仍可播放。
 
 使用扩展时，中间声像的线性增益和对侧声道混合方式与编辑器不同，正中与最左、最右的结果一致。
 单声道用 OpenAL 的位置声像。

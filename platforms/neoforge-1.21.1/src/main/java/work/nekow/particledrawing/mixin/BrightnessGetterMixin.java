@@ -16,7 +16,6 @@ public abstract class BrightnessGetterMixin {
     @ModifyReturnValue(
             method = "getLightColor(Lnet/minecraft/world/level/BlockAndTintGetter;Lnet/minecraft/core/BlockPos;)I",
             at = @At("RETURN"),
-            remap = false,
             allow = 1,
             require = 1
     )

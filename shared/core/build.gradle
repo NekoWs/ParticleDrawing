@@ -11,11 +11,14 @@ version = modProperties.getProperty('mod_version')
 
 repositories { mavenCentral() }
 
+// 旧版游戏工程的测试夹具和独立核心使用相同的宿主字节码。
+def coreJavaVersion = project != rootProject && rootProject.hasProperty('java_version')
+        ? Math.min(21, rootProject.java_version as int) : 21
 java {
-    toolchain.languageVersion = JavaLanguageVersion.of(21)
+    toolchain.languageVersion = JavaLanguageVersion.of(coreJavaVersion)
     withSourcesJar()
 }
-kotlin { jvmToolchain(21) }
+kotlin { jvmToolchain(coreJavaVersion) }
 tasks.withType(Jar).configureEach {
     from(file('../../LICENSE')) { into 'META-INF' }
 }

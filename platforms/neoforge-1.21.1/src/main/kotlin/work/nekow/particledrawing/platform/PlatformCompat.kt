@@ -7,7 +7,7 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.entity.Entity
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.commands.CommandSourceStack
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.server.level.ServerLevel

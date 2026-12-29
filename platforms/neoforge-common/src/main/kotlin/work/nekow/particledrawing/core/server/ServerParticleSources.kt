@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.MinecraftServer
+import work.nekow.particledrawing.platform.clientTickMillis
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import work.nekow.particledrawing.platform.LoaderPlatform
@@ -379,8 +380,7 @@ internal object ServerParticleSources {
         if (entries.isEmpty()) return
         val levelsByDimension = server.allLevels.associateBy { ParticleUtils.dimensionUUID(it) }
         val expired = arrayListOf<UUID>()
-        val tickRate = server.tickRateManager()
-        val clientStepMs = if (tickRate.runsNormally()) tickRate.millisecondsPerTick() else 0f
+        val clientStepMs = clientTickMillis(server)
         for ((id, e) in entries) {
             val synced = e.synced
             val curve = e.curve

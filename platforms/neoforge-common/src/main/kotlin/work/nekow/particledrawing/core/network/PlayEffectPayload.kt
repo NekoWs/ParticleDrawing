@@ -1,8 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.Authority
@@ -24,9 +22,7 @@ data class PlayEffectPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<PlayEffectPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "play_effect")
-        )
+        val TYPE = payloadType<PlayEffectPayload>("play_effect")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, PlayEffectPayload> =
@@ -50,7 +46,7 @@ data class PlayEffectPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 private fun writeOptions(buf: FriendlyByteBuf, o: EffectOptions) {

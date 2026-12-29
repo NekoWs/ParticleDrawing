@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 
 /**
  * 服务器 → 客户端「程序化贴图内容块」（playToClient）。
@@ -28,9 +25,7 @@ data class ParticleTexturePayload(
         const val CHUNK_SIZE: Int = 32 * 1024
 
         @JvmField
-        val TYPE = CustomPacketPayload.Type<ParticleTexturePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "particle_texture")
-        )
+        val TYPE = payloadType<ParticleTexturePayload>("particle_texture")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ParticleTexturePayload> =
@@ -52,5 +47,5 @@ data class ParticleTexturePayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

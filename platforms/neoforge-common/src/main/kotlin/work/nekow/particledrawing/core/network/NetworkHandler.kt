@@ -2,9 +2,10 @@ package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.Connection
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.server.level.ServerPlayer
+
+internal fun <T : CustomPacketPayload> payloadType(path: String) =
+    PayloadType<T>(work.nekow.particledrawing.platform.minecraftId("particledrawing", path))
 
 internal interface PayloadContext {
     val connection: Connection
@@ -15,15 +16,15 @@ internal interface PayloadContext {
 }
 
 internal interface PayloadRegistry {
-    fun <T : CustomPacketPayload> playToClient(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
-    fun <T : CustomPacketPayload> playToServer(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
-    fun <T : CustomPacketPayload> configurationToClient(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
-    fun <T : CustomPacketPayload> configurationToServer(type: CustomPacketPayload.Type<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> playToClient(type: PayloadType<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> playToServer(type: PayloadType<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> configurationToClient(type: PayloadType<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
+    fun <T : CustomPacketPayload> configurationToServer(type: PayloadType<T>, codec: StreamCodec<in FriendlyByteBuf, T>, handler: (T, PayloadContext) -> Unit)
 }
 
-/** 两种加载器共用载荷集合、编解码器和运行时处理器。 */
+/** 各加载器共用载荷集合、编解码器和运行时处理器。 */
 internal object NetworkHandler {
-    // 载荷或解码边界变化导致旧端无法读取时提升版本号。
+    // SimpleChannel 的方向内编号按注册顺序生成。变更顺序、载荷或解码边界导致旧端无法读取时提升版本号。
     const val PROTOCOL = "66"
 
     fun register(registrar: PayloadRegistry) {

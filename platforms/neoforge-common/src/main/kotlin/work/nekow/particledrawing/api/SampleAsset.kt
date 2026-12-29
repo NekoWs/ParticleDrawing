@@ -1,6 +1,6 @@
 package work.nekow.particledrawing.api
 
-import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.world.level.Level
 import work.nekow.particledrawing.i18n.LocalizedArgumentException
@@ -26,7 +26,7 @@ data class SampleAsset(val path: String, val resource: Boolean) {
                 LocalParticleWorld.requireCurrent(level)
                 net.minecraft.client.Minecraft.getInstance().resourceManager
             }
-            return resources.getResource(Identifier.parse(path))
+            return resources.getResource(minecraftId(path))
                 .orElseThrow { LocalizedArgumentException(translation(missingKey, path)) }.open()
         }
         val root = Path.of(directory)

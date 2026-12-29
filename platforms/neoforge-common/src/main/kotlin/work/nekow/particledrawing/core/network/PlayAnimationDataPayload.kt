@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.animation.ParticleAnimation
 import java.util.UUID
 
@@ -26,9 +23,7 @@ data class PlayAnimationDataPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<PlayAnimationDataPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "play_animation_data")
-        )
+        val TYPE = payloadType<PlayAnimationDataPayload>("play_animation_data")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, PlayAnimationDataPayload> =
@@ -54,5 +49,5 @@ data class PlayAnimationDataPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

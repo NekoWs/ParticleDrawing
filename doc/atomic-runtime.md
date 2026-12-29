@@ -176,7 +176,7 @@ Frame(origin, yaw, pitch, scale, velocity)
 
 事件类型：`block_break` / `block_place` / `chunk_load` / `chunk_unload` / `level_load` / `level_unload` / `entity_death` / `player_join` / `player_leave`；`custom` 必须带 key，只能由 API/命令 `event emit` 发出。
 
-数据包可以通过 `data/particledrawing/tags/function/block_place.json` 登记放置函数：
+数据包通过 `data/particledrawing/tags/function/block_place.json` 登记放置函数。1.20 系列使用 `data/particledrawing/tags/functions/block_place.json`。
 
 ```json
 {"values":["example:on_block_placed"]}

@@ -94,6 +94,8 @@ Move-Item -LiteralPath $pending -Destination (Join-Path $captureDir 'capture.req
 
 只需保留自由鼠标时，可单独用 `-PpdBackgroundCapture` 启动开发客户端。
 
+在 Windows 上，独立桌面仍与当前桌面共用鼠标限制区域。仓库的隐藏启动器只给子进程树设置 `PD_HIDDEN_DESKTOP=1`。安装本版本的 Forge、NeoForge 和 Fabric 客户端检测到该标记时都会阻止游戏抓取鼠标，包括作为内嵌库加载时。正常从游戏启动器进入游戏不设置这个标记。
+
 ## 连续截帧与录像
 
 轮询默认每 250ms 一次，适合抽查单帧。要录一段连续动作，用 `-PpdCaptureIntervalMs` 调小轮询间隔，

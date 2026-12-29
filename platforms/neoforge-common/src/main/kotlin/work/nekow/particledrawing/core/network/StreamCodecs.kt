@@ -1,8 +1,8 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.Orient
@@ -19,7 +19,7 @@ internal object StreamCodecs {
     }
 
     fun readIdentifier(buf: FriendlyByteBuf): Identifier =
-        Identifier.fromNamespaceAndPath(buf.readUtf(), buf.readUtf())
+        minecraftId(buf.readUtf(), buf.readUtf())
 
     /**
      * 读取带长度前缀的字节数组并卡上限。

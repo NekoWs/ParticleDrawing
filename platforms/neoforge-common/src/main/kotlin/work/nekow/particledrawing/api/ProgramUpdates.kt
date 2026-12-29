@@ -1,6 +1,6 @@
 package work.nekow.particledrawing.api
 
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.AnimationProgramCodecs
 import work.nekow.particledrawing.core.network.SetProgramVarEasePayload

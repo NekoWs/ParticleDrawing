@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 
 /**
  * 服务器 → 客户端「动画文件内容块」（playToClient，增量同步差异文件）。
@@ -27,9 +24,7 @@ data class AnimationSyncFilePayload(
         const val CHUNK_SIZE: Int = 256 * 1024
 
         @JvmField
-        val TYPE = CustomPacketPayload.Type<AnimationSyncFilePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "animation_sync_file")
-        )
+        val TYPE = payloadType<AnimationSyncFilePayload>("animation_sync_file")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, AnimationSyncFilePayload> =
@@ -49,5 +44,5 @@ data class AnimationSyncFilePayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

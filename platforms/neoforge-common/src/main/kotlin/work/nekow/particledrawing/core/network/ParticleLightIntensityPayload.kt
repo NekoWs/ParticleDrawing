@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.core.easing.EasingType
 import java.util.UUID
 
@@ -24,9 +21,7 @@ data class ParticleLightIntensityPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<ParticleLightIntensityPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "particle_light_intensity")
-        )
+        val TYPE = payloadType<ParticleLightIntensityPayload>("particle_light_intensity")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ParticleLightIntensityPayload> =
@@ -49,5 +44,5 @@ data class ParticleLightIntensityPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

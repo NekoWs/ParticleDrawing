@@ -2,7 +2,7 @@ package work.nekow.particledrawing.animation
 
 import work.nekow.particledrawing.platform.PlatformCompat
 import net.minecraft.resources.Identifier
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer

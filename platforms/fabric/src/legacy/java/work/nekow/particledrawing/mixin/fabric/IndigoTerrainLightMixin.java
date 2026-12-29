@@ -18,12 +18,9 @@ import work.nekow.particledrawing.platform.LegacyTerrainAccessKt;
 abstract class IndigoTerrainLightMixin {
     @Shadow @Final protected BlockRenderInfo blockInfo;
 
-    @Inject(method = {
-            "renderQuad(Lnet/fabricmc/fabric/impl/client/indigo/renderer/mesh/MutableQuadViewImpl;)V",
-            "bufferQuad(Lnet/fabricmc/fabric/impl/client/indigo/renderer/mesh/MutableQuadViewImpl;)V"
-    }, at = @At(value = "INVOKE", shift = At.Shift.AFTER,
-            target = "Lnet/fabricmc/fabric/impl/client/indigo/renderer/render/AbstractBlockRenderContext;shadeQuad(Lnet/fabricmc/fabric/impl/client/indigo/renderer/mesh/MutableQuadViewImpl;ZZZ)V"))
-    private void pd$shadeTerrain(MutableQuadViewImpl quad, CallbackInfo ci) {
+    // 1.20.1–1.21.4 vary in renderQuad parameters, but shadeQuad has the same contract.
+    @Inject(method = "shadeQuad", at = @At("RETURN"))
+    private void pd$shadeTerrain(MutableQuadViewImpl quad, boolean ao, boolean emissive, boolean diffuse, CallbackInfo ci) {
         if (!((Object) this instanceof TerrainRenderContext)) return;
         var pos = blockInfo.blockPos;
         if (DynamicLightManager.hasTerrainLightsAt(pos.getX(), pos.getY(), pos.getZ())) {

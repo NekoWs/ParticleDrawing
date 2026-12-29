@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.server
 
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import net.minecraft.server.network.ConfigurationTask
 import net.neoforged.neoforge.network.configuration.ICustomConfigurationTask
 import work.nekow.particledrawing.core.network.AnimationSyncBeginPayload
@@ -23,7 +24,7 @@ class AnimationSyncConfigTask : ICustomConfigurationTask {
     override fun type(): ConfigurationTask.Type = TYPE
 
     companion object {
-        val ID: Identifier = Identifier.fromNamespaceAndPath("particledrawing", "animation_sync")
+        val ID: Identifier = minecraftId("particledrawing", "animation_sync")
         val TYPE: ConfigurationTask.Type = ConfigurationTask.Type(ID.toString())
     }
 }

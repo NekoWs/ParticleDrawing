@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import java.util.UUID
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -32,9 +29,7 @@ data class AnchorUpdateBatchPayload(
         const val MAX_BATCH = 512
 
         @JvmField
-        val TYPE = CustomPacketPayload.Type<AnchorUpdateBatchPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "anchor_update_batch")
-        )
+        val TYPE = payloadType<AnchorUpdateBatchPayload>("anchor_update_batch")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, AnchorUpdateBatchPayload> =
@@ -66,5 +61,5 @@ data class AnchorUpdateBatchPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

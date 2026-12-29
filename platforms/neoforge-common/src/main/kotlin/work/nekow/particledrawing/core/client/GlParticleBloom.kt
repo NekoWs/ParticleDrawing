@@ -1,7 +1,7 @@
 package work.nekow.particledrawing.core.client
 
 import net.minecraft.client.Minecraft
-import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import org.lwjgl.opengl.GL33C.*
 import org.lwjgl.system.MemoryStack
 import work.nekow.particledrawing.ParticleDrawing
@@ -51,7 +51,7 @@ internal class GlParticleBloom : AutoCloseable {
     }
 
     private fun createProgram(): GlParticleProgram {
-        val resource = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "shaders/include/particle_bloom.glsl")
+        val resource = minecraftId(ParticleDrawing.MODID, "shaders/include/particle_bloom.glsl")
         val blur = Minecraft.getInstance().resourceManager.open(resource).bufferedReader(Charsets.UTF_8).use { it.readText() }
         return GlParticleProgram("particle bloom", """
             #version 150

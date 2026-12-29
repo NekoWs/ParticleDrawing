@@ -62,7 +62,7 @@ def staged_components(staging, mod):
         directory = group / artifact / version
         base = artifact + "-" + version
         required = [directory / (base + extension)
-                    for extension in (".pom", ".jar", "-sources.jar", "-javadoc.jar")]
+                    for extension in (".pom", *target.release_suffixes, "-javadoc.jar")]
         for path in required:
             if not (staging / path).is_file() or not (staging / path).stat().st_size:
                 raise ValueError(f"Missing Maven publication file {path}")

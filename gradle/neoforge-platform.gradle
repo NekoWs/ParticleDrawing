@@ -39,17 +39,33 @@ def overlays = listProperty(targetProperties, 'source_overlays').collect { relat
     if (!overlay.isDirectory()) throw new GradleException("Unknown NeoForge source overlay: $relative")
     overlay
 }
+def minecraft120 = minecraft_version.startsWith('1.20.')
+def legacyFml = minecraft120 && javaVersion == 17
+if (minecraft120) {
+    apply from: new File(repositoryRoot, 'gradle/minecraft-1.20.gradle')
+    if (minecraft_version != '1.20.6') overlays.add(new File(repositoryRoot, 'platforms/minecraft-1.20/src/forge-cull'))
+    overlays.addAll(minecraft120Sources(minecraft_version))
+    if (javaVersion == 21) overlays.add(new File(repositoryRoot, 'platforms/neoforge-adapters/src/frame-120'))
+}
 def minecraft121 = minecraft_version == '1.21' || minecraft_version.startsWith('1.21.')
-if (minecraft121) {
+if (minecraft121 || (minecraft120 && javaVersion == 21)) {
     overlays.add(new File(repositoryRoot, 'platforms/neoforge-adapters/src/events-121'))
 }
-def sodiumTerrainVertices = minecraft121 || minecraft_version == '26.2'
+def sodiumTerrainVertices = minecraft120 || minecraft121 || minecraft_version == '26.2'
 if (sodiumTerrainVertices) {
-    overlays.add(new File(repositoryRoot, 'platforms/render-adapters/src/sodium-terrain'))
+    overlays.add(new File(repositoryRoot, minecraft120 ?
+            'platforms/render-adapters/src/sodium-05' : 'platforms/render-adapters/src/sodium-terrain'))
 }
-def legacyClient = minecraft_version in ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4']
+def legacyClient = minecraft120 || minecraft_version in ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4']
+if (legacyClient) overlays.add(new File(repositoryRoot, 'platforms/minecraft-adapters/src/legacy-chat'))
 def sourceExclusions = listProperty(targetProperties, 'source_exclusions')
+// Only the old shader and texture listeners need an explicit event bus. New FML has no Bus enum.
+if (!legacyClient) sourceExclusions.add('work/nekow/particledrawing/core/client/LegacyEventBus.kt')
 def allowShared = listProperty(targetProperties, 'allow_shared')
+// 1.21.2 起 cubeInFrustum 返回 JOML 的相交结果。仅旧版适配需要布尔返回值。
+if (nativeTarget == 'neoforge-1.21.1' && minecraft121 && !(minecraft_version in ['1.21', '1.21.1'])) {
+    allowShared.add('work/nekow/particledrawing/mixin/ParticleFrustumInvoker.java')
+}
 def matchesSource = { String path, List<String> patterns ->
     patterns.any { it.endsWith('/**') ? path.startsWith(it.substring(0, it.length() - 2)) : path == it }
 }
@@ -81,6 +97,7 @@ if (nativeSource != null) mainSources.add(new File(nativeSource, 'main'))
 mainSources.addAll([new File(commonSource, 'main'), new File(coreSource, 'main')])
 def testSources = [new File(targetSource, 'test')]
 if (nativeSource != null) testSources.add(new File(nativeSource, 'test'))
+if (minecraft120) testSources.add(new File(repositoryRoot, 'platforms/minecraft-1.20/src/test'))
 testSources.add(new File(commonSource, 'test'))
 def sourceTypes = ['kotlin', 'java', 'resources']
 def rootsFor = { List<File> parents ->
@@ -118,7 +135,9 @@ def jarJarKotlin = targetProperties.getProperty('jarjar_kotlin', '') == 'true'
 if (bundleKotlin == jarJarKotlin) {
     throw new GradleException('在 target.properties 选择一种 Kotlin 标准库打包方式：bundle_kotlin 或 jarjar_kotlin')
 }
-def bundledStdlib = bundleKotlin ? configurations.create('kotlinStdlib121') { transitive = false } : null
+// FML 3 的开发运行读 classes，不加载发行 JAR 中的嵌套依赖。
+def unpackStdlib = bundleKotlin || minecraft120
+def bundledStdlib = unpackStdlib ? configurations.create('kotlinStdlib121') { transitive = false } : null
 if (bundledStdlib != null) {
     dependencies.add(bundledStdlib.name, 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10')
 }
@@ -130,7 +149,7 @@ if (targetProperties.getProperty('drop_alias_facades', '') == 'true') {
     tasks.named('compileKotlin').configure {
         // 编译后会删掉别名 facade，增量编译不能复用这份输出。
         incremental = false
-        inputs.property('pdrawBundleKotlin', bundleKotlin)
+        inputs.property('pdrawBundleKotlin', unpackStdlib)
         if (bundledStdlib != null) inputs.files(bundledStdlib).withNormalizer(ClasspathNormalizer)
         doFirst {
             // 上一轮拷进输出目录的标准库类会被下一次增量编译当成类路径来源，先清掉保证编译起点干净。
@@ -141,6 +160,7 @@ if (targetProperties.getProperty('drop_alias_facades', '') == 'true') {
             def classesDir = destinationDirectory.get().asFile
             def facades = new File(classesDir, 'net/minecraft')
             if (facades.exists()) delete facades
+            if (legacyFml) delete new File(classesDir, 'net/neoforged/fml/common/EventBusSubscriberKt.class')
             // 标准库并入同一个类目录：开发运行的模组文件就是这个目录，kotlin 包因此属于模组自己的模块，
             // 不依赖模块层对 classpath 的可见性；打包时同样随 classes 进 JAR。
             bundledStdlib?.files?.each { zipFile ->
@@ -160,6 +180,7 @@ if (targetProperties.getProperty('drop_alias_facades', '') == 'true') {
         }
     }
     tasks.named('jar').configure {
+        if (jarJarKotlin && unpackStdlib) exclude 'kotlin/**'
         exclude 'net/minecraft/**'
     }
 }
@@ -180,7 +201,9 @@ sourceSets {
         }
         if (project.hasProperty('pdClientSelfTest')) {
             set.extensions.getByName('kotlin').srcDir(new File(commonSource, 'clientTest/kotlin'))
-            set.extensions.getByName('kotlin').srcDir(new File(commonSource, 'clientTestNeoForge/kotlin'))
+            set.extensions.getByName('kotlin').srcDir(legacyFml ?
+                    new File(repositoryRoot, 'platforms/neoforge-adapters/src/client-test-120/kotlin') :
+                    new File(commonSource, 'clientTestNeoForge/kotlin'))
         }
         if (irisCapture) {
             java.srcDir(new File(repositoryRoot, 'tools/recording/iris-26.3/java'))
@@ -244,6 +267,12 @@ base {
 }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(javaVersion)
+if (legacyFml) {
+    // NeoGradle's source transformer needs JDK 21 even for Java 17 game classes.
+    tasks.matching { it.name == 'neoFormTransformSource' }.configureEach {
+        javaLauncher.set(javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) })
+    }
+}
 java.withSourcesJar()
 apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
 apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
@@ -338,6 +367,10 @@ runs {
     }
 
     server {
+        if (project.hasProperty('pdServerProfile')) {
+            def profile = project.file(project.property('pdServerProfile'))
+            workingDirectory project.layout.dir(providers.provider { profile })
+        }
         systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         argument '--nogui'
         if (project.hasProperty('pdSelfTest')) {
@@ -411,6 +444,21 @@ tasks.withType(ProcessResources).configureEach {
 
     filesMatching(['META-INF/neoforge.mods.toml']) {
         expand replaceProperties
+        if (legacyFml) {
+            name = 'mods.toml'
+            if (minecraft_version != '1.20.4') {
+                filter { line -> line.replace('type="required"', 'mandatory=true') }
+            }
+        }
+    }
+    if (minecraft120) {
+        inputs.property('mixinJavaLevel', javaVersion)
+        configureMinecraft120Shaders(delegate, minecraft_version)
+        configureMinecraft120Mixins(delegate, 'particledrawing.mixins.json')
+        filesMatching('particledrawing.mixins.json') {
+            filter { line -> line.replace('JAVA_21', "JAVA_$javaVersion")
+                    .replace('"required": true,', '"required": true, "minVersion": "0.8",') }
+        }
     }
 }
 
@@ -475,10 +523,19 @@ tasks.named('cleanTest') { dependsOn ':pdraw-core:cleanTest' }
 tasks.named('check') { dependsOn ':pdraw-core:check' }
 
 def modJar = tasks.named(jarJarKotlin ? 'jarJar' : 'jar', Jar)
+if (minecraft120 && legacyFml) {
+    registerKffVariant(modJar.flatMap { it.archiveFile }.map { it.asFile }, minecraft_version == '1.20.4')
+    publishing.publications.withType(MavenPublication).configureEach {
+        artifact(tasks.named('kffJar'))
+    }
+}
 if (jarJarKotlin) {
     // 发布流程与 Maven 消费者都使用包含标准库的主 JAR。
     tasks.named('jar', Jar) { destinationDirectory = layout.buildDirectory.dir('intermediates/jar') }
-    modJar.configure { archiveClassifier.set('') }
+    modJar.configure {
+        if (unpackStdlib) exclude 'kotlin/**'
+        archiveClassifier.set('')
+    }
     configurations.named('apiElements') {
         outgoing.artifacts.clear()
         outgoing.artifact(modJar)
@@ -492,6 +549,7 @@ tasks.register('verifyPackagedCore') {
         def archive = new java.util.zip.ZipFile(modJar.get().archiveFile.get().asFile)
         try {
             verifyModContents(archive)
+            if (minecraft120) verifyMinecraft120(archive, minecraft_version)
             def requireEntry = { String path ->
                 def entry = archive.getEntry(path)
                 if (entry == null) throw new GradleException("模组 JAR 缺少 $path")
@@ -505,7 +563,7 @@ tasks.register('verifyPackagedCore') {
                 'work/nekow/particledrawing/platform/audio/StbOggReader.class',
                 'META-INF/services/work.nekow.particledrawing.animation.script.ScriptWavePcm$OggReader',
             ].each(requireEntry)
-            def modMetadata = archive.getInputStream(requireEntry('META-INF/neoforge.mods.toml')).withCloseable {
+            def modMetadata = archive.getInputStream(requireEntry(legacyFml ? 'META-INF/mods.toml' : 'META-INF/neoforge.mods.toml')).withCloseable {
                 it.getText('UTF-8')
             }
             if (modMetadata.contains('particledrawing.iris-capture.mixins.json') ||
@@ -529,6 +587,7 @@ tasks.register('verifyPackagedCore') {
             }
             if (bundleKotlin) requireEntry('kotlin/jvm/internal/Intrinsics.class')
             if (jarJarKotlin) {
+                if (archive.getEntry('kotlin/jvm/internal/Intrinsics.class')) throw new GradleException('Duplicate Kotlin standard library')
                 def metadataEntry = archive.getEntry('META-INF/jarjar/metadata.json')
                 if (metadataEntry == null) throw new GradleException('模组 JAR 缺少 Jar-in-Jar 元数据')
                 def metadata = new groovy.json.JsonSlurper().parse(archive.getInputStream(metadataEntry))

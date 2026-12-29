@@ -60,6 +60,16 @@ def familySources = target.getProperty('fabric_adapter').tokenize(',').collect {
     if (!adapter.isDirectory()) throw new GradleException("Unknown Fabric adapter: ${name}")
     adapter
 }
+def minecraftSources = []
+def minecraft120 = minecraftVersion == '1.20' || minecraftVersion.startsWith('1.20.')
+if (minecraft120) {
+    apply from: new File(repositoryRoot, 'gradle/minecraft-1.20.gradle')
+    minecraftSources = minecraft120Sources(minecraftVersion)
+    sodiumSource = new File(repositoryRoot, 'platforms/render-adapters/src/sodium-05')
+}
+if (minecraft120 || minecraftVersion in ['1.21', '1.21.1', '1.21.2', '1.21.3', '1.21.4']) {
+    minecraftSources.add(new File(repositoryRoot, 'platforms/minecraft-adapters/src/legacy-chat'))
+}
 def targetSource = new File(targetDir, 'src/main')
 def coreSource = new File(repositoryRoot, 'shared/core/src/main')
 def nativeExclusions = nativeTargets.collectMany { properties ->
@@ -70,25 +80,26 @@ def loaderFiles = [
     'ParticleDrawing.kt',
     'config/ConfigPlatform.kt',
     'core/client/NeoForgeParticleGroups.kt',
-    'core/client/NeoForgeLegacyShaders.kt',
+    'core/client/NeoForgeLegacyShaders.kt', 'core/client/LegacyEventBus.kt',
     'core/client/ParticleTextureReloadListener.kt',
     'core/network/NeoForgeNetwork.kt',
     'core/runtime/NeoForgeBlockBreakEvents.kt',
     'core/runtime/RuntimeEventHooks.kt',
     'core/server/AnimationSyncConfigTask.kt',
-    'dev/RecordingCapture.kt',
+    'dev/RecordingCapture.kt', 'dev/RecordingEvents.kt',
     'lighting/LightPoolRenderer.kt',
     'lighting/SpotlightBeamRenderer.kt',
     'lighting/TerrainVertexConsumer.java',
-    'mixin/BackgroundMouseMixin.java',
     'platform/LoaderPlatform.kt',
-    'platform/NeoForgeGameplayEvents.kt',
+    'platform/NeoForgeGameplayEvents.kt', 'platform/FramePartialTick.kt',
     'platform/VersionPlatform.kt',
     'selftest/NeoForgeSelfTest.kt',
 ]
+// 1.21 起 Fabric 未注册这个 NeoForge 钩子，避免 Loom 映射闲置的旧方法签名。
+if (!minecraft120) loaderFiles.add('mixin/ParticleFrustumInvoker.java')
 def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
 def sharedGameRoots = [sharedSource] + nativeSources
-def sourcePriority = [targetSource] + familySources + [fabricSource, sodiumSource] + nativeSources + [sharedSource, coreSource]
+def sourcePriority = [targetSource] + minecraftSources + familySources + [fabricSource, sodiumSource] + nativeSources + [sharedSource, coreSource]
 def sourceRoots = ['java', 'kotlin', 'resources'].collectEntries { type ->
     [(type): sourcePriority.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
 }
@@ -112,7 +123,7 @@ sourceSets.main {
     kotlin.exclude { element -> excludedSource(element.file, 'kotlin') }
     if (project.hasProperty('pdClientSelfTest')) {
         kotlin.srcDir(new File(repositoryRoot, 'platforms/neoforge-common/src/clientTest/kotlin'))
-        kotlin.srcDir(file('src/clientTest/kotlin'))
+        kotlin.srcDir(file(minecraft120 ? 'src/clientTest120/kotlin' : 'src/clientTest/kotlin'))
         // Switching Minecraft versions reuses the same Gradle task history. Keep
         // the test entrypoint and both fixtures out of the normal resource tree.
         output.resourcesDir = layout.buildDirectory.dir('clientSelfTest/resources').get().asFile
@@ -126,6 +137,7 @@ sourceSets.main {
 }
 def testRoots = nativeDirs.collect { new File(it, 'src/test/kotlin').toPath().toAbsolutePath().normalize() }
 sourceSets.test.kotlin {
+    if (minecraft120) srcDir(new File(repositoryRoot, 'platforms/minecraft-1.20/src/test/kotlin'))
     srcDirs(testRoots.collect { it.toFile() })
     exclude { element ->
         def path = element.file.toPath().toAbsolutePath().normalize()
@@ -147,6 +159,8 @@ tasks.withType(Jar).configureEach {
 }
 
 tasks.named('jar') {
+    // 切换 Loom 目标后，旧输出目录可能仍有本目标不再编译的 Mixin。
+    if (!minecraft120) exclude 'work/nekow/particledrawing/mixin/ParticleFrustumInvoker.class'
     exclude 'work/nekow/particledrawing/clienttest/**', 'editor-fixture/**',
             'assets/particledrawing/particle_keyframes/local_smoke.pdg.gz'
     if (project.hasProperty('pdClientSelfTest')) {
@@ -214,10 +228,13 @@ loom {
                 programArg '--quickPlayMultiplayer'
                 programArg project.property('pdQuickConnect').toString()
             }
-            if ((project.hasProperty('pdClientSelfTest') || project.hasProperty('pdRecordProfile')) &&
-                    minecraftVersion in ['26.3', '26.4']) {
-                environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0'
-                environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_RAISED', '0'
+            if (project.hasProperty('pdClientSelfTest') || project.hasProperty('pdRecordProfile') ||
+                    project.hasProperty('pdBackgroundCapture')) {
+                vmArg '-Dpd.backgroundCapture=true'
+                if (minecraftVersion in ['26.3', '26.4']) {
+                    environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0'
+                    environmentVariable 'SDL_WINDOW_ACTIVATE_WHEN_RAISED', '0'
+                }
             }
             if (project.hasProperty('pdClientSelfTest')) {
                 vmArg "-Dpd.clientSelfTest=${project.property('pdClientSelfTest').toString() ?: 'local'}"
@@ -226,6 +243,9 @@ loom {
             }
         }
         server {
+            if (project.hasProperty('pdServerProfile')) {
+                runDir project.file(project.property('pdServerProfile')).absolutePath
+            }
             programArg '--nogui'
             if (providers.gradleProperty('pdSelfTest').isPresent()) {
                 vmArg '-Dpd.selftest=1'
@@ -242,8 +262,9 @@ def properties = [
     mod_license: mod.getProperty('mod_license'),
     minecraft_version: minecraftVersion,
     java_version: javaVersion,
-    loader_version: target.getProperty('loader_version'),
-    fabric_api_version: target.getProperty('fabric_api_version'),
+    // 开发环境可以使用新版 Loom 和 Loader。安装下限按各游戏版本的实测组合声明。
+    loader_version: target.getProperty('min_loader_version', target.getProperty('loader_version')),
+    fabric_api_version: target.getProperty('min_fabric_api_version', target.getProperty('fabric_api_version')),
 ]
 if (project.hasProperty('pdClientSelfTest')) {
     apply from: new File(repositoryRoot, 'gradle/client-self-test.gradle')
@@ -261,6 +282,15 @@ tasks.named('processResources') {
         }
     }
     filesMatching(['fabric.mod.json', 'particledrawing.fabric*.mixins.json']) { expand properties }
+    if (minecraftVersion in ['1.20', '1.20.1']) {
+        filesMatching('particledrawing.fabric.mixins.json') {
+            filter { line -> line.replace('"fabric.BlockItemMixin"', '"PlayerViewDistanceMixin", "fabric.BlockItemMixin"') }
+        }
+    }
+    if (minecraft120) {
+        configureMinecraft120Shaders(delegate, minecraftVersion)
+        configureMinecraft120Mixins(delegate, 'particledrawing.fabric.mixins.json')
+    }
     if (familySources.any { it.name == 'program-shaders' }) {
         filesMatching('assets/particledrawing/shaders/core/*.json') {
             filter { line -> line.replaceFirst(/("(?:vertex|fragment)":\s*")(?:(particledrawing):)?(\w+)"/) {
@@ -286,6 +316,7 @@ tasks.register('verifyFabricJar') {
         def archive = releaseJar.get().archiveFile.get().asFile
         new java.util.zip.ZipFile(archive).withCloseable { zip ->
             verifyModContents(zip)
+            if (minecraft120) verifyMinecraft120(zip, minecraftVersion)
             [
                 'fabric.mod.json',
                 'particledrawing.fabric.mixins.json',
@@ -306,6 +337,8 @@ tasks.register('verifyFabricJar') {
             }
             if (metadata.id != properties.mod_id || metadata.version != version ||
                 metadata.depends.minecraft != "=${minecraftVersion}" ||
+                metadata.depends.fabricloader != ">=${properties.loader_version}" ||
+                metadata.depends['fabric-api'] != ">=${properties.fabric_api_version}" ||
                 !metadata.jars?.any { it.file.contains('kotlin-stdlib') }) {
                 throw new GradleException("Unexpected Fabric metadata in ${archive.name}")
             }
@@ -324,10 +357,15 @@ tasks.register('verifyFabricJar') {
                 }
             }
             if (remap) {
-                def entry = zip.getEntry('work/nekow/particledrawing/mixin/fabric/BlockItemMixin.class')
-                def bytecode = zip.getInputStream(entry).getText('ISO-8859-1')
-                if (bytecode.contains('net/minecraft/world/item/BlockItem') || !bytecode.contains('net/minecraft/class_')) {
-                    throw new GradleException("Minecraft references were not remapped in ${archive.name}")
+                // Loom 不会改写交给 Class.forName 的类名。帮助页和绘制回执都需要在发行环境中创建聊天事件。
+                ['mixin/fabric/BlockItemMixin', 'command/help/HelpChat', 'command/help/HelpEvents'].each { name ->
+                    def entry = zip.getEntry("work/nekow/particledrawing/${name}.class")
+                    if (!entry) throw new GradleException("Missing ${name} in ${archive.name}")
+                    def bytecode = zip.getInputStream(entry).getText('ISO-8859-1')
+                    if (!bytecode.contains('net/minecraft/class_') || bytecode.contains('net/minecraft/world/item/BlockItem') ||
+                        bytecode.contains('net/minecraft/network/chat/') || bytecode.contains('net.minecraft.network.chat.')) {
+                        throw new GradleException("Minecraft references were not remapped in ${archive.name} / ${name}")
+                    }
                 }
             }
             if (zip.getEntry('META-INF/neoforge.mods.toml') != null) {

@@ -3,15 +3,14 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.pipeline.TextureTarget
 import com.mojang.blaze3d.platform.GlStateManager
 import com.mojang.blaze3d.systems.RenderSystem
-import com.mojang.blaze3d.vertex.BufferBuilder
 import com.mojang.blaze3d.vertex.BufferUploader
-import com.mojang.blaze3d.vertex.ByteBufferBuilder
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
 import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.Camera
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.platform.minecraftId
 import org.lwjgl.opengl.GL30
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.config.ParticleDrawingConfig
@@ -20,11 +19,11 @@ internal object ParticleOitPass {
     private var accumulate: LegacyShaderProvider? = null
     private var composite: LegacyShaderProvider? = null
     private var accumulation: TextureTarget? = null
-    private var vertices: ByteBufferBuilder? = null
+    private var vertices: LegacyStorage? = null
 
     @JvmStatic fun registerShaders(register: LegacyShaderRegistrar) {
-        val accumulateId = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "oit_accumulate")
-        val compositeId = Identifier.fromNamespaceAndPath(ParticleDrawing.MODID, "oit_composite")
+        val accumulateId = minecraftId(ParticleDrawing.MODID, "oit_accumulate")
+        val compositeId = minecraftId(ParticleDrawing.MODID, "oit_composite")
         accumulate = register.register(accumulateId, DefaultVertexFormat.PARTICLE)
         composite = register.register(compositeId, DefaultVertexFormat.POSITION)
     }
@@ -53,7 +52,7 @@ internal object ParticleOitPass {
         val previousShader = RenderSystem.getShader()
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
-        val vertexBuffer = vertices ?: ByteBufferBuilder(16384).also { vertices = it }
+        val vertexBuffer = vertices ?: LegacyStorage(16384).also { vertices = it }
         try {
             val target = bindAccumulation(source)
             setLegacyShader(accumulateShader)
@@ -65,9 +64,9 @@ internal object ParticleOitPass {
             RenderSystem.depthMask(false)
             for ((texture, particles) in batches) {
                 RenderSystem.setShaderTexture(0, texture)
-                val builder = BufferBuilder(vertexBuffer, VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE)
+                val builder = vertexBuffer.beginBatch(VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE)
                 for (particle in particles) particle.renderGeometry(builder, camera, partialTick)
-                builder.build()?.let(BufferUploader::drawWithShader)
+                builder.finishBatch()?.let(BufferUploader::drawWithShader)
             }
 
             source.bindWrite(true)
@@ -76,11 +75,11 @@ internal object ParticleOitPass {
             RenderSystem.disableDepthTest()
             RenderSystem.defaultBlendFunc()
             RenderSystem.colorMask(true, true, true, false)
-            val fullscreen = BufferBuilder(vertexBuffer, VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION)
-            fullscreen.addVertex(-1f, -1f, 0f)
-            fullscreen.addVertex(3f, -1f, 0f)
-            fullscreen.addVertex(-1f, 3f, 0f)
-            BufferUploader.drawWithShader(fullscreen.buildOrThrow())
+            val fullscreen = vertexBuffer.beginBatch(VertexFormat.Mode.TRIANGLES, DefaultVertexFormat.POSITION)
+            fullscreen.fullscreenVertex(-1f, -1f, 0f)
+            fullscreen.fullscreenVertex(3f, -1f, 0f)
+            fullscreen.fullscreenVertex(-1f, 3f, 0f)
+            BufferUploader.drawWithShader(checkNotNull(fullscreen.finishBatch()))
         } finally {
             source.bindWrite(true)
             setLegacyShader(previousShader)
@@ -117,7 +116,7 @@ internal object ParticleOitPass {
     private val clearColor = FloatArray(4)
 
     fun close() {
-        vertices?.close()
+        vertices?.releaseStorage()
         vertices = null
         accumulation?.destroyBuffers()
         accumulation = null

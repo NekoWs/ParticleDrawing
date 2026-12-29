@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.level.ServerPlayer
+import work.nekow.particledrawing.platform.playerViewDistance
 import net.minecraft.world.phys.Vec3
 
 /**
@@ -26,7 +27,7 @@ object ParticleVisibilityManager {
         return View(player.x, player.y, player.z, radius * radius)
     }
 
-    private fun radius(player: ServerPlayer): Double = player.requestedViewDistance().coerceAtLeast(2) * 16.0
+    private fun radius(player: ServerPlayer): Double = playerViewDistance(player).coerceAtLeast(2) * 16.0
 
     /**
      * 判断粒子与玩家的欧氏距离是否在玩家渲染距离内。

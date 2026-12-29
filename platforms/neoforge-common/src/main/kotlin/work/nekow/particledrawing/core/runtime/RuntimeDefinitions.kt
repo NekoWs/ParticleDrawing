@@ -1,7 +1,7 @@
 package work.nekow.particledrawing.core.runtime
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException
-import net.minecraft.commands.CommandResultCallback
+import work.nekow.particledrawing.platform.isolateCommandResult
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerLevel
@@ -178,7 +178,7 @@ internal object RuntimeDefinitions {
         val operation = "runtime definition $id"
         val result = try {
             // 内部命令不能提前回调外层的 return run 或 execute store。
-            val isolated = source.withCallback(CommandResultCallback.EMPTY)
+            val isolated = isolateCommandResult(source)
             CommandPlatform.execute(command, isolated)
         } catch (error: CommandSyntaxException) {
             CommandFailureReporter.report(source, operation, command, error)

@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.animation.program.readEasing
 import work.nekow.particledrawing.animation.program.writeEasing
 import work.nekow.particledrawing.core.easing.EasingType
@@ -27,9 +24,7 @@ data class ProgramAnchorPayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<ProgramAnchorPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "program_anchor")
-        )
+        val TYPE = payloadType<ProgramAnchorPayload>("program_anchor")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ProgramAnchorPayload> =
@@ -51,7 +46,7 @@ data class ProgramAnchorPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }
 
 /**
@@ -70,9 +65,7 @@ data class SetProgramVarEasePayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<SetProgramVarEasePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "anim_program_ease_var")
-        )
+        val TYPE = payloadType<SetProgramVarEasePayload>("anim_program_ease_var")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, SetProgramVarEasePayload> =
@@ -96,5 +89,5 @@ data class SetProgramVarEasePayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

@@ -1,9 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
-import net.minecraft.resources.Identifier
 import java.util.UUID
 
 /**
@@ -18,9 +15,7 @@ data class ProgramCompletePayload(
 
     companion object {
         @JvmField
-        val TYPE = CustomPacketPayload.Type<ProgramCompletePayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "program_complete")
-        )
+        val TYPE = payloadType<ProgramCompletePayload>("program_complete")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, ProgramCompletePayload> =
@@ -34,5 +29,5 @@ data class ProgramCompletePayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

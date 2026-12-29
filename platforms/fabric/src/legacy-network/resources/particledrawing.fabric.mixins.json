@@ -1,0 +1,30 @@
+{
+  "required": true,
+  "package": "work.nekow.particledrawing.mixin",
+  "plugin": "work.nekow.particledrawing.mixin.ParticleDrawingMixinPlugin",
+  "compatibilityLevel": "JAVA_${java_version}",
+  "mixins": [
+    "fabric.BlockItemMixin",
+    "fabric.ProjectileMixin",
+    "fabric.ServerConnectionAccessor"
+  ],
+  "client": [
+    "BackgroundMouseMixin",
+    "BrightnessGetterMixin",
+    "CameraMixin",
+    "ClientLightOcclusionMixin",
+    "ClientLevelTimeTickMixin",
+    "ClientSuggestionProviderMixin",
+    "CommandSuggestionsMixin",
+    "EntityRendererMixin",
+    "ParticleAdmissionMixin",
+    "SceneParticlePassMixin",
+    "TerrainLightMixin",
+    "fabric.FrameMixin",
+    "fabric.IndigoTerrainLightMixin",
+    "fabric.LocalPlayerMixin",
+    "fabric.ParticleEngineMixin",
+    "fabric.FovMixin"
+  ],
+  "injectors": {"defaultRequire": 1}
+}

@@ -3,7 +3,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import call, patch
 
-from publish_central import PORTAL, is_published, publish, submit
+from ci_platforms import Target
+from publish_central import PORTAL, is_published, publish, staged_components, submit
 from release_http import HttpError
 
 
@@ -14,6 +15,28 @@ STAGED = [("already", [Path("already.pom")]), ("new", [Path("new.pom"), Path("ne
 
 
 class CentralTest(unittest.TestCase):
+    def test_kff_runtime_is_required_only_for_legacy_publications(self):
+        mod = {**MOD, "mod_id": "particledrawing"}
+        for version in ["1.20.2", "1.20.3", "1.20.4", "1.20.5", "1.21.1"]:
+            target = Target("neoforge", version, Path("."))
+            artifact = "particledrawing-neoforge-" + version
+            with self.subTest(version=version), TemporaryDirectory() as tmp, patch(
+                    "publish_central.targets", return_value=[target]):
+                root = Path(tmp) / "work/nekow" / artifact / mod["mod_version"]
+                root.mkdir(parents=True)
+                base = artifact + "-" + mod["mod_version"]
+                for suffix in (".jar", ".pom", "-javadoc.jar", "-sources.jar"):
+                    (root / (base + suffix)).write_bytes(b"publication")
+                kff = root / (base + "-kff.jar")
+                legacy = version in ("1.20.2", "1.20.3", "1.20.4")
+                if legacy:
+                    with self.assertRaisesRegex(ValueError, "-kff.jar"):
+                        list(staged_components(Path(tmp), mod))
+                kff.write_bytes(b"variant")
+                [(name, files)] = staged_components(Path(tmp), mod)
+                self.assertEqual(artifact, name)
+                self.assertEqual(legacy, kff.relative_to(tmp) in files)
+
     def test_resume_published_deployment_without_upload(self):
         with patch("publish_central.properties", return_value={"mod_version": "1.0"}), \
                 patch("publish_central.recovery_id", return_value=DEPLOYMENT), \

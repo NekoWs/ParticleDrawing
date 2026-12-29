@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
-public final class ParticleDrawingMixinPlugin implements IMixinConfigPlugin {
+public class ParticleDrawingMixinPlugin implements IMixinConfigPlugin {
     static final String IRIS_API = "net/irisshaders/iris/api/v0/IrisApi.class";
     static final String IRIS_FINAL_PASS = "net/irisshaders/iris/pipeline/FinalPassRenderer.class";
 
@@ -24,7 +24,7 @@ public final class ParticleDrawingMixinPlugin implements IMixinConfigPlugin {
             case "work.nekow.particledrawing.mixin.ClientSuggestionProviderMixin",
                  "work.nekow.particledrawing.mixin.CommandSuggestionsMixin" -> InstallationMode.isStandalone();
             case "work.nekow.particledrawing.mixin.BackgroundMouseMixin" ->
-                Boolean.getBoolean("pd.backgroundCapture") && InstallationMode.isStandalone();
+                Boolean.getBoolean("pd.backgroundCapture") || "1".equals(System.getenv("PD_HIDDEN_DESKTOP"));
             default -> true;
         };
     }

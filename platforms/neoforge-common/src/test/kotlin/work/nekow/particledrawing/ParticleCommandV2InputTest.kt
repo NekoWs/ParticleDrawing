@@ -1,5 +1,6 @@
 package work.nekow.particledrawing
 
+import work.nekow.particledrawing.selftest.SuggestionPacket
 import com.mojang.brigadier.exceptions.CommandSyntaxException
 import com.mojang.brigadier.context.StringRange
 import com.mojang.brigadier.suggestion.Suggestion
@@ -281,7 +282,7 @@ class ParticleCommandV2InputTest {
         assertEquals(CommandPreview.Kind.KEYWORD, preview.spans.first().kind)
         val builder = SuggestionsBuilder(head + raw, head.length + raw.indexOf("oops")).suggest("1")
         val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(builder.build(), builder.input.length))
-        val suggestions = packet.toSuggestions()
+        val suggestions = SuggestionPacket.suggestions(packet)
         assertEquals(builder.start, suggestions.range.start)
         assertEquals(head + "radius 1", suggestions.list.single { !CommandPreview.isMarker(it) }.apply(builder.input))
         assertEquals(preview, CommandPreview.decode(suggestions.list.single(CommandPreview::isMarker), builder.input.length))
@@ -347,7 +348,7 @@ class ParticleCommandV2InputTest {
         assertEquals(text.length, preview.usageStart)
 
         val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(Suggestions.empty().join(), text.length))
-        val marker = packet.toSuggestions().list.single(CommandPreview::isMarker)
+        val marker = SuggestionPacket.suggestions(packet).list.single(CommandPreview::isMarker)
         assertEquals(preview, CommandPreview.decode(marker, text.length))
     }
 
@@ -387,7 +388,7 @@ class ParticleCommandV2InputTest {
                 val input = CommandInput(raw, suggesting = true)
                 val preview = input.parsePreview(0) { parse(input) }
                 val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(Suggestions.empty().join(), raw.length))
-                val result = CommandPreview.decode(packet.toSuggestions().list.single(), raw.length)!!
+                val result = CommandPreview.decode(SuggestionPacket.suggestions(packet).list.single(), raw.length)!!
 
                 assertNull(result.errorStart)
                 val argument = if (separator.isEmpty()) "variable" else "value"
@@ -440,7 +441,7 @@ class ParticleCommandV2InputTest {
             val text = head + raw
             val suggestions = input.buildSuggestions(SuggestionsBuilder(text, head.length)).join()
             val packet = ClientboundCommandSuggestionsPacket(1, preview.attach(suggestions, text.length))
-            val result = CommandPreview.decode(packet.toSuggestions().list.single(CommandPreview::isMarker), text.length)!!
+            val result = CommandPreview.decode(SuggestionPacket.suggestions(packet).list.single(CommandPreview::isMarker), text.length)!!
             assertEquals(hint?.let { translation("command.preview.argument.$it").component() }, result.message, raw)
             assertNull(result.errorStart, raw)
             assertEquals(head.length + (start ?: raw.length), result.usageStart, raw)

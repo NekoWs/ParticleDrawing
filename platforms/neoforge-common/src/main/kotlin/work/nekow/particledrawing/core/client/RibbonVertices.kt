@@ -218,8 +218,8 @@ internal class RibbonVertices(val compactScene: Boolean = false) {
     private fun writeVertices(builder: VertexConsumer, first: Int, end: Int) {
         for (vertex in first until end) {
             val i = vertex * STRIDE
-            builder.addVertex(geometry[i], geometry[i + 1], geometry[i + 2])
-                .setUv(geometry[i + 3], geometry[i + 4]).setColor(colors[vertex]).setLight(lights[vertex])
+            builder.particleVertex(geometry[i], geometry[i + 1], geometry[i + 2],
+                geometry[i + 3], geometry[i + 4], colors[vertex], lights[vertex])
         }
     }
 

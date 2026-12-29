@@ -2,7 +2,7 @@ package work.nekow.particledrawing.animation
 
 import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.platform.PlatformCompat
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.world.phys.Vec3

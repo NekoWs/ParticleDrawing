@@ -16,7 +16,7 @@ API = "https://api.modrinth.com/v2"
 PROJECT_ID = "bHnfm1ou"
 PROJECT_URL = f"{API}/project/{PROJECT_ID}"
 VERSION_LIST = f"{PROJECT_URL}/version"
-LOADER_NAMES = {"fabric": "Fabric", "neoforge": "NeoForge"}
+LOADER_NAMES = {"fabric": "Fabric", "neoforge": "NeoForge", "forge": "Forge"}
 
 
 def read_checksums(path):
@@ -54,18 +54,19 @@ def version_type(version):
 def metadata(target, version, changelog):
     loader = target.loader
     minecraft = target.minecraft
+    label = " / ".join(LOADER_NAMES[name] for name in target.supported_loaders)
     return {
         "project_id": PROJECT_ID,
-        "name": f"ParticleDrawing {version} ({LOADER_NAMES[loader]}, Minecraft {minecraft})",
+        "name": f"ParticleDrawing {version} ({label}, Minecraft {minecraft})",
         "version_number": f"{version}+mc{minecraft}-{loader}",
         "version_type": version_type(version),
         "changelog": changelog,
-        "loaders": [loader],
+        "loaders": list(target.supported_loaders),
         "game_versions": [minecraft],
         "dependencies": [{"project_id": "P7dR8mSH", "dependency_type": "required"}]
         if loader == "fabric" else [],
         "featured": True,
-        "file_parts": ["jar"],
+        "file_parts": list(target.runtime_files),
         "primary_file": "jar",
     }
 
@@ -78,13 +79,16 @@ def version_index(body):
 
 
 def version_key(version):
-    return version["version_number"], tuple(version["loaders"]), tuple(version["game_versions"])
+    return version["version_number"], tuple(sorted(version["loaders"])), tuple(version["game_versions"])
 
 
-def upload(path, data, headers):
+def upload(paths, data, headers):
     key = version_key(data)
     number = data["version_number"]
-    form_path = str(path.resolve()).replace("\\", "\\\\").replace('"', '\\"')
+    forms = []
+    for part in data["file_parts"]:
+        path = str(paths[part].resolve()).replace("\\", "\\\\").replace('"', '\\"')
+        forms.extend(["--form", f'{part}=@"{path}";type=application/java-archive'])
     attempted = False
 
     def publish():
@@ -98,7 +102,7 @@ def upload(path, data, headers):
         result = request(
             f"{API}/version", *headers,
             "--form-string", f"data={json.dumps(data)}",
-            "--form", f'jar=@"{form_path}";type=application/java-archive',
+            *forms,
         )
         return json.loads(result)["id"]
 
@@ -116,8 +120,11 @@ def publish_release(tag, assets, loader, sync_readme, token):
     mod = properties(Path("gradle.properties"))
     check_tag(tag, mod)
 
-    loaders = LOADER_NAMES if loader == "all" else (loader,)
-    selected = [target for name in loaders for target in targets(name)]
+    # Some builds serve two loaders. Selecting either must include that file only once.
+    selected = [target for name in LOADER_NAMES for target in targets(name)
+                if loader == "all" or loader in target.supported_loaders]
+    if not selected:
+        raise ValueError(f"No {loader} builds in {tag}")
     checksums = read_checksums(assets / "SHA256SUMS")
     changelog = (assets / "changelog.md").read_bytes().decode("utf-8")
     readme = Path("README.md").read_bytes().decode("utf-8") if sync_readme else None
@@ -133,12 +140,14 @@ def publish_release(tag, assets, loader, sync_readme, token):
         if version_key(data) in existing:
             print(f"Already published: {data['version_number']}", flush=True)
             continue
-        path = assets / f"{target.artifact(mod)}.jar"
-        verify_artifact(path, checksums)
-        pending.append((path, data))
+        paths = {part: assets / (target.artifact(mod) + suffix)
+                 for part, suffix in target.runtime_files.items()}
+        for path in paths.values():
+            verify_artifact(path, checksums)
+        pending.append((paths, data))
 
-    for path, data in pending:
-        version_id = upload(path, data, headers)
+    for paths, data in pending:
+        version_id = upload(paths, data, headers)
         url = f"https://modrinth.com/mod/particledrawing/version/{version_id}"
         print(f"Published {data['version_number']}: {url}", flush=True)
         if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

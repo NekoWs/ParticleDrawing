@@ -25,7 +25,26 @@ class Target:
     @property
     def output(self):
         root = self.project / "build"
-        return root / self.minecraft if self.loader == "fabric" else root
+        return root / self.minecraft if self.loader in ("fabric", "forge") else root
+
+    @property
+    def supported_loaders(self):
+        if self.loader == "forge" and self.minecraft == "1.20.1":
+            return ("forge", "neoforge")
+        return (self.loader,)
+
+    @property
+    def runtime_files(self):
+        files = {"jar": ".jar"}
+        # Kotlin for Forge 4 exports all of kotlin.* from the loader module.
+        if self.loader in ("forge", "neoforge") and self.minecraft in (
+                "1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4"):
+            files["kff"] = "-kff.jar"
+        return files
+
+    @property
+    def release_suffixes(self):
+        return (*self.runtime_files.values(), "-sources.jar")
 
     def artifact(self, mod):
         return f"{mod['mod_id']}-{self.minecraft}-{self.loader}-{mod['mod_version']}"
@@ -35,9 +54,14 @@ def targets(loader):
     if loader == "neoforge":
         descriptors = Path("platforms").glob("neoforge-*/target.properties")
         found = [Target(loader, properties(path)["minecraft_version"], path.parent) for path in descriptors]
-    else:
-        project = Path("platforms/fabric")
+    elif loader in ("fabric", "forge"):
+        project = Path("platforms") / loader
+        # The manual release workflow also reads tags that predate Forge.
+        if loader == "forge" and not project.exists():
+            return []
         found = [Target(loader, path.parent.name, project) for path in project.glob("targets/*/target.properties")]
+    else:
+        raise ValueError(f"Unknown loader {loader}")
     if not found or len(found) != len({target.minecraft for target in found}):
         raise ValueError(f"Missing or duplicate {loader} targets")
     return sorted(found, key=lambda target: tuple(map(int, target.minecraft.split("."))))
@@ -48,7 +72,11 @@ def build_order(loader, mode):
     ordered = targets(loader)[::-1]
     if mode == "full":
         return ordered
-    versions = {ordered[0].minecraft, "1.21.1"}
+    if loader == "forge":
+        # Exercise SimpleChannel, ChannelBuilder, and the non-SRG runtime.
+        return [target for target in ordered if target.minecraft in {"1.20.1", "1.20.2", "1.20.6"}]
+    versions = {ordered[0].minecraft, "1.21.1", "1.20.6"}
+    versions.update({"1.20.2", "1.20.4"} if loader == "neoforge" else {"1.20.1"})
     # Both loaders compile these adapters. A shared pass must work with each API.
     for target in ordered:
         adapter = Path("platforms") / f"neoforge-{target.minecraft}" / "src/main/kotlin"
@@ -78,7 +106,7 @@ def shard_targets(found, shard):
 def build_target(target, mode, mod, artifacts, central, staging_init, shared_tested=False):
     print(f"::group::{target.loader} / Minecraft {target.minecraft}", flush=True)
     try:
-        tasks = ["compileKotlin", "compileJava", "test"] if mode == "quick" else ["build"]
+        tasks = ["compileKotlin", "compileJava", "test"] if mode == "quick" and target.loader != "forge" else ["build"]
         if shared_tested and mode == "full" and target.loader == "neoforge":
             # The prerequisite job already ran the core suite. Keep platform tests
             # on every baseline and any target with its own tests.
@@ -100,7 +128,7 @@ def build_target(target, mode, mod, artifacts, central, staging_init, shared_tes
             print(f"::error::{target.loader} / Minecraft {target.minecraft}: server self-test failed ({result}).")
             return result
         name = target.artifact(mod)
-        for suffix in (".jar", "-sources.jar"):
+        for suffix in target.release_suffixes:
             jar = target.output / "libs" / (name + suffix)
             if not jar.is_file() or jar.stat().st_size == 0:
                 raise ValueError(f"Missing build artifact {jar}")
@@ -112,7 +140,7 @@ def build_target(target, mode, mod, artifacts, central, staging_init, shared_tes
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("loader", choices=("neoforge", "fabric"))
+    parser.add_argument("loader", choices=("neoforge", "fabric", "forge"))
     parser.add_argument("mode", choices=("quick", "full"))
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--central", type=Path)

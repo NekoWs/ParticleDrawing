@@ -215,8 +215,8 @@ internal object ParticleModelRenderer {
     ) {
         if (!ParticleGeometryBudget.reserve(model.faces.size + model.patches.size)) return
         for (patch in model.patches) for ((point, u, v) in patch.vertices) {
-            consumer.addVertex(position.x + point.x.toFloat(), position.y + point.y.toFloat(), position.z + point.z.toFloat())
-                .setUv(u0 + (u1 - u0) * u, v1 + (v0 - v1) * v).setColor(color).setLight(light)
+            consumer.particleVertex(position.x + point.x.toFloat(), position.y + point.y.toFloat(), position.z + point.z.toFloat(),
+                u0 + (u1 - u0) * u, v1 + (v0 - v1) * v, color, light)
         }
         for (face in model.faces) {
             val (a, b, c) = face.triangle
@@ -230,9 +230,8 @@ internal object ParticleModelRenderer {
 
             fun vertex(point: Vec3, uv: ParticleMeshUv) {
                 rotation.transform(scratch.set((point.x * width).toFloat(), (point.y * height).toFloat(), (point.z * height).toFloat()))
-                consumer.addVertex(position.x + scratch.x, position.y + scratch.y, position.z + scratch.z)
-                    .setUv(u0 + (u1 - u0) * uv.u.toFloat(), v0 + (v1 - v0) * uv.v.toFloat())
-                    .setColor(shaded).setLight(light)
+                consumer.particleVertex(position.x + scratch.x, position.y + scratch.y, position.z + scratch.z,
+                    u0 + (u1 - u0) * uv.u.toFloat(), v0 + (v1 - v0) * uv.v.toFloat(), shaded, light)
             }
 
             // 粒子通道使用四边形，重复末顶点提交一个退化的第二三角。

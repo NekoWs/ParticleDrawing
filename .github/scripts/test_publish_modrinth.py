@@ -30,7 +30,7 @@ class PublishModrinthTest(unittest.TestCase):
         )
         (self.assets / "changelog.md").write_bytes(b"Changed particles.\n")
         mod_properties = patch.object(modrinth, "properties", return_value=self.mod)
-        targets = patch.object(modrinth, "targets", side_effect=lambda loader: [getattr(self, loader)])
+        targets = patch.object(modrinth, "targets", side_effect=lambda loader: [getattr(self, loader)] if hasattr(self, loader) else [])
         summary = patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""})
         for mocked in (mod_properties, targets, summary):
             mocked.start()
@@ -61,6 +61,42 @@ class PublishModrinthTest(unittest.TestCase):
         self.assertEqual(read.call_args.args[0], modrinth.PROJECT_URL)
         self.assertIn("PATCH", read.call_args.args)
         self.assertEqual(json.loads(read.call_args.args[-1])["body"], Path("README.md").read_bytes().decode("utf-8"))
+
+    def test_shared_1201_jar_is_published_once_and_loader_order_is_irrelevant(self):
+        self.forge = Target("forge", "1.20.1", Path("platforms/forge"))
+        jar = self.assets / f"{self.forge.artifact(self.mod)}.jar"
+        jar.write_bytes(self.fabric_jar.read_bytes())
+        kff = self.assets / f"{self.forge.artifact(self.mod)}-kff.jar"
+        kff.write_bytes(b"external Kotlin")
+        with (self.assets / "SHA256SUMS").open("a", encoding="utf-8") as output:
+            for path in (jar, kff):
+                output.write(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+        existing = [dict(modrinth.metadata(t, self.mod["mod_version"], ""), id=t.loader)
+                    for t in (self.fabric, self.neoforge)]
+        with (patch.object(modrinth, "retry_request", return_value=json.dumps(existing)),
+              patch.object(modrinth, "request", return_value='{"id":"shared"}') as post):
+            self.publish_release()
+        post.assert_called_once()
+        args = post.call_args.args
+        data = json.loads(args[args.index("--form-string") + 1].removeprefix("data="))
+        self.assertEqual(data["loaders"], ["forge", "neoforge"])
+        self.assertEqual(data["dependencies"], [])
+        self.assertEqual(data["game_versions"], ["1.20.1"])
+        self.assertEqual(data["file_parts"], ["jar", "kff"])
+        self.assertEqual(data["primary_file"], "jar")
+        self.assertIn(jar.name, args[args.index("--form") + 1])
+        self.assertIn(kff.name, args[args.index("--form") + 3])
+        kff.write_bytes(b"damaged")
+        with (patch.object(modrinth, "retry_request", return_value=json.dumps(existing)),
+              patch.object(modrinth, "request") as no_post, self.assertRaises(ValueError)):
+            self.publish_release("neoforge")
+        no_post.assert_not_called()
+        existing.append(dict(data, id="shared", loaders=["neoforge", "forge"]))
+        with (patch.object(modrinth, "retry_request", return_value=json.dumps(existing)),
+              patch.object(modrinth, "request") as post):
+            self.publish_release("neoforge")
+            self.publish_release("forge")
+        post.assert_not_called()
 
     def test_invalid_hash_stops_before_first_upload(self):
         self.neoforge_jar.write_bytes(b"wrong contents")

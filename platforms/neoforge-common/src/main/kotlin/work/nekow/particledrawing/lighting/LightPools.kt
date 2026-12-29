@@ -175,7 +175,7 @@ internal object LightPools {
             val x = (positions[i] - camera.x).toFloat()
             val y = (positions[i + 1] - camera.y).toFloat()
             val z = (positions[i + 2] - camera.z).toFloat()
-            vertices.addVertex(pose, x, y, z).setColor(colors[v])
+            vertices.lightVertex(pose, x, y, z, colors[v])
             i += 3
             v++
         }

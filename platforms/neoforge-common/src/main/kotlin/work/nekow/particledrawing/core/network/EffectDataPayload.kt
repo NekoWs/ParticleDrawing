@@ -1,8 +1,6 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
-import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.minecraft.resources.Identifier
 
 /**
@@ -19,9 +17,7 @@ data class EffectDataPayload(
         const val MAX_BYTES: Int = 64 * 1024 * 1024
 
         @JvmField
-        val TYPE = CustomPacketPayload.Type<EffectDataPayload>(
-            Identifier.fromNamespaceAndPath("particledrawing", "effect_data")
-        )
+        val TYPE = payloadType<EffectDataPayload>("effect_data")
 
         @JvmField
         val STREAM_CODEC: StreamCodec<FriendlyByteBuf, EffectDataPayload> =
@@ -36,5 +32,5 @@ data class EffectDataPayload(
             }
     }
 
-    override fun type(): CustomPacketPayload.Type<out CustomPacketPayload> = TYPE
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
 }

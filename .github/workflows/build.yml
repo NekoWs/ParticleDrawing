@@ -41,7 +41,7 @@ jobs:
     needs: shared-test
     if: needs.shared-test.outputs.build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +63,7 @@ jobs:
     needs: shared-test
     if: needs.shared-test.outputs.build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,6 +75,28 @@ jobs:
           cache-read-only: true
       - name: Compile and test Fabric baselines
         run: python3 -B .github/scripts/ci_platforms.py fabric quick
+      - uses: actions/cache/save@v4
+        if: github.event_name == 'push' && steps.gradle.outputs.loader-cache-hit != 'true'
+        with:
+          path: ${{ steps.gradle.outputs.loader-cache-paths }}
+          key: ${{ steps.gradle.outputs.loader-cache-key }}
+
+  build-forge:
+    needs: shared-test
+    if: needs.shared-test.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-gradle
+        id: gradle
+        with:
+          loader: forge
+          cache-read-only: true
+      - name: Compile and test Forge baselines
+        run: python3 -B .github/scripts/ci_platforms.py forge quick
       - uses: actions/cache/save@v4
         if: github.event_name == 'push' && steps.gradle.outputs.loader-cache-hit != 'true'
         with:

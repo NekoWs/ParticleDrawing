@@ -2,7 +2,7 @@ package work.nekow.particledrawing
 
 import io.netty.buffer.Unpooled
 import net.minecraft.network.FriendlyByteBuf
-import net.minecraft.network.codec.StreamCodec
+import work.nekow.particledrawing.core.network.StreamCodec
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.ParticleMorphSlot
 import work.nekow.particledrawing.animation.morph.MorphSpec
@@ -135,6 +135,28 @@ class AnimationProgramInstructionTest {
             }
             assertEquals(starts, times)
         }
+    }
+
+    @Test
+    fun `分包可独立重复迭代且取首包时不读取下一包`() {
+        val limit = AnimationProgramCodecs.MAX_INSTRUCTIONS_PER_PAYLOAD
+        var reads = 0
+        val input = object : AbstractList<AnimInstruction>() {
+            override val size = limit * 2
+            override fun get(index: Int): AnimInstruction {
+                reads++
+                return AnimInstruction.StopContinuous(index)
+            }
+        }
+        val chunks = AnimationProgramCodecs.instructionChunks(input)
+        val cursor = chunks.iterator()
+        assertEquals(0, reads)
+        assertEquals(limit, cursor.next().size)
+        assertEquals(limit, reads)
+        assertEquals(listOf(limit, limit), chunks.map { it.size }.toList())
+        assertEquals(limit, cursor.next().first().startMs)
+        assertFailsWith<NoSuchElementException> { cursor.next() }
+        assertTrue(AnimationProgramCodecs.instructionChunks(emptyList()).none())
     }
 
     @Test

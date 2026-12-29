@@ -4,7 +4,7 @@
 
 ## 从空目录建包
 
-本例提供两个手动入口。启动函数在执行点上方绘制一个青色圆环，持续 80 游戏刻。同名重播会替换旧环。停止函数可提前删除它。所有目标共用函数内容，按游戏版本设置 `pack.mcmeta`。
+本例提供两个手动入口。启动函数在执行点上方绘制一个青色圆环，持续 80 游戏刻。同名重播会替换旧环。停止函数可提前删除它。按游戏版本选择函数目录、返回值写法和 `pack.mcmeta`。
 
 ```text
 pd_demo/
@@ -17,7 +17,9 @@ pd_demo/
                 └── stop.mcfunction
 ```
 
-将 `pd_demo` 文件夹放进世界的 `datapacks/`。单人存档通常在 `saves/<世界名>/datapacks/`，独立服务器使用其 `level-name` 对应的世界目录。打包成 ZIP 时让 `pack.mcmeta` 和 `data/` 直接位于压缩包根目录。使用单数目录 `function`，文件保存为 UTF-8。
+将 `pd_demo` 文件夹放进世界的 `datapacks/`。单人存档通常在 `saves/<世界名>/datapacks/`，独立服务器使用其 `level-name` 对应的世界目录。打包成 ZIP 时让 `pack.mcmeta` 和 `data/` 直接位于压缩包根目录。文件保存为 UTF-8。
+
+**Minecraft 1.20 至 1.20.6** 使用复数目录 `functions/` 和 `tags/functions/`。例如启动文件应放在 `data/pd_demo/functions/ring/start.mcfunction`，加载标签放在 `data/minecraft/tags/functions/load.json`。下文的目录示例采用 1.21 起的单数写法，函数 ID 保持不变。
 
 **Minecraft 26.4 的 `pack.mcmeta`**
 
@@ -37,7 +39,7 @@ pd_demo/
 {"pack":{"description":"ParticleDrawing ring","min_format":[107,1],"max_format":[107,1]}}
 ```
 
-**Minecraft 1.21 至 1.21.8 的 `pack.mcmeta`**
+**Minecraft 1.20 至 1.21.8 的 `pack.mcmeta`**
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","pack_format":48}}
@@ -47,6 +49,10 @@ pd_demo/
 
 | Minecraft | 数据包格式 | 资源包格式 |
 | --- | --- | --- |
+| 1.20、1.20.1 | `15` | `15` |
+| 1.20.2 | `18` | `18` |
+| 1.20.3、1.20.4 | `26` | `22` |
+| 1.20.5、1.20.6 | `41` | `32` |
 | 1.21、1.21.1 | `48` | `34` |
 | 1.21.2、1.21.3 | `57` | `42` |
 | 1.21.4 | `61` | `46` |
@@ -57,7 +63,7 @@ pd_demo/
 | 1.21.11 | `[94,1]` | `[75,0]` |
 | 26.4 | `[129,0]` | `[104,0]` |
 
-格式依据 [Minecraft 26.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)、[Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
+1.20 系列的两个编号取自对应游戏 JAR 的 `version.json` 中的 `pack_version.data` 与 `pack_version.resource`。后续格式依据 [Minecraft 26.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)、[Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
 
 **`data/pd_demo/function/ring/start.mcfunction`**
 
@@ -71,7 +77,11 @@ return run pdraw particle draw circle as pd_demo:ring at ~ ~1 ~ radius 1.5 count
 return run pdraw particle delete group pd_demo:ring
 ```
 
-函数内的命令省略开头的 `/`。长命令可用行末的反斜杠 `\` 续行。注释另起一行并以 `#` 开头。`return run` 结束函数并把该命令的返回值交给调用者。
+函数内省略开头的 `/`，注释另起一行并以 `#` 开头。按版本选择写法。
+
+- **1.20 至 1.20.2** 去掉上面两行开头的 `return run `，直接以 `pdraw` 开头。需要记录粒子数量时，在函数内直接对 `pdraw` 使用 `execute store result`，见下例。
+- 从 [1.20.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-2) 起可用行末反斜杠 `\` 续行和函数宏。1.20、1.20.1 的每条命令要写在一行内。
+- 从 [1.20.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-3) 起使用上面的 `return run`，结束函数并把命令结果交给调用者。
 
 ## 加载和验收
 
@@ -85,12 +95,19 @@ return run pdraw particle delete group pd_demo:ring
 /function pd_demo:ring/stop
 ```
 
-`/datapack list enabled` 应包含该包。启动函数应返回 32，圆环在执行点上方一格出现。停止函数应返回 1，并移除圆环和组名。重复执行停止函数时，组已经不存在，命令返回 0。需要可重复执行的清空入口时，可对专属前缀使用通配模式并按匹配数量处理返回值。改完文件后执行 `/reload`。函数识别失败时，查看 `logs/latest.log` 中的函数 ID、行号及命令错误。
+`/datapack list enabled` 应包含该包。启动后，执行点上方一格应出现由 32 颗粒子组成的圆环。在 80 刻内执行停止函数，圆环和组名应立即移除。两条 `pdraw` 命令的结果分别为 32 和 1。组不存在时再次删除会返回 0。需要可重复执行的清空入口时，可对专属前缀使用通配模式并按匹配数量处理返回值。改完文件后执行 `/reload`。函数识别失败时，查看 `logs/latest.log` 中的函数 ID、行号及命令错误。
 
-验证语法、容量和采样时，直接执行 `pdraw particle draw … dryrun`，省略函数里的 `return run`。校验成功返回 1 并回显预计数量。用记分板读取实际启动函数的返回值。
+验证语法、容量和采样时，直接执行 `pdraw particle draw … dryrun`，省略函数里的 `return run`。校验成功返回 1 并回显预计数量。要把实际粒子数记入记分板，先创建目标 `/scoreboard objectives add pd_demo_test dummy`。
+
+**1.20 至 1.20.2** 将启动函数内容换成下面一行，执行 `/function pd_demo:ring/start` 后用 `/scoreboard players get #ring pd_demo_test` 读取结果。
+
+```mcfunction
+execute store result score #ring pd_demo_test run pdraw particle draw circle as pd_demo:ring at ~ ~1 ~ radius 1.5 count 32 look color aqua style soft_dot size 0.12 life 80
+```
+
+**1.20.3 及以上** 保留启动函数里的 `return run`，在聊天栏执行下面两行。
 
 ```text
-/scoreboard objectives add pd_demo_test dummy
 /execute store result score #ring pd_demo_test run function pd_demo:ring/start
 /scoreboard players get #ring pd_demo_test
 ```
@@ -107,7 +124,7 @@ return run pdraw particle delete group pd_demo:ring
 /pdraw particle emitter debug_example with variable gain 1 with state gain 0 dryrun
 ```
 
-从聊天栏可用 `/execute store result score #effect <目标> run function <函数 ID>` 读取结果。函数内用 `return run` 传递底层结果。通配操作零匹配也会返回 `0`，有无错误可结合日志和命令回显区分。
+1.20.3 起，从聊天栏可用 `/execute store result score #effect <目标> run function <函数 ID>` 读取结果。函数内用 `return run` 传递底层结果。通配操作零匹配也会返回 `0`，有无错误可结合日志和命令回显区分。
 
 ## 执行上下文
 
@@ -124,8 +141,8 @@ return run pdraw particle delete group pd_demo:ring
 ## 复用与管理
 
 - 多步效果可拆成 `start`、`stop` 和子函数。函数 ID 使用 `命名空间:路径`，粒子组、发射器和模板分别使用带项目专属前缀的运行时名称。命名对象按维度查找，同维度用同一个名字重播会覆盖。需要同维度并发时，为命名对象分配不同的名称，或用无 `as` 的匿名组做一次性绘制。
-- 在 `.mcfunction` 中用行末的空格和反斜杠 `\` 续写长命令。把中间量放进 `let { … }`，把出生和逐刻共用的公式放进 `both { … }`，每行写一项赋值。块内可用 `/* … */` 注释。 [发射器赋值块](particle-commands.md#用赋值块组织公式)
-- 多个发射器共用几何或寿命包络时，把声明提取成带 `param` 的发射器模板，并在各实例的 `use` 中填写 `arg`。跨原版命令与模组命令传参时，可以使用 Minecraft 的函数宏 `$` 行和 `$(参数)`。 [发射器模板](particle-commands.md#带参数的模板)
+- 1.20.2 起，在 `.mcfunction` 中用行末的空格和反斜杠 `\` 续写长命令。把中间量放进 `let { … }`，把出生和逐刻共用的公式放进 `both { … }`，每行写一项赋值。块内可用 `/* … */` 注释。 [发射器赋值块](particle-commands.md#用赋值块组织公式)
+- 多个发射器共用几何或寿命包络时，把声明提取成带 `param` 的发射器模板，并在各实例的 `use` 中填写 `arg`。跨原版命令与模组命令传参时，1.20.2 起可以使用 Minecraft 的函数宏 `$` 行和 `$(参数)`。 [发射器模板](particle-commands.md#带参数的模板)
 - 要在加载时登记模板，把初始化函数注册到 `data/minecraft/tags/function/load.json`，内容形如 `{"values":["pd_demo:setup"]}`。加载函数在服务器启动和 `/reload` 时运行。需要多维度各自使用的模板，在初始化时分别 `execute in`，或在该维度的启动函数先登记。
 - 要在实体放置方块时触发函数，注册到 `data/particledrawing/tags/function/block_place.json`。执行位置是放置格中心。 [放置函数](atomic-runtime.md#45-事件与守卫)
 - `data/minecraft/tags/function/tick.json` 可以登记逐刻扫描或控制函数。每刻重放完整声明会不断替换同名效果，持续效果可用一次 `start`、实体绑定或游戏事件驱动。计划调用可用 `schedule clear <函数 ID>` 撤销。
