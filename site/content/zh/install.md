@@ -6,10 +6,18 @@
 
 | Minecraft | Java | 加载器 |
 | --- | --- | --- |
+| 1.20 | 17 | Forge 或 Fabric |
+| 1.20.1 至 1.20.4 | 17 | Forge、NeoForge 或 Fabric |
+| 1.20.5 | 21 | NeoForge 或 Fabric |
+| 1.20.6 | 21 | Forge、NeoForge 或 Fabric |
 | 1.21 至 1.21.11 | 21 | NeoForge 或 Fabric |
 | 26.2、26.3、26.4 | 25 | NeoForge 或 Fabric |
 
 从 [Modrinth 版本列表](https://modrinth.com/mod/particledrawing/versions) 按游戏版本和加载器筛选。也可打开 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases) 的附件，选择名称含游戏版本和加载器的主 JAR。跳过以 `-sources.jar` 结尾的源码包。
+
+1.20.1 的 Forge 和 NeoForge 共用文件名含 `-forge-` 的主包。1.20.2 起请按加载器分别选包。
+
+1.20 至 1.20.4 的 Forge、NeoForge 主包自带 Kotlin。如果实例装有 Kotlin for Forge 4，请使用 4.10.0 或更新的 4.x，并用 `-kff.jar` 替换主包。每个实例只保留一个 PD 文件。
 
 ## 装入实例
 

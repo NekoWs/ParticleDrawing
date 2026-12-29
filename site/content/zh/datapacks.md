@@ -4,7 +4,7 @@
 
 ## 创建文件和目录
 
-在世界的 `datapacks/` 新建 `pd_demo/`。单人世界通常在 `saves/<存档名>/`，专用服务器使用 `server.properties` 中 `level-name` 对应的世界目录。用 UTF-8 保存，确认目录名是单数 `function`。
+在世界的 `datapacks/` 新建 `pd_demo/`。单人世界通常在 `saves/<存档名>/`，专用服务器使用 `server.properties` 中 `level-name` 对应的世界目录。用 UTF-8 保存。1.20 系列用复数目录 `functions`，从 1.21 起用下图的单数 `function`。
 
 ```text
 pd_demo/
@@ -19,7 +19,7 @@ pd_demo/
 
 ## 按游戏版本填写 pack.mcmeta
 
-以下是 Minecraft 26.3 的完整文件。1.21.9 及更新版本，把两个数组都替换为表里的目标值。1.21 到 1.21.8 将两个数组字段改成一个整数 `"pack_format"` 字段。
+以下是 Minecraft 26.3 的完整文件。1.21.9 及更新版本，把两个数组都替换为表里的目标值。1.20 到 1.21.8 将两个数组字段改成一个整数 `"pack_format"` 字段。
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","min_format":[121,0],"max_format":[121,0]}}
@@ -33,7 +33,7 @@ pd_demo/
 
 ## 写播放和清理函数
 
-将第一段保存到 `start.mcfunction`，第二段保存到 `stop.mcfunction`。函数内省略开头的斜杠。`return run` 将命令结果返回给调用者。
+将第一段保存到 `start.mcfunction`，第二段保存到 `stop.mcfunction`。函数内省略开头的斜杠。1.20 至 1.20.2 删去每行开头的 `return run `，直接从 `pdraw` 开始。1.20.3 起可用 `return run` 将命令结果返回给调用者。
 
 ```mcfunction
 return run pdraw particle draw circle as pd_demo:ring at ~ ~1 ~ radius 1.5 count 32 look color aqua style soft_dot size 0.12 glow normal life 80

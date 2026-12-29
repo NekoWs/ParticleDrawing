@@ -4,7 +4,7 @@ Turn a ring into a repeatable effect. The pack has two functions, one to play th
 
 ## Create the files and folders
 
-Create `pd_demo/` in the world's `datapacks/` folder. Single-player worlds are usually under `saves/<world>/`. On a dedicated server, look in the world folder named by `level-name` in `server.properties`. Save the files as UTF-8 and use the singular folder name `function`.
+Create `pd_demo/` in the world's `datapacks/` folder. Single-player worlds are usually under `saves/<world>/`. On a dedicated server, look in the world folder named by `level-name` in `server.properties`. Save the files as UTF-8. Use the plural folder name `functions` on 1.20.x. The layout below uses `function` for 1.21 and later.
 
 ```text
 pd_demo/
@@ -19,7 +19,7 @@ pd_demo/
 
 ## Match pack.mcmeta to Minecraft
 
-Here is the complete file for Minecraft 26.3. For 1.21.9 and later, set both arrays to the value for your version. For 1.21 through 1.21.8, replace both array fields with a single integer `"pack_format"` field.
+Here is the complete file for Minecraft 26.3. For 1.21.9 and later, set both arrays to the value for your version. For 1.20 through 1.21.8, replace both array fields with a single integer `"pack_format"` field.
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","min_format":[121,0],"max_format":[121,0]}}
@@ -33,7 +33,7 @@ For multiplayer, install a ParticleDrawing build for your Minecraft version on b
 
 ## Write the play and cleanup functions
 
-Save the first block to `start.mcfunction` and the second to `stop.mcfunction`. Function commands omit the leading slash. `return run` passes the command result back to the caller.
+Save the first block to `start.mcfunction` and the second to `stop.mcfunction`. Function commands omit the leading slash. On 1.20 through 1.20.2, remove `return run ` at the start of each line so it begins with `pdraw`. From 1.20.3 onward, `return run` passes the result to the caller.
 
 ```mcfunction
 return run pdraw particle draw circle as pd_demo:ring at ~ ~1 ~ radius 1.5 count 32 look color aqua style soft_dot size 0.12 glow normal life 80

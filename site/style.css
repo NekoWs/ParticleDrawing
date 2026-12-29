@@ -390,7 +390,8 @@ footer .brand { color: #ecebf2; font-size: 20px; }
   .actions { gap: 13px; margin-top: 30px; }
   .button { min-height: 50px; padding: 0 18px; font-size: 17px; gap: 9px; }
   .button svg { width: 17px; height: 17px; }
-  .loaders { margin-top: 32px; font-size: 16px; }
+  .loaders { margin-top: 32px; gap: 12px; font-size: 16px; }
+  .loaders span + span::before { margin-right: 5px; }
   .motion { width: 34px; height: 34px; bottom: 10px; }
   h2 { gap: 14px; margin-bottom: 32px; }
   h2::before, h2::after { width: 42px; }
@@ -412,6 +413,9 @@ footer .brand { color: #ecebf2; font-size: 20px; }
   .install p { text-align: left; }
 }
 @media (max-width: 410px) {
+  .loaders { gap: 8px; font-size: 14px; }
+  .loaders span { gap: 4px; }
+  .loaders span + span::before { margin-right: 2px; }
   .utilities a { display: none; }
   .button { font-size: 16px; padding: 0 12px; gap: 7px; }
   .shapes button { padding: 11px 7px; font-size: 15px; }

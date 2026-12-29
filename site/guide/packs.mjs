@@ -4,6 +4,10 @@ import assert from 'node:assert/strict'
 
 // One entry per pack format, shared by the version tables and ZIP metadata.
 const formats = [
+  [['1.20', '1.20.1'], 15],
+  [['1.20.2'], 18],
+  [['1.20.3', '1.20.4'], 26],
+  [['1.20.5', '1.20.6'], 41],
   [['1.21', '1.21.1'], 48],
   [['1.21.2', '1.21.3'], 57],
   [['1.21.4'], 61],
@@ -34,7 +38,6 @@ export function packTable(lang) {
 export function writePacks(examples) {
   const functions = examples.filter(([kind]) => kind === 'mcfunction')
   assert.equal(functions.length, 2, 'Expected start and stop functions in datapacks.md')
-  const dir = 'data/pd_demo/function/ring/'
   mkdirSync('build/docs/packs')
   for (const [[version], format] of formats) {
     const pack = {
@@ -44,10 +47,17 @@ export function writePacks(examples) {
     if (version === '26.3') {
       assert.deepEqual(JSON.parse(examples.find(([kind]) => kind === 'json')[1]), { pack })
     }
+    const dir = version.startsWith('1.20') ? 'data/pd_demo/functions/ring/' : 'data/pd_demo/function/ring/'
+    const command = index => {
+      const text = functions[index][1]
+      if (format !== 15 && format !== 18) return text
+      assert.match(text, /^return run pdraw /)
+      return text.slice('return run '.length)
+    }
     const bytes = zipSync({
       'pack.mcmeta': strToU8(JSON.stringify({ pack }) + '\n'),
-      [dir + 'start.mcfunction']: strToU8(functions[0][1] + '\n'),
-      [dir + 'stop.mcfunction']: strToU8(functions[1][1] + '\n'),
+      [dir + 'start.mcfunction']: strToU8(command(0) + '\n'),
+      [dir + 'stop.mcfunction']: strToU8(command(1) + '\n'),
     }, { mtime: new Date(2020, 0, 1) })
     writeFileSync('build/docs/packs/' + filename(version), bytes)
   }

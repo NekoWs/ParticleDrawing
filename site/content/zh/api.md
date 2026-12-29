@@ -27,7 +27,7 @@ ordering = "AFTER"
 side = "BOTH"
 ```
 
-Fabric 将对应的 JAR 放进 `libs/`。Loom 的 1.21 系列使用 `modImplementation(files("libs/<Fabric JAR>"))`，26.x 使用 `implementation(files("libs/<Fabric JAR>"))`。在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。
+Fabric 将对应的 JAR 放进 `libs/`。Loom 的 1.20 和 1.21 系列使用 `modImplementation(files("libs/<Fabric JAR>"))`，26.x 使用 `implementation(files("libs/<Fabric JAR>"))`。在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。
 
 ## Kotlin 画圆
 
@@ -103,4 +103,4 @@ val rain = base.copy(
 
 ## 内嵌库模式
 
-NeoForge Jar-in-Jar 或 Fabric Loom `include` 加载内嵌构建时自动进入库模式。粒子 API、网络、渲染和运行时事件仍可用。聊天命令、客户端命令补全、动画目录自动同步和区块放置函数标签由独立加载的构建提供。服务端 API 播放仍按需发送动画数据。继续查看[粒子与组](groups.md)和[代码动画](effects.md)。
+Forge、NeoForge Jar-in-Jar 或 Fabric Loom `include` 加载内嵌构建时自动进入库模式。粒子 API、网络、渲染和运行时事件仍可用。聊天命令、客户端命令补全、动画目录自动同步和区块放置函数标签由独立加载的构建提供。服务端 API 播放仍按需发送动画数据。继续查看[粒子与组](groups.md)和[代码动画](effects.md)。

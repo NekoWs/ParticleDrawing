@@ -6,10 +6,18 @@ Match the Minecraft Java Edition version and loader shown in your launcher insta
 
 | Minecraft | Java | Loader |
 | --- | --- | --- |
+| 1.20 | 17 | Forge or Fabric |
+| 1.20.1 through 1.20.4 | 17 | Forge, NeoForge or Fabric |
+| 1.20.5 | 21 | NeoForge or Fabric |
+| 1.20.6 | 21 | Forge, NeoForge or Fabric |
 | 1.21 through 1.21.11 | 21 | NeoForge or Fabric |
 | 26.2, 26.3, 26.4 | 25 | NeoForge or Fabric |
 
 Filter [Modrinth versions](https://modrinth.com/mod/particledrawing/versions) by game version and loader. On [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases), choose the main JAR with both in its name. Skip files ending in `-sources.jar`. Those contain source code.
+
+For 1.20.1, Forge and NeoForge share the JAR with `-forge-` in its name. From 1.20.2 onward, use a separate build for each loader.
+
+The Forge and NeoForge builds for 1.20 through 1.20.4 bundle Kotlin. If you use Kotlin for Forge 4, choose version 4.10.0 or a later 4.x release and replace the main JAR with the `-kff.jar` variant. Keep one PD file per instance.
 
 ## Install in your instance
 

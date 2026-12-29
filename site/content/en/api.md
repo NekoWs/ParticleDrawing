@@ -27,7 +27,7 @@ ordering = "AFTER"
 side = "BOTH"
 ```
 
-On Fabric, place the matching JAR in `libs/`. Use `modImplementation(files("libs/<Fabric JAR>"))` with Loom on 1.21, or `implementation(files("libs/<Fabric JAR>"))` on 26.x. Add `"particledrawing": "*"` to `depends` in `fabric.mod.json`.
+On Fabric, place the matching JAR in `libs/`. Use `modImplementation(files("libs/<Fabric JAR>"))` with Loom on 1.20.x and 1.21.x, or `implementation(files("libs/<Fabric JAR>"))` on 26.x. Add `"particledrawing": "*"` to `depends` in `fabric.mod.json`.
 
 ## Draw a ring in Kotlin
 
@@ -103,4 +103,4 @@ For a vertical rain texture, use `ParticleVisual().velocityStretch(VelocityStret
 
 ## Embedded library mode
 
-NeoForge Jar-in-Jar and Fabric Loom `include` automatically use library mode for embedded builds. The particle API, networking, rendering, and runtime events are available. A standalone installation supplies chat commands, client command completion, automatic animation directory sync, and the block placement function tag. Server API playback sends animation data on demand. Continue with [particles and groups](groups.md) and [animation in code](effects.md).
+Forge and NeoForge Jar-in-Jar and Fabric Loom `include` automatically use library mode for embedded builds. The particle API, networking, rendering, and runtime events are available. A standalone installation supplies chat commands, client command completion, automatic animation directory sync, and the block placement function tag. Server API playback sends animation data on demand. Continue with [particles and groups](groups.md) and [animation in code](effects.md).
