@@ -143,7 +143,7 @@ class ParticleVisual {
             field = value
         }
 
-    /** 逐像素深度淡出与场景折射。 */
+    /** 逐像素深度淡出、场景折射与泛光。 */
     var sceneMaterial: ParticleSceneMaterial = ParticleSceneMaterial.NONE
 
     /** 拖尾历史长度（刻），0 关闭。 */

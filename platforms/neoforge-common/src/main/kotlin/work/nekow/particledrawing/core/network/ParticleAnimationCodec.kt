@@ -35,7 +35,7 @@ import work.nekow.particledrawing.platform.toCore
  */
 internal object ParticleAnimationCodec {
 
-    const val VERSION = 15
+    const val VERSION = 16
     private const val ALIGN_VELOCITY = 1
     private const val VELOCITY_AXIS_Y = 2
 

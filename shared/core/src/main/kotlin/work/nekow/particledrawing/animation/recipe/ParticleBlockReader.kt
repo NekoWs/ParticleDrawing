@@ -174,6 +174,27 @@ internal open class ParticleBlockReader(
         throw ParseFailure("$label: $message (character " + (cursor + 1) + ")", offset)
 
     companion object {
+        /** Run the same grammar up to the cursor for both compose and emitter blocks. */
+        fun complete(
+            text: String, parse: ((Int, Collection<String>) -> Unit) -> Unit,
+        ): Pair<Int, List<String>>? {
+            var result: Pair<Int, List<String>>? = null
+            try {
+                parse { from, candidates ->
+                    val prefix = text.substring(from)
+                    val previous = text.getOrNull(from - 1)
+                    if (previous != null && (previous.isWhitespace() || previous in "{;") &&
+                        prefix.all { it.isLetterOrDigit() || it == '_' }) {
+                        val options = candidates.filter { it.startsWith(prefix, ignoreCase = true) && it != prefix }
+                        if (options.isNotEmpty()) result = from to options
+                    }
+                }
+            } catch (_: IllegalArgumentException) {
+                // The cursor can be at a missing or partially typed keyword.
+            }
+            return result
+        }
+
         private const val SYMBOLS = "{}()=,"
         private val drawToken = Regex("""/\*[\s\S]*?(?:\*/|$)|//[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|$)|[A-Za-z_]\w*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\S""")
 

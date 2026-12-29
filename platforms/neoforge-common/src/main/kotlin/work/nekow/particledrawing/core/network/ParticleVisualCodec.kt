@@ -1,6 +1,8 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
+import work.nekow.particledrawing.i18n.LocalizedArgumentException
+import work.nekow.particledrawing.api.ParticleBloomMode
 import work.nekow.particledrawing.api.ParticleUvGrid
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.api.VelocityStretch
@@ -292,10 +294,13 @@ internal object ParticleVisualCodec {
         buf.writeFloat(material.dispersion)
         buf.writeFloat(material.refractionTint)
         buf.writeFloat(material.emission)
+        buf.writeByte(material.bloom.ordinal)
     }
 
     internal fun readSceneMaterial(buf: FriendlyByteBuf) = ParticleSceneMaterial(
         buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat(),
+        ParticleBloomMode.entries.getOrNull(buf.readUnsignedByte().toInt())
+            ?: throw LocalizedArgumentException(translation("error.visual.bloom")),
     )
 
 }

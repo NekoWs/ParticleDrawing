@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.command
 
 import net.minecraft.network.chat.Component
+import work.nekow.particledrawing.api.ParticleBloomMode
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.translation
 
@@ -13,6 +14,7 @@ internal object CommandTooltips {
         dot line beam circle disc triangle hexagram rect sphere cuboid curve text image mesh formula
         as at group_pivot from to radius width height depth count density spacing size facing also
         look color expr gradient glow additive billboard style light light_intensity light_falloff
+        emission bloom
         life rate interval max stagger enter dryrun then ease ticks duration
         sample adaptive live max_gap limit let spawn move both update set orbit kill window until for all param arg
         with without variable state select change environment probe on follow
@@ -29,6 +31,11 @@ internal object CommandTooltips {
             else -> translation("command.suggest.keyword", word).component()
         }
     }
+
+    /** “custom” 也可指运行时自定义事件。仅在外观参数中解释泛光方式。 */
+    fun lookKeyword(word: String): Component? = if (word in ParticleBloomMode.keys) {
+        translation("command.suggest.keyword.$word").component()
+    } else keyword(word)
 
     fun selector(candidate: String): Component =
         translation(if (candidate.startsWith("@a")) "command.suggest.one_player" else "command.suggest.one_entity").component()

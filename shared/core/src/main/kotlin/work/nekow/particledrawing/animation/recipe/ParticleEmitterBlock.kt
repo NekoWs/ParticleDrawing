@@ -37,6 +37,9 @@ object ParticleEmitterBlock {
         return Parser(body, tokens).parse()
     }
 
+    internal fun completion(text: String): Pair<Int, List<String>>? =
+        ParticleBlockReader.complete(text) { suggest -> Parser(text, null, suggest).parse() }
+
     internal val visualOutputs = setOf(
         "pos", "pos.x", "pos.y", "pos.z", "color", "color.r", "color.g", "color.b", "color.a", "scale",
     )
@@ -47,7 +50,9 @@ object ParticleEmitterBlock {
     private data class Assignment(val name: String, val source: String, val local: Boolean = false)
     private data class Emit(val burst: Boolean, val count: Int, val rate: Int, val max: Int)
 
-    private class Parser(body: String, tokens: TokenSink?) : ParticleBlockReader(body, "emitter block", tokens) {
+    private class Parser(
+        body: String, tokens: TokenSink?, private val suggest: ((Int, Collection<String>) -> Unit)? = null,
+    ) : ParticleBlockReader(body, "emitter block", tokens) {
         private val appearance = linkedMapOf<String, String>()
 
         fun parse(): Plan {
@@ -119,6 +124,9 @@ object ParticleEmitterBlock {
             val keys = hashSetOf<String>()
             val locals = hashSetOf<String>()
             while (!take("}")) {
+                if (section == "look") {
+                    suggest?.invoke(nextOffset(), (ParticleBlockLook.staticFields + ParticleBlockLook.dynamicFields + "let") - keys)
+                }
                 val local = section != "state" && take("let")
                 val static = !local && section == "look" && peek() in ParticleBlockLook.staticFields
                 val key = word(if (static) Token.KEYWORD else Token.VARIABLE)
@@ -128,7 +136,7 @@ object ParticleEmitterBlock {
                         key == "let" || key in CommandFormulaNames.fixedConstants) fail("invalid identifier '$key'")
                 }
                 if (static) {
-                    appearance[key] = ParticleBlockLook.read(this, key)
+                    appearance[key] = ParticleBlockLook.read(this, key, suggest)
                 } else {
                     expect("=")
                     list += Assignment(key, expression(), local)

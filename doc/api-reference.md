@@ -146,6 +146,7 @@ Kotlin 调用构造器时省略 `new`。
 | `ParticleVisual.texture("sheet:namespace:name")` | 引用客户端资源包中按行预排的动画图集，用描述文件指定帧尺寸、帧数和帧率 |
 | `ParticleRecipe.strandSamples` | 普通爆发每条光带的样本数。相邻样本共享柔边截面，颜色和尺寸沿段插值 |
 | `ParticleRecipe.strandEdgePairs` | 普通配方可用相邻样本对定义带面边界。每个边界顶点可独立写位置、颜色和透明度，贴图 U 沿带长变化，可用换帧贴图让图案运动 |
+| `ParticleBloomMode` | `ParticleSceneMaterial.bloom` 默认为 `AUTO`。指定 `NATIVE` 把泛光留给光影包，指定 `CUSTOM` 使用 PD 浮点泛光。强度由 `emission` 指定，取值为 0 到 8，零保持原有绘制方式。Java 可用第六个构造参数传入枚举。详见[泛光方式](shader-compatibility.md#泛光方式) |
 | `ParticleSceneMaterial` | 可组合逐像素深度淡出、屏幕空间折射、RGB 色散、粒子色染色和泛光发光强度。用于 `ParticleVisual.sceneMaterial` 和 `ParticleRenderOptions.sceneMaterial`。场景色来自同一绘制阶段的世界快照 |
 | `ParticleSources.startInstanced(level, recipe, anchor, burst)` / `burstGpu(level, recipe, anchor)` | 使用客户端配方和常驻实例数据绘制四边形、透明粒子与网格，或在 GPU 上推进四边形弹道 |
 

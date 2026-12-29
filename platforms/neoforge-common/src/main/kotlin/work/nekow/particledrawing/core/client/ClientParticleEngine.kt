@@ -51,7 +51,7 @@ class ClientParticleEngine {
     private val motionParticles = ArrayList<RenderParticle>()
     private val trailParticles = linkedSetOf<BridgeParticle>()
     private val detachedTrails = linkedMapOf<UUID, BridgeParticle>()
-    private val bloomIds = HashSet<UUID>()
+    private val bloomIds = Array(BloomRoute.entries.size) { HashSet<UUID>() }
 
     // track 的逐 tick 插值缓冲（网络线程写、客户端主线程每 tick 消费一条）
     private val trackBuffers: MutableMap<UUID, TrackBuffer> = ConcurrentHashMap()
@@ -202,7 +202,7 @@ class ClientParticleEngine {
     private fun spawnWithVisual(
         id: UUID, position: Vec3, color: Color, scale: Float, lifetimeTicks: Int, groupId: UUID?,
         glowing: Boolean, lightLevel: Int, visual: ResolvedVisual, lifeCurve: ParticleLifeCurve?,
-        prev: Vec3?, decal: ParticleModelRenderer.Model?,
+        prev: Vec3?, decal: ParticleModelRenderer.Model?, sceneGeometry: Boolean = false,
     ): RenderParticle? {
         val model = if (visual.lightOnly) null else decal ?: visual.model?.let(ParticleModelRenderer::model)
         if (!canSpawn()) return null
@@ -215,17 +215,25 @@ class ClientParticleEngine {
         val bridge = particle.frameBridge
         if (bridge != null) {
             if (model != null) bridge.model = model
-            configureSceneAppearance(bridge, visual.sceneMaterial, visual.throughBlocks, visual.lightOnly)
+            configureSceneAppearance(bridge, visual.sceneMaterial, visual.throughBlocks, visual.lightOnly, sceneGeometry)
             if (visual.renderOptions.active) configureRenderEffects(bridge, visual.renderOptions, prev, null, null)
         }
         return particle
     }
 
-    private fun configureSceneAppearance(bridge: BridgeParticle, material: ParticleSceneMaterial, throughBlocks: Boolean, lightOnly: Boolean) {
-        val id = bridge.particleId
+    private fun configureSceneAppearance(
+        bridge: BridgeParticle, material: ParticleSceneMaterial, throughBlocks: Boolean, lightOnly: Boolean,
+        sceneGeometry: Boolean = false,
+    ) {
         bridge.sceneMaterial = material
         bridge.throughBlocks = throughBlocks
-        if (material.emission > 0f && !lightOnly) bloomIds.add(id) else bloomIds.remove(id)
+        if (material.emission <= 0f && bridge.bloomRoute == BloomRoute.OFF) return
+        val route = if (lightOnly) BloomRoute.OFF else BloomRoute.of(material,
+            sceneGeometry || throughBlocks || bridge.sceneAdditive || bridge.usesOrderedAlpha)
+        if (route == bridge.bloomRoute) return
+        if (bridge.bloomRoute != BloomRoute.OFF) bloomIds[bridge.bloomRoute.ordinal].remove(bridge.particleId)
+        bridge.bloomRoute = route
+        if (route != BloomRoute.OFF) bloomIds[route.ordinal].add(bridge.particleId)
     }
 
     internal fun configureAnimationAppearance(id: UUID, options: ParticleRenderOptions) {
@@ -595,7 +603,7 @@ class ClientParticleEngine {
             else bridge.remove()
         }
         lightIndex.remove(id)
-        bloomIds.remove(id)
+        if (bridge != null && bridge.bloomRoute != BloomRoute.OFF) bloomIds[bridge.bloomRoute.ordinal].remove(id)
         trackBuffers.remove(id)
         attachments.remove(id)
     }
@@ -893,7 +901,7 @@ class ClientParticleEngine {
         trailParticles.clear()
         for (bridge in detachedTrails.values) bridge.remove()
         detachedTrails.clear()
-        bloomIds.clear()
+        bloomIds.forEach { it.clear() }
         trackBuffers.clear()
         attachments.clear()
         curveParticles.clear()
@@ -926,9 +934,15 @@ class ClientParticleEngine {
     }
 
     /** 发光需要在同一排序阶段绘制半透明遮挡物。 */
-    internal fun hasBloomEmitter(): Boolean =
-        bloomIds.any { particles[it]?.frameBridge?.isAlive == true } ||
-            detachedTrails.values.any { it.isAlive && it.sceneMaterial.emission > 0f }
+    internal fun hasBloomEmitter(): Boolean {
+        // 原生泛光不需要 PD 的透明排序，也不必逐帧扫描这些粒子。
+        for (route in BloomRoute.entries) {
+            val ids = bloomIds[route.ordinal]
+            if (ids.isEmpty() || route.native(ShaderCompat.bloomMode, ShaderCompat.shaderpackActive())) continue
+            if (ids.any { particles[it]?.frameBridge?.isAlive == true }) return true
+        }
+        return detachedTrails.values.any { it.isAlive && it.sceneMaterial.emission > 0f }
+    }
 
     internal fun bridgeForKeyframes(id: UUID): BridgeParticle? {
         val particle = particles[id] ?: return null
@@ -949,9 +963,9 @@ class ClientParticleEngine {
 
     internal fun spawnRecipeParticle(
         id: UUID, position: Vec3, color: Color, scale: Float, lifetime: Int, glow: Boolean, light: Int,
-        visual: ResolvedVisual, lifeCurve: ParticleLifeCurve?, decal: ParticleModelRenderer.Model?,
+        visual: ResolvedVisual, lifeCurve: ParticleLifeCurve?, decal: ParticleModelRenderer.Model?, sceneGeometry: Boolean,
     ): RecipeBinding? {
-        val particle = spawnWithVisual(id, position, color, scale, lifetime, null, glow, light, visual, lifeCurve, null, decal)
+        val particle = spawnWithVisual(id, position, color, scale, lifetime, null, glow, light, visual, lifeCurve, null, decal, sceneGeometry)
             ?: return null
         return bindRecipeParticle(particle, visual)
     }

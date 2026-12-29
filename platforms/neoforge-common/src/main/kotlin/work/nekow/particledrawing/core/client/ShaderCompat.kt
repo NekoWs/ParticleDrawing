@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.core.client
 
+import work.nekow.particledrawing.api.ParticleBloomMode
 import work.nekow.particledrawing.platform.LoaderPlatform
 import org.apache.logging.log4j.LogManager
 import work.nekow.particledrawing.config.ParticleDrawingConfig
@@ -24,6 +25,8 @@ object ShaderCompat {
     @Volatile
     private var postShaderFrame = false
     private var sortedFrame = false
+    internal var bloomMode = ParticleBloomMode.AUTO
+        private set
 
     /** 同一帧的几何提取、绘制与区块线程共用一份兼容状态。 */
     fun refreshFrame() {
@@ -39,6 +42,7 @@ object ShaderCompat {
         active = current
         legacyFrame = config.forceLegacyPipelines.get()
         postShaderFrame = config.shaderCompat.get() && !legacyFrame && current
+        bloomMode = ParticleBloomMode.fromKey(config.bloomMode.get()) ?: ParticleBloomMode.AUTO
         sortedFrame = !legacyFrame && (ClientParticleSources.hasTranslucentRibbon() ||
             config.sceneMaterials.get() && config.particleBloom.get() && ClientParticleEngine.instance()?.hasBloomEmitter() == true)
         IrisParticlePrograms.refresh(postShaderFrame)

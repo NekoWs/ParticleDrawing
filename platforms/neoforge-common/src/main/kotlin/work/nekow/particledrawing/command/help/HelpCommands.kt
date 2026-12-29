@@ -36,6 +36,7 @@ internal object HelpCommands {
             HelpParam("also", "command.help.cmd.draw.p3"),
             HelpParam("then", "command.help.cmd.draw.p4"),
             HelpParam("stagger", "command.help.cmd.draw.stagger"),
+            HelpParam("look emission 1.6 bloom auto", "command.help.cmd.draw.bloom"),
             HelpParam("enter", "command.help.cmd.draw.enter"),
             HelpParam("edges", "command.help.cmd.draw.edges"),
             HelpParam("curve / path", "command.help.cmd.draw.curve_path"),
@@ -45,7 +46,7 @@ internal object HelpCommands {
             HelpParam("repeat / along path", "command.help.cmd.compose.p1"),
             HelpParam("draw / look", "command.help.cmd.compose.p2"),
             HelpParam("formula", "command.help.formula_functions"),
-            HelpParam("look { emission 2 }", "command.help.cmd.compose.material"),
+            HelpParam("look { emission 2; bloom custom }", "command.help.cmd.compose.material"),
         )),
         "emitter" to ("emitter" to listOf(
             HelpParam("at", "command.help.cmd.emitter.p1"),

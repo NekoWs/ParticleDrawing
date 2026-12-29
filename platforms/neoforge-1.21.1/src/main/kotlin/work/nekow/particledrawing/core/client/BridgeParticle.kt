@@ -199,7 +199,12 @@ class BridgeParticle(
 
     internal var model: ParticleModelRenderer.Model? = null
     internal var uvGridCell = 0
+    internal var bloomRoute = BloomRoute.OFF
     internal var sceneMaterial = work.nekow.particledrawing.api.ParticleSceneMaterial.NONE
+        get() = if (bloomRoute == BloomRoute.OFF) field
+            else bloomRoute.resolve(field, ShaderCompat.bloomMode, ShaderCompat.shaderpackActive())
+    internal fun nativeBloomPass(): Boolean = bloomRoute != BloomRoute.OFF &&
+        bloomRoute.nativePass(ShaderCompat.bloomMode, ShaderCompat.shaderpackActive())
     internal var throughBlocks = false
 
     internal fun enableRenderEffects(visual: ParticleRenderOptions, previous: Vec3?, clock: PlaybackClock?) {
@@ -456,10 +461,10 @@ class BridgeParticle(
     internal fun postShaderAdditive(): Boolean = additive && ShaderCompat.postShaderParticles() &&
         ParticleDrawingConfig.CLIENT.customAdditivePipeline.get() && !usesInstancePipeline()
 
-    internal fun deferredDistantDepth(): Boolean = deferredLegacyDistantDepth() && !usesInstancePipeline()
+    internal fun deferredDistantDepth(): Boolean = deferredLegacyDistantDepth() && !usesInstancePipeline() && !nativeBloomPass()
 
     internal fun weightedAlpha(partialTick: Float): Boolean {
-        if (additive || usesOrderedAlpha || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial()) return false
+        if (additive || usesOrderedAlpha || usesInstancePipeline() || deferredThroughBlocks() || deferredSceneMaterial() || nativeBloomPass()) return false
         return !sceneOpaque(partialTick)
     }
 
@@ -470,7 +475,7 @@ class BridgeParticle(
     }
 
     internal fun deferredSortedAlpha(partialTick: Float): Boolean =
-        !ShaderCompat.legacyPipelines() && (usesOrderedAlpha || hasOverRibbon() ||
+        !ShaderCompat.legacyPipelines() && !nativeBloomPass() && (usesOrderedAlpha || hasOverRibbon() ||
             (ShaderCompat.needsSortedGeometry() || !usesInstancePipeline() && !ParticleOitPass.enabled()) &&
             !sceneOpaque(partialTick))
 

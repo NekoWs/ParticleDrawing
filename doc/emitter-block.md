@@ -27,7 +27,7 @@ pdraw particle emitter orbit_core at ~ ~7 ~ { \
 - `init { let name = ...; }` 的局部值只在每颗粒子诞生时求值一次，后续的 `state`、`tick`、`frame` 和动态 `look` 都能读取。也能用 `init` 设置初始位置、颜色和大小。局部值支持数字、向量等 PD 数学表达式结果。
 - 想累积状态时，用 `state { energy = 0; }` 声明每颗粒子的可写数值，再用 `tick { energy = energy + 0.05; }` 每刻更新。多个写入一起提交，右侧都读更新前的值；`state` 中的初始表达式读到的是其他状态的默认值 0。每个区块内部的 `let` 按出现顺序可见。
 - `frame { ... }` 从出生起按实际渲染时刻计算位置、颜色和缩放，读取最近一次 tick 完成后的状态，但不会写状态或推进模拟。它的 `let` 只在本块可见。可写字段是 `pos` / `pos.x/y/z`、`color` / `color.r/g/b/a`、`scale`。动态 `look` 可用 `color = rgb(...)`、`alpha = ...`、`scale = ...`。
-- 静态 `look` 可写 `emission`、`depth_fade`、`distortion`、`dispersion` 和 `refraction_tint`，范围见[普通外观](command-v2-design.md#32-外观-look)。启用泛光、深度淡出或折射时自动使用标准渲染。
+- 静态 `look` 可写 `bloom auto`、`bloom native` 或 `bloom custom` 选择泛光方式。数值参数包括 `emission`、`depth_fade`、`distortion`、`dispersion` 和 `refraction_tint`，范围见[普通外观](command-v2-design.md#32-外观-look)。启用泛光、深度淡出或折射时自动使用标准渲染。
 - `init`、`tick` 或 `frame` 输出非有限位置时，粒子会在该帧隐藏并继续推进寿命。位置恢复有限后重新显示。颜色、Alpha 和缩放输出中的 NaN 归零，无穷值钳制到字段边界。
 - `time.ms` 和 `time.s` 是自发射器启动后的毫秒和秒，流式发射的粒子共享这个时钟；`particle.ageTicks` 是每颗粒子已活的整刻数。`sample.index` 是从零递增的出生序号，`sample.u` 是种子上的归一化位置。`rand01(channel)` 为每颗粒子和每个通道返回稳定的 [0,1) 数，通道须是非负整数常量。
 - **已废弃（将在 Release 移除）**：公式里用于读取内置输入的裸名（如 `age`、`t`、`i`）只为兼容保留。使用 `particle.ageTicks`、`time.ms`、`sample.index` 等显式字段。局部声明的同名变量不受影响。

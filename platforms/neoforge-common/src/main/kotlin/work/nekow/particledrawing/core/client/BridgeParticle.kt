@@ -203,7 +203,12 @@ class BridgeParticle(
 
     internal var model: ParticleModelRenderer.Model? = null
     internal var uvGridCell = 0
+    internal var bloomRoute = BloomRoute.OFF
     internal var sceneMaterial = work.nekow.particledrawing.api.ParticleSceneMaterial.NONE
+        get() = if (bloomRoute == BloomRoute.OFF) field
+            else bloomRoute.resolve(field, ShaderCompat.bloomMode, ShaderCompat.shaderpackActive())
+    internal fun nativeBloomPass(): Boolean = bloomRoute != BloomRoute.OFF &&
+        bloomRoute.nativePass(ShaderCompat.bloomMode, ShaderCompat.shaderpackActive())
     internal var throughBlocks = false
 
     internal fun enableRenderEffects(visual: ParticleRenderOptions, previous: Vec3?, clock: PlaybackClock?) {
@@ -579,6 +584,7 @@ class BridgeParticle(
     private var layerTranslucent = false
     private var layerCustomBlend = false
 
+    internal val sceneAdditive: Boolean get() = additive
     internal val usesOrderedAlpha: Boolean = orderedAlpha && !additive
 
     private fun usesInstancePipeline(): Boolean =

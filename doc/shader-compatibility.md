@@ -8,7 +8,7 @@
 | 颜色与尺寸曲线、旋转、速度拉丝、`soft` 和贴图拖尾 | 客户端先计算当帧的外观和几何。`soft` 查询世界中的方块碰撞面来调整整颗粒子的透明度，拖尾按采样位置生成带纹理的条带。 |
 | 半透明叠色、加法混合 | 启用加权 OIT 时，普通半透明粒子写入独立累积缓冲。两层粒子交换生成顺序后应得到相同颜色。加色使用单独的混合方式。 |
 | 场景淡出、折射、穿墙 | 材质读取当前绘制阶段的场景颜色。默认使用 Iris 合成后的画面，鱼眼镜头使用镜头变形之前的场景。26.x 在调试覆盖层清空世界深度前保存粒子所需的深度。Distant Horizons 绘制了远景时，再把它的深度换算到游戏相机的投影。`through_blocks` 仅让指定粒子穿墙。 |
-| 粒子泛光 | 世界和不透明粒子的深度遮挡发光源。普通粒子按 Over 衰减后方发光，显式发光的加色粒子累加光量。半分辨率模糊后叠回粒子使用的颜色目标。普通光影在世界合成后叠加，鱼眼在镜头变形前叠加。 |
+| PD 自带泛光 | 世界和不透明粒子的深度遮挡发光源。普通粒子按 Over 衰减后方发光，显式发光的加色粒子累加光量。半分辨率模糊后叠回粒子使用的颜色目标。普通光影在世界合成后叠加，鱼眼在镜头变形前叠加。 |
 | CPU 实例、GPU 弹道 | 两者均保留各自的实例提交。普通、实例和 GPU 模式分别检查墙前可见、墙后遮挡与显式穿墙。 |
 | 点光、射灯、实体光照 | Sodium 建区块网格时合并粒子灯。实体光照以已有光图为输入，提高方块光分量，保留天空光和其他光源提供的亮度。 |
 | 自由镜头、动画镜头、截图和录制 | 镜头先确定游戏相机位置、旋转和视野。帧缓冲录制读取已合成的画面，本次固定相机对照使用该入口。 |
@@ -17,6 +17,22 @@
 在 NeoForge 26.3 的无光影路径和 Iris 1.11.7 + Complementary Reimagined r5.7.1 下，用同一机位检查了粒子泛光、双边带面和色散。透明面后的线粒子在两条路径中都发生逐通道偏移。开发环境的 Iris 1.11.7 测试沿用发行版的渲染校验设置，避免 Iris 的中心深度采样触发开发版专用校验。
 
 光影包的曝光、泛光和水面折射发生在世界合成阶段。水和玻璃的遮挡取决于光影包提供的深度。远景模组可以有自己的深度纹理和投影矩阵。[Iris 世界合成阶段](https://shaders.properties/current/reference/programs/final/) · [Distant Horizons 深度纹理](https://shaders.properties/current/reference/mod-support/distant_horizons/#depth-textures)
+
+## 泛光方式
+
+`look color aqua emission 1.6` 与 `look color aqua emission 1.6 bloom auto` 等效。只有 `emission` 大于零才选择泛光路径。模式不改变粒子颜色、`glow` 全亮和照亮周围方块的 `light`。
+
+| 方式 | 处理规则 |
+| --- | --- |
+| `auto` | 跟随客户端的 `compatibility.bloomMode`，默认也为 `auto`。检测到 Iris 或 Oculus 正在使用光影包时，普通粒子在光影合成前绘制。未启用光影包或效果需要合成后的场景时使用 PD 泛光。 |
+| `native` | 不叠加 PD 泛光，交由光影包根据粒子本身的颜色和亮度处理。无光影包或包内关闭泛光时没有额外光晕。 |
+| `custom` | 在 PD 独立通道使用 `emission` 指定的强度，即使开启光影包也保留该通道。 |
+
+命令或 API 显式指定的 `native`、`custom` 优先于客户端默认值。NeoForge 和 Forge 在客户端 TOML 的 `[compatibility]` 下设置 `bloomMode = "custom"`，Fabric 在 `particledrawing-client.properties` 写 `compatibility.bloomMode=custom`。每帧只查询一次光影状态，切换光影包后已生成的粒子会跟随变化。
+
+折射、逐像素深度淡出、穿墙、加色、指定透明排序和光带需要保留各自的合成顺序。这些效果默认继续使用 PD 泛光。强制 `native` 时仍保留所需的效果，光影包可能看不到这些片元。光影包是否启用了自身的泛光无法统一检测。需要固定表现时用 `custom`，并保留 `sceneMaterials` 和 `particleBloom`，关闭 `forceLegacyPipelines`。`particleBloom` 只控制 PD 的泛光通道。
+
+在固定机位下对照 `look color aqua` 与 `look color aqua emission 1.6`。Minecraft 1.20.1 的 Fabric + Iris 1.7.6 和 Forge + Oculus 1.8.0 使用 Complementary Reimagined r5.3、r5.10.1，NeoForge 26.3 + Iris 1.12.3 使用 r5.10.1。默认设置下两条命令的光晕范围接近。无光影时，第二条命令会在粒子外侧产生 PD 光晕。
 
 ## Minecraft 1.20 系列
 

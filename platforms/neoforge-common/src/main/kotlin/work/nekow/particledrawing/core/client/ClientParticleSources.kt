@@ -518,7 +518,7 @@ internal object ClientParticleSources {
                     continue
                 }
                 val binding = engine.spawnRecipeParticle(id, position, color, scale, p.lifetime, glow, light,
-                    look, e.runtime.recipe.lifeCurve, decal)
+                    look, e.runtime.recipe.lifeCurve, decal, e.instanced || e.runtime.recipe.strandSamples != 0)
                 if (binding == null) {
                     if (allowCapacityDrop) {
                         p.alive = false

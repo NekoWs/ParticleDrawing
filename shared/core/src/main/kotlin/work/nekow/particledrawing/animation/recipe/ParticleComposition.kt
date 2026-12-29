@@ -90,23 +90,8 @@ object ParticleComposition {
 
     internal fun parse(text: String, tokens: TokenSink?): Plan = Parser(text, tokens).parse()
 
-    internal fun completion(text: String): Pair<Int, List<String>>? {
-        var result: Pair<Int, List<String>>? = null
-        try {
-            Parser(text, null) { from, candidates ->
-                val prefix = text.substring(from)
-                val previous = text.getOrNull(from - 1)
-                if (previous != null && (previous.isWhitespace() || previous in "{;") &&
-                    prefix.all { it.isLetterOrDigit() || it == '_' }) {
-                    val options = candidates.filter { it.startsWith(prefix, ignoreCase = true) && it != prefix }
-                    if (options.isNotEmpty()) result = from to options
-                }
-            }.parse()
-        } catch (_: IllegalArgumentException) {
-            // The cursor can be at a missing or partially typed keyword.
-        }
-        return result
-    }
+    internal fun completion(text: String): Pair<Int, List<String>>? =
+        ParticleBlockReader.complete(text) { suggest -> Parser(text, null, suggest).parse() }
 
     private sealed interface Statement
     private data class Let(val name: String, val expr: String) : Statement
@@ -310,7 +295,7 @@ object ParticleComposition {
                         expect("=")
                         expression()
                     }
-                    in staticLookFields -> ParticleBlockLook.read(this, key)
+                    in staticLookFields -> ParticleBlockLook.read(this, key, suggest)
                     else -> fail("unknown look field '$key'")
                 }
             }

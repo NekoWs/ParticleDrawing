@@ -64,7 +64,15 @@ Java 可用 `ParticleManager.of(level, "examplemod", new ParticleBudget(1200, 8,
 需要让前层遮住后层时，可单独给材质设置 `ParticleVisual().orderedAlpha(true)`。只有选中的非加色粒子进入从远到近的排序批次。其他材质继续遵循客户端的透明度设置。排序范围和调试回退见[透明度限制](known-issues.md#顺序无关透明oit)。
 
 `look distortion 12 dispersion 0.5 refraction_tint 0.25` 让背景沿贴图 RG 指定的方向偏移。A 控制覆盖率，粒子色可另作染色。可用 `depth_fade` 让材质与场景交界处淡出。
-`look emission 2` 让可见片元产生泛光。可同时用 `glow` 控制全亮，或用点光与射灯给地形着色。
+`look color aqua emission 1.6` 默认跟随光影环境。用 `bloom custom` 固定使用 PD 泛光，或用 `bloom native` 交给光影包。全亮仍用 `glow`，地形照明仍用点光与射灯。
+
+```kotlin
+val aqua = ParticleVisual().apply {
+    sceneMaterial = ParticleSceneMaterial(emission = 1.6f, bloom = ParticleBloomMode.CUSTOM)
+}
+```
+
+把 `aqua` 交给粒子构建器的 `visual(aqua)`。颜色由构建器的 `color(Color.CYAN)` 指定。详见[泛光方式](shader-compatibility.md#泛光方式)。
 
 普通粒子配方支持 `strand 4 edge_pairs`。为四个样本依次提供左下、右下、左上、右上的位置，即可搭出一个具有连续 UV 的带面。增加样本对后，可以通过位置公式弯曲、转动带面或把两端收成尖角。每个顶点的颜色和透明度由它自己的采样与运动公式计算。
 

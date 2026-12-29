@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.EntityHitResult
 import net.minecraft.world.phys.Vec2
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ParticleBloomMode
 import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.morph.MorphOptions
 import work.nekow.particledrawing.animation.morph.MorphParticle
@@ -572,13 +573,13 @@ object RuntimeSelfTest {
                 val emitter = "material_block"
                 val point = "$name.2"
                 val root = "pdraw particle compose $name at 0 0 0"
-                val paint = "look { emission 2; depth_fade 0.5; distortion 4; dispersion 0.5; refraction_tint 0.25; }"
+                val paint = "look { bloom custom; emission 2; depth_fade 0.5; distortion 4; dispersion 0.5; refraction_tint 0.25; }"
                 val draws = "draw line from 0 0 0 to 1 0 0 render ribbon samples 3; " +
-                    "draw dot render points samples 1 { look { emission 0; depth_fade 0; distortion 0; } }"
+                    "draw dot render points samples 1 { look { bloom auto; emission 0; depth_fade 0; distortion 0; } }"
                 val compose = "$root { $paint $draws }"
                 val emitterRoot = "pdraw particle emitter $emitter at 0 0 0 { emit burst count 1;"
-                val spawner = "$emitterRoot look { emission 2; } }"
-                val expected = ParticleSceneMaterial(0.5f, 4f, 0.5f, 0.25f, 2f)
+                val spawner = "$emitterRoot look { emission 2; bloom native; } }"
+                val expected = ParticleSceneMaterial(0.5f, 4f, 0.5f, 0.25f, 2f, ParticleBloomMode.CUSTOM)
                 try {
                     if (run("$compose dryrun") != 2 || CommandParticleRecipes.find(dimension, name) != null ||
                         run(compose) != 2 || run(spawner) != 1) return@check false
@@ -591,10 +592,12 @@ object RuntimeSelfTest {
                         ribbon.recipe.visual.glowing && ribbon.recipe.visual.additive && ribbon.activeHandles().size == 1 &&
                         dot.recipe.visual.sceneMaterial == ParticleSceneMaterial(dispersion = 0.5f, refractionTint = 0.25f) &&
                         !dot.recipe.visual.sceneMaterial.active && dot.activeHandles().size == 1 &&
-                        block.recipe.visual.sceneMaterial == ParticleSceneMaterial(emission = 2f) &&
+                        block.recipe.visual.sceneMaterial == ParticleSceneMaterial(emission = 2f, bloom = ParticleBloomMode.NATIVE) &&
                         !block.recipe.visual.glowing && !block.recipe.visual.emitsLight && block.activeHandles().size == 1 &&
                         run("$root { look { emission 9; } $draws }") == 0 &&
                         run("$emitterRoot look { emission 9; } }") == 0 &&
+                        run("$root { look { bloom bad; } $draws }") == 0 &&
+                        run("$emitterRoot look { bloom bad; } }") == 0 &&
                         CommandParticleRecipes.get(dimension, name) === ribbon &&
                         CommandParticleRecipes.get(dimension, emitter) === block &&
                         "refraction_tint" in candidates
@@ -605,17 +608,61 @@ object RuntimeSelfTest {
                 }
             }
 
+            check("泛光方式支持补全、顺序互换和重复检查") {
+                val draw = "pdraw particle draw dot at 0 0 0 look color aqua"
+                val prefix = "$draw emission 1.6 bloom "
+                val inputs = listOf(prefix, "pdraw particle compose halo at 0 0 0 { look { bloom ",
+                    "pdraw particle emitter halo at 0 0 0 { look { bloom ")
+                inputs.all { input ->
+                    CommandPlatform.suggestions(input, source).join().list.map { it.text }.containsAll(ParticleBloomMode.keys)
+                } &&
+                    ParticleBloomMode.keys.all { key ->
+                        val halo = "emission 1.6 bloom $key"
+                        val emitter = "pdraw particle emitter halo at 0 0 0"
+                        val paint = "look { emission 1.6; bloom $key; }"
+                        listOf(
+                            "$draw bloom $key emission 1.6", "$draw $halo",
+                            "pdraw particle draw beam from -1 0 0 to 1 0 0 look $halo",
+                            "$emitter sample count 1 look bloom $key emission 1.6 rate all burst",
+                            "$emitter { emit burst count 1; $paint }",
+                            "pdraw particle compose halo at 0 0 0 { $paint draw dot render points samples 1; }",
+                        ).all { run("$it dryrun") == 1 }
+                    } && listOf("bloom", "bloom bad", "bloom auto bloom native", "bloom native emission 9")
+                        .all { run("$draw $it") == 0 }
+            }
+
+            check("不同泛光方式只改变绘制路径") {
+                val name = "aqua_check"
+                val prefix = "pdraw particle draw dot as $name at 2.5 82.5 7.5 look color aqua"
+                ParticleBloomMode.entries.all { mode ->
+                    try {
+                        if (run("$prefix emission 1.6 bloom ${mode.key} life 100") != 1) return@all false
+                        val group = CommandParticleGroups.get(dimension, name)?.group ?: return@all false
+                        val engine = group.manager.getEngine()
+                        val id = engine.getGroup(group.id)?.memberIds()?.singleOrNull() ?: return@all false
+                        val particle = engine.getParticle(id) ?: return@all false
+                        particle.position() == Vec3(2.5, 82.5, 7.5) && particle.lifetime() == 100 &&
+                            particle.color() == work.nekow.particledrawing.api.Color.CYAN &&
+                            !particle.glowing() && particle.lightLevel() == 0 && particle.scale() == 1f &&
+                            particle.visual()?.sceneMaterial == ParticleSceneMaterial(emission = 1.6f, bloom = mode)
+                    } finally {
+                        CommandParticleGroups.delete(dimension, name)
+                    }
+                }
+            }
+
             check("直束保留场景材质") {
                 val name = "beam_material"
                 val beam = "pdraw particle draw beam from -1 0 0 to 1 0 0 look emission 2"
-                val look = "emission 2 depth_fade 0.5 distortion 4 dispersion 0.5 refraction_tint 0.25"
+                val look = "emission 2 bloom native depth_fade 0.5 distortion 4 dispersion 0.5 refraction_tint 0.25"
                 try {
                     if (run("$beam dryrun") != 1 ||
                         run("pdraw draw beam as $name from -1 0 0 to 1 0 0 look $look") != 1) return@check false
                     val group = CommandParticleGroups.get(dimension, name)?.group ?: return@check false
                     val engine = group.manager.getEngine()
                     val member = engine.getGroup(group.id)?.memberIds()?.singleOrNull() ?: return@check false
-                    engine.getParticle(member)?.visual()?.sceneMaterial == ParticleSceneMaterial(0.5f, 4f, 0.5f, 0.25f, 2f)
+                    engine.getParticle(member)?.visual()?.sceneMaterial ==
+                        ParticleSceneMaterial(0.5f, 4f, 0.5f, 0.25f, 2f, ParticleBloomMode.NATIVE)
                 } finally {
                     CommandParticleGroups.delete(dimension, name)
                 }

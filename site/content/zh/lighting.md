@@ -4,13 +4,13 @@
 
 ## 全亮与泛光
 
-`look glow normal` 让粒子自身全亮，`glow additive` 还会使用加法混合。用 `emission 0..8` 控制泛光强度。先取 2，在暗处对照，调高后光晕更明显。
+`look glow normal` 让粒子自身全亮，`glow additive` 还会使用加法混合。用 `emission 0..8` 控制 PD 泛光强度。默认的 `bloom auto` 随客户端设置，在启用光影时优先让光影包处理普通粒子。
 
 ```pdraw
-/pdraw particle draw dot at ~ ~2 ~ look glow normal emission 2 color #50dfff size 0.4 life 100
+/pdraw particle draw dot at ~ ~2 ~ look glow normal emission 2 bloom custom color #50dfff size 0.4 life 100
 ```
 
-泛光需要客户端 `[compatibility].particleBloom`。要照亮方块，给粒子设置 `light`。
+上例用 `bloom custom` 固定使用 PD 泛光，可在暗处对照不同强度。`bloom native` 让光影包决定光晕，无光影时只显示粒子本体。客户端的 `[compatibility].bloomMode` 设置默认方式，`particleBloom` 控制 PD 的泛光通道。要照亮方块，给粒子设置 `light`。
 
 ## 照亮地面
 

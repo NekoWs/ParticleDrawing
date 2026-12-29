@@ -176,7 +176,7 @@ internal object EmitterCommands {
         input.expect("at")
         val location = input.coordinates(CommandInput.Argument.POSITION)
         val plan = try {
-            input.readParticleBlock(ParticleEmitterBlock::parse)
+            input.readParticleBlock(ParticleEmitterBlock::parse, ParticleEmitterBlock::completion)
         } catch (error: IllegalArgumentException) {
             throw LocalizedArgumentException(translation("error.emitter.block", error.diagnostic()), error)
         }

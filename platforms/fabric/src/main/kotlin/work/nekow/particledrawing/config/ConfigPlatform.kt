@@ -69,6 +69,9 @@ internal object ConfigPlatform {
         override fun define(name: String, default: Boolean) =
             setting(name, default, String::toBooleanStrictOrNull)
 
+        override fun defineChoice(name: String, default: String, values: List<String>) =
+            setting(name, default) { it.takeIf(values::contains) }
+
         private fun <T : Any> setting(name: String, default: T, parse: (String) -> T?): Supplier<T> {
             val key = (sections + name).joinToString(".")
             settings.defaults.setProperty(key, default.toString())

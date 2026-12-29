@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.config
 
+import work.nekow.particledrawing.api.ParticleBloomMode
 import java.util.function.Supplier
 
 // 同一份选项、默认值和范围由各加载器写入自己的配置格式。
@@ -10,6 +11,7 @@ interface ParticleConfigBuilder {
     fun defineInRange(name: String, default: Int, min: Int, max: Int): Supplier<Int>
     fun defineInRange(name: String, default: Double, min: Double, max: Double): Supplier<Double>
     fun define(name: String, default: Boolean): Supplier<Boolean>
+    fun defineChoice(name: String, default: String, values: List<String>): Supplier<String>
 }
 
 object ParticleDrawingConfig {
@@ -60,6 +62,7 @@ object ParticleDrawingConfig {
         val customAdditivePipeline: Supplier<Boolean>
         val sceneMaterials: Supplier<Boolean>
         val particleBloom: Supplier<Boolean>
+        val bloomMode: Supplier<String>
         val terrainDynamicLights: Supplier<Boolean>
         val shaderCompat: Supplier<Boolean>
         val weightedParticleTransparency: Supplier<Boolean>
@@ -124,8 +127,11 @@ object ParticleDrawingConfig {
                 .comment("Let particles sample the frame's color and depth for depth_fade and distortion. Turn this off when a shader pack makes those particles look wrong; they then draw as ordinary particles.")
                 .define("sceneMaterials", true)
             particleBloom = builder
-                .comment("Spread light from explicitly emissive particles in the particle pass, including with shader packs.")
+                .comment("Enable ParticleDrawing's own bloom pass. Shader pack bloom is controlled by the shader pack.")
                 .define("particleBloom", true)
+            bloomMode = builder
+                .comment("Default bloom for emission. auto follows the shader pack when possible, native leaves bloom to it, custom uses ParticleDrawing.")
+                .defineChoice("bloomMode", ParticleBloomMode.AUTO.key, ParticleBloomMode.keys)
             terrainDynamicLights = builder
                 .comment("Let particle lights brighten terrain vertices. Turn this off when a shader pack computes its own terrain lighting and the ground overexposes; entities and particles still receive dynamic light through the lightmap.")
                 .define("terrainDynamicLights", true)

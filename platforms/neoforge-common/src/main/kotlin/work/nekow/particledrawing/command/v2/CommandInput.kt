@@ -13,6 +13,7 @@ import net.minecraft.commands.arguments.selector.EntitySelector
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.ComponentUtils
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ParticleBloomMode
 import work.nekow.particledrawing.command.CommandPlatform
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader
 import work.nekow.particledrawing.animation.recipe.ParticleBlockReader.Token
@@ -72,7 +73,13 @@ internal class CommandInput(
         val prefix = reader.remaining
         offer(from, choices.filter {
             it.startsWith(prefix, ignoreCase = true) || it.removePrefix("\"").startsWith(prefix, ignoreCase = true)
-        }) { if (keyword) CommandTooltips.keyword(it) else null }
+        }) {
+            when {
+                !keyword -> null
+                choices === ParticleBloomMode.keys -> CommandTooltips.lookKeyword(it)
+                else -> CommandTooltips.keyword(it)
+            }
+        }
     }
 
     private fun completionStart(): Int? {
@@ -622,7 +629,7 @@ internal class CommandInput(
         val from = reader.cursor
         reader.cursor = reader.totalLength
         if (suggesting) complete?.invoke(remaining)?.let { (offset, choices) ->
-            offer(from + offset, choices) { CommandTooltips.keyword(it) }
+            offer(from + offset, choices, CommandTooltips::lookKeyword)
         }
         val tokens = if (suggesting) ParticleBlockReader.TokenSink { start, end, token ->
             when (token) {
@@ -762,6 +769,7 @@ internal object CommandLook {
                 field == "gradient" -> values[field] = List(2) { color(input) }.joinToString(":")
                 field == "color" -> values[field] = color(input)
                 field == "style" -> values[field] = input.choice(listOf("square", "soft_dot", "line"))
+                field == "bloom" -> values[field] = input.choice(ParticleBloomMode.keys)
                 field == "spin_space" -> values[field] = input.choice(listOf("world", "local"))
                 field == "texture" -> {
                     input.clientValues(CommandSuggestionCatalog.TEXTURE)

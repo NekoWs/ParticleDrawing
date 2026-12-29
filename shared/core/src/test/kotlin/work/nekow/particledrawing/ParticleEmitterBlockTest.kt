@@ -1,5 +1,8 @@
 package work.nekow.particledrawing
 
+import work.nekow.particledrawing.animation.recipe.ParticleComposition
+import work.nekow.particledrawing.api.ParticleBloomMode
+import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.api.ParticleSceneMaterial
@@ -100,6 +103,32 @@ class ParticleEmitterBlockTest {
         assertEquals(2.0, runtime.frameValues(runtime.particles.last(), 0f).getValue("pos.y"))
         runtime.tick()
         assertEquals(listOf(2L, 3L, 4L), runtime.particles.map { it.index })
+    }
+
+    @Test
+    fun bloomChoicesAreSharedByBothLookBlocks() {
+        val look = "{ look { bloom "
+        val keys = listOf("auto", "native", "custom")
+        for (complete in listOf(ParticleEmitterBlock::completion, ParticleComposition::completion)) {
+            assertEquals(look.length to keys, complete(look))
+            assertEquals(look.length to listOf("native"), complete(look + "nat"))
+        }
+        fun emit(paint: String) = ParticleEmitterBlock.parse("{ emit burst count 1; look { $paint; } }")
+        val dot = "draw dot render points samples 1"
+        for (mode in ParticleBloomMode.entries) {
+            val paint = "emission 1.6; bloom ${mode.key}"
+            val expected = ParticleSceneMaterial(emission = 1.6f, bloom = mode)
+            assertEquals(expected, emit(paint).toRecipe().visual.sceneMaterial)
+            val plan = ParticleComposition.parse("{ look { $paint; } $dot; $dot { look { bloom auto; } } }")
+            val appearances = plan.batches.map {
+                it.toRecipe(40, ParticleSampling.countSequence(1))!!.visual.sceneMaterial
+            }
+            assertEquals(listOf(expected, ParticleSceneMaterial(emission = 1.6f)), appearances)
+        }
+        for (invalid in listOf("bloom wrong", "bloom auto; bloom native")) {
+            assertFailsWith<IllegalArgumentException> { emit(invalid) }
+            assertFailsWith<IllegalArgumentException> { ParticleComposition.parse("{ look { $invalid; } $dot; }") }
+        }
     }
 
     @Test

@@ -341,7 +341,17 @@ pdraw particle emitter drop at ~ ~3 ~ sample count 1 spawn set velocity vec3(0,-
 
 普通排序路径按相机深度从后往前处理 `glow normal` 和 `glow none`。贴图、粒子 Alpha 与深度淡出共同决定片元覆盖率，低至 0.001 才剔除。全亮粒子的 `rgb()` 公式色与 `look color` 十六进制值使用相同的显示 RGB 数值，之后仍会受世界雾影响。
 
-`look emission <0..8>` 控制写入泛光的强度。不透明深度会挡住后方的发光源，半透明普通层按覆盖率衰减后方的发光。普通发光表面重叠时按 Over 混合，`glow additive` 则把可见发光量相加。
+`look emission <0..8>` 控制 PD 泛光的强度。省略 `bloom` 与指定 `bloom auto` 等效。开启光影后，默认让光影包处理普通粒子的泛光。下面三颗粒子依次使用自动选择、光影包、PD 自带泛光。
+
+```mcfunction
+pdraw particle draw dot at ~-1 ~2 ~ look color aqua emission 1.6 bloom auto size 0.54 life 100
+pdraw particle draw dot at ~ ~2 ~ look color aqua emission 1.6 bloom native size 0.54 life 100
+pdraw particle draw dot at ~1 ~2 ~ look color aqua emission 1.6 bloom custom size 0.54 life 100
+```
+
+原生模式下，光晕范围和亮度取决于光影包，`emission` 数值不会乘到粒子颜色上。没有光影包时只绘制粒子本体。需要可调强度时选 `custom`。完整规则见[泛光方式](shader-compatibility.md#泛光方式)。
+
+使用 PD 泛光时，不透明深度会挡住后方的发光源，半透明普通层按覆盖率衰减后方的发光。普通发光表面重叠时按 Over 混合，`glow additive` 则把可见发光量相加。
 
 `look through_blocks` 让方块后方的粒子透过遮挡显示。`look through_blocks false` 恢复深度遮挡。开启时跳过 `soft` 与 `depth_fade`，配方碰撞仍按 `collide` 计算。
 

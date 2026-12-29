@@ -39,6 +39,11 @@ class BatchedQuadParticleGroup(
             val bridge = particle as BridgeParticle
             if (bridge.inFrustum(frustum, partialTickTime)) {
                 try {
+                    // 交给光影包的粒子要在光影合成前提交，即使同帧有独立泛光或透明排序。
+                    if (bridge.nativeBloomPass()) {
+                        bridge.extractGeometry(renderState, camera, partialTickTime, forceScene = false)
+                        continue
+                    }
                     val material = if (sceneMaterials) bridge.sceneMaterial else ParticleSceneMaterial.NONE
                     val overRibbon = customPipelines && bridge.hasOverRibbon()
                     val opaque = (sorted || overRibbon || material.active || distantTerrain) &&

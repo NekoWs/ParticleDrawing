@@ -28,5 +28,7 @@ internal object ConfigPlatform {
         override fun defineInRange(name: String, default: Double, min: Double, max: Double): Supplier<Double> =
             delegate.defineInRange(name, default, min, max)
         override fun define(name: String, default: Boolean): Supplier<Boolean> = delegate.define(name, default)
+        override fun defineChoice(name: String, default: String, values: List<String>): Supplier<String> =
+            delegate.defineInList(name, default, values)
     }
 }

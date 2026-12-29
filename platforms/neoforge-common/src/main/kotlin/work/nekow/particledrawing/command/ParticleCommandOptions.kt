@@ -1,5 +1,6 @@
 package work.nekow.particledrawing.command
 
+import work.nekow.particledrawing.api.ParticleBloomMode
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.ColorSource
 import work.nekow.particledrawing.api.CurveChannel
@@ -35,7 +36,7 @@ internal data class ParticleCommandOptions(
 )
 
 internal object ParticleCommandOptionParser {
-    val sceneMaterialKeys = ParticleSceneMaterialField.entries.mapTo(linkedSetOf()) { it.key }
+    val sceneMaterialKeys = ParticleSceneMaterialField.entries.mapTo(linkedSetOf("bloom")) { it.key }
 
     val appearanceKeys = setOf(
         "color", "gradient", "scale", "style", "texture", "uv", "size", "size_world", "size_relative", "billboard", "spin",
@@ -122,6 +123,8 @@ internal object ParticleCommandOptionParser {
                 values["dispersion"]?.let { float(it, "dispersion") } ?: 0f,
                 values["refraction_tint"]?.let { float(it, "refraction_tint") } ?: 0f,
                 values["emission"]?.let { float(it, "emission") } ?: 0f,
+                values["bloom"]?.let { ParticleBloomMode.fromKey(it)
+                    ?: throw LocalizedArgumentException(translation("error.visual.bloom")) } ?: ParticleBloomMode.AUTO,
             )
         }
         values["trail"]?.let { visual.trailTicks = int(it, "trail") }

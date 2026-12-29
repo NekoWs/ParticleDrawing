@@ -4,13 +4,13 @@ Make particles bright, give them an on-screen halo, or light up nearby terrain.
 
 ## Full brightness and bloom
 
-`look glow normal` renders the particle at full brightness. `glow additive` also uses additive blending. Set `emission` from 0 to 8 for bloom. Start at 2 and compare in a dark area. Higher values produce a stronger halo.
+`look glow normal` renders the particle at full brightness. `glow additive` also uses additive blending. Set `emission` from 0 to 8 for PD bloom. The default `bloom auto` follows the client setting and lets an active shader pack handle ordinary particles when possible.
 
 ```pdraw
-/pdraw particle draw dot at ~ ~2 ~ look glow normal emission 2 color #50dfff size 0.4 life 100
+/pdraw particle draw dot at ~ ~2 ~ look glow normal emission 2 bloom custom color #50dfff size 0.4 life 100
 ```
 
-Bloom requires `[compatibility].particleBloom` on the client. To illuminate blocks, set `light` on the particle.
+The example uses `bloom custom` for PD bloom. Compare its intensity in a dark area. Use `bloom native` to leave the halo to a shader pack. Without one, only the particle itself appears. Set the client default with `[compatibility].bloomMode`. The `particleBloom` switch controls PD bloom. To illuminate blocks, set `light` on the particle.
 
 ## Illuminate the ground
 

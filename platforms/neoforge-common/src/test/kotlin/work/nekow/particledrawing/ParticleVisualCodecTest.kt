@@ -1,5 +1,7 @@
 package work.nekow.particledrawing
 
+import work.nekow.particledrawing.api.ParticleBloomMode
+import work.nekow.particledrawing.core.network.ParticleVisualCodec
 import work.nekow.particledrawing.api.alignTo
 
 import io.netty.buffer.Unpooled
@@ -21,6 +23,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -58,6 +61,23 @@ class ParticleVisualCodecTest {
         assertTrue(additive.orderedAlpha)
         assertTrue(additive.additive)
         assertFalse(assertNotNull(roundTrip(visual.orderedAlpha(false)).visual).orderedAlpha)
+    }
+
+    @Test
+    fun bloomPolicyRoundTripAndInvalidTag() {
+        for (mode in ParticleBloomMode.entries) {
+            val look = ParticleVisual().apply { sceneMaterial = ParticleSceneMaterial(emission = 1.6f, bloom = mode) }
+            val decoded = assertNotNull(roundTrip(look.copy()).visual)
+            assertEquals(look.sceneMaterial, decoded.sceneMaterial)
+        }
+        val invalid = buf()
+        try {
+            ParticleVisualCodec.writeSceneMaterial(invalid, ParticleSceneMaterial(emission = 1f))
+            invalid.setByte(invalid.writerIndex() - 1, 255)
+            assertFailsWith<IllegalArgumentException> { ParticleVisualCodec.readSceneMaterial(invalid) }
+        } finally {
+            invalid.release()
+        }
     }
 
     private fun buf() = FriendlyByteBuf(Unpooled.buffer())

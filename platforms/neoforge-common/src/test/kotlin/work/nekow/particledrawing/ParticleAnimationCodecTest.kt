@@ -1,5 +1,7 @@
 package work.nekow.particledrawing
 
+import work.nekow.particledrawing.api.ParticleBloomMode
+import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.platform.toMinecraft
 import work.nekow.particledrawing.platform.toCore
 
@@ -61,6 +63,7 @@ class ParticleAnimationCodecTest {
             billboard = false,     // v8
             spinLocal = false,     // v8
             renderOptions = ParticleRenderOptions(alignVelocity = align, velocityAxis = axis,
+                sceneMaterial = ParticleSceneMaterial(emission = 1.6f, bloom = ParticleBloomMode.NATIVE),
                 trailTicks = 6, trailStyle = ParticleTrailStyle(2, 0.5f, 1.25f, Color.RED,
                 geometry = ParticleTrailGeometry(twistDegrees = 360f, maxLength = 8f, hideHead = true))),
         )
@@ -92,6 +95,7 @@ class ParticleAnimationCodecTest {
             rotLocal = false,
             frameSync = true,
             renderOptions = ParticleRenderOptions(alignVelocity = align, velocityAxis = axis,
+                sceneMaterial = ParticleSceneMaterial(emission = 2f, bloom = ParticleBloomMode.CUSTOM),
                 trailTicks = 8, trailSides = 6, trailStyle = ParticleTrailStyle(12, headColor = Color.BLUE)),
         )
         val cam = AnimCamera("cam1", "Cam", doubleArrayOf(0.0, 10.0, 0.0), doubleArrayOf(0.0, 0.0, 0.0), 0.0, 70.0, true)
