@@ -143,6 +143,7 @@ internal class RecipeInputReader(
     private val fields = inputs.mapNotNull { (input, _) -> input.worldField }.toSet()
     private val needsWorld = inputs.any { (input, _) -> input.needsWorld }
     val readsNeighbors = inputs.any { (input, _) -> input.readsNeighbors }
+    private val countOnly = inputs.none { (input, _) -> input.readsNeighbors && input != RecipeInput.NEIGHBOR_COUNT }
     private val readsPosition = probes.isNotEmpty() || inputs.any { (input, _) -> input.readsPosition }
     private val hasInputs = probes.isNotEmpty() || inputs.isNotEmpty()
     private val unavailable = ParticleWorldSample()
@@ -176,7 +177,7 @@ internal class RecipeInputReader(
         val availableFrame = frame?.takeIf { ParticleOutput.position(position) }
         if (inputs.isNotEmpty()) {
             val sample = if (needsWorld && availableFrame != null) world?.sample(position, fields, entities) ?: unavailable else unavailable
-            val nearby = if (readsNeighbors && availableFrame != null) neighbors?.at(particle, position) ?: ParticleNeighbors.EMPTY
+            val nearby = if (readsNeighbors && availableFrame != null) neighbors?.at(particle, position, countOnly) ?: ParticleNeighbors.EMPTY
                 else ParticleNeighbors.EMPTY
             for ((input, slot) in inputs) {
                 store(input.key, slot, input.read(position, sample, particle.event, particle.seed, nearby))
