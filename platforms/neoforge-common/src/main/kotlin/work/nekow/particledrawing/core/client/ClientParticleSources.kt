@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.client
 
 import net.minecraft.client.Minecraft
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.animation.recipe.RecipeChildren
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
@@ -61,6 +62,8 @@ internal object ClientParticleSources {
         var replacement: Replacement? = null
         var firstTickImpulses: MutableList<RecipeSegmentImpulse>? = null
         var attemptedFirstTick = false
+        var instances: RecipeInstances? = null
+        var instancesChecked = false
         var mayHaveOverRibbon = false
 
         fun particleIds(): List<UUID> = members.map { it.id } + childViews.values.flatMap(Entry::particleIds)
@@ -135,10 +138,13 @@ internal object ClientParticleSources {
                 RecipeOperation.UPDATE -> sources[p.id]?.let {
                     val recipe = requireNotNull(p.recipe)
                     it.runtime.update(recipe)
+                    if (it.instances != null && !RecipeInstances.supports(it.runtime, it.anchor)) bridge(it)
                     trackRibbon(it)
                 }
-                RecipeOperation.ANCHOR -> sources[p.id]?.anchor = requireNotNull(p.anchor)
-                RecipeOperation.VARIABLE -> sources[p.id]?.runtime?.let { it.update(it.recipe.copy(variables = it.recipe.variables + p.variables)) }
+                RecipeOperation.ANCHOR -> sources[p.id]?.let { setAnchor(it, requireNotNull(p.anchor)) }
+                RecipeOperation.VARIABLE -> sources[p.id]?.runtime?.let {
+                    if (!it.rebindVariables(p.variables)) it.update(it.recipe.copy(variables = it.recipe.variables + p.variables))
+                }
                 RecipeOperation.STOP -> {
                     ClientGpuParticles.stop(p.id)
                     sources[p.id]?.let {
@@ -150,19 +156,9 @@ internal object ClientParticleSources {
                     ClientSyncedRecipes.remove(p.id)
                     ClientGpuParticles.remove(p.id)
                 }
-                RecipeOperation.EDIT -> sources[p.id]?.let {
-                    ParticleInstanceDraws.invalidate()
-                    it.runtime.edit(p.predicate, p.changes, p.deleteSelected)
-                    trackRibbonEdit(it, p.changes)
-                    if (it.suspension == Suspension.PRESERVED) {
-                        ClientParticleEngine.instance()?.let { engine -> removeDead(engine, it, keepTrails = false) }
-                    } else sync(it, emitChildren = false)
-                }
-                RecipeOperation.MOTION -> sources[p.id]?.let {
-                    it.runtime.motionWhere(p.predicate, p.changes)
-                    trackRibbonEdit(it, p.changes)
-                }
-                RecipeOperation.RESET_MOTION -> sources[p.id]?.runtime?.motionWhere(p.predicate, null)
+                RecipeOperation.EDIT -> sources[p.id]?.let { edit(it, p.predicate, p.changes, p.deleteSelected) }
+                RecipeOperation.MOTION -> sources[p.id]?.let { setMotion(it, p.predicate, p.changes) }
+                RecipeOperation.RESET_MOTION -> sources[p.id]?.let { setMotion(it, p.predicate, null) }
             }
         } catch (e: RuntimeException) { remove(p.id); error(p.id, e) }
     }
@@ -246,6 +242,7 @@ internal object ClientParticleSources {
         ParticleRecipeExecution.validate(frozen, entry.anchor, entry.burst, entry.mode)
         if (entry.replacement != null) validateReplacement(frozen, entry.anchor)
         entry.runtime.update(frozen)
+        if (entry.instances != null && !RecipeInstances.supports(entry.runtime, entry.anchor)) bridge(entry)
         trackRibbon(entry)
     }
 
@@ -253,17 +250,41 @@ internal object ClientParticleSources {
         val entry = mutableLocal(id)
         ParticleRecipeExecution.validate(entry.runtime.recipe, anchor, entry.burst, entry.mode)
         if (entry.replacement != null) validateReplacement(entry.runtime.recipe, anchor)
+        setAnchor(entry, anchor)
+    }
+
+    private fun setAnchor(entry: Entry, anchor: RecipeAnchor) {
+        if (entry.anchor == anchor) return
+        bridge(entry)
         entry.anchor = anchor
     }
 
     fun variableLocal(id: UUID, name: String, value: Double) {
         val entry = mutableLocal(id)
-        updateLocal(id, entry.runtime.recipe.copy(variables = entry.runtime.recipe.variables + (name to value)))
+        if (!entry.runtime.rebindVariables(mapOf(name to value))) {
+            updateLocal(id, entry.runtime.recipe.copy(variables = entry.runtime.recipe.variables + (name to value)))
+        }
     }
 
-    fun editLocal(id: UUID, predicate: String, changes: Map<String, String>, delete: Boolean) {
-        val entry = mutableLocal(id)
-        entry.runtime.edit(predicate, changes, delete)
+    fun editLocal(id: UUID, predicate: String, changes: Map<String, String>, delete: Boolean) =
+        edit(mutableLocal(id), predicate, changes, delete)
+
+    fun motionLocal(id: UUID, predicate: String, motion: Map<String, String>?) =
+        setMotion(mutableLocal(id), predicate, motion)
+
+    /** 运动覆盖可以持续生效，外观只在一次性选区修改时支持 RGB 和等比缩放。 */
+    private fun supportsEdit(changes: Map<String, String>, once: Boolean) = changes.keys.all {
+        when (it.substringBefore('.')) {
+            "pos", "velocity", "acceleration" -> true
+            else -> once && (it == "color.r" || it == "color.g" || it == "color.b" || it == "scale")
+        }
+    }
+
+    private fun edit(entry: Entry, predicate: String, changes: Map<String, String>, delete: Boolean) {
+        val apply = entry.runtime.prepareEdit(predicate, changes, delete) {
+            if (entry.instances != null && (delete || !supportsEdit(changes, once = true))) bridge(entry)
+        }
+        if (apply() == 0 && entry.instances != null) return
         ParticleInstanceDraws.invalidate()
         trackRibbonEdit(entry, changes)
         if (entry.suspension == Suspension.PRESERVED) {
@@ -271,9 +292,10 @@ internal object ClientParticleSources {
         } else sync(entry, emitChildren = false)
     }
 
-    fun motionLocal(id: UUID, predicate: String, motion: Map<String, String>?) {
-        val entry = mutableLocal(id)
-        entry.runtime.motionWhere(predicate, motion)
+    private fun setMotion(entry: Entry, predicate: String, motion: Map<String, String>?) {
+        val changed = entry.runtime.motionWhere(predicate, motion)
+        if (changed > 0 && entry.instances != null &&
+            (!entry.runtime.independentMotion || !supportsEdit(motion.orEmpty(), once = false))) bridge(entry)
         trackRibbonEdit(entry, motion.orEmpty())
     }
 
@@ -392,11 +414,11 @@ internal object ClientParticleSources {
         val removals = replacement.targets.mapNotNull { id ->
             val target = sources[id] ?: return@mapNotNull null
             if (target.local != entry.local) return@mapNotNull null
-            target to target.runtime.prepareEdit(replacement.predicate, emptyMap(), remove = true)
+            target to target.runtime.prepareEdit(replacement.predicate, emptyMap(), remove = true) { bridge(target) }
         }
         if (removals.isNotEmpty()) ParticleInstanceDraws.invalidate()
         for ((target, remove) in removals) {
-            remove()
+            if (remove() == 0) continue
             removeDead(engine, target, keepTrails = false)
             linkStrands(target)
         }
@@ -457,8 +479,95 @@ internal object ClientParticleSources {
         }
     }
 
+    /** 只在首次完整的一批出生时选择直写。失去资格的来源本次播放保持在原桥接路径。 */
+    private fun syncInstances(engine: ClientParticleEngine, entry: Entry, tick: Boolean): Boolean {
+        val runtime = entry.runtime
+        val batch = entry.instances
+        if (batch != null) {
+            if (runtime.particles.isEmpty()) {
+                releaseInstances(engine, entry)
+                return true
+            }
+            if (batch.advance(runtime, tick, ClientParticleEngine.tickSequence())) {
+                if (batch.dirty) checkNotNull(engine.recipeInstances).invalidate()
+                return true
+            }
+            restoreBridges(engine, batch)
+            return false
+        }
+        if (entry.instancesChecked || runtime.particles.isEmpty()) return false
+        entry.instancesChecked = true
+        if (runtime.particles.size < RecipeInstances.MIN_SIZE) return false
+        val fallback = when {
+            entry.replacement != null || entry.members.isNotEmpty() -> "replacement"
+            ShaderCompat.legacyPipelines() || ParticleDrawingConfig.CLIENT.forceLegacyPipelines.get() -> "legacy"
+            !RecipeInstances.supports(runtime, entry.anchor) -> "recipe"
+            runtime.particles.size > engine.availableCapacity() -> "capacity"
+            else -> null
+        }
+        val created = if (fallback == null) RecipeInstances.create(entry.id, runtime, engine.bridgeAdmissionEpoch, birthIds::next) else null
+        if (created != null) runtime.enableRanges(created)
+        if (ParticlePerf.enabled) logger.info("[PD-perf] instanced={} count={} local={} motion={} lanes={}",
+            if (created != null) "direct" else fallback ?: "appearance", runtime.particles.size, entry.local,
+            runtime.motionBackend, runtime.motionLanes)
+        if (created == null) return false
+        entry.instances = created
+        engine.attachInstances(created)
+        return true
+    }
+
+    private fun releaseInstances(engine: ClientParticleEngine, entry: Entry) {
+        val batch = entry.instances ?: return
+        entry.runtime.disableRanges()
+        entry.instances = null
+        engine.detachInstances(batch)
+    }
+
+    private fun bridge(entry: Entry) {
+        val batch = entry.instances ?: return
+        restoreBridges(requireReplacementEngine(), batch)
+    }
+
+    /** 原有粒子继续使用当前外观、年龄、ID 和插值端点，不重新运行出生公式。 */
+    internal fun restoreBridges(engine: ClientParticleEngine, batch: RecipeInstances) {
+        val entry = checkNotNull(sources[batch.owner])
+        check(entry.instances === batch && entry.members.isEmpty())
+        val active = checkNotNull(engine.recipeInstances)
+        active.detach(batch)
+        entry.runtime.disableRanges()
+        entry.instances = null
+        val queue = engine.bridgeAdmissionEpoch != batch.epoch
+        val colors = batch.appearance
+        val previous = batch.previousAppearanceAt(ClientParticleEngine.tickSequence())
+        val size = if (previous != null) FloatArray(3) else null
+        entry.members.ensureCapacity(batch.size)
+        for (i in batch.ids.indices) {
+            val p = batch.members[i]
+            if (!p.alive) continue
+            val k = i * 4
+            val r = colors[k]; val g = colors[k + 1]; val b = colors[k + 2]; val scale = colors[k + 3]
+            val color = Color.of(r, g, b, 1f)
+            val binding = engine.restoreRecipeParticle(batch.ids[i], batch.position(i, batch.from), color, scale,
+                p.lifetime, p.age, batch.visual)
+            binding.bridge?.let {
+                it.instanced = true
+                if (previous != null && size != null) {
+                    // 先把新桥接的出生占位同步到旧端点，下面的 applyRecipeFrame 再写本刻目标。
+                    size[0] = previous[k + 3]; size[1] = size[0]; size[2] = 1f
+                    it.syncRecipeAppearance(previous[k], previous[k + 1], previous[k + 2], 1f, size, true)
+                }
+                if (queue) active.pending.add(it)
+            }
+            val position = batch.position(i)
+            entry.members.add(Member(p, binding, position.x, position.y, position.z, r, g, b, 1f, scale, true, 0))
+            engine.applyRecipeFrame(binding, position, color, scale, true, 0)
+        }
+        if (ParticlePerf.enabled) logger.info("[PD-perf] restored={} pending={}", entry.members.size, queue)
+    }
+
     private fun sync(e: Entry, emitChildren: Boolean = true, allowCapacityDrop: Boolean = false) {
         val engine = ClientParticleEngine.instance() ?: return
+        if (e.instanced && !allowCapacityDrop && syncInstances(engine, e, tick = emitChildren)) return
         val frame = e.runtime.frame
         val hidden = e.runtime.recipe.follow && frame == null
         val subEmit = e.runtime.recipe.subEmit
@@ -629,6 +738,7 @@ internal object ClientParticleSources {
 
     private fun resetOutsideRange(e: Entry) {
         ClientParticleEngine.instance()?.let {
+            releaseInstances(it, e)
             it.destroyParticles(e.particleIds().toTypedArray())
             it.clearDetachedTrails(e.id)
         }
@@ -656,7 +766,10 @@ internal object ClientParticleSources {
         }
         translucentRibbons.remove(id)
         ClientParticleEngine.instance()?.let {
-            if (e != null) it.destroyParticles(e.particleIds().toTypedArray())
+            if (e != null) {
+                releaseInstances(it, e)
+                it.destroyParticles(e.particleIds().toTypedArray())
+            }
             it.clearDetachedTrails(id)
         }
     }

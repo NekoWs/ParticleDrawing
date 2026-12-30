@@ -95,7 +95,7 @@ object SceneParticlePass {
     ) {
         // 实例通道还负责回收上一帧的缓存。普通不透明粒子可以省去场景、OIT 两次全表遍历。
         if (packedParticleQuads && ClientParticleEngine.instance()?.allBridgesMatch { it.plainOpaque(partialTick) } == true) {
-            ParticleInstancePass.render(camera.position, lightmap, prepare)
+            ParticleInstancePass.render(camera.position, lightmap, frustum, prepare)
             return
         }
         val sceneMaterials = ParticleDrawingConfig.CLIENT.sceneMaterials.get()
@@ -131,7 +131,7 @@ object SceneParticlePass {
         if (activeShader != null && plan != null) {
             drawBatches(plan.draws, plan.solids, lightmap, activeShader, target, captureScene = false)
         }
-        ParticleInstancePass.render(camera.position, lightmap, prepare)
+        ParticleInstancePass.render(camera.position, lightmap, frustum, prepare)
         ParticleOitPass.render(camera, partialTick, frustum, lightmap, target, prepare)
         if (activeShader == null || plan == null) return
         val (draws, solids, translucent) = plan

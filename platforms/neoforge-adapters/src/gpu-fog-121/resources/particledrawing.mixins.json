@@ -14,6 +14,7 @@
     "ClientSuggestionProviderMixin",
     "CommandSuggestionsMixin",
     "ParticleAdmissionMixin",
+    "ParticleQueueMixin",
     "SceneParticlePassMixin",
     "fabric.GpuFogBufferAccessor",
     "BackgroundMouseMixin"

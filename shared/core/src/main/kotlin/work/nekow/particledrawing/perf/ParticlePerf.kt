@@ -22,10 +22,14 @@ internal object ParticlePerf {
     const val DRAW_SUBMIT = 14
     const val DECLARATION_READ = 15
     const val DECLARATION_WRITE = 16
+    const val PARALLEL_WAIT = 17
+    private const val WORKER_TIME = 18
+    private const val DIRECT_SYNC = 19
 
     val names = arrayOf("recipe_init", "bytecode_compile", "bytecode_emit", "class_load", "core_tick",
         "grid_birth", "curve_resample", "bridge_sync", "instance_pack", "depth_project", "depth_sort",
-        "instance_compact", "staging_copy", "buffer_upload", "draw_submit", "declaration_read", "declaration_write")
+        "instance_compact", "staging_copy", "buffer_upload", "draw_submit", "declaration_read", "declaration_write",
+        "parallel_wait", "worker_time", "direct_sync")
     private val renderTimes = LongArray(names.size)
     private val networkTimes = AtomicLongArray(2)
     private var owner: Thread? = null
@@ -45,8 +49,18 @@ internal object ParticlePerf {
     fun end(stage: Int, start: Long) {
         if (start == 0L) return
         val elapsed = System.nanoTime() - start
-        if (stage >= DECLARATION_READ) networkTimes.addAndGet(stage - DECLARATION_READ, elapsed)
+        if (stage in DECLARATION_READ..DECLARATION_WRITE) networkTimes.addAndGet(stage - DECLARATION_READ, elapsed)
         else if (Thread.currentThread() === owner) renderTimes[stage] += elapsed
+    }
+
+    /** 同步等待结束后由主线程汇总各分段的耗时。分段彼此重叠，不能当作帧耗时。 */
+    fun work(nanos: Long) {
+        if (enabled && Thread.currentThread() === owner) renderTimes[WORKER_TIME] += nanos
+    }
+
+    /** 各计算分段整理端点的时间之和，包含在 core_tick 内，各段可重叠。 */
+    fun directSync(nanos: Long) {
+        if (enabled && Thread.currentThread() === owner) renderTimes[DIRECT_SYNC] += nanos
     }
 
     fun draw(count: Int = 1) {

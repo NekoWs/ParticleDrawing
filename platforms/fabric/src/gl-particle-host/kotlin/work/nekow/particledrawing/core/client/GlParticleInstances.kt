@@ -32,7 +32,7 @@ internal class GlParticleInstances : AutoCloseable {
             var previousBlend: ParticleInstanceDraws.Blend? = null
             var throughBlocks = false
             var previousFrame: ParticleInstanceDraws.Frame? = null
-            ParticleInstanceDraws.forEach(frame.camera, frame.view) { material, block, state, order, count ->
+            ParticleInstanceDraws.forEach(frame.camera, frame.view, frame.frustum) { material, block, state, order, count ->
                 if (throughBlocks != material.throughBlocks) {
                     throughBlocks = material.throughBlocks
                     if (throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)

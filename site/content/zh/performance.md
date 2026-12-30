@@ -10,7 +10,37 @@
 
 在客户端配置的 `rendering` 段，`maxRenderParticles` 限制客户端保留的粒子数。降低后可能会丢弃新粒子。`maxParticleGeometryQuads` 限制拖尾和模型每帧提交的四边形。`particleLodDistance` 控制满密度距离，0 关闭 LOD，大于设定距离后密度递减，超过四倍距离后隐藏。
 
-NeoForge 使用客户端 TOML，Fabric 使用 `config/particledrawing-client.properties` 的点分键，例如 `rendering.particleLodDistance=48`。服务端另有 `maxParticlesPerDimension` 和 `maxParticlesPerPlayer` 上限。多人都缺少新粒子时，先和服务器日志及上限一起核对。
+Forge 和 NeoForge 使用客户端 TOML，Fabric 使用 `config/particledrawing-client.properties` 的点分键，例如 `rendering.particleLodDistance=48`。服务端另有 `maxParticlesPerDimension` 和 `maxParticlesPerPlayer` 上限。多人都缺少新粒子时，先和服务器日志及上限一起核对。
+
+## 让十万颗粒子同时运动
+
+面朝南（+Z），在前方留出 25 格空地。第一条命令生成一面 400 × 250 的粒子墙。第二条沿 Z 轴推开墙面中间的粒子，速度公式会让它们回到原位。可以重复第二条，观察运动中的粒子再次受力。
+
+```chat
+/pdraw particle emitter wave at ~ ~7 ~20 sample grid from -10 -6 0 to 9.95 6.45 0 step 0.05 spawn set scale 0.28 move set velocity.z "0.8*velocity.z-0.03*pos.z" look color aqua glow normal life -1 rate all max all window 0 until 1 start instanced
+```
+
+```chat
+/pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0
+```
+
+在墙面运动时还能给前五万颗粒子改色。先保存修改规则，再用 `apply` 执行。重复执行 `apply` 即可恢复原色。修改 RGB 分量后仍可批量绘制。
+
+```chat
+/pdraw particle emitter edit wave with change color.b "1 - color.b"
+```
+
+```chat
+/pdraw particle emitter apply wave where "i < 50000"
+```
+
+发射只持续一刻，已有粒子会一直运动。用下面这条命令清理。
+
+```chat
+/pdraw particle delete emitter wave
+```
+
+各版本都能直接批量绘制这种一次生成、锚点固定、默认白贴图且全亮不透明的实例。每个来源至少需要 1024 颗。26.3、26.4 可以每页绘制 8192 颗，较早版本每页绘制 128 颗，提交开销可能更高。先确认客户端有足够空位。要从较小规模开始，可把 `step 0.05` 改成 `step 0.2`。
 
 ## 排查透明度和光影
 

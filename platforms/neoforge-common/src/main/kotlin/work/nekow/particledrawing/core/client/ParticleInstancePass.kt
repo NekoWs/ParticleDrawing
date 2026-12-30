@@ -139,7 +139,11 @@ internal object ParticleInstancePass {
         val view = RenderSystem.getModelViewMatrixCopy()
         MemoryStack.stackPush().use { stack ->
             val frame = stack.calloc(ParticleInstanceDraws.FRAME_BYTES)
-            ParticleInstanceDraws.forEach(PlatformCompat.cameraPosition(mc), view) { material, block, uniforms, order, count ->
+            val frustum = if (ClientParticleEngine.instance()?.recipeInstances == null) null else {
+                val camera = mc.gameRenderer.mainCamera()
+                camera.capturedFrustum ?: camera.cullFrustum
+            }
+            ParticleInstanceDraws.forEach(PlatformCompat.cameraPosition(mc), view, frustum) { material, block, uniforms, order, count ->
                 fun uploadFrame(): SceneGpuBufferSlice {
                     frame.clear()
                     uniforms.write(frame, order, count)

@@ -1,0 +1,370 @@
+package work.nekow.particledrawing
+
+import net.minecraft.client.renderer.culling.Frustum
+import org.joml.Matrix4f
+import work.nekow.particledrawing.core.client.ParticleInstanceDraws
+import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
+import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.script.Reg
+import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ParticleSampling
+import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.RecipeAnchor
+import work.nekow.particledrawing.core.client.ParticleSample
+import work.nekow.particledrawing.core.client.RecipeInstances
+import work.nekow.particledrawing.core.client.RecipeInstanceSet
+import work.nekow.particledrawing.math.Vec3
+import java.util.UUID
+import kotlin.test.*
+
+class RecipeInstancesTest {
+    @Test fun pageBoundsIncludeBothEndpointsAllMembersAndResetWhenReused() {
+        val bounds = ParticleInstanceDraws.Bounds()
+        val frustum = Frustum(Matrix4f(), Matrix4f())
+        val point = ParticleInstanceDraws.Sample()
+        fun include(from: Double, to: Double, first: Boolean, size: Float = 0.1f) {
+            point.width0 = size
+            point.from.set(from, 0.0, 0.0)
+            point.to.set(to, 0.0, 0.0)
+            bounds.include(point, first)
+        }
+        include(7.0, 4.0, true)
+        assertFalse(bounds.visible(frustum))
+        include(0.0, 7.0, false)
+        assertTrue(bounds.visible(frustum))
+        include(-7.0, 0.0, true)
+        assertTrue(bounds.visible(frustum))
+        include(7.0, -7.0, true)
+        assertTrue(bounds.visible(frustum))
+        include(7.0, 7.0, true)
+        assertFalse(bounds.visible(frustum))
+        include(7.0, 7.0, true, 9f)
+        assertTrue(bounds.visible(frustum))
+        point.width1 = 9f
+        include(7.0, 7.0, true, 0f)
+        assertTrue(bounds.visible(frustum))
+        point.width1 = 0f
+        include(-1.25, -1.25, true, 0f)
+        assertTrue(bounds.visible(frustum))
+    }
+
+
+    private val anchor = RecipeAnchor(Vec3.ZERO)
+    private val template = ParticleRecipe(
+        seeds = ParticleSampling.count(19), rate = 19, lifetime = -1, emitUntilTick = 1,
+        birth = mapOf("scale" to "1.25 + u", "color.r" to "u", "pos.x" to "i * 2"),
+        motion = mapOf("velocity.x" to "1 + i", "velocity.z" to "2.5"),
+        visual = ParticleVisual().glowing(true),
+    )
+
+    private fun instances(runtime: RecipeRuntime): RecipeInstances {
+        runtime.tick()
+        assertTrue(RecipeInstances.supports(runtime, anchor))
+        var index = 0L
+        return assertNotNull(RecipeInstances.create(UUID(1, 2), runtime, 17L) { UUID(2, index++) })
+    }
+
+    @Test
+    fun observationRetainsIdScaleColorAndBothInterpolationEndpoints() {
+        val runtime = RecipeRuntime(template, false)
+        val batch = instances(runtime)
+        val streams = RecipeInstanceSet()
+        streams.attach(batch)
+        assertEquals(19, streams.count)
+        assertEquals(0L, streams.revision)
+        streams.admitted(17L)
+        assertEquals(1L, streams.revision)
+        runtime.tick()
+        assertTrue(batch.advance(runtime))
+        for (partial in listOf(0f, 0.25f, 0.5f, 1f)) {
+            var seen = 0
+            batch.visit(partial, ParticleSample()) { sample ->
+                val i = seen++
+                val p = runtime.particles[i]
+                val id = UUID(2, i.toLong())
+                assertEquals(id, sample.id)
+                assertSame(batch, streams.find(id))
+                assertEquals(i, batch.indexOf(id))
+                assertEquals(i * 2.0 + (1 + i) * partial, sample.x)
+                assertEquals(2.5 * partial, sample.z)
+                assertEquals(p.regs[Reg.SC].toFloat(), sample.scaleX)
+                assertEquals(sample.scaleX, sample.scaleY)
+                assertEquals(1f, sample.scaleZ)
+                assertTrue(sample.glowing)
+                val snapshot = batch.snapshot(i)
+                assertEquals(p.x, snapshot.position.x)
+                assertEquals(p.regs[Reg.R].toFloat(), snapshot.r)
+            }
+            assertEquals(19, seen)
+        }
+        streams.detach(batch)
+        assertEquals(0, streams.count)
+        assertNull(streams.find(batch.ids.first()))
+    }
+
+    @Test
+    fun aFailedFrameNeverPartiallyOverwritesTheLastDrawableFrame() {
+        val runtime = RecipeRuntime(template, false)
+        val batch = instances(runtime)
+        runtime.tick()
+        assertTrue(batch.advance(runtime))
+        val before = batch.from.copyOf()
+        val after = batch.to.copyOf()
+        runtime.tick()
+        runtime.particles.last().regs[Reg.A] = 0.25
+        assertFalse(batch.advance(runtime))
+        assertContentEquals(before, batch.from)
+        assertContentEquals(after, batch.to)
+        runtime.edit("i == 4", emptyMap(), true)
+        assertFalse(batch.advance(runtime))
+        assertContentEquals(before, batch.from)
+        assertContentEquals(after, batch.to)
+    }
+
+    @Test
+    fun oneShotEditsPublishColorAndScaleOncePerEngineTickAndSettleOnTheNext() {
+        val runtime = RecipeRuntime(template.copy(motion = emptyMap()), false)
+        val batch = instances(runtime)
+        val initial = batch.appearance.copyOf()
+        val ids = batch.ids.copyOf()
+        assertNull(batch.previousAppearance)
+        fun change(target: Int, r: String, scale: String) {
+            assertEquals(1, runtime.edit("i == $target", mapOf("color.r" to r, "scale" to scale), false))
+            assertTrue(batch.advance(runtime, tick = false, sequence = 10))
+            assertTrue(batch.dirty)
+            assertContentEquals(initial, batch.previousAppearance)
+        }
+        change(18, "0.6", "0.35")
+        val cached = assertNotNull(batch.previousAppearance)
+        change(1, "0.1", "0.0")
+        change(18, "0.125", "2.0")
+        assertSame(cached, batch.previousAppearanceAt(10))
+        assertNull(batch.previousAppearanceAt(11))
+        assertEquals(0.125f, batch.snapshot(18).r)
+        assertEquals(2f, batch.snapshot(18).scale)
+        assertEquals(0f, batch.snapshot(1).scale)
+        assertContentEquals(ids, batch.ids)
+        assertTrue(batch.advance(runtime, sequence = 10))
+        assertSame(cached, batch.previousAppearance)
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 11))
+        assertTrue(batch.dirty)
+        assertNull(batch.previousAppearance)
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 12))
+        assertFalse(batch.dirty)
+        val last = batch.appearance.copyOf()
+        runtime.edit("i == 9", mapOf("color.g" to "0.25"), false)
+        assertTrue(batch.advance(runtime, tick = false, sequence = 12))
+        assertSame(cached, batch.previousAppearance)
+        assertContentEquals(last, batch.previousAppearance)
+        assertEquals(0.25f, batch.snapshot(9).g)
+    }
+
+    @Test
+    fun anInvalidTailCannotPublishEarlierColorsAndMotionAppearanceStillHandsOff() {
+        val runtime = RecipeRuntime(template, false)
+        val batch = instances(runtime)
+        val prior = batch.appearance.copyOf()
+        runtime.edit("i == 2", mapOf("color.b" to "0.625"), false)
+        assertFalse(batch.advance(runtime))
+        runtime.particles.last().regs[Reg.A] = 0.25
+        assertFalse(batch.advance(runtime, tick = false))
+        assertContentEquals(prior, batch.appearance)
+        assertNull(batch.previousAppearance)
+        runtime.particles.last().regs[Reg.A] = 1.0
+        assertTrue(batch.advance(runtime, tick = false))
+        assertContentEquals(prior, batch.previousAppearance)
+        assertEquals(0.625f, batch.snapshot(2).b)
+    }
+
+    @Test
+    fun stationaryBatchesStopUploadingAfterTheLastMovingPair() {
+        val runtime = RecipeRuntime(template.copy(motion = mapOf("pos.x" to "17")), false)
+        val batch = instances(runtime)
+        repeat(4) { n ->
+            runtime.tick()
+            assertTrue(batch.advance(runtime))
+            assertEquals(n < 2, batch.dirty)
+        }
+        assertContentEquals(batch.from, batch.to)
+    }
+
+    @Test
+    fun blockBurstsWithBirthOnlyAppearanceAreEligibleButFrameFormulasStayOnBridges() {
+        fun candidate(frame: String): Boolean {
+            val plan = ParticleEmitterBlock.parse(
+                "{ emit burst count 1029; life 60 ticks; init { pos.x = sample.u * 4; } look { glow normal; } $frame }"
+            )
+            val runtime = RecipeRuntime(plan.toRecipe(), plan.burst)
+            return RecipeInstances.supports(runtime, anchor)
+        }
+        assertTrue(candidate(""))
+        assertFalse(candidate("frame { scale = 0.75; }"))
+    }
+
+    @Test
+    fun unsafeSourcesRetainIndividualBridges() {
+        val original = RecipeRuntime(template, false)
+        assertFalse(RecipeInstances.supports(original, anchor.copy(entityId = 2)))
+        for (recipe in listOf(
+            template.copy(follow = true),
+            template.copy(simulationRange = 48.0),
+            template.copy(emitUntilTick = -1),
+            template.copy(kill = "i == 7"),
+            template.copy(visual = ParticleVisual().glowing(true).additive(true)),
+        )) assertFalse(RecipeInstances.supports(RecipeRuntime(recipe, false), anchor))
+        for (birth in listOf(mapOf("color.a" to "0.8"), mapOf("light" to "3"))) {
+            val runtime = RecipeRuntime(template.copy(birth = birth), false)
+            runtime.tick()
+            assertNull(RecipeInstances.create(UUID(1, 3), runtime, 0, UUID::randomUUID))
+        }
+    }
+
+    @Test
+    fun motionOverridesAndSameTickEditsKeepTheOriginalSlotsAndInterpolation() {
+        val n = 16_401
+        val spec = template.copy(
+            seeds = ParticleSampling.count(n), maxAlive = n, rate = n,
+            variables = mapOf("east" to 0.25),
+            motion = mapOf(
+                "velocity.x" to "velocity.x * 0.8 + 0.03 * (seed.pos.x + east - pos.x)",
+                "velocity.z" to "velocity.z * 0.8 + 0.03 * (0.8 * sin(time.s + seed.pos.y) - pos.z)",
+            ),
+        )
+        val runtime = RecipeRuntime(spec, false)
+        val reference = RecipeRuntime(spec, false)
+        val batch = instances(runtime)
+        val regular = instances(reference)
+        val original = batch.ids.copyOf()
+        runtime.enableRanges(batch)
+        val lanes = runtime.motionLanes
+        assertEquals("compiled", runtime.motionBackend)
+        val both = listOf(runtime, reference)
+        fun compare(tick: Boolean) {
+            assertTrue(batch.advance(runtime, tick))
+            assertTrue(regular.advance(reference, tick))
+            assertContentEquals(original, batch.ids)
+            assertContentEquals(regular.from, batch.from)
+            assertContentEquals(regular.to, batch.to)
+        }
+        fun step() {
+            for (r in both) r.tick()
+            compare(true)
+        }
+        step()
+        for (r in both) assertEquals(1, r.edit("i == n - 1", mapOf("color.g" to "0.125", "scale" to "1.75"), false))
+        compare(false)
+        assertEquals(0.125f, batch.snapshot(n - 1).g)
+        assertContentEquals(regular.previousAppearance, batch.previousAppearance)
+        step()
+        assertNull(batch.previousAppearance)
+        assertContentEquals(regular.appearance, batch.appearance)
+        val before = batch.to.copyOf()
+        // 不等下一刻，末段成员的编辑也要立即生效。
+        for (r in both) assertEquals(1, r.edit("i == n - 1", mapOf("pos.x" to "-3", "velocity.y" to "4"), false))
+        compare(false)
+        assertContentEquals(before, batch.from)
+        assertEquals(-3.0, batch.position(n - 1).x)
+        for (r in both) assertEquals(1, r.edit("i == 0", mapOf("pos.z" to "2"), false))
+        compare(false)
+        assertEquals(2.0, batch.position(0).z)
+        assertEquals(-3.0, batch.position(n - 1, batch.from).x)
+
+        val selected = "i == 0 || i == 4100 || i == n - 1"
+        for (r in both) {
+            assertEquals(3, r.motionWhere(selected, mapOf("pos.y" to "east + 3")))
+            assertTrue(r.rebindVariables(mapOf("east" to 4.0)))
+        }
+        assertEquals(1, runtime.motionLanes)
+        assertEquals("compiled", runtime.motionBackend)
+        repeat(3) { step() }
+        assertEquals(3.25, batch.position(4100).y)
+        for (r in both) assertEquals(1, r.motionWhere("i == 4100", null))
+        step()
+        assertEquals(1, runtime.motionLanes)
+        for (r in both) assertEquals(n, r.motionWhere("true", null))
+        assertEquals(lanes, runtime.motionLanes)
+        step()
+        runtime.disableRanges()
+    }
+
+    @Test
+    fun replacementPreparesAllSelectionsBeforeSwitchingNonEmptyTargets() {
+        val runtime = RecipeRuntime(template, false)
+        runtime.tick()
+        val empty = runtime.prepareEdit("i < 0", emptyMap(), true) { fail("empty selection") }
+        assertEquals(0, empty())
+        var observed = 0
+        val remove = runtime.prepareEdit("i == 3 || i == 5", emptyMap(), true) {
+            observed++
+            assertEquals(19, runtime.particles.size)
+            assertTrue(runtime.particles.all { it.alive })
+        }
+        assertEquals(0, observed)
+        assertEquals(2, remove())
+        assertEquals(1, observed)
+        assertEquals(17, runtime.particles.size)
+    }
+
+    @Test
+    fun persistentWorldAndNeighbourInputsCannotRemainInTheIndependentBatch() {
+        val runtime = RecipeRuntime(template, false)
+        runtime.tick()
+        assertTrue(runtime.independentMotion)
+        for (input in listOf("world.blockLight", "neighbor.velocity.x")) {
+            assertEquals(1, runtime.motionWhere("i == 2", mapOf("pos.x" to input)))
+            assertFalse(runtime.independentMotion)
+            assertEquals(1, runtime.motionWhere("i == 2", null))
+            assertTrue(runtime.independentMotion)
+        }
+        runtime.motionWhere("i == 3", mapOf("velocity.x" to "world.blockLight"))
+        runtime.edit("i == 3", emptyMap(), true)
+        assertTrue(runtime.independentMotion)
+    }
+
+    @Test
+    fun generatedMotionPublishesEverySliceOrLeavesTheLastEndpointsIntact() {
+        val n = 16_401
+        val motion = linkedMapOf(
+            "velocity.x" to "velocity.x * 0.9 + sin(age + u + dxShift) + i / n",
+            "velocity.y" to "velocity.y + 0.125 + cos(i + t * 0.01) * 0.05",
+            "velocity.z" to "velocity.z * 0.25 + sample.u * 0.001",
+        )
+        val recipe = template.copy(
+            seeds = ParticleSampling.count(n), rate = n, maxAlive = n, variables = mapOf("dxShift" to 0.3),
+            motion = motion,
+        )
+        val serial = RecipeRuntime(recipe, true)
+        val split = RecipeRuntime(recipe, true)
+        val actual = instances(split)
+        val expected = instances(serial)
+        split.enableRanges(actual)
+        assertEquals("compiled", split.motionBackend)
+        repeat(6) { tick ->
+            if (tick == 2) {
+                assertTrue(split.rebindVariables(mapOf("dxShift" to 1.25)))
+                serial.update(recipe.copy(variables = mapOf("dxShift" to 1.25)))
+            }
+            if (tick == 4) {
+                for (runtime in listOf(split, serial)) runtime.update(recipe)
+            }
+            serial.tick()
+            split.tick()
+            assertTrue(actual.advance(split))
+            assertTrue(expected.advance(serial))
+            assertContentEquals(expected.from, actual.from)
+            assertContentEquals(expected.to, actual.to)
+            assertContentEquals(expected.appearance, actual.appearance)
+        }
+        val before = actual.from.copyOf()
+        val after = actual.to.copyOf()
+        split.update(recipe.copy(motion = motion + ("color.a" to "1 - clamp(i - (n - 2), 0, 1)")))
+        split.tick()
+        assertFalse(actual.advance(split))
+        assertContentEquals(before, actual.from)
+        assertContentEquals(after, actual.to)
+        split.disableRanges()
+        assertEquals(1, split.motionLanes)
+    }
+}

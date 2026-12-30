@@ -72,7 +72,7 @@ object SceneParticlePass {
         val depth = target.depthTexture.glTextureIdOrNull() ?: return
         val lightmap = gpuLightmapId(mc) ?: return
         val frame = GlParticleFrame(sceneColor, depth, target.width, target.height,
-            lightmap, view, projection, camera.position, fog)
+            lightmap, view, projection, camera.position, fog, frustum = frustum)
         val oit = arrayListOf<GlParticleBatch>()
         val scene = arrayListOf<GlParticleBatch>()
         var submitted = false

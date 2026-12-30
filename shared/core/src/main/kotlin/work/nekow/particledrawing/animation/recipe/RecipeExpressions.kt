@@ -29,7 +29,7 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
 
     /** 锚点偏移公式每 tick 求一次，不参与逐粒子求值。 */
     private val orbit: ScriptRuntime.ExpressionRunner?
-    private val initialVariables = recipe.variables
+    private var initialVariables = recipe.variables
     private val emitterLets: List<Pair<String, ScriptRuntime.ExpressionRunner>>
     private val emitterUpdate: List<OutputGroup>
     private val orbitState = recipe.state
@@ -469,6 +469,16 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         for (key in probeKeys) map[key] = s++
         for (name in recipe.emitterUpdate.keys) map[bindingName(name)] = s++
         return RecipeSlots(map)
+    }
+
+    /** 变量名和程序结构未变时，只改写原先由这些变量生成的常量。字面量保持不动。 */
+    internal fun rebindVariables(next: Map<String, Double>) {
+        val program = checkNotNull(fast)
+        val bindings = next.mapKeys { (name) -> variableBindings.getValue(name) }
+        program.birth.rebind(bindings)
+        program.check.rebind(bindings)
+        program.tick.rebind(bindings)
+        initialVariables = next
     }
 
     private fun buildFast(recipe: ParticleRecipe): RecipeFast? {

@@ -310,6 +310,29 @@ pdraw particle emitter band at ~ ~2 ~ sample count 8 spawn vec3(u*3,0,0) strand 
 pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i/2),0) strand all edge_pairs look glow normal distortion 8 dispersion 0.4 life 80 burst
 ```
 
+### 一面会回弹的粒子墙
+
+面朝南（+Z），在前方留出 25 格空地。第一条命令用 400 列、250 行生成十万颗粒子。每颗粒子沿 Z 轴运动，偏离墙面时受到指向原位的力。
+
+```mcfunction
+pdraw particle emitter wave at ~ ~7 ~20 sample grid from -10 -6 0 to 9.95 6.45 0 step 0.05 spawn set scale 0.28 move set velocity.z "0.8*velocity.z-0.03*pos.z" look color aqua glow normal life -1 rate all max all window 0 until 1 start instanced
+```
+
+再执行下面的命令，墙面中间的粒子会沿 +Z 方向移开再回弹。可以在回弹途中重复执行。线段坐标相对发射器锚点，`radial 0` 让冲击只沿 Z 轴推开粒子。
+
+```mcfunction
+pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0
+```
+
+还可以在墙面运动时给前五万颗粒子改色。第一条保存修改规则，第二条执行一次。再执行一次第二条就恢复原色。这样修改 RGB 分量后仍可批量绘制。
+
+```mcfunction
+pdraw particle emitter edit wave with change color.b "1 - color.b"
+pdraw particle emitter apply wave where "i < 50000"
+```
+
+`window 0 until 1` 只在第一刻发射。`life -1` 让粒子持续运动，结束时用 `/pdraw particle delete emitter wave` 清理。完整显示需要客户端至少还有十万个粒子空位，距离裁剪也会影响画面。旧渲染管线可先用更大的 `step` 减少采样点。参见[大批量实例绘制](known-issues.md#大批量实例绘制)。
+
 ### GPU 弹道
 
 `burst gpu` 在 GPU 上计算固定锚点、有限寿命的弹道。下面让一颗粒子以固定速度向上发射，再按恒定加速度落下。

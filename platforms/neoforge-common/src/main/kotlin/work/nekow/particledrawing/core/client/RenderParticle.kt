@@ -716,6 +716,11 @@ class RenderParticle(
     fun lifetimeTicks(): Int = lifetimeTicks
     fun isDead(): Boolean = !isAlive()
 
+    internal fun resumeRecipeAge(age: Int) {
+        engineMs = 50L * age
+        if (lifetimeTicks > 0) ticksAlive = age
+    }
+
     /** 记下出生时的引擎 tick 序号：出生那一 tick 不推进年龄，先让渲染帧看到 age 0。 */
     fun markBorn(sequence: Long) {
         bornSequence = sequence

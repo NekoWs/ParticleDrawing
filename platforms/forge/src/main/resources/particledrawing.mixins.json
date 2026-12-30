@@ -17,6 +17,7 @@
     "ClientSuggestionProviderMixin",
     "CommandSuggestionsMixin",
     "ParticleAdmissionMixin",
+    "ParticleQueueMixin",
     "ParticleFrustumInvoker",
     "SceneParticlePassMixin",
     "ShaderBlendAccessor",

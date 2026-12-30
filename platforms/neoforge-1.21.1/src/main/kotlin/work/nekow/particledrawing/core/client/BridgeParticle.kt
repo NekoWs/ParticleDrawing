@@ -45,6 +45,8 @@ class BridgeParticle(
     orderedAlpha: Boolean = false,
 ) : LegacyParticleBridge(level, x, y, z) {
 
+    internal fun belongsTo(world: ClientLevel): Boolean = level === world
+
     // 贴图解析结果（贴图已注册时才非 null）：Identifier + 尺寸
     @Volatile
     private var texEntry: TextureCache.Entry? = resolveTexture()

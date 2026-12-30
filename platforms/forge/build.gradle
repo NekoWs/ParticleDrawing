@@ -286,7 +286,8 @@ tasks.register('verifyForgeJar') {
                 // These hooks work under development names even when their production
                 // targets are absent. Check the invocation as well as the method.
                 [BackgroundMouseMixin: 'grabMouse', BrightnessGetterMixin: 'getLightColor(', TerrainLightMixin: 'VertexConsumer;putBulkData(',
-                 SceneParticlePassMixin: 'PoseStack;mulPoseMatrix(', CameraRollMixin: 'Camera;getXRot('].each { mixin, selector ->
+                 SceneParticlePassMixin: 'PoseStack;mulPoseMatrix(', CameraRollMixin: 'Camera;getXRot(',
+                 ParticleAdmissionMixin: 'clearParticles('].each { mixin, selector ->
                     def entries = mappings["work/nekow/particledrawing/mixin/$mixin"]
                     if (!entries?.any { key, value -> key.contains(selector) && value.contains(';m_') }) {
                         throw new GradleException("Missing SRG mapping for $mixin $selector")

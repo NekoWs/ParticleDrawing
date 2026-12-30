@@ -124,6 +124,16 @@ class ScalarProgram(
     private val args: IntArray,
     private val consts: DoubleArray,
 ) {
+    internal fun <T> compileRegisters(compiler: (Array<ScalarOp>, IntArray, DoubleArray) -> T): T =
+        compiler(ops, args, consts)
+
+    internal fun updateConstants(indices: List<Pair<String, Int>>, values: Map<String, Double>) {
+        for ((name, index) in indices) consts[index] = values.getValue(name)
+    }
+
+    /** 小程序的派发成本往往高于积分本身。无种子的随机调用依赖执行顺序。 */
+    internal fun supportsRanges() = ops.size >= 24 && ScalarOp.F_RANDOM !in ops
+
     fun exec(regs: DoubleArray, stack: DoubleArray, kfTable: Array<List<Keyframe>>?, objects: Array<Any?>? = null) {
         val ops = this.ops
         val args = this.args
@@ -381,7 +391,11 @@ private fun compileVarPrograms(varDefs: List<VarDef>, varBase: Int): VarPrograms
 private class ScalarCodeResult(val program: ScalarProgram, val tempCount: Int, val stackSize: Int)
 
 /** 一段直接操作寄存器的纯标量代码：调用方自己负责分配寄存器与栈。 */
-class RegisterCode(val program: ScalarProgram, val tempCount: Int, val stackSize: Int)
+class RegisterCode(val program: ScalarProgram, val tempCount: Int, val stackSize: Int) {
+    internal var namedConstants: List<Pair<String, Int>> = emptyList()
+
+    internal fun rebind(values: Map<String, Double>) = program.updateConstants(namedConstants, values)
+}
 
 /**
  * 编译一串「目标名 = 表达式」的赋值，直接写调用方给定的寄存器槽。
@@ -403,6 +417,7 @@ fun compileRegisterCode(
     val args = ArrayList<Int>()
     val consts = ArrayList<Double>()
     val tempSlots = HashMap<String, Int>()
+    val bindings = ArrayList<Pair<String, Int>>()
     var tempCount = 0
     var stackSize = 0
 
@@ -427,7 +442,7 @@ fun compileRegisterCode(
         val slot = writeSlot(target) ?: return null
         val depth = intArrayOf(0)
         val maxDepth = intArrayOf(0)
-        if (!emitExpr(value, ops, args, consts, readSlot, depth, maxDepth, target in conditionTargets, constantValues)) return null
+        if (!emitExpr(value, ops, args, consts, readSlot, depth, maxDepth, target in conditionTargets, constantValues, bindings)) return null
         if (depth[0] != 1) return null
         ops.add(ScalarOp.POP_REG); args.add(slot)
         if (maxDepth[0] > stackSize) stackSize = maxDepth[0]
@@ -437,7 +452,7 @@ fun compileRegisterCode(
         ScalarProgram(ops.toTypedArray(), args.toIntArray(), consts.toDoubleArray()),
         tempCount,
         stackSize,
-    )
+    ).also { if (bindings.isNotEmpty()) it.namedConstants = bindings }
 }
 
 /** 把一条表达式解析成 AST；语法错误或空表达式返回 null。 */
@@ -497,7 +512,8 @@ private fun emitExpr(
     depth: IntArray,
     maxDepth: IntArray,
     allowCond: Boolean,
-    constantValues: Map<String, Double> = emptyMap(),
+    constantValues: Map<String, Double>,
+    bindings: MutableList<Pair<String, Int>>,
 ): Boolean {
     fun push(op: ScalarOp, arg: Int, delta: Int) {
         ops.add(op); args.add(arg)
@@ -524,6 +540,7 @@ private fun emitExpr(
         is VarNode -> {
             val constant = constantValues[node.name]
             if (constant != null) {
+                bindings.add(node.name to consts.size)
                 push(ScalarOp.PUSH_CONST, consts.size, 1)
                 consts.add(constant)
                 return true
@@ -535,13 +552,13 @@ private fun emitExpr(
         is UnaryNode -> {
             when (node.op) {
                 "-" -> {
-                    if (!emitExpr(node.operand, ops, args, consts, slotOf, depth, maxDepth, false, constantValues)) return false
+                    if (!emitExpr(node.operand, ops, args, consts, slotOf, depth, maxDepth, false, constantValues, bindings)) return false
                     return apply(ScalarOp.NEG)
                 }
                 "!" -> {
                     if (!allowCond) return false
                     // 取反的入参仍是条件
-                    if (!emitExpr(node.operand, ops, args, consts, slotOf, depth, maxDepth, true, constantValues)) return false
+                    if (!emitExpr(node.operand, ops, args, consts, slotOf, depth, maxDepth, true, constantValues, bindings)) return false
                     return apply(ScalarOp.NOT)
                 }
                 else -> return false
@@ -549,18 +566,18 @@ private fun emitExpr(
         }
         is BinaryNode -> {
             if (node.op == "&&" || node.op == "||") {
-                if (!allowCond || !emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, true, constantValues)) return false
+                if (!allowCond || !emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, true, constantValues, bindings)) return false
                 val jump = ops.size
                 push(if (node.op == "&&") ScalarOp.AND_NEXT else ScalarOp.OR_NEXT, 0, -1)
-                if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, true, constantValues)) return false
+                if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, true, constantValues, bindings)) return false
                 apply(ScalarOp.BOOL)
                 args[jump] = ops.size
                 return true
             }
             val op = node.op.singleOrNull()?.let { CHAR_OPS[it] } ?: WORD_OPS[node.op] ?: return false
             if (op in CONDITION_OPS && !allowCond) return false
-            if (!emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, false, constantValues)) return false
-            if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, false, constantValues)) return false
+            if (!emitExpr(node.left, ops, args, consts, slotOf, depth, maxDepth, false, constantValues, bindings)) return false
+            if (!emitExpr(node.right, ops, args, consts, slotOf, depth, maxDepth, false, constantValues, bindings)) return false
             return apply(op)
         }
         is CallNode -> {
@@ -569,7 +586,7 @@ private fun emitExpr(
             val arity = SCALAR_FUNC_ARITY[callee.name] ?: return false
             if (node.args.size != arity) return false
             for (arg in node.args) {
-                if (!emitExpr(arg, ops, args, consts, slotOf, depth, maxDepth, false, constantValues)) return false
+                if (!emitExpr(arg, ops, args, consts, slotOf, depth, maxDepth, false, constantValues, bindings)) return false
             }
             return apply(op)
         }

@@ -132,6 +132,28 @@ for ($i = 0; $i -lt 500; $i++) {
 - `core_tick`、`bridge_sync` 分别记录配方模拟和客户端表现同步的 CPU 侧耗时。一帧可能推进多个游戏刻，按相邻行的 `game_tick` 差值判断是否发生追赶。
 - `instance_pack`、`staging_copy`、`buffer_upload`、`draw_submit` 分别计装页、临时复制、上传和提交的 CPU 侧耗时。后端没有相应阶段或复用缓存时可为零。GPU 执行时间需另测。
 
+### 十万实例回归
+
+使用启用了命令的测试世界，关闭距离 LOD，保留至少十万颗客户端空位。示例以 Windows、NeoForge 26.3 和 JDK 25 为例，`JAVA_HOME` 指向该 JDK。在仓库根目录执行，`$profileDir` 指向专用的开发目录，里面已有 `saves/PDTest`。基准会修改测试角色的朝向，退出时游戏会保存这个世界。使用独立存档副本。
+
+```powershell
+$profileDir = (Resolve-Path 'run/neoforge-26.3/instance-test').Path
+$env:PD_CAPTURE_DIR = (New-Item -ItemType Directory -Path ("build/instances-" + [guid]::NewGuid())).FullName
+$env:PD_CAPTURE_TIMING = '1'
+$env:PD_CAPTURE_STAGES = '1'
+$env:PD_INSTANCE_BENCHMARK = '1'
+python -B tools/recording/gradle_job.py -- -p platforms/neoforge-26.3 runClient `
+  -PpdBackgroundCapture -PpdClientSelfTest=benchmark "-PpdRecordProfile=$profileDir" `
+  -PpdQuickPlay=PDTest -PpdClientSelfTestTimeoutSeconds=360 -PpdRecordWidth=1280 -PpdRecordHeight=720
+python -B tools/recording/instance_report.py "$env:PD_CAPTURE_DIR" --check
+```
+
+请在新的 PowerShell 会话里运行。此用例在游戏内自动控制采集窗口，独立写入 `instances.names` 和 `instances.bin`，不需要截图或 `capture.start`。普通粒子、单组和四组基准使用同一个 Gradle 入口，不设置 `PD_INSTANCE_BENCHMARK` 即可。
+
+- `frame=-1` 是逐刻记录。渲染帧的 `stamp` 为相邻两次渲染的时间差，单位为纳秒。统计每秒客户端游戏刻时去掉阶段首帧。帧间隔包含期间发生的全部游戏刻。
+- `--check` 检查各稳定区间的活跃、批量直写和提交数量。检查涵盖静态、运动、局部冲击、改目标、背对、转回，单独改变一颗粒子的运动、恢复原运动，单独改变一颗粒子的颜色，以及给这一颗设置持续的颜色公式后切回逐颗处理。启用旧管线或更改预算时去掉 `--check`，可查看实际数量和各阶段耗时。
+- `parallel_wait` 是主线程自己完成积分后等待其余任务的时间。它已包含在 `core_tick` 中。`worker_time` 是各工作线程的耗时之和，`direct_sync` 是各分段整理端点的累计耗时，两者会与其他计时重叠。
+
 ## 正式客户端后台录制
 
 手动控制正式实例的录制时，把 `platforms/<目标>/build/libs/*.jar` 放进实例的

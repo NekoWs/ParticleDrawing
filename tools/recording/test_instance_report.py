@@ -1,0 +1,66 @@
+"""Check the binary capture contract independently of the game and graphics driver."""
+
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
+import unittest
+
+from instance_report import COLUMNS, read_rows, summarize
+
+
+class InstanceReportTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.data = self.folder / "instances.bin"
+        (self.folder / "instances.names").write_text(COLUMNS + " spare", encoding="utf-8")
+
+    def capture(self, missing_tick=None, lost=False):
+        record = struct.Struct(">12q")
+        with self.data.open("wb") as output:
+            for tick in range(1, 790):
+                active = 0 if tick < 100 else 100_000
+                direct = active if tick < 710 else 0
+                submitted = 0 if 450 <= tick < 480 else active
+                if lost and tick == 756:
+                    submitted = 16_384
+                if tick != missing_tick:
+                    output.write(record.pack(tick, -1, 40_000_000, 4, active, direct, 0, 0, 1_000_000, 100, 0, 0))
+                output.write(record.pack(tick, tick - 1, 50_000_000, 6, active, direct, submitted, 1, 0, 0, 2_000_000, 0))
+
+    def test_counts_and_timing_use_distinct_rows(self):
+        self.capture()
+        result = {row["phase"]: row for row in summarize(read_rows(self.folder), True)}
+        self.assertEqual("0", result["behind"]["submitted"])
+        self.assertEqual("100000", result["return"]["direct"])
+        self.assertEqual("100000", result["override"]["direct"])
+        self.assertEqual("100000", result["reset"]["direct"])
+        self.assertEqual("100000", result["recolor"]["direct"])
+        self.assertEqual("0", result["bridged"]["direct"])
+        self.assertEqual(20, result["motion"]["fps"])
+        self.assertEqual(20, result["motion"]["client_ticks_s"])
+        self.assertEqual(50, result["motion"]["p99_ms"])
+        self.assertEqual(6, result["motion"]["bytes_per_frame"])
+        self.assertEqual(1, result["motion"]["core_ms_per_tick"])
+        self.assertEqual(2, result["motion"]["pack_ms_per_frame"])
+
+    def test_partial_submission_after_handoff_is_detected(self):
+        self.capture(lost=True)
+        with self.assertRaisesRegex(ValueError, "bridged frame"):
+            list(summarize(read_rows(self.folder), True))
+        self.assertEqual("16384-100000", list(summarize(read_rows(self.folder), False))[-1]["submitted"])
+
+    def test_reject_missing_ticks_and_partial_records(self):
+        self.capture(missing_tick=223)
+        with self.assertRaisesRegex(ValueError, "tick number"):
+            list(read_rows(self.folder))
+        self.capture()
+        with self.data.open("ab") as output:
+            output.write(b"\0")
+        with self.assertRaisesRegex(ValueError, "Truncated"):
+            list(read_rows(self.folder))
+
+
+if __name__ == "__main__":
+    unittest.main()

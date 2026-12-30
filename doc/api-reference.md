@@ -201,6 +201,44 @@ fun rainContacts(rain: ParticleRecipe, ripple: ParticleRecipe, splash: ParticleR
 | `source.changeWhere(predicate, changes)` / `source.removeWhere(predicate)` | 对匹配的当前粒子应用公式或移除 |
 | `source.stop()` / `source.remove()` / `source.isActive()` | 停止新生、立即移除和检查句柄登记。已停发但还在扫尾时，句柄仍可有效 |
 
+在客户端主线程用 `ClientSources.startInstanced(level, recipe, anchor)` 启动本机效果。十万点的规则采样可直接传 `ParticleSampling.countSequence(100_000)`，将 `rate` 和 `maxAlive` 设为 `100_000`，`emitUntilTick` 设为 `1`。显式的 `List<ParticleSeed>` 每份上限仍为 65,536，分批时每个来源有各自的 `i` 和 `n`。用 `source.variable(name, value)` 改变已声明的目标参数，用 `ClientSources.impulse(level, handles, impulse)` 对多个来源施加同一次冲击。[实例绘制条件](known-issues.md#大批量实例绘制)
+
+下面的 Kotlin 用例在 `level`（当前客户端关卡）中生成一面会回弹的粒子墙。`origin` 是世界坐标中心，`Vec3` 来自 `work.nekow.particledrawing.math`。示例只调用一次启动函数，运动由配方逐刻计算。
+
+```kotlin
+import net.minecraft.world.level.Level
+import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
+import work.nekow.particledrawing.api.*
+import work.nekow.particledrawing.math.Vec3
+
+fun startWall(level: Level, origin: Vec3): ClientSourceHandle {
+    val points = ParticleSampling.gridSequence(
+        Vec3(-10.0, -6.0, 0.0), Vec3(9.95, 6.45, 0.0), 0.05
+    )
+    val recipe = ParticleRecipe(
+        points, rate = points.size, maxAlive = points.size, lifetime = -1, emitUntilTick = 1,
+        variables = mapOf("east" to 0.0),
+        birth = mapOf("scale" to "0.28"),
+        motion = mapOf(
+            "velocity.x" to "velocity.x * 0.8 + 0.03 * (seed.pos.x + east - pos.x)",
+            "velocity.z" to "0.8 * velocity.z - 0.03 * pos.z"
+        ),
+        visual = ParticleVisual().glowing(true)
+    )
+    return ClientSources.startInstanced(level, recipe, RecipeAnchor(origin))
+}
+
+fun hitWall(wall: ClientSourceHandle) {
+    wall.impulse(RecipeSegmentImpulse(
+        Vec3(0.0, 0.0, -5.0), Vec3(0.0, 0.0, 5.0), 6.0, 1.0, 1.2, 0.35, 0.0
+    ))
+}
+```
+
+保存 `val wall = startWall(level, origin)`。在后续输入回调中调用 `hitWall(wall)` 打出冲击，再用 `wall.variable("east", 4.0)` 将目标向东平移四格。途中可改成 `wall.variable("east", -2.0)`，也可以设为 `0.0` 归位。这些操作保留当前速度。用 `wall.remove()` 清场，无限寿命的粒子在停发后仍会留在场中。
+
+要让正中一颗粒子暂时单独运动，可以调用 `wall.motionWhere("i == 48200", mapOf("pos.z" to "2 * sin(time.s)"))`。稍后用 `wall.motionWhere("i == 48200", null)` 恢复它的原运动公式。这里的 `i` 按此来源的原始采样顺序计数，第一颗的序号是 0。
+
 完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 
 配方中的公式、变量和状态表没有固定项数上限。向客户端发送配方时，每项按现有字段长度编码，整份配方受网络载荷大小限制。旧的 `ParticleRecipe.MAX_FIELDS` 常量已移除。

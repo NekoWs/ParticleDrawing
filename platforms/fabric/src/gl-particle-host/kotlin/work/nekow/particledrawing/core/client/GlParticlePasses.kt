@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.MeshData
 import com.mojang.blaze3d.vertex.VertexFormat
 import com.mojang.blaze3d.vertex.VertexFormatElement
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import org.joml.Matrix4f
@@ -22,7 +23,7 @@ internal sealed interface GlParticleFog {
 internal data class GlParticleFrame(
     val colorTexture: Int, val depthTexture: Int, val width: Int, val height: Int,
     val lightmap: Int, val view: Matrix4f, val projection: Matrix4f, val camera: Vec3,
-    val fog: GlParticleFog, val reversedDepth: Boolean = false,
+    val fog: GlParticleFog, val reversedDepth: Boolean = false, val frustum: Frustum? = null,
 )
 
 internal data class GlParticleBatch(

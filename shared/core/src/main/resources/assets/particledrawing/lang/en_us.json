@@ -923,7 +923,7 @@
   "particledrawing.command.help.cmd.use.p2": "Clear an inherited field before applying overrides.",
   "particledrawing.command.help.cmd.start.title": "Start",
   "particledrawing.command.help.cmd.start.summary": "Start an emitter in continuous mode.",
-  "particledrawing.command.help.cmd.start.p1": "Use instanced rendering for supported appearances.",
+  "particledrawing.command.help.cmd.start.p1": "Simulate on each client and draw in batches. Variables and segment impulses can steer live particles.",
   "particledrawing.command.help.cmd.start.p2": "Simulate the recipe on the server.",
   "particledrawing.command.help.cmd.burst.title": "Burst",
   "particledrawing.command.help.cmd.bind.title": "Bind entity effects",

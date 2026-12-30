@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.LightTexture
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
 import work.nekow.particledrawing.perf.ParticlePerf
 import work.nekow.particledrawing.platform.minecraftId
@@ -32,7 +33,7 @@ internal object ParticleInstancePass {
         boundShader = null
     }
 
-    fun render(camera: Vec3, lightmap: LightTexture, prepare: () -> Unit) {
+    fun render(camera: Vec3, lightmap: LightTexture, frustum: Frustum, prepare: () -> Unit) {
         if (ShaderCompat.legacyPipelines()) return
         try {
             if (!ParticleInstanceDraws.hasDraws()) return
@@ -44,7 +45,7 @@ internal object ParticleInstancePass {
                 glUniformBlockBinding(id, glGetUniformBlockIndex(id, "PDFrame"), 1)
                 boundShader = active
             }
-            renderInstances(active, camera, lightmap)
+            renderInstances(active, camera, lightmap, frustum)
         } finally {
             ParticleInstanceDraws.endFrame()
             resident.entries.removeIf { (block, buffer) ->
@@ -62,7 +63,7 @@ internal object ParticleInstancePass {
         }
     }
 
-    private fun renderInstances(active: LegacyShader, camera: Vec3, lightmap: LightTexture) {
+    private fun renderInstances(active: LegacyShader, camera: Vec3, lightmap: LightTexture, frustum: Frustum) {
         val previousProgram = glGetInteger(GL_CURRENT_PROGRAM)
         val previousTexture = RenderSystem.getShaderTexture(0)
         val previousLightmap = RenderSystem.getShaderTexture(2)
@@ -98,7 +99,7 @@ internal object ParticleInstancePass {
                 var blendMode: ParticleInstanceDraws.Blend? = null
                 var throughBlocks = false
                 var previousFrameData: ParticleInstanceDraws.Frame? = null
-                ParticleInstanceDraws.forEach(camera, view) { material, block, state, order, count ->
+                ParticleInstanceDraws.forEach(camera, view, frustum) { material, block, state, order, count ->
                     if (throughBlocks != material.throughBlocks) {
                         throughBlocks = material.throughBlocks
                         if (throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()

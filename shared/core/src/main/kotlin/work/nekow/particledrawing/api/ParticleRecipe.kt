@@ -232,14 +232,18 @@ data class ParticleRecipe(
         requireLocalized(bounce in 0.0..1.0) { translation("error.recipe.bounce") }
         requireLocalized(friction in 0.0..1.0) { translation("error.recipe.friction") }
         for (s in if (seeds is ProceduralSamples) emptyList() else seeds) {
-            requireLocalized(listOf(s.position.x, s.position.y, s.position.z, s.u).all(Double::isFinite)) { translation("error.recipe.seed_finite") }
+            requireLocalized(s.position.x.isFinite() && s.position.y.isFinite() && s.position.z.isFinite() && s.u.isFinite()) {
+                translation("error.recipe.seed_finite")
+            }
             s.normal?.let { normal ->
-                requireLocalized(listOf(normal.x, normal.y, normal.z).all(Double::isFinite)) { translation("error.mesh.finite") }
+                requireLocalized(normal.x.isFinite() && normal.y.isFinite() && normal.z.isFinite()) { translation("error.mesh.finite") }
             }
             s.meshUv?.let { uv ->
                 requireLocalized(uv.u.isFinite() && uv.v.isFinite()) { translation("error.mesh.finite") }
             }
-            requireLocalized(listOf(s.color.r, s.color.g, s.color.b, s.color.a).all { it.isFinite() && it in 0f..1f }) { translation("error.recipe.seed_color") }
+            requireLocalized(s.color.r in 0f..1f && s.color.g in 0f..1f && s.color.b in 0f..1f && s.color.a in 0f..1f) {
+                translation("error.recipe.seed_color")
+            }
             requireLocalized(s.localIndex >= -1 && s.localIndex <= MAX_SEEDS) { translation("error.recipe.seed_metadata") }
             requireLocalized(s.face >= -1 && s.face <= MAX_FACE_INDEX) { translation("error.recipe.seed_metadata") }
             requireLocalized(s.boundary in 0..3) { translation("error.recipe.seed_metadata") }

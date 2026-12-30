@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.VertexFormat
 import net.minecraft.client.Camera
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.SubmitNodeCollector
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.client.renderer.state.LevelRenderState
 import org.joml.Matrix4f
 import work.nekow.particledrawing.api.ParticleSceneMaterial
@@ -61,6 +62,12 @@ object SceneParticlePass {
             val frame = GlParticleFrame(
                 sceneColor, depth, target.width, target.height, lightmap, view, projection, camera.position(),
                 GlParticleFog.Buffer(fogBuffer, fog.offset().toLong(), fog.length().toLong()),
+                frustum = if (ClientParticleEngine.instance()?.recipeInstances == null) null else {
+                    val position = camera.position()
+                    minecraft.levelRenderer.capturedFrustum ?: Frustum(view, projection).apply {
+                        prepare(position.x, position.y, position.z)
+                    }
+                },
             )
             ByteBufferBuilder(16384).use { storage ->
                 val weighted = ArrayList<GlParticleBatch>()

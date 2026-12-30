@@ -15,6 +15,7 @@
     "ParticleAdmissionMixin",
     "SceneParticlePassMixin",
     "BackgroundMouseMixin",
+    "fabric.ParticleGroupQueueAccessor",
     "fabric.GlBufferHandleAccessor",
     "fabric.ParticleEngineMixin"
   ],

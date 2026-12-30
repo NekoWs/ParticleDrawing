@@ -16,6 +16,7 @@ import kotlin.math.sin
 
 /** Opt-in measurement. Fixed camera, radius, point density, lifetime, texture and blend. */
 internal object LocalDrawingBenchmark {
+    private val measureInstances = System.getenv("PD_INSTANCE_BENCHMARK") == "1"
     private const val POINTS = 1024
     private const val WARMUP = 150
     private const val SAMPLES = 600
@@ -33,6 +34,7 @@ internal object LocalDrawingBenchmark {
     private val engine get() = checkNotNull(ClientParticleEngine.instance())
 
     fun tick(): Boolean {
+        if (measureInstances) return LocalInstanceBenchmark.tick()
         val client = Minecraft.getInstance()
         val level = client.level ?: return false
         val player = client.player ?: return false
@@ -87,6 +89,7 @@ internal object LocalDrawingBenchmark {
     }
 
     fun onFrame() {
+        if (measureInstances) return LocalInstanceBenchmark.onFrame()
         if (phase !in labels.indices || frame >= SAMPLES) return
         val now = System.nanoTime()
         val bytes = allocation.currentThreadAllocatedBytes

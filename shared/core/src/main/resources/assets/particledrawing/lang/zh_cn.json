@@ -923,7 +923,7 @@
   "particledrawing.command.help.cmd.use.p2": "先清除继承的字段，再应用覆盖。",
   "particledrawing.command.help.cmd.start.title": "开始发射",
   "particledrawing.command.help.cmd.start.summary": "启动发射器的持续发射。",
-  "particledrawing.command.help.cmd.start.p1": "对支持的外观使用实例渲染。",
+  "particledrawing.command.help.cmd.start.p1": "客户端逐刻模拟并批量绘制。可用变量和线段冲击控制已有粒子。",
   "particledrawing.command.help.cmd.start.p2": "在服务端模拟配方。",
   "particledrawing.command.help.cmd.burst.title": "爆发",
   "particledrawing.command.help.cmd.bind.title": "绑定实体特效",

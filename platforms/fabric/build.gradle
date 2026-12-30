@@ -90,6 +90,7 @@ def loaderFiles = [
     'lighting/LightPoolRenderer.kt',
     'lighting/SpotlightBeamRenderer.kt',
     'lighting/TerrainVertexConsumer.java',
+    'mixin/ParticleQueueMixin.java', // Fabric 的旧管线已在 fabric.ParticleEngineMixin 选择粒子队列。
     'platform/LoaderPlatform.kt',
     'platform/NeoForgeGameplayEvents.kt', 'platform/FramePartialTick.kt',
     'platform/VersionPlatform.kt',

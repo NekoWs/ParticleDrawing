@@ -96,5 +96,6 @@ internal object LocalRecipeSmoke {
                 check(fieldId !in ClientForceFields.ids(level))
             }
         }
+        LocalInstanceSmoke.tick(level, age, anchor)
     }
 }

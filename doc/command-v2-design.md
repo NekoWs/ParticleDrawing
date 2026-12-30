@@ -441,6 +441,8 @@ pdraw particle compose bezier_ribbon at ~ ~ ~ { draw curve bezier(vec3(0,0,0), v
 
 `update` 支持 `standard`、`instanced` 和 `synced`。前两种由各客户端分别模拟，后者由服务端统一求值。
 
+大批量的单次发射可用 `rate all max all window 0 until 1 start instanced`。窗口关闭后，变量和线段冲击仍可改变已有粒子的运动。普通行式命令省略模式时沿用 `standard`，发射块根据外观自动选择模式。参照[粒子墙示例](particle-commands.md#一面会回弹的粒子墙)和[实例绘制条件](known-issues.md#大批量实例绘制)。
+
 各平台的显示限制见 [已知限制](known-issues.md)。
 
 ### 4.5 发射示例

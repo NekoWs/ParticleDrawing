@@ -1,7 +1,10 @@
 package work.nekow.particledrawing.core.client
 
+import net.minecraft.client.renderer.culling.Frustum
 import net.minecraft.resources.Identifier
+import work.nekow.particledrawing.util.VisualMath
 import work.nekow.particledrawing.platform.minecraftId
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import org.apache.logging.log4j.LogManager
 import org.joml.Matrix4fc
@@ -22,10 +25,12 @@ internal const val PARTICLE_ALPHA_CUTOFF = 0.001f
 /** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，同材质实例可按此顺序装入连续页。 */
 internal object ParticleInstanceDraws {
     const val CAPACITY = 128
-    private const val LARGE_CAPACITY = 8192
+    // 每条记录使用 8 个 RGBA32F 纹素。大页不超过纹理缓冲区的最低上限。
+    private const val LARGE_CAPACITY = 65_536 / 8
     val unorderedCapacity get() = if (SceneParticlePass.supportsSceneTexels) LARGE_CAPACITY else CAPACITY
     private const val RECORD_BYTES = 8 * 16
     const val BLOCK_BYTES = CAPACITY * RECORD_BYTES
+    private const val SMALL_RESERVE = SceneBufferUsage.SMALL_WORDS * Int.SIZE_BYTES / BLOCK_BYTES
     const val FRAME_BYTES = 2 * 16 + CAPACITY * Int.SIZE_BYTES
 
     enum class Blend { OPAQUE, ALPHA, ADDITIVE }
@@ -55,6 +60,38 @@ internal object ParticleInstanceDraws {
         var strand: RecipeStrand? = null
     }
 
+    /** 直写页保留两端包围盒的并集。只在整页都在视锥外时跳过，移动与转身不会使上传缓存失效。 */
+    internal class Bounds {
+        private var x0 = 0.0
+        private var y0 = 0.0
+        private var z0 = 0.0
+        private var x1 = 0.0
+        private var y1 = 0.0
+        private var z1 = 0.0
+        private var box: AABB? = null
+
+        fun include(sample: Sample, first: Boolean) {
+            val a = sample.from
+            val b = sample.to
+            val radius = maxOf(0.5, maxOf(kotlin.math.abs(sample.width0), kotlin.math.abs(sample.width1)).toDouble() * 1.41421356238)
+            box = null
+            if (first) {
+                x0 = minOf(a.x, b.x) - radius; x1 = maxOf(a.x, b.x) + radius
+                y0 = minOf(a.y, b.y) - radius; y1 = maxOf(a.y, b.y) + radius
+                z0 = minOf(a.z, b.z) - radius; z1 = maxOf(a.z, b.z) + radius
+            } else {
+                x0 = minOf(x0, minOf(a.x, b.x) - radius); x1 = maxOf(x1, maxOf(a.x, b.x) + radius)
+                y0 = minOf(y0, minOf(a.y, b.y) - radius); y1 = maxOf(y1, maxOf(a.y, b.y) + radius)
+                z0 = minOf(z0, minOf(a.z, b.z) - radius); z1 = maxOf(z1, maxOf(a.z, b.z) + radius)
+            }
+        }
+
+        fun visible(frustum: Frustum): Boolean {
+            if (frustum is ParticleFrustumBounds) return frustum.visibleBounds(x0, y0, z0, x1, y1, z1)
+            return frustum.isVisible(box ?: AABB(x0, y0, z0, x1, y1, z1).also { box = it })
+        }
+    }
+
     class Block(val capacity: Int = CAPACITY) : AutoCloseable {
         private var data = MemoryUtil.memCalloc(BLOCK_BYTES)
         private var uploadView = data.duplicate().order(data.order())
@@ -64,6 +101,7 @@ internal object ParticleInstanceDraws {
             private set
         var count = 0
             private set
+        private var directBounds: Bounds? = null
         var pageSet: CpuPages? = null
         var pageIndex = 0
 
@@ -94,6 +132,12 @@ internal object ParticleInstanceDraws {
             data.putFloat(0f).putFloat(if (birthOnly) 1f else 0f).putFloat(0f).putFloat(0f)
             count++
         }
+
+        fun includeBounds(point: Sample) {
+            (directBounds ?: Bounds().also { directBounds = it }).include(point, count == 0)
+        }
+
+        fun visible(frustum: Frustum) = directBounds?.visible(frustum) != false
 
         fun append(sample: Sample, origin: Vec3) {
             val from = sample.from
@@ -321,6 +365,8 @@ internal object ParticleInstanceDraws {
     private val batches = listOf(fixed, sampled)
     private val available = ArrayDeque<Block>()
     private val availableLarge = ArrayDeque<Block>()
+    private var spareLargeFrames = 0
+    private var spareSmallFrames = 0
     private val sample = Sample()
     private val strandA0 = RecipeStrand.Endpoint()
     private val strandA1 = RecipeStrand.Endpoint()
@@ -347,7 +393,8 @@ internal object ParticleInstanceDraws {
         for (batch in batches) batch.cache.clear()
     }
 
-    fun hasDraws() = fixed.offered.isNotEmpty() || sampled.offered.isNotEmpty() || ClientGpuParticles.hasDraws()
+    fun hasDraws() = fixed.offered.isNotEmpty() || sampled.offered.isNotEmpty() || ClientGpuParticles.hasDraws() ||
+        ClientParticleEngine.instance()?.recipeInstances != null
 
     private fun pack(batch: Batches, partialTick: Float) {
         if (!batch.cache.needsPacking(ClientParticleEngine.tickSequence(), TextureCache.version(),
@@ -383,8 +430,11 @@ internal object ParticleInstanceDraws {
                 }
             }
             lastGroup = group
-            val capacity = if (sample.blend == Blend.ADDITIVE && sample.model == null && !strand) unorderedCapacity else CAPACITY
-            val page = group.pages.lastOrNull()?.takeIf { it.block.count < capacity } ?: run {
+            val tail = group.pages.lastOrNull()
+            val page = tail?.takeIf { it.block.count < it.block.capacity } ?: run {
+                // 多个材质各只有少数成员时仍共用小页上传。同材质的不透明四边形写满第一页后再扩容。
+                val unordered = sample.blend == Blend.ADDITIVE || (tail != null && sample.blend == Blend.OPAQUE)
+                val capacity = if (unordered && sample.model == null && !strand) unorderedCapacity else CAPACITY
                 val pool = if (capacity == CAPACITY) available else availableLarge
                 Page(group, pool.removeFirstOrNull() ?: Block(capacity)).also {
                     group.pages.add(it)
@@ -397,6 +447,131 @@ internal object ParticleInstanceDraws {
         }
         sample.lights.end()
         if (batch.transparent.size != 0) invalidateTransparent()
+    }
+
+    /** 大批实例从模拟端点直接装入现有不透明页，沿用相同的坐标分区、浮点布局和上传缓存。 */
+    private class DirectPages(val owner: RecipeInstanceSet) {
+        val batch = Batches()
+        private val point = Sample().apply { uv.set(0f, 0f, 1f, 1f) }
+        private var revision = -1L
+        private var textureVersion = -1
+        private val probe = Bounds()
+        private var cameraDependent = false
+        private var pageSize = 0
+
+        fun pack(camera: Vec3, epoch: Long, frustum: Frustum?) {
+            val lod = ParticleDrawingConfig.CLIENT.particleLodDistance.get() > 0.0
+            val capacity = unorderedCapacity
+            if (!lod && !cameraDependent && revision == owner.revision && textureVersion == TextureCache.version() &&
+                pageSize == capacity) return
+            val pool = if (capacity == CAPACITY) available else availableLarge
+            pageSize = capacity
+            cameraDependent = lod
+            recyclePages(batch)
+            val white = TextureCache.defaultWhite().id
+            val material = Material(white, null, Blend.OPAQUE)
+            val key = Key(material, 0.0, 0.0, 0.0)
+            var last: Group? = null
+            for (index in owner.batches.indices) {
+                val source = owner.batches[index]
+                if (source.epoch == epoch) continue
+                val from = source.from
+                val to = source.to
+                val colors = source.appearance
+                val start = source.previousAppearance
+                for (i in source.ids.indices) {
+                    val j = i * 3
+                    if (lod && !ParticleRenderEffects.visible(source.ids[i], camera, to[j], to[j + 1], to[j + 2])) continue
+                    val k = 4 * i
+                    point.from.set(from[j], from[j + 1], from[j + 2])
+                    point.to.set(from[j] + (to[j] - from[j]), from[j + 1] + (to[j + 1] - from[j + 1]),
+                        from[j + 2] + (to[j + 2] - from[j + 2]))
+                    val half = colors[k + 3] * VisualMath.EDITOR_TO_MC_SCALE
+                    val priorHalf = if (start == null) half else start[k + 3] * VisualMath.EDITOR_TO_MC_SCALE
+                    point.width0 = priorHalf; point.height0 = priorHalf
+                    point.width1 = priorHalf + (half - priorHalf); point.height1 = point.width1
+                    val x = cell(from[j]); val y = cell(from[j + 1]); val z = cell(from[j + 2])
+                    val prior = last
+                    val group = if (prior != null && prior.key.x == x && prior.key.y == y && prior.key.z == z) prior else {
+                        key.x = x; key.y = y; key.z = z
+                        val group = batch.groups[key]
+                        // 稀疏分布时，一个极远的点也能独占一页。超过常驻页预算后先检查新分区的首个样本。
+                        if (group == null && frustum != null && batch.groups.size >= SMALL_RESERVE) {
+                            probe.include(point, true)
+                            if (!probe.visible(frustum)) {
+                                cameraDependent = true
+                                continue
+                            }
+                        }
+                        (group ?: Group(key.copy()).also { batch.groups[it.key] = it }).also { last = it }
+                    }
+                    val tail = group.pages.lastOrNull()?.block
+                    val block = if (tail != null && tail.count < tail.capacity) tail else {
+                        val fresh = pool.removeFirstOrNull() ?: Block(capacity)
+                        if (!fresh.texels) batch.data.add(fresh)
+                        group.pages.add(Page(group, fresh))
+                        fresh
+                    }
+                    if (start == null) {
+                        point.color0.set(colors[k], colors[k + 1], colors[k + 2], 1f)
+                        point.color1.set(point.color0)
+                    } else {
+                        // 与桥接的 redAt/greenAt/blueAt(1f) 保持相同的浮点舍入。
+                        point.color0.set(start[k], start[k + 1], start[k + 2], 1f)
+                        point.color1.set(start[k] + (colors[k] - start[k]),
+                            start[k + 1] + (colors[k + 1] - start[k + 1]),
+                            start[k + 2] + (colors[k + 2] - start[k + 2]), 1f)
+                    }
+                    block.includeBounds(point)
+                    block.append(point, group.origin)
+                }
+            }
+            revision = owner.revision
+            textureVersion = TextureCache.version()
+        }
+
+        fun release() {
+            recyclePages(batch)
+            batch.data.close()
+        }
+    }
+
+    private var direct: DirectPages? = null
+
+    /** 卸载世界或切换到旧管线后，可能不会再有下一次实例绘制。 */
+    fun releaseDirect(owner: RecipeInstanceSet) {
+        val current = direct ?: return
+        if (current.owner !== owner) return
+        current.release()
+        direct = null
+        trimUnused()
+    }
+
+    private fun trimUnused() {
+        while (available.size > SMALL_RESERVE) available.removeLast().close()
+        while (availableLarge.size > 1) availableLarge.removeLast().close()
+    }
+
+    private fun packDirect(camera: Vec3, frustum: Frustum?): DirectPages? {
+        val engine = ClientParticleEngine.instance()
+        val active = engine?.recipeInstances
+        if (direct?.owner !== active) {
+            direct?.release()
+            direct = null
+        }
+        if (active == null) return null
+        // 回退发生在原版消费队列之后时，在接管前补交这批桥接对象，避免空一帧。
+        for (i in active.pending.indices) {
+            val bridge = active.pending[i]
+            if (bridge.isAlive && !bridge.formulaPositionHidden() && ParticleRenderEffects.visible(bridge.particleId,
+                    camera, bridge.sampledX(1f), bridge.sampledY(1f), bridge.sampledZ(1f))) {
+                offer(bridge, sampledAppearance = false, changed = true)
+            }
+        }
+        if (active.count == 0) return null
+        val pages = direct ?: DirectPages(active).also { direct = it }
+        pages.pack(camera, engine.bridgeAdmissionEpoch, frustum)
+        return pages
     }
 
     private fun cell(coordinate: Double) = floor(coordinate / 256.0 + 0.5) * 256.0
@@ -416,9 +591,10 @@ internal object ParticleInstanceDraws {
         return if (high != 0) high else batchA.leastSignificantBits(indexA).compareTo(batchB.leastSignificantBits(indexB))
     }
 
-    fun forEach(camera: Vec3, matrix: Matrix4fc, draw: DrawConsumer) {
+    fun forEach(camera: Vec3, matrix: Matrix4fc, frustum: Frustum? = null, draw: DrawConsumer) {
         val partialTick = ClientGpuParticles.partialTick.coerceIn(0f, 1f)
         val packStart = ParticlePerf.start()
+        val bulk = packDirect(camera, frustum)
         for (batch in batches) pack(batch, partialTick)
         ParticlePerf.end(ParticlePerf.INSTANCE_PACK, packStart)
         fun submit(page: Page, indices: IntArray?, count: Int) {
@@ -435,6 +611,11 @@ internal object ParticleInstanceDraws {
             }
         }
         submitUnordered(Blend.OPAQUE)
+        if (bulk != null) for (group in bulk.batch.groups.values) {
+            for (page in group.pages) {
+                if (frustum == null || page.block.visible(frustum)) submit(page, null, page.block.count)
+            }
+        }
         if (transparentDirty) {
             transparent.reset(fixed.transparent.size + sampled.transparent.size)
             transparentDirty = false
@@ -544,6 +725,12 @@ internal object ParticleInstanceDraws {
     }
 
     fun endFrame() {
+        direct?.let { pages ->
+            if (pages.owner.count == 0 || pages.owner !== ClientParticleEngine.instance()?.recipeInstances) {
+                pages.release()
+                direct = null
+            }
+        }
         for (batch in batches) {
             if (batch.offered.isEmpty() && batch.groups.isNotEmpty()) {
                 batch.cache.clear()
@@ -551,6 +738,16 @@ internal object ParticleInstanceDraws {
             }
             batch.offered.clear()
             batch.appearanceChanged = false
+        }
+        if (available.size <= SMALL_RESERVE) spareSmallFrames = 0
+        else if (++spareSmallFrames >= SceneBufferUsage.RETAIN_FRAMES) {
+            while (available.size > SMALL_RESERVE) available.removeLast().close()
+            spareSmallFrames = 0
+        }
+        if (availableLarge.size <= 1) spareLargeFrames = 0
+        else if (++spareLargeFrames >= SceneBufferUsage.RETAIN_FRAMES) {
+            while (availableLarge.size > 1) availableLarge.removeLast().close()
+            spareLargeFrames = 0
         }
     }
 
@@ -573,6 +770,8 @@ internal object ParticleInstanceDraws {
     }
 
     fun close() {
+        direct?.release()
+        direct = null
         for (batch in batches) {
             batch.cache.clear()
             batch.offered.clear()
@@ -585,6 +784,8 @@ internal object ParticleInstanceDraws {
         available.clear()
         for (block in availableLarge) block.close()
         availableLarge.clear()
+        spareLargeFrames = 0
+        spareSmallFrames = 0
     }
 }
 

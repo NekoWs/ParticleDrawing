@@ -10,7 +10,37 @@ Fix the camera, resolution, and effect. Measure the empty scene first, then repl
 
 Under `rendering` in the client config, `maxRenderParticles` caps the particles retained by the client. A lower cap can discard new particles. `maxParticleGeometryQuads` caps trail and model quads submitted per frame. `particleLodDistance` sets the full-density distance. Zero disables LOD. Density falls beyond the set distance and particles are hidden past four times that distance.
 
-NeoForge uses a client TOML file. Fabric uses dotted keys such as `rendering.particleLodDistance=48` in `config/particledrawing-client.properties`. The server separately limits `maxParticlesPerDimension` and `maxParticlesPerPlayer`. If multiple players miss new particles, check the server logs and caps.
+Forge and NeoForge use a client TOML file. Fabric uses dotted keys such as `rendering.particleLodDistance=48` in `config/particledrawing-client.properties`. The server separately limits `maxParticlesPerDimension` and `maxParticlesPerPlayer`. If multiple players miss new particles, check the server logs and caps.
+
+## Move 100,000 particles together
+
+Face south (+Z) with 25 blocks of clear space in front of you. The first command creates a wall of 400 × 250 particles. The second pushes its center along the Z axis. The velocity formula brings each particle back. Apply another impulse while the wall is moving to see the forces combine.
+
+```chat
+/pdraw particle emitter wave at ~ ~7 ~20 sample grid from -10 -6 0 to 9.95 6.45 0 step 0.05 spawn set scale 0.28 move set velocity.z "0.8*velocity.z-0.03*pos.z" look color aqua glow normal life -1 rate all max all window 0 until 1 start instanced
+```
+
+```chat
+/pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0
+```
+
+To recolor the first 50,000 particles while they move, save a rule and then apply it. Run the `apply` command a second time to restore the original color. This RGB edit keeps the wall batched.
+
+```chat
+/pdraw particle emitter edit wave with change color.b "1 - color.b"
+```
+
+```chat
+/pdraw particle emitter apply wave where "i < 50000"
+```
+
+The emitter runs for one tick. The particles live until you remove them.
+
+```chat
+/pdraw particle delete emitter wave
+```
+
+All supported versions can batch a single launch of at least 1,024 opaque, full-bright particles per source with a fixed anchor and the default white texture. Versions 26.3 and 26.4 can draw up to 8,192 instances per page. Earlier versions draw up to 128 per page, which can increase submission time. Check the available particle capacity first. To try a smaller wall, change `step 0.05` to `step 0.2`.
 
 ## Diagnose transparency and shaders
 

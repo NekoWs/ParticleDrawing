@@ -66,7 +66,9 @@ class RecipeRuntime(
         val expressions: RecipeExpressions,
         val inputs: RecipeInputReader,
         val variables: Map<String, Double>,
-    )
+    ) {
+        val readsWorld = expressions.externalInputs.any { it.needsWorld }
+    }
 
     internal class FormulaExecutionCounts {
         var interpretedBirths = 0L
@@ -82,9 +84,14 @@ class RecipeRuntime(
     private var variableSlots = variableSlots()
     private var inputs = RecipeInputReader(expressions, world, recipe.entityQuery, recipe.probes)
     private var candidateRegs: DoubleArray? = null
+    private var ranges: RecipeMotionWorkers? = null
+    private var motion: RecipeRegisterMotion? = null
+    private var motionOutput: RecipeMotionWorkers.Output? = null
     private var checksKill = recipe.kill.trim() != "false"
+    private var integrationOnly = integrationOnly(recipe)
     private var neighbors = if (inputs.readsNeighbors) ParticleNeighbors(recipe.neighborRadius) else null
     private var neighborOverrides = 0
+    private var worldOverrides = 0
     private val triggers = arrayListOf<Trigger>()
     internal val events: List<Trigger> get() = triggers
     private val listens = BooleanArray(ParticleEvent.entries.size)
@@ -120,6 +127,22 @@ class RecipeRuntime(
         rebuildLayout()
     }
 
+    /**
+     * 仅用于已校验、由客户端持有的配方。变量声明变化或解释器路径仍走完整更新，
+     * 避免沿用旧的槽位或样本缓存。调用返回前就能用筛选、编辑和下一次出生观察到新值。
+     */
+    internal fun rebindVariables(changes: Map<String, Double>): Boolean {
+        if (expressions.fast == null || !recipe.variables.keys.containsAll(changes.keys)) return false
+        requireLocalized(changes.values.all(Double::isFinite)) { translation("error.expression.variable_value") }
+        val next = recipe.variables + changes
+        expressions.rebindVariables(next)
+        for ((name, value) in changes) {
+            if (name !in recipe.emitterUpdate || recipe.variables[name] != value) variables[name] = value
+        }
+        recipe = recipe.copy(variables = next)
+        return true
+    }
+
     fun update(next: ParticleRecipe) {
         next.validateParameters()
         requireCadence(next, burst)
@@ -143,6 +166,7 @@ class RecipeRuntime(
         variableSlots = variableSlots()
         inputs = RecipeInputReader(compiled, world, ordered.entityQuery, ordered.probes)
         checksKill = ordered.kill.trim() != "false"
+        integrationOnly = integrationOnly(ordered)
         refreshNeighbors()
         rebuildLayout()
         // 新的临时槽可能更多：按需扩容已有粒子的寄存器
@@ -153,7 +177,13 @@ class RecipeRuntime(
             p.letCache = null
             p.numericSample = null
         }
+        if (motionOutput != null || ranges != null || motion != null) enableRanges(motionOutput)
     }
+
+    /** 每颗的运动只读取自身与本刻已确定的数值输入。 */
+    internal val independentMotion: Boolean
+        get() = recipe.collision == RecipeCollision.NONE && recipe.probes.isEmpty() &&
+            neighbors == null && worldOverrides == 0 && expressions.externalInputs.none { it.needsWorld || it.readsNeighbors }
 
     private fun refreshNeighbors() {
         neighbors = if (inputs.readsNeighbors || neighborOverrides > 0) ParticleNeighbors(recipe.neighborRadius) else null
@@ -234,7 +264,12 @@ class RecipeRuntime(
         if (emitting && ticks > 0 && liveCurve != null) ParticlePerf.measure(ParticlePerf.CURVE_RESAMPLE) { updateCurve() }
         neighbors?.let(::snapshotNeighbors)
         val fast = expressions.fast
-        val hasDead = if (fast != null) advanceFast(fast) else advanceSlow()
+        val parallel = ranges
+        val hasDead = when {
+            parallel != null && particles.size >= RecipeMotionWorkers.MIN_SIZE -> parallel.run(particles.size)
+            fast != null -> advanceFast(fast)
+            else -> advanceSlow()
+        }
         if (hasDead) collectRemoved() else removed.clear()
         if (listens[ParticleEvent.DEATH.ordinal]) for (particle in removed) {
             trigger(ParticleEvent.DEATH, particle, frameOf(particle))
@@ -441,9 +476,54 @@ class RecipeRuntime(
 
     // ── 热路径 ────────────────────────────────────────────────────────────────
 
-    private inline fun advanceParticles(advance: (Particle) -> Unit): Boolean {
+    /** 由客户端实例批在首次出生后调用。发射、删减和触发器仍留在原线程。 */
+    internal fun enableRanges(output: RecipeMotionWorkers.Output? = null) {
+        disableRanges()
+        motionOutput = output
+        val fast = expressions.fast ?: return
+        if (particles.size < RecipeMotionWorkers.MIN_SIZE || !fast.tick.program.supportsRanges() ||
+            !independentMotion || recipe.follow || recipe.subEmit != null || recipe.emissions.isNotEmpty()) return
+        val compiled = RecipeRegisterMotion.bind(fast.tick.program)
+        motion = compiled
+        val count = RecipeMotionWorkers.lanes
+        // 覆盖运动的读取器和求值栈需要串行使用。其余成员仍可用原有数值程序。
+        if (count <= 1 || particles.any { it.motionOverride != null }) return
+        val readers = Array(count) { RecipeInputReader(expressions, null, recipe.entityQuery, emptyList()) }
+        val stacks = Array(count) { DoubleArray(fast.tickStack.size) }
+        ranges = RecipeMotionWorkers(count, RecipeMotionWorkers.pool) { lane, from, until ->
+            val reader = readers[lane]
+            val stack = stacks[lane]
+            val dead = advanceParticles(from, until) { p ->
+                writeVariables(p.regs)
+                advanceFastParticle(p, fast, reader, stack, compiled)
+            }
+            if (!dead) output?.write(this, lane, from, until)
+            dead
+        }
+    }
+
+    internal val motionBackend: String
+        get() = when {
+            motion != null -> "compiled"
+            integrationOnly -> "integrate"
+            expressions.fast != null -> "scalar"
+            else -> "expressions"
+        }
+
+    internal val motionLanes get() = if (ranges == null) 1 else RecipeMotionWorkers.lanes
+
+    internal fun disableRanges() {
+        motionOutput = null
+        ranges = null
+        motion = null
+    }
+
+    private inline fun advanceParticles(
+        from: Int = 0, end: Int = particles.size, advance: (Particle) -> Unit,
+    ): Boolean {
         var hasDead = false
-        for (p in particles) {
+        for (index in from until end) {
+            val p = particles[index]
             if (p.alive) {
                 p.age++
                 if (p.lifetime > 0 && p.age >= p.lifetime) p.alive = false
@@ -458,11 +538,14 @@ class RecipeRuntime(
         val override = p.motionOverride
         if (override == null) {
             writeVariables(p.regs)
-            advanceFastParticle(p, fast, inputs)
+            advanceFastParticle(p, fast, inputs, compiled = motion)
         } else advanceOverride(p, override)
     }
 
-    private fun advanceFastParticle(p: Particle, fast: RecipeFast, reader: RecipeInputReader) {
+    private fun advanceFastParticle(
+        p: Particle, fast: RecipeFast, reader: RecipeInputReader, stack: DoubleArray = fast.tickStack,
+        compiled: RecipeRegisterMotion? = null,
+    ) {
         val r = p.regs
         r[Reg.N] = sampleCount.toDouble()
         r[Reg.T] = ticks * 50.0
@@ -472,7 +555,7 @@ class RecipeRuntime(
         val y = p.y
         val z = p.z
         reader.prepare(p, inputFrame(p), neighbors)
-        fast.tick.program.exec(r, fast.tickStack, null)
+        if (compiled != null) compiled.run(r) else fast.tick.program.exec(r, stack, null)
         if (r[fast.base] != 0.0) p.alive = false
         else {
             integrate(p, x, y, z, fast.writesX, fast.writesY, fast.writesZ)
@@ -543,7 +626,21 @@ class RecipeRuntime(
 
     // ── 解释器回退路径 ────────────────────────────────────────────────────────
 
+    // init 后没有逐刻公式时无需逐颗填充解释器。冲击和初速度仍须按原规则积分。
+    private fun integrationOnly(r: ParticleRecipe): Boolean = preferFast &&
+        r.phases != null && r.phases.tickLets.isEmpty() && r.motion.isEmpty() && r.lets.isEmpty() &&
+        r.kill.trim() == "false" && r.probes.isEmpty() && r.collision == RecipeCollision.NONE &&
+        expressions.externalInputs.none { it.needsWorld || it.readsNeighbors }
+
     private fun advanceSlow(): Boolean {
+        if (integrationOnly) return advanceParticles { p ->
+            val override = p.motionOverride
+            if (override != null) advanceOverride(p, override)
+            else {
+                integrate(p, p.x, p.y, p.z, false, false, false)
+                validateParticle(p)
+            }
+        }
         val numeric = expressions.numeric
         val count = sampleCount
         val time = ticks * 50.0
@@ -654,12 +751,12 @@ class RecipeRuntime(
         if (!writesY) r[Reg.Y] = oldY + r[Reg.VY]
         if (!writesZ) r[Reg.Z] = oldZ + r[Reg.VZ]
 
-        val query = world ?: return
         val mode = recipe.collision
         if (mode == RecipeCollision.NONE) {
             p.previousWorldPosition = null
             return
         }
+        val query = world ?: return
         if (recipe.follow && frame == null) {
             p.previousWorldPosition = null
             return
@@ -769,7 +866,9 @@ class RecipeRuntime(
     fun edit(predicate: String, changes: Map<String, String>, remove: Boolean): Int =
         prepareEdit(predicate, changes, remove)()
 
-    internal fun prepareEdit(predicate: String, changes: Map<String, String>, remove: Boolean): () -> Int {
+    internal fun prepareEdit(
+        predicate: String, changes: Map<String, String>, remove: Boolean, beforeWrite: (() -> Unit)? = null,
+    ): () -> Int {
         val plan = recipe.copy(lets = recipe.lets, birth = changes, motion = emptyMap(), where = predicate, kill = "false")
         val edit = plan.validatedExpressions(preferFast = false)
         val selected = arrayListOf<Pair<Particle, Map<String, Double>>>()
@@ -777,6 +876,8 @@ class RecipeRuntime(
             selected += p to if (remove) emptyMap() else HashMap(edit.evaluate(edit.birth))
         }
         return {
+            // 多来源替换会先准备全部选择。只有实际提交的非空选择才需要移交成员。
+            if (selected.isNotEmpty()) beforeWrite?.invoke()
             for ((p, outputs) in selected) {
                 if (remove) {
                     p.alive = false
@@ -810,14 +911,21 @@ class RecipeRuntime(
         val size = override?.expressions?.fast?.regCount ?: 0
         return {
             for (particle in selected) {
-                if (particle.motionOverride?.inputs?.readsNeighbors == true) neighborOverrides--
+                countOverride(particle.motionOverride, -1)
                 particle.motionOverride = override
-                if (override?.inputs?.readsNeighbors == true) neighborOverrides++
+                countOverride(override, 1)
                 if (particle.regs.size < size) particle.regs = particle.regs.copyOf(size)
             }
             if ((neighbors != null) != (inputs.readsNeighbors || neighborOverrides > 0)) refreshNeighbors()
+            if (motionOutput != null || ranges != null || motion != null) enableRanges(motionOutput)
             selected.size
         }
+    }
+
+    private fun countOverride(value: MotionOverride?, delta: Int) {
+        if (value == null) return
+        if (value.inputs.readsNeighbors) neighborOverrides += delta
+        if (value.readsWorld) worldOverrides += delta
     }
 
     private inline fun forSelected(selector: RecipeExpressions, action: (Particle) -> Unit) {
@@ -834,7 +942,7 @@ class RecipeRuntime(
         removed.clear()
         particles.removeAll {
             if (it.alive) false else {
-                if (it.motionOverride?.inputs?.readsNeighbors == true) neighborOverrides--
+                countOverride(it.motionOverride, -1)
                 removed.add(it)
             }
         }

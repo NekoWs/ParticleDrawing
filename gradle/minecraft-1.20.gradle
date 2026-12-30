@@ -46,8 +46,9 @@ ext.verifyMinecraft120 = { java.util.zip.ZipFile archive, String version ->
     def mixins = archive.getEntry(archive.getEntry('fabric.mod.json') ?
             'particledrawing.fabric.mixins.json' : 'particledrawing.mixins.json')
     def client = archive.getInputStream(mixins).withCloseable { new groovy.json.JsonSlurper().parse(it).client }
-    ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor', 'ParticleQuadBufferMixin', 'ParticleFrustumInvoker'].each { hook ->
-        if (!client.contains(hook) || !archive.getEntry("work/nekow/particledrawing/mixin/${hook}.class")) {
+    def queueHook = archive.getEntry('fabric.mod.json') ? 'fabric.ParticleEngineMixin' : 'ParticleQueueMixin'
+    ['CameraMixin', 'CameraRollMixin', 'ShaderBlendAccessor', 'ParticleQuadBufferMixin', 'ParticleFrustumInvoker', 'ParticleAdmissionMixin', queueHook].each { hook ->
+        if (!client.contains(hook) || !archive.getEntry("work/nekow/particledrawing/mixin/${hook.replace('.', '/')}.class")) {
             throw new GradleException("Missing $hook for Minecraft $version")
         }
     }
