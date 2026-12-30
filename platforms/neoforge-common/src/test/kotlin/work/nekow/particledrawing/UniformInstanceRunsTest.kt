@@ -1,6 +1,7 @@
 package work.nekow.particledrawing
 
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.core.client.ParticleInstanceDraws
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws.Blend
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws.Block
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws.CpuPages
@@ -10,6 +11,7 @@ import work.nekow.particledrawing.core.client.ParticleInstanceDraws.Material
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws.Sample
 import work.nekow.particledrawing.core.client.UniformInstanceRuns
 import work.nekow.particledrawing.platform.minecraftId
+import java.nio.ByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -19,7 +21,7 @@ class UniformInstanceRunsTest {
     @Test
     fun chooseOnlySupportedAlignedBlocks() {
         fun select(bytes: Int, alignment: Int = 256) =
-            UniformInstanceRuns.select(bytes, alignment) { true }
+            UniformInstanceRuns.select(bytes.toLong(), alignment) { true }
         assertEquals(128, select(0))
         assertEquals(128, select(16_384))
         assertEquals(128, select(32_767))
@@ -29,6 +31,8 @@ class UniformInstanceRunsTest {
         assertEquals(4096, select(1_048_575))
         assertEquals(8192, select(1_048_576))
         assertEquals(8192, select(Int.MAX_VALUE))
+        assertEquals(8192, UniformInstanceRuns.select(0xffff_ffffL, 16) { true })
+        assertEquals(128, select(-1))
         assertEquals(128, select(1_048_576, 0))
         assertEquals(128, select(1_048_576, 384))
         assertEquals(128, select(1_048_576, 32_768))
@@ -101,6 +105,50 @@ class UniformInstanceRunsTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun independentPipelineLimitsCanFallbackAndRecoverInOneArena() {
+        Pages(12).use { p ->
+            with(p) {
+                val small = material.copy(blend = Blend.ALPHA)
+                val medium = material.copy(blend = Blend.ADDITIVE)
+                val runs = UniformInstanceRuns { m ->
+                    when (m.blend) {
+                        Blend.OPAQUE -> 8192
+                        Blend.ALPHA -> 128
+                        Blend.ADDITIVE -> 256
+                    }
+                }
+                runs.collect(consumer) { target ->
+                    for (i in 0..2) target.page(i)
+                    for (i in 3..4) target.page(i, m = small)
+                    for (i in 5..8) target.page(i, m = medium)
+                    target.page(9)
+                    target.page(10, 1)
+                    target.page(11)
+                }
+                assertEquals(listOf(0 to 384, 3 to 128, 4 to 128, 5 to 256, 7 to 256, 9 to 129, 11 to 128), draws)
+                draws.clear()
+                runs.collect(consumer) { target -> for (i in 0..11) target.page(i) }
+                assertEquals(listOf(0 to 1536), draws)
+            }
+        }
+    }
+
+    @Test
+    fun wideDrawNeverIndexesPastTheOriginalOrderTable() {
+        val frame = Frame(Vec3.ZERO, -1f, 0f, 0f, 0.25f)
+        val data = ByteBuffer.allocate(ParticleInstanceDraws.FRAME_BYTES)
+        val sorted = IntArray(128) { 127 - it }
+        frame.write(data, sorted, 128)
+        assertEquals(544, data.remaining())
+        assertEquals(1f, data.getFloat(28))
+        sorted.forEachIndexed { i, slot -> assertEquals(slot, data.getInt(32 + i * 4)) }
+        frame.write(data.clear(), null, 8192)
+        assertEquals(544, data.remaining())
+        assertEquals(0f, data.getFloat(28))
+        assertEquals(0.25f, data.getFloat(24))
     }
 
     @Test

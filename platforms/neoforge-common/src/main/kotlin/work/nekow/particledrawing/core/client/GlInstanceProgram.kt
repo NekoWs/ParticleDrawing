@@ -12,7 +12,7 @@ import work.nekow.particledrawing.core.client.ParticleInstanceDraws.CAPACITY
 internal class GlInstanceProgram(private val base: Int, private val alignment: Int) : AutoCloseable {
     private data class Uniform(val from: Int, val to: Int, val type: Int)
 
-    private val limit = glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE)
+    private val limit = glGetInteger(GL_MAX_UNIFORM_BLOCK_SIZE).toLong()
     private var selected = UniformInstanceRuns.select(limit, alignment) { true }
     private var wide: GlParticleProgram? = null
     private var uniforms = emptyArray<Uniform>()

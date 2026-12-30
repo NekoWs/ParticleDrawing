@@ -22,7 +22,9 @@ PDParticle pdParticle(int slot) {
     );
 }
 #else
+#ifndef PD_INSTANCE_CAPACITY
 #define PD_INSTANCE_CAPACITY 128
+#endif
 layout(std140) uniform PDInstances {
     PDParticle pdParticles[PD_INSTANCE_CAPACITY];
 };

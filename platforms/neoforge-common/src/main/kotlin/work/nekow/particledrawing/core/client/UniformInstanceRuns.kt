@@ -6,13 +6,18 @@ import work.nekow.particledrawing.core.client.ParticleInstanceDraws.DrawConsumer
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws.Frame
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws.Material
 
-/** 旧版保留 128 条的存储和裁剪单元。只有提交时才合并物理上连续的单元。 */
-internal class UniformInstanceRuns(private val capacity: () -> Int) : DrawConsumer {
+/** 统一缓冲保留 128 条的存储和裁剪单元。只有提交时才合并物理上连续的单元。 */
+internal class UniformInstanceRuns(private val capacity: Capacity) : DrawConsumer {
+    fun interface Capacity {
+        fun forMaterial(material: Material): Int
+    }
+
     private var output: DrawConsumer? = null
     private var material: Material? = null
     private var first: Block? = null
     private var frame: Frame? = null
     private var size = 0
+    private var runLimit = CAPACITY
 
     inline fun collect(target: DrawConsumer, submit: (DrawConsumer) -> Unit) {
         output = target
@@ -38,16 +43,20 @@ internal class UniformInstanceRuns(private val capacity: () -> Int) : DrawConsum
         val start = first
         if (start != null && this.material === material && this.frame === frame &&
             start.pageSet === block.pageSet && size % CAPACITY == 0 &&
-            start.pageIndex + size / CAPACITY == block.pageIndex && size + count <= capacity()
+            start.pageIndex + size / CAPACITY == block.pageIndex
         ) {
-            size += count
-        } else {
-            flush()
-            this.material = material
-            this.frame = frame
-            first = block
-            size = count
+            // 直到一批确实能合并第二页才选管线，长批次不必逐页重复查询。
+            if (size == CAPACITY) runLimit = capacity.forMaterial(material)
+            if (size + count <= runLimit) {
+                size += count
+                return
+            }
         }
+        flush()
+        this.material = material
+        this.frame = frame
+        first = block
+        size = count
     }
 
     private fun flush() {
@@ -77,7 +86,7 @@ internal class UniformInstanceRuns(private val capacity: () -> Int) : DrawConsum
         }
 
         /** 不跨越为对齐而插入的空隙。失败时逐档减半，原版着色器从始至终保持可用。 */
-        fun select(blockLimit: Int, alignment: Int, accept: (Int) -> Boolean): Int {
+        fun select(blockLimit: Long, alignment: Int, accept: (Int) -> Boolean): Int {
             if (alignment <= 0 || BYTES % alignment != 0) return CAPACITY
             var capacity = MAX_CAPACITY
             while (capacity > CAPACITY) {

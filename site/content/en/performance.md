@@ -40,7 +40,11 @@ The emitter runs for one tick. The particles live until you remove them.
 /pdraw particle delete emitter wave
 ```
 
-All supported versions can batch a single launch of at least 1,024 opaque, full-bright particles per source with a fixed anchor and the default white texture. On 1.20.x and 1.21.x, PD selects a batch limit of 128 to 8,192 particles based on your GPU. If larger batches fail, PD automatically retries with smaller ones. Your commands stay the same. Version 26.2 draws up to 128 particles per batch, and versions 26.3 and 26.4 draw up to 8,192. Check the available particle capacity first. To try a smaller wall, change `step 0.05` to `step 0.2`.
+All supported versions can batch a single launch of at least 1,024 opaque, full-bright particles per source with a fixed anchor and the default white texture. On 1.20.x, 1.21.x, and 26.2, PD selects a batch limit of 128 to 8,192 particles based on your GPU. If larger batches fail, PD automatically retries with smaller ones. Your commands stay the same. Versions 26.3 and 26.4 draw up to 8,192. Check the available particle capacity first. To try a smaller wall, change `step 0.05` to `step 0.2`.
+
+## Troubleshoot Vulkan startup
+
+Versions 26.2 through 26.4 can use Vulkan. If NeoForge 26.2 stops at startup with `GLFW error 65540` mentioning `GLFW_NO_API`, close the game. Set `earlyWindowControl = false` in that instance’s `config/fml.toml` to disable the early loading window, then restart. You can also switch to OpenGL.
 
 ## Diagnose transparency and shaders
 

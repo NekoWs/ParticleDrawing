@@ -49,6 +49,8 @@ internal fun createSceneQuadInstances(): SceneQuadBatch = object : SceneQuadInst
     override fun setUv3(u: Float, v: Float): com.mojang.blaze3d.vertex.VertexConsumer = this
 }
 
+internal fun createSceneUniformBatches(): SceneUniformBatches? = null
+
 internal fun particleInstanceLayout(texels: Boolean = false): SceneBindGroupLayout = SceneBindGroupLayout.builder()
     .withUniform("Sampler0", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)
     .withUniform("Sampler2", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)
