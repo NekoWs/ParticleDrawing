@@ -391,7 +391,7 @@ internal object ClientParticleSources {
                 ParticlePerf.measure(ParticlePerf.CORE_TICK) {
                     val recipe = e.runtime.recipe
                     val solid = recipe.collision == RecipeCollision.SOLID && recipe.collisionHalfSize > 0.0 &&
-                        recipe.collisionHalfSize <= 1.0 && e.runtime.particles.size > 1
+                        recipe.collisionHalfSize <= 1.0 && e.runtime.particleCount > 1
                     if (solid || (e.runtime.mayReadEntities && recipe.entityQuery.radius >= 1.0)) {
                         ClientParticleWorld.forOrigin(e.local).withWorldQueries { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
                     } else e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
@@ -402,7 +402,7 @@ internal object ClientParticleSources {
                     e.warnedCurveLimit = true
                 }
                 val replacement = e.replacement
-                if (replacement != null && e.runtime.particles.size != e.runtime.recipe.seeds.size) {
+                if (replacement != null && e.runtime.particleCount != e.runtime.recipe.seeds.size) {
                     localizedError(translation("error.command.v2.replace_births"))
                 }
                 ParticlePerf.measure(ParticlePerf.BRIDGE_SYNC) { sync(e) }
@@ -515,12 +515,12 @@ internal object ClientParticleSources {
         val runtime = entry.runtime
         val batch = entry.instances
         if (batch != null) {
-            if (runtime.particles.isEmpty()) {
+            if (runtime.particleCount == 0) {
                 releaseInstances(engine, entry)
                 return true
             }
             val active = checkNotNull(engine.recipeInstances)
-            val valid = batch.size == runtime.particles.size || active.compact(batch, runtime)
+            val valid = batch.size == runtime.particleCount || active.compact(batch, runtime)
             if (valid && batch.advance(runtime, tick, ClientParticleEngine.tickSequence())) {
                 if (batch.dirty) active.invalidate()
                 return true
@@ -528,13 +528,13 @@ internal object ClientParticleSources {
             restoreBridges(engine, batch, if (valid) batch.failure else RouteCause.MEMBERS, RouteAction.TICK)
             return false
         }
-        if (entry.instancesChecked || runtime.particles.isEmpty()) return false
+        if (entry.instancesChecked || runtime.particleCount == 0) return false
         entry.instancesChecked = true
         val fallback = when {
             entry.replacement != null || entry.members.isNotEmpty() -> RouteCause.REPLACEMENT
             ShaderCompat.legacyPipelines() || ParticleDrawingConfig.CLIENT.forceLegacyPipelines.get() -> RouteCause.LEGACY
-            runtime.particles.size < RecipeInstances.MIN_SIZE -> RouteCause.SMALL
-            runtime.particles.size > engine.availableCapacity() -> RouteCause.CAPACITY
+            runtime.particleCount < RecipeInstances.MIN_SIZE -> RouteCause.SMALL
+            runtime.particleCount > engine.availableCapacity() -> RouteCause.CAPACITY
             else -> RecipeInstances.restriction(runtime, entry.anchor)
         }
         entry.route = fallback ?: RouteCause.DIRECT
@@ -542,7 +542,7 @@ internal object ClientParticleSources {
             birthIds::next) { entry.route = it } else null
         if (created != null) runtime.enableRanges(created)
         if (ParticlePerf.enabled) logger.info("[PD-perf] instanced={} count={} local={} motion={} lanes={}",
-            entry.route.key, runtime.particles.size, entry.local,
+            entry.route.key, runtime.particleCount, entry.local,
             runtime.motionBackend, runtime.motionLanes)
         if (created == null) return false
         entry.instances = created
