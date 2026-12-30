@@ -4,10 +4,10 @@ import com.mojang.brigadier.CommandDispatcher
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
-import net.minecraft.client.Minecraft
 import work.nekow.particledrawing.i18n.LocalizedText
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.translation
+import work.nekow.particledrawing.platform.PlatformCompat
 
 /** 在本机读取最近提交的实例数，不需要服务端权限或额外载荷。 */
 internal object ParticleRouteCommand {
@@ -39,7 +39,7 @@ internal object ParticleRouteCommand {
     }
 
     private fun reply(text: LocalizedText) {
-        Minecraft.getInstance().player?.sendSystemMessage(text.component())
+        PlatformCompat.clientMessage(text.component())
     }
 
     private fun report(history: Boolean, prefix: String): Int {

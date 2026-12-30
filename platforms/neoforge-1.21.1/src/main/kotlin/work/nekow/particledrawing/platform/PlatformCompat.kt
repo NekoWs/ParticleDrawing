@@ -2,6 +2,7 @@ package work.nekow.particledrawing.platform
 
 import com.mojang.blaze3d.platform.NativeImage
 import net.minecraft.client.Minecraft
+import net.minecraft.network.chat.Component
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.world.entity.Entity
@@ -30,6 +31,8 @@ object PlatformCompat {
 
     /** 关卡时钟（世界时间）。1.21.1 用 `dayTime`。 */
     fun clockTime(level: ClientLevel): Long = level.dayTime
+
+    internal fun clientMessage(message: Component) { Minecraft.getInstance().player?.displayClientMessage(message, false) }
 
     fun cameraPosition(mc: Minecraft): net.minecraft.world.phys.Vec3 = mc.gameRenderer.mainCamera.position
 

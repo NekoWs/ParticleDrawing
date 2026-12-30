@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.platform
 
 import net.minecraft.client.Minecraft
+import net.minecraft.network.chat.Component
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.texture.TextureProvider2d
 import net.minecraft.client.renderer.texture.TextureContents
@@ -34,6 +35,8 @@ object PlatformCompat {
 
     /** 关卡时钟（世界时间）。26.x 是 `overworldClockTime`。 */
     fun clockTime(level: ClientLevel): Long = level.overworldClockTime
+
+    internal fun clientMessage(message: Component) { Minecraft.getInstance().player?.sendSystemMessage(message) }
 
     fun cameraPosition(mc: Minecraft): net.minecraft.world.phys.Vec3 = mc.gameRenderer.mainCamera().position()
 

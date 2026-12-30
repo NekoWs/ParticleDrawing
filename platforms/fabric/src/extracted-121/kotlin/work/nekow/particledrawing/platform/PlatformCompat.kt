@@ -2,6 +2,7 @@ package work.nekow.particledrawing.platform
 
 import com.mojang.blaze3d.platform.NativeImage
 import net.minecraft.client.Minecraft
+import net.minecraft.network.chat.Component
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.renderer.LightTexture
 import net.minecraft.client.renderer.texture.DynamicTexture
@@ -23,6 +24,7 @@ object PlatformCompat {
 
     fun sendToServer(payload: CustomPacketPayload) = LoaderPlatform.sendToServer(payload)
     fun clockTime(level: ClientLevel): Long = level.dayTime
+    internal fun clientMessage(message: Component) { Minecraft.getInstance().player?.displayClientMessage(message, false) }
     fun cameraPosition(mc: Minecraft): Vec3 = mc.gameRenderer.mainCamera.position()
     fun keyId(key: ResourceKey<Level>): Identifier = extractedKeyIdentifier(key)
     fun lightBlock(packed: Int): Int = LightTexture.block(packed)
