@@ -141,6 +141,7 @@ internal class RecipeInputReader(
 ) {
     private val inputs = expressions.externalInputs.map { it to expressions.slots.slot(it.key) }
     private val fields = inputs.mapNotNull { (input, _) -> input.worldField }.toSet()
+    val readsEntities = ParticleWorldField.NEAREST_ENTITY in fields
     private val needsWorld = inputs.any { (input, _) -> input.needsWorld }
     val readsNeighbors = inputs.any { (input, _) -> input.readsNeighbors }
     private val countOnly = inputs.none { (input, _) -> input.readsNeighbors && input != RecipeInput.NEIGHBOR_COUNT }

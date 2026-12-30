@@ -390,9 +390,10 @@ internal object ClientParticleSources {
                 e.suspension = Suspension.ACTIVE
                 ParticlePerf.measure(ParticlePerf.CORE_TICK) {
                     val recipe = e.runtime.recipe
-                    if (recipe.collision == RecipeCollision.SOLID && recipe.collisionHalfSize > 0.0 &&
-                        recipe.collisionHalfSize <= 1.0 && e.runtime.particles.size > 1) {
-                        ClientParticleWorld.forOrigin(e.local).withSolidSweeps { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
+                    val solid = recipe.collision == RecipeCollision.SOLID && recipe.collisionHalfSize > 0.0 &&
+                        recipe.collisionHalfSize <= 1.0 && e.runtime.particles.size > 1
+                    if (solid || (e.runtime.mayReadEntities && recipe.entityQuery.radius >= 1.0)) {
+                        ClientParticleWorld.forOrigin(e.local).withWorldQueries { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
                     } else e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
                 }
                 impulses?.forEach { it.apply(e.runtime.particles) }

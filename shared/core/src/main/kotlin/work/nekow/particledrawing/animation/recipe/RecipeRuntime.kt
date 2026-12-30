@@ -94,6 +94,7 @@ class RecipeRuntime(
     internal var motionOverrides = 0
         private set
     private var worldOverrides = 0
+    internal val mayReadEntities get() = inputs.readsEntities || worldOverrides > 0
     private val triggers = arrayListOf<Trigger>()
     internal val events: List<Trigger> get() = triggers
     private val listens = BooleanArray(ParticleEvent.entries.size)
