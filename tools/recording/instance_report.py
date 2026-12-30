@@ -3,6 +3,7 @@
 import argparse
 from collections import namedtuple
 import csv
+from itertools import chain
 from pathlib import Path
 import statistics
 import struct
@@ -10,7 +11,7 @@ import sys
 
 
 # Use stable windows in LocalInstanceBenchmark. Keep birth, release and camera changes separate.
-WINDOWS = {
+COMMON = {
     "empty": (15, 100),
     "static": (150, 225),
     "motion": (310, 355),
@@ -21,7 +22,16 @@ WINDOWS = {
     "override": (530, 575),
     "reset": (600, 635),
     "recolor": (660, 705),
-    "bridged": (730, 775),
+}
+APPEARANCE = {
+    **COMMON,
+    "identity": (730, 775),
+    "dynamic": (795, 830),
+}
+# A missing version file identifies the original 789-tick benchmark, including its full handoff.
+LAYOUTS = {
+    1: (789, {**COMMON, "bridged": (730, 775)}),
+    2: (909, {**APPEARANCE, "bridged": (865, 895)}),
 }
 COLUMNS = "tick frame stamp bytes active direct instance_count instance_draws core_tick bridge_sync instance_pack"
 
@@ -30,7 +40,12 @@ def read_rows(folder):
     fields = (folder / "instances.names").read_text(encoding="utf-8").split()
     if not set(COLUMNS.split()).issubset(fields):
         raise ValueError("Missing instance counters in instances.names")
+    version_file = folder / "instances.version"
+    version = int(version_file.read_text(encoding="utf-8")) if version_file.exists() else 1
+    if version not in LAYOUTS:
+        raise ValueError(f"Unknown benchmark version {version}")
     row = namedtuple("Sample", fields)
+    row.version = version
     record = struct.Struct(">" + "q" * len(fields))
     frame = tick = 0
     with (folder / "instances.bin").open("rb") as stream:
@@ -47,8 +62,9 @@ def read_rows(folder):
             if item.tick != tick:
                 raise ValueError(f"Non-consecutive tick number, expected {tick}")
             yield item
-    if tick != 789:
-        raise ValueError(f"Expected ticks 1 through 789, got {tick}. Check the game log.")
+    end = LAYOUTS[version][0]
+    if tick != end:
+        raise ValueError(f"Expected ticks 1 through {end}, got {tick}. Check the game log.")
 
 
 def extent(values):
@@ -57,9 +73,14 @@ def extent(values):
 
 
 def summarize(rows, check):
-    samples = {name: [] for name in WINDOWS}
-    for row in rows:
-        for name, (start, stop) in WINDOWS.items():
+    rows = iter(rows)
+    first = next(rows, None)
+    if first is None:
+        raise ValueError("Missing instance samples")
+    windows = LAYOUTS[first.version][1]
+    samples = {name: [] for name in windows}
+    for row in chain((first,), rows):
+        for name, (start, stop) in windows.items():
             if start <= row.tick < stop:
                 samples[name].append(row)
                 break

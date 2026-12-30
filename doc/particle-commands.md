@@ -331,6 +331,13 @@ pdraw particle emitter edit wave with change color.b "1 - color.b"
 pdraw particle emitter apply wave where "i < 50000"
 ```
 
+让前 100 颗粒子呼吸般缩放并改变红色分量。运动覆盖会替换原有公式，因此第一条也写入墙面的回弹速度。稍后执行第二条恢复原运动规则。没有再赋值的外观会保留最后一个值。
+
+```mcfunction
+pdraw particle emitter motion wave set velocity.z "0.8*velocity.z-0.03*pos.z" set scale "0.28+0.07*sin(time.s*2)" set color.r "0.5+0.4*cos(time.s*2)" where "i < 100"
+pdraw particle emitter motion wave reset where "i < 100"
+```
+
 `window 0 until 1` 只在第一刻发射。`life -1` 让粒子持续运动，结束时用 `/pdraw particle delete emitter wave` 清理。完整显示需要客户端至少还有十万个粒子空位，距离裁剪也会影响画面。旧渲染管线可先用更大的 `step` 减少采样点。参见[大批量实例绘制](known-issues.md#大批量实例绘制)。
 
 ### GPU 弹道

@@ -272,17 +272,17 @@ internal object ClientParticleSources {
     fun motionLocal(id: UUID, predicate: String, motion: Map<String, String>?) =
         setMotion(mutableLocal(id), predicate, motion)
 
-    /** 运动覆盖可以持续生效，外观只在一次性选区修改时支持 RGB 和等比缩放。 */
-    private fun supportsEdit(changes: Map<String, String>, once: Boolean) = changes.keys.all {
+    /** 一次性编辑和持续覆盖都可写入每刻的 RGB 与等比尺寸。 */
+    private fun supportsEdit(changes: Map<String, String>) = changes.keys.all {
         when (it.substringBefore('.')) {
             "pos", "velocity", "acceleration" -> true
-            else -> once && (it == "color.r" || it == "color.g" || it == "color.b" || it == "scale")
+            else -> it == "color.r" || it == "color.g" || it == "color.b" || it == "scale"
         }
     }
 
     private fun edit(entry: Entry, predicate: String, changes: Map<String, String>, delete: Boolean) {
         val apply = entry.runtime.prepareEdit(predicate, changes, delete) {
-            if (entry.instances != null && (delete || !supportsEdit(changes, once = true))) bridge(entry)
+            if (entry.instances != null && (delete || !supportsEdit(changes))) bridge(entry)
         }
         if (apply() == 0 && entry.instances != null) return
         ParticleInstanceDraws.invalidate()
@@ -295,7 +295,7 @@ internal object ClientParticleSources {
     private fun setMotion(entry: Entry, predicate: String, motion: Map<String, String>?) {
         val changed = entry.runtime.motionWhere(predicate, motion)
         if (changed > 0 && entry.instances != null &&
-            (!entry.runtime.independentMotion || !supportsEdit(motion.orEmpty(), once = false))) bridge(entry)
+            (!entry.runtime.independentMotion || !supportsEdit(motion.orEmpty()))) bridge(entry)
         trackRibbonEdit(entry, motion.orEmpty())
     }
 

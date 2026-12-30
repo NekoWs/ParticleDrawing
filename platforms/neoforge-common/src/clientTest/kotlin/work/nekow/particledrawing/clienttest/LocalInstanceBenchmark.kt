@@ -23,6 +23,7 @@ import java.nio.file.StandardOpenOption
 /** Optional 100k client fixture. Uses the normal API and target-specific renderer, without a render injection. */
 internal object LocalInstanceBenchmark {
     private const val COUNT = 100_000
+    private const val END = 910
     private val allocation = ManagementFactory.getThreadMXBean() as ThreadMXBean
     private val stages = LongArray(ParticlePerf.names.size)
     private val instances = LongArray(ParticlePerf.instanceNames.size)
@@ -49,6 +50,7 @@ internal object LocalInstanceBenchmark {
                 player.xRot = 0f
                 anchor = RecipeAnchor(Vec3(player.x, player.y + 7.0, player.z + 32.0))
                 val directory = Path.of(System.getenv("PD_CAPTURE_DIR"))
+                Files.writeString(directory.resolve("instances.version"), "2", StandardOpenOption.CREATE_NEW)
                 val fields = "tick frame stamp bytes active direct " +
                     (ParticlePerf.instanceNames + ParticlePerf.names).joinToString(" ")
                 Files.writeString(directory.resolve("instances.names"), fields, StandardOpenOption.CREATE_NEW)
@@ -70,15 +72,24 @@ internal object LocalInstanceBenchmark {
             580 -> source.motionWhere("i == 0", null)
             640 -> source.changeWhere("i == 0", mapOf("color.b" to "0.25"))
             710 -> source.motionWhere("i == 0", mapOf("color.g" to "color.g"))
-            780 -> release()
-            790 -> {
+            780 -> source.motionWhere("i == 0", mapOf(
+                "color.r" to "0.5 + 0.25 * sin(time.s)",
+                "color.g" to "0.5 + 0.25 * cos(time.s)",
+                "color.b" to "0.5 - 0.25 * sin(time.s)",
+                "scale" to "0.25 + 0.05 * cos(time.s)",
+            ))
+            835 -> source.motionWhere("i == 0", null)
+            // 改变整个来源的锚点，保留真实的整体移交对照。
+            845 -> source.anchor(RecipeAnchor(anchor.position.add(Vec3(0.0, 0.0, 0.5))))
+            900 -> release()
+            END -> {
                 samples.close()
                 check(engine.activeCount() == 0 && engine.recipeInstances == null)
                 logger.info("[PD-INSTANCE-BENCH] PASS ticks={} frames={}", time, frames)
                 return true
             }
         }
-        if (time in 1..789) record(-1)
+        if (time in 1 until END) record(-1)
         return false
     }
 
@@ -103,7 +114,7 @@ internal object LocalInstanceBenchmark {
     }
 
     fun onFrame() {
-        if (time !in 0..789) return
+        if (time !in 0 until END) return
         ParticlePerf.drainInstances(instances)
         ParticlePerf.drainDraws()
         record(frames++)

@@ -30,10 +30,14 @@ internal class RecipeInstances private constructor(
         val point = DoubleArray(3)
         var tick = Long.MIN_VALUE
         var result = State.INVALID
+        var first = 0
+        var limit = 0
         var elapsed = 0L
     }
     private val slices = Array(if (size >= RecipeMotionWorkers.MIN_SIZE) RecipeMotionWorkers.lanes else 1) { Slice() }
     val appearance = FloatArray(size * 4) // RGB, scale
+    // 首次外观变化才分配。分片按下标写互不重叠的区间，主线程等待所有分片后才发布。
+    private val stagedAppearance by lazy { FloatArray(appearance.size) }
     private var savedAppearance: FloatArray? = null
     private var appearanceTick = Long.MIN_VALUE
     val previousAppearance: FloatArray? get() = if (appearanceTick == Long.MIN_VALUE) null else savedAppearance
@@ -43,7 +47,7 @@ internal class RecipeInstances private constructor(
     var to = DoubleArray(size * 3)
         private set
     private var pending = DoubleArray(size * 3)
-    private var moving = false
+    private var positionTick = Long.MIN_VALUE
     var dirty = true
         private set
 
@@ -70,6 +74,7 @@ internal class RecipeInstances private constructor(
         val f = partialTick.coerceIn(0f, 1f).toDouble()
         val start = from
         val end = to
+        val prior = previousAppearance
         for (i in ids.indices) {
             val j = i * 3
             sample.id = ids[i]
@@ -77,7 +82,8 @@ internal class RecipeInstances private constructor(
             sample.y = start[j + 1] + (end[j + 1] - start[j + 1]) * f
             sample.z = start[j + 2] + (end[j + 2] - start[j + 2]) * f
             sample.alpha = 1f
-            sample.scaleX = appearance[4 * i + 3]
+            val k = 4 * i + 3
+            sample.scaleX = if (prior == null) appearance[k] else prior[k] + (appearance[k] - prior[k]) * f.toFloat()
             sample.scaleY = sample.scaleX
             sample.scaleZ = 1f
             sample.glowing = true
@@ -92,23 +98,26 @@ internal class RecipeInstances private constructor(
         return readFrame(runtime, birth = false, tick = tick, sequence = sequence)
     }
 
-    /** 只读取本段的配方粒子，写入尚未发布的位置。工作线程不接触游戏和渲染资源。 */
+    /** 只读取本段的配方粒子，写入尚未发布的位置和外观。工作线程不接触游戏和渲染资源。 */
     override fun write(runtime: RecipeRuntime, lane: Int, from: Int, until: Int) {
         if (runtime.particles.size != size) return
         val start = ParticlePerf.start()
         val slice = slices[lane]
-        slice.result = readRange(runtime, false, slice.point, from, until)
+        slice.result = readRange(runtime, false, slice, from, until)
         slice.tick = runtime.ticks
         if (start != 0L) slice.elapsed = System.nanoTime() - start
     }
 
     private fun readRange(
-        runtime: RecipeRuntime, birth: Boolean, point: DoubleArray, begin: Int, end: Int, editTick: Long? = null,
+        runtime: RecipeRuntime, birth: Boolean, slice: Slice, begin: Int, end: Int,
     ): State {
         val current = to
         val output = pending
         var changed = false
-        var edited = false
+        val point = slice.point
+        var staging: FloatArray? = null
+        slice.first = 0
+        slice.limit = 0
         for (i in begin until end) {
             val p = members[i]
             if (runtime.particles[i] !== p || !p.alive) return State.INVALID
@@ -116,11 +125,14 @@ internal class RecipeInstances private constructor(
             if (r[Reg.GLOW] == 0.0 || r[Reg.A].toFloat() != 1f || r[Reg.LIGHT].toInt() != 0) return State.INVALID
             val k = 4 * i
             if (birth) {
-                writeAppearance(k, r)
+                writeAppearance(appearance, k, r)
             } else if (appearance[k] != r[Reg.R].toFloat() || appearance[k + 1] != r[Reg.G].toFloat() ||
                 appearance[k + 2] != r[Reg.B].toFloat() || appearance[k + 3].toRawBits() != r[Reg.SC].toFloat().toRawBits()) {
-                if (editTick == null) return State.INVALID
-                edited = true
+                val target = staging ?: stagedAppearance.also { staging = it; slice.first = k }
+                // 两个变化点中间的静止段也属于本段提交区间，不能复用过期的待写值。
+                if (slice.limit > 0 && k > slice.limit) appearance.copyInto(target, slice.limit, slice.limit, k)
+                writeAppearance(target, k, r)
+                slice.limit = k + 4
             }
             runtime.frameOf(p).positionInto(p.x, p.y, p.z, point)
             val x = point[0]; val y = point[1]; val z = point[2]
@@ -129,32 +141,31 @@ internal class RecipeInstances private constructor(
             output[j] = x; output[j + 1] = y; output[j + 2] = z
             if (!changed && (current[j] != x || current[j + 1] != y || current[j + 2] != z)) changed = true
         }
-        // 一次性选区修改在主线程读取整批。所有成员验证通过后才发布，失败时仍可移交原端点。
-        if (edited) publishAppearance(checkNotNull(editTick))
         return if (changed) State.MOVED else State.STILL
     }
 
-    private fun writeAppearance(k: Int, r: DoubleArray) {
-        appearance[k] = r[Reg.R].toFloat()
-        appearance[k + 1] = r[Reg.G].toFloat()
-        appearance[k + 2] = r[Reg.B].toFloat()
-        appearance[k + 3] = r[Reg.SC].toFloat()
+    private fun writeAppearance(target: FloatArray, k: Int, r: DoubleArray) {
+        target[k] = r[Reg.R].toFloat()
+        target[k + 1] = r[Reg.G].toFloat()
+        target[k + 2] = r[Reg.B].toFloat()
+        target[k + 3] = r[Reg.SC].toFloat()
     }
 
-    private fun publishAppearance(sequence: Long) {
+    private fun publishAppearance(sequence: Long, slice: Slice) {
         // 与 AppearanceBlend 一致，同一引擎刻的多次改色或缩放只保留第一个起点和最后一个终点。
         if (appearanceTick != sequence) {
             val saved = savedAppearance ?: FloatArray(appearance.size).also { savedAppearance = it }
             appearance.copyInto(saved)
             appearanceTick = sequence
         }
-        for (i in members.indices) writeAppearance(4 * i, members[i].regs)
+        stagedAppearance.copyInto(appearance, slice.first, slice.first, slice.limit)
     }
 
     private fun readFrame(runtime: RecipeRuntime, birth: Boolean, tick: Boolean = false, sequence: Long = runtime.ticks): Boolean {
         val lanes = runtime.motionLanes
         // 同一刻内的选区编辑必须重读当前寄存器，不能再用工作线程在编辑前写入的端点。
-        val changed = if (tick && lanes > 1 && slices[0].tick == runtime.ticks - 1) {
+        val parallel = tick && lanes > 1 && slices[0].tick == runtime.ticks - 1
+        val changed = if (parallel) {
             var moved = false
             for (i in 0 until lanes) {
                 val slice = slices[i]
@@ -164,22 +175,32 @@ internal class RecipeInstances private constructor(
             }
             moved
         } else {
-            val state = readRange(runtime, birth, slices[0].point, 0, size, if (birth || tick) null else sequence)
+            val state = readRange(runtime, birth, slices[0], 0, size)
             if (state == State.INVALID) return false
             state == State.MOVED
         }
-        val positionsChanged = birth || moving || changed
-        dirty = positionsChanged || appearanceTick != Long.MIN_VALUE
-        if (appearanceTick != sequence) appearanceTick = Long.MIN_VALUE
-        if (positionsChanged) {
+        slices[0].tick = Long.MIN_VALUE
+        val lastPosition = positionTick != Long.MIN_VALUE && positionTick != sequence
+        val lastAppearance = appearanceTick != Long.MIN_VALUE && appearanceTick != sequence
+        dirty = birth || changed || lastPosition || lastAppearance
+        if (lastAppearance) appearanceTick = Long.MIN_VALUE
+        for (i in 0 until (if (parallel) lanes else 1)) {
+            val slice = slices[i]
+            if (slice.limit != 0) {
+                publishAppearance(sequence, slice)
+                dirty = true
+            }
+        }
+        if (birth || changed || lastPosition) {
             val output = pending
             val current = to
+            // 明确改位置时依旧从最近端点衔接，仅修改外观时保留本刻位置插值。
             pending = from
             from = current
             to = output
             if (birth) output.copyInto(from)
+            positionTick = if (changed && !birth) sequence else Long.MIN_VALUE
         }
-        moving = !birth && changed
         return true
     }
 

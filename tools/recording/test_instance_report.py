@@ -16,12 +16,16 @@ class InstanceReportTest(unittest.TestCase):
         self.data = self.folder / "instances.bin"
         (self.folder / "instances.names").write_text(COLUMNS + " spare", encoding="utf-8")
 
-    def capture(self, missing_tick=None, lost=False):
+    def capture(self, missing_tick=None, lost=False, version=1, wrong_route=False):
+        if version != 1:
+            (self.folder / "instances.version").write_text(str(version), encoding="utf-8")
         record = struct.Struct(">12q")
         with self.data.open("wb") as output:
-            for tick in range(1, 790):
+            for tick in range(1, 790 if version == 1 else 910):
                 active = 0 if tick < 100 else 100_000
-                direct = active if tick < 710 else 0
+                direct = active if tick < (710 if version == 1 else 845) else 0
+                if wrong_route and tick == 801:
+                    direct = 0
                 submitted = 0 if 450 <= tick < 480 else active
                 if lost and tick == 756:
                     submitted = 16_384
@@ -50,6 +54,19 @@ class InstanceReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bridged frame"):
             list(summarize(read_rows(self.folder), True))
         self.assertEqual("16384-100000", list(summarize(read_rows(self.folder), False))[-1]["submitted"])
+
+    def test_dynamic_appearance_retains_direct_and_real_handoff_still_checked(self):
+        self.capture(version=2)
+        result = {row["phase"]: row for row in summarize(read_rows(self.folder), True)}
+        self.assertEqual("100000", result["identity"]["direct"])
+        self.assertEqual("100000", result["dynamic"]["direct"])
+        self.assertEqual("0", result["bridged"]["direct"])
+        self.capture(version=2, wrong_route=True)
+        with self.assertRaisesRegex(ValueError, "dynamic frame"):
+            list(summarize(read_rows(self.folder), True))
+        self.capture(version=2, lost=True)
+        with self.assertRaisesRegex(ValueError, "identity frame"):
+            list(summarize(read_rows(self.folder), True))
 
     def test_reject_missing_ticks_and_partial_records(self):
         self.capture(missing_tick=223)

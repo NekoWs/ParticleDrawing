@@ -162,13 +162,13 @@ class RecipeInstancesTest {
     }
 
     @Test
-    fun anInvalidTailCannotPublishEarlierColorsAndMotionAppearanceStillHandsOff() {
+    fun anInvalidTailCannotPublishEarlierColorsOrPosition() {
         val runtime = RecipeRuntime(template, false)
         val batch = instances(runtime)
         val prior = batch.appearance.copyOf()
         runtime.edit("i == 2", mapOf("color.b" to "0.625"), false)
-        assertFalse(batch.advance(runtime))
         runtime.particles.last().regs[Reg.A] = 0.25
+        assertFalse(batch.advance(runtime))
         assertFalse(batch.advance(runtime, tick = false))
         assertContentEquals(prior, batch.appearance)
         assertNull(batch.previousAppearance)
@@ -176,6 +176,84 @@ class RecipeInstancesTest {
         assertTrue(batch.advance(runtime, tick = false))
         assertContentEquals(prior, batch.previousAppearance)
         assertEquals(0.625f, batch.snapshot(2).b)
+    }
+
+    @Test
+    fun isolatedSizeAndColorChangesInterpolateWithoutMovementThenSettle() {
+        val runtime = RecipeRuntime(template.copy(motion = emptyMap()), false)
+        val batch = instances(runtime)
+        val before = batch.appearance.copyOf()
+        assertEquals(0, runtime.motionWhere("i < 0", mapOf("scale" to "3")))
+        runtime.tick()
+        assertTrue(batch.advance(runtime))
+        assertFalse(batch.dirty)
+        assertNull(batch.previousAppearance)
+        assertEquals(2, runtime.motionWhere("i == 0 || i == 18", mapOf("scale" to "scale + 2")))
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 100))
+        assertTrue(batch.dirty)
+        assertContentEquals(before, batch.previousAppearanceAt(100))
+        assertContentEquals(batch.from, batch.to)
+        assertEquals(3.25f, batch.snapshot(0).scale)
+        for (fraction in listOf(0f, 0.25f, 0.5f, 1f)) {
+            var i = 0
+            batch.visit(fraction, ParticleSample()) {
+                val offset = if (i == 0 || i == 18) 2f * fraction else 0f
+                assertEquals(before[4 * i + 3] + offset, it.scaleX)
+                assertEquals(it.scaleX, it.scaleY)
+                i++
+            }
+        }
+        runtime.edit("i == 0", mapOf("scale" to "7", "color.r" to "0.7", "pos.z" to "1"), false)
+        assertTrue(batch.advance(runtime, tick = false, sequence = 100))
+        runtime.edit("i == 0", mapOf("color.b" to "0"), false)
+        assertTrue(batch.advance(runtime, tick = false, sequence = 100))
+        assertContentEquals(before, batch.previousAppearanceAt(100))
+        assertEquals(0.0, batch.from[2])
+        assertEquals(1.0, batch.to[2])
+        assertEquals(7f, batch.snapshot(0).scale)
+        assertEquals(0.7f, batch.snapshot(0).r)
+        runtime.motionWhere("true", null)
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 105))
+        assertNull(batch.previousAppearance)
+        assertContentEquals(batch.from, batch.to)
+        assertTrue(batch.dirty)
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 106))
+        assertFalse(batch.dirty)
+        runtime.motionWhere("i == 0", mapOf("color.g" to "0.25"))
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 107))
+        assertTrue(batch.dirty)
+        assertEquals(0.25f, batch.snapshot(0).g)
+        assertEquals(1f, checkNotNull(batch.previousAppearance)[1])
+        repeat(2) {
+            runtime.tick()
+            assertTrue(batch.advance(runtime, sequence = 108L + it))
+            assertEquals(it == 0, batch.dirty)
+        }
+    }
+
+    @Test
+    fun disjointEditsDoNotReplayValuesFromOlderStagingRanges() {
+        val spec = template.copy(motion = mapOf("scale" to "scale + 1"))
+        val runtime = RecipeRuntime(spec, false)
+        val batch = instances(runtime)
+        val before = batch.appearance.copyOf()
+        runtime.edit("i == 7", mapOf("color.b" to "0.875"), false)
+        assertTrue(batch.advance(runtime, tick = false, sequence = 8))
+        runtime.tick()
+        assertTrue(batch.advance(runtime, sequence = 8))
+        assertContentEquals(before, batch.previousAppearanceAt(8))
+        assertEquals(0.875f, batch.snapshot(7).b)
+        runtime.edit("i == 7", mapOf("color.b" to "0.25"), false)
+        assertTrue(batch.advance(runtime, tick = false, sequence = 9))
+        runtime.edit("i == 0 || i == 18", mapOf("color.g" to "0"), false)
+        assertTrue(batch.advance(runtime, tick = false, sequence = 9))
+        assertEquals(0.25f, batch.snapshot(7).b)
+        assertEquals(0.875f, checkNotNull(batch.previousAppearanceAt(9))[4 * 7 + 2])
+        assertNull(batch.previousAppearanceAt(10))
     }
 
     @Test
@@ -330,6 +408,10 @@ class RecipeInstancesTest {
             "velocity.x" to "velocity.x * 0.9 + sin(age + u + dxShift) + i / n",
             "velocity.y" to "velocity.y + 0.125 + cos(i + t * 0.01) * 0.05",
             "velocity.z" to "velocity.z * 0.25 + sample.u * 0.001",
+            "scale" to "sample.u*(1+.24*sin(time.s*2.1+sample.u*5))",
+            "color.r" to ".50+.35*sin(time.s*1.3+sample.u*4)",
+            "color.g" to ".55+.28*sin(time.s*1.7+sample.u*3)",
+            "color.b" to ".68+.24*sin(time.s*1.1+sample.u*6)",
         )
         val recipe = template.copy(
             seeds = ParticleSampling.count(n), rate = n, maxAlive = n, variables = mapOf("dxShift" to 0.3),
@@ -356,7 +438,18 @@ class RecipeInstancesTest {
             assertContentEquals(expected.from, actual.from)
             assertContentEquals(expected.to, actual.to)
             assertContentEquals(expected.appearance, actual.appearance)
+            assertContentEquals(expected.previousAppearance, actual.previousAppearance)
+            assertNotNull(actual.previousAppearance)
+            assertTrue(actual.dirty)
+            for (i in listOf(0, 4100, 4101, n / 2, n - 1)) {
+                val p = serial.particles[i].regs
+                for ((channel, reg) in listOf(Reg.R, Reg.G, Reg.B, Reg.SC).withIndex()) {
+                    assertEquals(p[reg].toFloat(), actual.appearance[4 * i + channel])
+                }
+            }
         }
+        val colors = actual.appearance.copyOf()
+        val start = actual.previousAppearance?.copyOf()
         val before = actual.from.copyOf()
         val after = actual.to.copyOf()
         split.update(recipe.copy(motion = motion + ("color.a" to "1 - clamp(i - (n - 2), 0, 1)")))
@@ -364,6 +457,8 @@ class RecipeInstancesTest {
         assertFalse(actual.advance(split))
         assertContentEquals(before, actual.from)
         assertContentEquals(after, actual.to)
+        assertContentEquals(colors, actual.appearance)
+        assertContentEquals(start, actual.previousAppearance)
         split.disableRanges()
         assertEquals(1, split.motionLanes)
     }

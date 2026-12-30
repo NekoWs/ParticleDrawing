@@ -237,6 +237,8 @@ fun hitWall(wall: ClientSourceHandle) {
 
 保存 `val wall = startWall(level, origin)`。在后续输入回调中调用 `hitWall(wall)` 打出冲击，再用 `wall.variable("east", 4.0)` 将目标向东平移四格。途中可改成 `wall.variable("east", -2.0)`，也可以设为 `0.0` 归位。这些操作保留当前速度。用 `wall.remove()` 清场，无限寿命的粒子在停发后仍会留在场中。
 
+让整面墙逐刻变色并缩放时，在上面的 `motion` 映射中追加 `"color.r" to "0.5 + 0.4 * cos(time.s * 2)"` 和 `"scale" to "0.28 + 0.07 * sin(time.s * 2)"` 即可。原有两条速度公式继续执行。全亮、不透明等[直写条件](known-issues.md#大批量实例绘制)满足时，GPU 仍按前后两刻插值。若只想让部分粒子变化，可用 `motionWhere`，它会替换所选成员的整套运动公式。清除覆盖后恢复来源的计算规则，不会倒带到选中前的状态。
+
 要让正中一颗粒子暂时单独运动，可以调用 `wall.motionWhere("i == 48200", mapOf("pos.z" to "2 * sin(time.s)"))`。稍后用 `wall.motionWhere("i == 48200", null)` 恢复它的原运动公式。这里的 `i` 按此来源的原始采样顺序计数，第一颗的序号是 0。
 
 完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
