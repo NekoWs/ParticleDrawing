@@ -72,6 +72,9 @@ for (const element of document.querySelectorAll('.primary, .feature')) {
 }
 
 const translations = [...document.querySelectorAll('[data-en]')]
+const description = document.querySelector('meta[name="description"]')
+const zhDescription = description.content
+const shareDescription = document.querySelector('meta[property="og:description"]')
 const guides = [...document.querySelectorAll('a[href^="docs/"]')]
 for (const link of guides) link.dataset.guide = link.getAttribute('href').slice('docs/'.length)
 const labels = [...document.querySelectorAll('[data-label]')]
@@ -82,6 +85,8 @@ function setEnglish(value) {
   english = value
   document.documentElement.lang = english ? 'en' : 'zh-CN'
   document.title = english ? 'ParticleDrawing · Minecraft Particle Mod' : 'ParticleDrawing · Minecraft 粒子特效模组'
+  description.content = english && description.dataset.enContent ? description.dataset.enContent : zhDescription
+  if (shareDescription) shareDescription.content = description.content
   language.textContent = english ? '中' : 'EN'
   language.lang = english ? 'zh-CN' : 'en'
   language.setAttribute('aria-label', english ? '简体中文' : 'English')
