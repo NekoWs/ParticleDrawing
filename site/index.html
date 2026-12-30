@@ -65,7 +65,7 @@
           <svg><use href="#spark"/></svg>
         </div>
         <h1><img src="assets/wordmark.svg" width="1090" height="128" alt="ParticleDrawing"></h1>
-        <p data-en="Draw shapes and animate particles in Minecraft with commands, data packs, or code.">用指令、数据包或代码，在 Minecraft 中绘制粒子特效与动画。</p>
+        <p data-en="Draw shapes and animate particles with commands, data packs, or code.">用指令、数据包或代码绘制粒子特效与动画。</p>
         <div class="actions">
           <a href="#download" class="button primary">
             <svg><use href="#down"/></svg><span data-en="Download">下载模组</span>
@@ -91,19 +91,19 @@
         <a class="feature" href="docs/commands/">
           <svg viewBox="0 0 32 32"><path d="M1 6h30v21H1V6Zm2 2v17h26V8Zm4 4h3v2H7zm3 2h3v2h-3zm3 2h3v2h-3zm-3 2h3v2h-3zm-3 2h3v2H7zm10 0h8v2h-8z" fill-rule="evenodd"/></svg>
           <h3 data-en="Draw with commands">指令绘图</h3>
-          <p data-en="Start with /pdraw in chat. Draw a circle, write in midair, or build a scene in a data pack.">在聊天栏输入 /pdraw，画出圆环、螺旋或悬空文字。把多条指令写进数据包，就能搭建完整场景。</p>
+          <p data-en="Use /pdraw to draw circles, spirals or floating text.">在聊天栏输入 /pdraw，画出圆环、螺旋或悬空文字。</p>
           <span class="more"><span data-en="Command guide">指令指南</span><svg><use href="#arrow"/></svg></span>
         </a>
         <a class="feature" href="docs/motion/">
           <svg viewBox="0 0 32 32"><use href="#spark" x="9" y="1" width="22" height="22"/><use href="#spark" x="1" y="17" width="14" height="14"/><path d="M3 4h3v3H3zm21 21h4v4h-4z"/></svg>
           <h3 data-en="Animate particles">动画编排</h3>
-          <p data-en="Spin a particle group, morph text into a ring, then fade it out. Set the timing of each step on a shared timeline.">让一行文字变成旋转的圆环，再逐渐淡出。把动作串在同一条时间轴上，分别控制每一步的时长。</p>
+          <p data-en="Spin a particle group, morph text into a ring, then fade it out.">让一行文字变成旋转的圆环，再逐渐淡出。</p>
           <span class="more"><span data-en="Animation guide">动画指南</span><svg><use href="#arrow"/></svg></span>
         </a>
         <a class="feature" href="docs/api/">
           <svg viewBox="0 0 32 32"><path d="M8 8h3v3H8zm-3 3h3v3H5zm-3 3h3v4H2zm3 4h3v3H5zm3 3h3v3H8zm13-13h3v3h-3zm3 3h3v3h-3zm3 3h3v4h-3zm-3 4h3v3h-3zm-3 3h3v3h-3zM17 4h3v6h-3zm-2 6h3v6h-3zm-2 6h3v6h-3zm-2 6h3v6h-3z"/></svg>
           <h3 data-en="Kotlin &amp; Java API">模组开发 API</h3>
-          <p data-en="Attach emitters to entities with Kotlin or Java. The server sends the setup and each client renders the motion.">用 Kotlin 或 Java 把发射器绑定到实体。服务端下发动画配置，客户端逐帧计算并渲染。</p>
+          <p data-en="Attach emitters to entities with Kotlin or Java.">用 Kotlin 或 Java 把发射器绑定到实体。</p>
           <span class="more"><span data-en="API reference">API 参考</span><svg><use href="#arrow"/></svg></span>
         </a>
       </div>
@@ -144,8 +144,8 @@
       </div>
       <div class="install">
         <p data-en="Place the JAR in mods/. Fabric needs Fabric API. Shared multiplayer effects require matching server and client builds.">将对应版本的 JAR 放入 mods/。Fabric 需装 Fabric API，多人共享特效需要双端版本匹配。</p>
-        <p data-en="Client-only mods can also draw local effects on servers without ParticleDrawing.">仅客户端安装时，自己的模组也能在未安装 ParticleDrawing 的服务器中绘制本地特效。</p>
-        <p data-en="In a single-player world with commands enabled, paste this into chat to draw a ring at your feet.">在允许命令的单人世界中，将下方指令粘贴到聊天栏，即可在脚下画圆。</p>
+        <p data-en="Client-only mods can also draw local effects on servers without ParticleDrawing.">仅客户端安装时，模组仍可绘制本地特效。</p>
+        <p data-en="With commands enabled, run this in chat to draw a ring at your feet.">在允许命令的单人世界中，输入以下指令在脚下画圆。</p>
         <div class="command">
           <code>/pdraw draw circle</code>
           <button type="button" id="copy-command"><svg><use href="#copy"/></svg><span data-en="Copy" aria-live="polite">复制</span></button>
