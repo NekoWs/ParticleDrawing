@@ -91,6 +91,8 @@ class RecipeRuntime(
     private var integrationOnly = integrationOnly(recipe)
     private var neighbors = if (inputs.readsNeighbors) ParticleNeighbors(recipe.neighborRadius) else null
     private var neighborOverrides = 0
+    internal var motionOverrides = 0
+        private set
     private var worldOverrides = 0
     private val triggers = arrayListOf<Trigger>()
     internal val events: List<Trigger> get() = triggers
@@ -487,7 +489,7 @@ class RecipeRuntime(
         motion = compiled
         val count = RecipeMotionWorkers.lanes
         // 覆盖运动的读取器和求值栈需要串行使用。其余成员仍可用原有数值程序。
-        if (count <= 1 || particles.any { it.motionOverride != null }) return
+        if (count <= 1 || motionOverrides > 0) return
         val readers = Array(count) { RecipeInputReader(expressions, null, recipe.entityQuery, emptyList()) }
         val stacks = Array(count) { DoubleArray(fast.tickStack.size) }
         ranges = RecipeMotionWorkers(count, RecipeMotionWorkers.pool) { lane, from, until ->
@@ -925,6 +927,7 @@ class RecipeRuntime(
 
     private fun countOverride(value: MotionOverride?, delta: Int) {
         if (value == null) return
+        motionOverrides += delta
         if (value.inputs.readsNeighbors) neighborOverrides += delta
         if (value.readsWorld) worldOverrides += delta
     }
@@ -958,7 +961,7 @@ class RecipeRuntime(
         if (neighbors != null && !inputs.readsNeighbors && neighborOverrides == 0) neighbors = null
         // 删除最后一个带选区运动的成员，与显式清除它的覆盖一样可恢复分片。
         if (motionOutput != null && ranges == null && particles.size >= RecipeMotionWorkers.MIN_SIZE &&
-            removed.any { it.motionOverride != null } && particles.none { it.motionOverride != null }) {
+            motionOverrides == 0 && removed.any { it.motionOverride != null }) {
             enableRanges(motionOutput)
         }
     }

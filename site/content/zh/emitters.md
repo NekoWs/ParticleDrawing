@@ -24,6 +24,12 @@ pdraw particle emitter inspect lift
 
 `start` 持续遍历样本，`burst` 遍历一轮，点很多时可分多刻完成。`window 20 for 1` 表示只在第 20 刻发射，结束边界不包含在内。要在这个窗口放完一整批，令 `rate all` 和 `max all` 能容纳整批。粒子出生后的时间由 `life` 另算。
 
+## 查看实例绘制
+
+在独立安装的客户端输入 `/pdperf on`，运行发射器后输入 `/pdperf`。用 `/pdraw particle emitter inspect lift` 获取短 ID，再用 `/pdperf show <ID>` 筛选这个来源。输入 `/pdperf history` 查看最近变化，结束后用 `/pdperf off` 关闭诊断。
+
+大批量全亮方形粒子可以尝试 `rate all max all window 0 until 1 start instanced`。逐刻改变 `scale` 和 RGB 可以保留直写。让其中 100 颗半透明时，只有这 100 颗需要单独排序。背向场景时，`culled` 表示跳过了视野外的绘制，模拟仍在继续。
+
 ## 换锚点和发射方式
 
 省略 `at` 时用命令位置。`at @s offset 0 1 0 local` 可让单实体绑定按其朝向计算偏移，`follow true` 可让已出生粒子也跟随当前锚点。沿移动路径留尾迹时，用 `spacing 0.2` 按距离发射，已有粒子保持默认的 `follow false`。`at emitter <名字>` 可复用同维度的锚点，删除前先解除外部引用。

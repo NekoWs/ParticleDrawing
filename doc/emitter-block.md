@@ -31,6 +31,7 @@ pdraw particle emitter orbit_core at ~ ~7 ~ { \
 - `init`、`tick` 或 `frame` 输出非有限位置时，粒子会在该帧隐藏并继续推进寿命。位置恢复有限后重新显示。颜色、Alpha 和缩放输出中的 NaN 归零，无穷值钳制到字段边界。
 - `time.ms` 和 `time.s` 是自发射器启动后的毫秒和秒，流式发射的粒子共享这个时钟；`particle.ageTicks` 是每颗粒子已活的整刻数。`sample.index` 是从零递增的出生序号，`sample.u` 是种子上的归一化位置。`rand01(channel)` 为每颗粒子和每个通道返回稳定的 [0,1) 数，通道须是非负整数常量。
 - **已废弃（将在 Release 移除）**：公式里用于读取内置输入的裸名（如 `age`、`t`、`i`）只为兼容保留。使用 `particle.ageTicks`、`time.ms`、`sample.index` 等显式字段。局部声明的同名变量不受影响。
+- `frame` 输出和 `look` 中的颜色、透明度、尺寸公式都按帧计算。需要这种时序时可保留。固定值可放入 `init`，逐刻变化也可用[行式命令的 move](particle-commands.md#一面会回弹的粒子墙)。客户端诊断中的 `frame` 表示来源需要逐帧求值。
 - `dryrun` 校验语法和配方而不真正发射。逐帧阶段在客户端求值，不能切换为 GPU 或 synced 模式；服务器和客户端都要使用支持新配方协议的版本。
 - `emit burst count` 一次可发射最多 1,048,576 个样本。
 

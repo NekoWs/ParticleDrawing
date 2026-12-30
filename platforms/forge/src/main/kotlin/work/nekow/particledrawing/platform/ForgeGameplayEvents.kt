@@ -9,6 +9,7 @@ import net.minecraftforge.eventbus.api.EventPriority
 import net.minecraftforge.eventbus.api.SubscribeEvent
 import net.minecraftforge.fml.common.Mod.EventBusSubscriber
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent
+import net.minecraftforge.client.event.RegisterClientCommandsEvent
 import net.minecraftforge.client.event.ViewportEvent
 import net.minecraftforge.event.entity.EntityJoinLevelEvent
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent
@@ -22,6 +23,7 @@ import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
 import work.nekow.particledrawing.core.client.ClientTextureLifecycle
 import work.nekow.particledrawing.core.client.ParticleRenderHandler
+import work.nekow.particledrawing.core.client.ParticleRouteCommand
 import work.nekow.particledrawing.core.network.AnimationSyncBeginPayload
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.core.server.ServerParticleHandler
@@ -86,6 +88,11 @@ internal object ForgeGameplayEvents {
 @EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 @Suppress("unused", "UNUSED_PARAMETER")
 internal object ForgeClientEvents {
+    @SubscribeEvent @JvmStatic
+    fun commands(event: RegisterClientCommandsEvent) {
+        if (InstallationMode.isStandalone()) ParticleRouteCommand.register(event.dispatcher)
+    }
+
     @SubscribeEvent @JvmStatic
     fun tick(event: TickEvent.ClientTickEvent) {
         if (event.phase == TickEvent.Phase.END) ParticleRenderHandler.onClientTick()

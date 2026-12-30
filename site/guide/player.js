@@ -97,6 +97,7 @@ export function createPlayer(panel, t, diagnose) {
       buttons()
       updateFrame()
       schedule()
+      return next.routeHints
     },
   }
 }

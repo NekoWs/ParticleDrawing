@@ -411,10 +411,16 @@ internal object EmitterCommands {
                 input.finish()
                 command {
                     val draft = CommandParticleRecipes.get(dimension, name)
+                    val handles = draft.activeHandles()
                     source.reply({
                         translation("command.v2.inspect", name, draft.sampling.name.lowercase(), draft.recipe.seeds.size,
-                            draft.recipe.lifetime, draft.recipe.rate, draft.recipe.maxAlive, draft.activeHandles().size,
+                            draft.recipe.lifetime, draft.recipe.rate, draft.recipe.maxAlive, handles.size,
                             draft.anchorLink ?: draft.anchor.position).component()
+                    })
+                    if (handles.isNotEmpty()) source.reply({
+                        translation("route.identifiers", handles.joinToString(", ", limit = 12) {
+                            it.id.toString().take(8)
+                        }).component()
                     })
                     if (draft.groups.isNotEmpty()) source.reply({
                         translation("command.v2.emitter_groups", draft.groups.joinToString(", ")).component()

@@ -24,6 +24,12 @@ pdraw particle emitter inspect lift
 
 `start` loops through the samples, while `burst` makes one pass, which can take several ticks. `window 20 for 1` emits on tick 20 only. The end boundary is exclusive. Use `rate all` and `max all` to fit the entire batch into that window. Each particle's lifetime starts at birth and is set by `life`.
 
+## Inspect instance rendering
+
+With the standalone mod, type `/pdperf on` in client chat. Run an emitter and type `/pdperf`. Get the short ID with `/pdraw particle emitter inspect lift` and use `/pdperf show <ID>` to select that source. Check recent changes with `/pdperf history` and turn diagnostics off with `/pdperf off`.
+
+For a large batch of full-bright square particles, try `rate all max all window 0 until 1 start instanced`. Tick updates to `scale` and RGB can keep the direct path. If 100 members become translucent, only those 100 need separate sorting. When you turn away, `culled` means off-screen draws were skipped while simulation continued.
+
 ## Set the anchor and emission method
 
 Omit `at` to use the command position. `at @s offset 0 1 0 local` uses a single entity's facing to compute the offset. Add `follow true` to move existing particles with the current anchor. For a trail, use distance-based emission with `spacing 0.2` and leave `follow` at its default of `false`. `at emitter <name>` reuses an anchor in the same dimension. Remove references to an anchor before deleting it.

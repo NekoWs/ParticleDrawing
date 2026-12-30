@@ -56,7 +56,7 @@ export function codeBlock(kind, code, t) {
       <button type="button" class="copy" hidden>${icon('copy')}<span>${t('复制', 'Copy')}</span></button>
     </div>
     <pre tabindex="0"><code>${command ? highlight(code) : escape(code)}</code></pre>
-    ${preview ? '<div class="editor"></div><div class="issue" role="status" hidden></div>' : ''}
+    ${preview ? '<div class="editor"></div><div class="diagnostics" role="status"><div class="issue" hidden></div></div>' : ''}
     ${kind !== 'ring' ? panel : ''}
   </div>`
 }

@@ -42,6 +42,7 @@ object ShaderCompat {
         active = current
         // 已提交的实例等下一次原版队列接管后一起切换，暂停中继续显示当前端点。
         legacyFrame = config.forceLegacyPipelines.get() && ClientParticleEngine.instance()?.recipeInstances == null
+        ParticleRoutes.session?.refresh(legacyFrame)
         postShaderFrame = config.shaderCompat.get() && !legacyFrame && current
         bloomMode = ParticleBloomMode.fromKey(config.bloomMode.get()) ?: ParticleBloomMode.AUTO
         sortedFrame = !legacyFrame && (ClientParticleSources.hasTranslucentRibbon() ||

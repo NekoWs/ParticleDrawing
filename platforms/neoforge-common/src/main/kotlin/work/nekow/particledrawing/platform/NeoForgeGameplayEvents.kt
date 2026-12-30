@@ -9,6 +9,7 @@ import net.neoforged.bus.api.EventPriority
 import net.neoforged.bus.api.SubscribeEvent
 import net.neoforged.fml.common.EventBusSubscriber
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.RenderFrameEvent
 import net.neoforged.neoforge.client.event.ViewportEvent
@@ -25,6 +26,7 @@ import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
 import work.nekow.particledrawing.core.client.ClientTextureLifecycle
 import work.nekow.particledrawing.core.client.ParticleRenderHandler
+import work.nekow.particledrawing.core.client.ParticleRouteCommand
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.core.server.ServerParticleHandler
 
@@ -84,6 +86,11 @@ internal object NeoForgeGameplayEvents {
 @EventBusSubscriber(modid = ParticleDrawing.MODID, value = [Dist.CLIENT])
 @Suppress("unused", "UNUSED_PARAMETER")
 internal object NeoForgeClientEvents {
+    @SubscribeEvent @JvmStatic
+    fun commands(event: RegisterClientCommandsEvent) {
+        if (InstallationMode.isStandalone()) ParticleRouteCommand.register(event.dispatcher)
+    }
+
     @SubscribeEvent @JvmStatic
     fun tick(event: ClientTickEvent.Post) = ParticleRenderHandler.onClientTick()
 

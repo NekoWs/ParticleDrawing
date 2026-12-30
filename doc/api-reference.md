@@ -243,6 +243,8 @@ fun hitWall(wall: ClientSourceHandle) {
 
 让前 100 颗粒子半透明时调用 `wall.changeWhere("i < 100", mapOf("color.a" to "0.5"))`。若要恢复，稍后用同一条件把 `color.a` 设为 `"1"`。当其他外观条件也满足时，下一客户端刻这些成员就能重新直写。调用 `wall.removeWhere("i < 100")` 会只删除这 100 颗，其余成员仍用原来的 `i` 和 `n`。
 
+独立安装时可用[客户端诊断](particle-commands.md#查看配方绘制状态)按来源 ID 检查实际绘制。`ClientSources` 创建的来源标为本地，服务端下发的配方标为网络。命令不改变来源的寿命、预算或运动。
+
 完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 
 配方中的公式、变量和状态表没有固定项数上限。向客户端发送配方时，每项按现有字段长度编码，整份配方受网络载荷大小限制。旧的 `ParticleRecipe.MAX_FIELDS` 常量已移除。

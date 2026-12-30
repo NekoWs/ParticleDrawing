@@ -290,6 +290,26 @@ internal object ParticleInstanceDraws {
 
     private class Page(val group: Group, val block: Block) {
         val key get() = group.key
+        // 仅采集时记录每条实例所属来源。重排透明页时同步搬移，不能按整页猜测来源。
+        var owners: Array<SourceRoute?>? = null
+            private set
+
+        fun mark(source: SourceRoute) {
+            (owners ?: arrayOfNulls<SourceRoute>(block.capacity).also { owners = it })[block.count] = source
+        }
+
+        fun countSubmitted(order: IntArray?, count: Int) {
+            val routes = owners ?: return
+            for (i in 0 until count) {
+                val route = routes[order?.get(i) ?: i] ?: continue
+                if (route.submitted >= 0) route.submitted++
+            }
+        }
+
+        fun countCulled() {
+            val routes = owners ?: return
+            for (i in 0 until block.count) routes[i]?.let { it.culled++ }
+        }
     }
 
     fun interface DrawConsumer {
@@ -402,6 +422,7 @@ internal object ParticleInstanceDraws {
         recyclePages(batch)
         sample.lights.begin()
         var lastGroup: Group? = null
+        val routes = ParticleRoutes.session
         for (bridge in batch.offered) {
             bridge.instanceSample(partialTick, sample)
             val strand = sample.strand != null
@@ -442,6 +463,7 @@ internal object ParticleInstanceDraws {
                 }
             }
             val block = page.block
+            routes?.bridges?.get(bridge)?.let { page.mark(it) }
             if (sample.blend == Blend.ALPHA) batch.transparent.add(page, block.count, sample, bridge.particleId)
             if (strand) block.appendStrand(sample, bridge, page.group.origin) else block.append(sample, page.group.origin)
         }
@@ -475,6 +497,7 @@ internal object ParticleInstanceDraws {
             for (index in owner.batches.indices) {
                 val source = owner.batches[index]
                 if (source.epoch == epoch) continue
+                val route = ParticleRoutes.session?.sources?.get(source.owner)
                 val from = source.from
                 val to = source.to
                 val colors = source.appearance
@@ -482,7 +505,10 @@ internal object ParticleInstanceDraws {
                 for (i in 0 until source.size) {
                     if (!source.isDirect(i)) continue
                     val j = i * 3
-                    if (lod && !ParticleRenderEffects.visible(source.ids[i], camera, to[j], to[j + 1], to[j + 2])) continue
+                    if (lod && !ParticleRenderEffects.visible(source.ids[i], camera, to[j], to[j + 1], to[j + 2])) {
+                        if (route != null) route.lod++
+                        continue
+                    }
                     val k = 4 * i
                     point.from.set(from[j], from[j + 1], from[j + 2])
                     point.to.set(from[j] + (to[j] - from[j]), from[j + 1] + (to[j + 1] - from[j + 1]),
@@ -501,6 +527,7 @@ internal object ParticleInstanceDraws {
                             probe.include(point, true)
                             if (!probe.visible(frustum)) {
                                 cameraDependent = true
+                                if (route != null) route.culled++
                                 continue
                             }
                         }
@@ -523,6 +550,7 @@ internal object ParticleInstanceDraws {
                             start[k + 1] + (colors[k + 1] - start[k + 1]),
                             start[k + 2] + (colors[k + 2] - start[k + 2]), 1f)
                     }
+                    if (route != null) group.pages.last().mark(route)
                     block.includeBounds(point)
                     block.append(point, group.origin)
                 }
@@ -594,6 +622,8 @@ internal object ParticleInstanceDraws {
 
     fun forEach(camera: Vec3, matrix: Matrix4fc, frustum: Frustum? = null, draw: DrawConsumer) {
         val partialTick = ClientGpuParticles.partialTick.coerceIn(0f, 1f)
+        val routes = ParticleRoutes.session
+        routes?.beginDraw(ClientParticleEngine.tickSequence())
         val packStart = ParticlePerf.start()
         val bulk = packDirect(camera, frustum)
         for (batch in batches) pack(batch, partialTick)
@@ -605,6 +635,7 @@ internal object ParticleInstanceDraws {
             if (model != null && !ParticleGeometryBudget.reserve(count * model.faces.size)) return
             if (material.strand && !ParticleGeometryBudget.reserve(count)) return
             draw.draw(material, page.block, page.group.frame.relativeTo(origin, camera, partialTick), indices, count)
+            if (routes != null) page.countSubmitted(indices, count)
         }
         fun submitUnordered(blend: Blend) {
             for (batch in batches) for (group in batch.groups.values) {
@@ -615,6 +646,7 @@ internal object ParticleInstanceDraws {
         if (bulk != null) for (group in bulk.batch.groups.values) {
             for (page in group.pages) {
                 if (frustum == null || page.block.visible(frustum)) submit(page, null, page.block.count)
+                else if (routes != null) page.countCulled()
             }
         }
         if (transparentDirty) {
@@ -657,6 +689,7 @@ internal object ParticleInstanceDraws {
             }
         }
         submitUnordered(Blend.ADDITIVE)
+        routes?.finishDraw()
         ClientGpuParticles.forEach(camera) { texture, blocks, frame, throughBlocks ->
             val material = Material(texture, null, Blend.ADDITIVE, throughBlocks = throughBlocks)
             for (block in blocks) draw.draw(material, block, frame, null, block.count)
@@ -711,6 +744,7 @@ internal object ParticleInstanceDraws {
                 compactData.add(page.block)
                 current = page
             }
+            source.owners?.get(batch.slot(local))?.let { page.mark(it) }
             page.block.appendRecord(source.block, batch.slot(local))
         }
     }

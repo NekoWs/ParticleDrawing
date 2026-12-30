@@ -36,7 +36,11 @@ internal class RecipeInstances private constructor(
         private set
     private var transferLanes = 0
     private var lookup: HashMap<UUID, Int>? = null
-    private enum class State { INVALID, STILL, MOVED }
+    var failure = RouteCause.MEMBERS
+        private set
+    private enum class State(val cause: RouteCause? = null) {
+        INVALID(RouteCause.MEMBERS), INVALID_POSITION(RouteCause.POSITION), STILL, MOVED
+    }
     private class Slice {
         val point = DoubleArray(3)
         var tick = Long.MIN_VALUE
@@ -101,7 +105,8 @@ internal class RecipeInstances private constructor(
     }
 
     /** 外部按 UUID 接管的属性不在配方寄存器中，不能在归并时覆盖。 */
-    fun pin(id: UUID) { returns?.remove(id) }
+    fun pin(id: UUID) = returns?.remove(id) != null
+    fun temporary(id: UUID) = returns?.containsKey(id) == true
 
     fun ready(id: UUID, eligible: Boolean, sequence: Long): Int {
         val state = returns?.get(id) ?: return -1
@@ -251,7 +256,7 @@ internal class RecipeInstances private constructor(
             }
             runtime.frameOf(p).positionInto(p.x, p.y, p.z, point)
             val x = point[0]; val y = point[1]; val z = point[2]
-            if (!ParticleOutput.position(x, y, z)) return State.INVALID
+            if (!ParticleOutput.position(x, y, z)) return State.INVALID_POSITION
             val j = 3 * i
             output[j] = x; output[j + 1] = y; output[j + 2] = z
             if (!changed && (current[j] != x || current[j + 1] != y || current[j + 2] != z)) changed = true
@@ -284,21 +289,30 @@ internal class RecipeInstances private constructor(
             var moved = false
             for (i in 0 until lanes) {
                 val slice = slices[i]
-                if (slice.tick != runtime.ticks - 1 || slice.result == State.INVALID) return false
+                if (slice.tick != runtime.ticks - 1) return false
+                slice.result.cause?.let { failure = it; return false }
                 if (ParticlePerf.enabled) ParticlePerf.directSync(slice.elapsed)
                 if (slice.result == State.MOVED) moved = true
             }
             moved
         } else {
             val state = readRange(runtime, birth, slices[0], 0, size)
-            if (state == State.INVALID) return false
+            state.cause?.let { failure = it; return false }
             state == State.MOVED
         }
         slices[0].tick = Long.MIN_VALUE
         transferLanes = if (parallel) lanes else 1
         transferCount = 0
         for (i in 0 until transferLanes) transferCount += slices[i].transfers?.cardinality() ?: 0
-        if (birth && transferCount == size) return false
+        if (birth && transferCount == size) {
+            failure = when {
+                members.all { it.regs[Reg.A].toFloat() != 1f } -> RouteCause.ALPHA
+                members.all { it.regs[Reg.GLOW] == 0.0 } -> RouteCause.SHADING
+                members.all { it.regs[Reg.LIGHT].toInt() != 0 } -> RouteCause.LIGHT
+                else -> RouteCause.APPEARANCE
+            }
+            return false
+        }
         val lastPosition = positionTick != Long.MIN_VALUE && positionTick != sequence
         val lastAppearance = appearanceTick != Long.MIN_VALUE && appearanceTick != sequence
         dirty = birth || changed || lastPosition || lastAppearance
@@ -326,23 +340,38 @@ internal class RecipeInstances private constructor(
     companion object {
         const val MIN_SIZE = 1024
 
-        fun supports(runtime: RecipeRuntime, anchor: RecipeAnchor): Boolean {
+        fun supports(runtime: RecipeRuntime, anchor: RecipeAnchor) = restriction(runtime, anchor) == null
+
+        fun restriction(runtime: RecipeRuntime, anchor: RecipeAnchor): RouteCause? {
             val recipe = runtime.recipe
-            if (anchor.entity != null || anchor.entityId >= 0 || recipe.follow || recipe.orbit.isNotBlank() ||
-                recipe.spacing > 0.0 || recipe.simulationRange > 0.0 || recipe.seeds is ProceduralSamples.Curve ||
-                !recipe.phases?.frame.isNullOrEmpty() || recipe.lifeCurve != null || recipe.strandSamples != 0 ||
-                recipe.subEmit != null || recipe.emissions.isNotEmpty() || !runtime.independentMotion) return false
-            if (!runtime.burst && recipe.emitUntilTick != recipe.emitFromTick + 1 &&
-                (recipe.maxAlive != recipe.seeds.size || recipe.lifetime > 0)) return false
-            if (recipe.rate < recipe.seeds.size || recipe.kill.trim() != "false") return false
             val look = recipe.visual
-            return look.lightLevel == 0 && look.copy().apply { glowing = false }.isPristine()
+            return when {
+                anchor.entity != null || anchor.entityId >= 0 || recipe.follow || recipe.orbit.isNotBlank() -> RouteCause.ANCHOR
+                !recipe.phases?.frame.isNullOrEmpty() -> RouteCause.FRAME
+                !runtime.independentMotion -> RouteCause.DEPENDENCY
+                recipe.spacing > 0.0 || recipe.simulationRange > 0.0 || recipe.seeds is ProceduralSamples.Curve ||
+                    recipe.rate < recipe.seeds.size || recipe.kill.trim() != "false" ||
+                    (!runtime.burst && recipe.emitUntilTick != recipe.emitFromTick + 1 &&
+                        (recipe.maxAlive != recipe.seeds.size || recipe.lifetime > 0)) -> RouteCause.STREAM
+                recipe.lifeCurve != null || recipe.strandSamples != 0 || recipe.subEmit != null ||
+                    recipe.emissions.isNotEmpty() -> RouteCause.GEOMETRY
+                look.lightLevel != 0 -> RouteCause.LIGHT
+                !look.copy().apply { glowing = false }.isPristine() -> RouteCause.GEOMETRY
+                else -> null
+            }
         }
 
-        fun create(owner: UUID, runtime: RecipeRuntime, epoch: Long, nextId: () -> UUID): RecipeInstances? {
+        fun create(owner: UUID, runtime: RecipeRuntime, epoch: Long, nextId: () -> UUID): RecipeInstances? =
+            create(owner, runtime, epoch, nextId) {}
+
+        fun create(
+            owner: UUID, runtime: RecipeRuntime, epoch: Long, nextId: () -> UUID, failed: (RouteCause) -> Unit,
+        ): RecipeInstances? {
             val look = ResolvedVisual.of(runtime.recipe.visual, 1f)
             val instances = RecipeInstances(owner, runtime, epoch, look, nextId)
-            return instances.takeIf { it.readFrame(runtime, true) }
+            if (instances.readFrame(runtime, true)) return instances
+            failed(instances.failure)
+            return null
         }
     }
 }
@@ -389,7 +418,13 @@ internal class RecipeInstanceSet {
     }
 
     fun pin(id: UUID) {
-        for (i in batches.indices) batches[i].pin(id)
+        for (i in batches.indices) {
+            val batch = batches[i]
+            if (batch.pin(id)) {
+                if (ParticleRoutes.session != null) ClientParticleSources.observePin(batch.owner)
+                return
+            }
+        }
     }
 
     fun invalidate() { revision++ }

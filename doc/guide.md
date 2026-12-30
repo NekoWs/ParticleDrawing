@@ -658,6 +658,8 @@ val visual = ParticleVisual().apply {
 
 配方可通过 `ParticleSources.startInstanced` 批量绘制透明粒子和 `visual.model` 网格。绘制帧从相邻两刻的实例数据插值得到外观。
 
+[查看配方绘制状态](particle-commands.md#查看配方绘制状态)可以区分本地来源和网络来源。批量改色和缩放时先检查直写数量。若模拟路数减少，再检查是否为部分成员持续覆盖了运动。
+
 代码构建的动画也可在 `particle` 或 `function` 中设置 `renderOptions = ParticleRenderOptions(trailTicks = 24, trailStyle = visual.trailStyle)`。编辑器导出的动画支持两端宽度、颜色与停留刻数。[动画播放与构建](animation.md)
 
 ### 原版与模组粒子贴图

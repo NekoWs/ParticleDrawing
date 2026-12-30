@@ -64,6 +64,8 @@ internal object ClientParticleSources {
         var attemptedFirstTick = false
         var instances: RecipeInstances? = null
         var instancesChecked = false
+        var route = if (instanced) RouteCause.DIRECT else RouteCause.STANDARD
+        var nextOperation: RouteAction? = null
         var mayHaveOverRibbon = false
 
         fun particleIds(): List<UUID> = members.map { it.id } + childViews.values.flatMap(Entry::particleIds)
@@ -138,7 +140,7 @@ internal object ClientParticleSources {
                 RecipeOperation.UPDATE -> sources[p.id]?.let {
                     val recipe = requireNotNull(p.recipe)
                     it.runtime.update(recipe)
-                    if (it.instances != null && !RecipeInstances.supports(it.runtime, it.anchor)) bridge(it)
+                    checkUpdatedRecipe(it)
                     trackRibbon(it)
                 }
                 RecipeOperation.ANCHOR -> sources[p.id]?.let { setAnchor(it, requireNotNull(p.anchor)) }
@@ -242,8 +244,14 @@ internal object ClientParticleSources {
         ParticleRecipeExecution.validate(frozen, entry.anchor, entry.burst, entry.mode)
         if (entry.replacement != null) validateReplacement(frozen, entry.anchor)
         entry.runtime.update(frozen)
-        if (entry.instances != null && !RecipeInstances.supports(entry.runtime, entry.anchor)) bridge(entry)
+        checkUpdatedRecipe(entry)
         trackRibbon(entry)
+    }
+
+    private fun checkUpdatedRecipe(entry: Entry) {
+        if (entry.instances == null) return
+        RecipeInstances.restriction(entry.runtime, entry.anchor)?.let { bridge(entry, it, RouteAction.UPDATE) }
+        if (ParticleRoutes.session != null) entry.nextOperation = RouteAction.UPDATE
     }
 
     fun anchorLocal(id: UUID, anchor: RecipeAnchor) {
@@ -255,7 +263,7 @@ internal object ClientParticleSources {
 
     private fun setAnchor(entry: Entry, anchor: RecipeAnchor) {
         if (entry.anchor == anchor) return
-        bridge(entry)
+        bridge(entry, RouteCause.ANCHOR, RouteAction.ANCHOR)
         entry.anchor = anchor
     }
 
@@ -282,20 +290,31 @@ internal object ClientParticleSources {
 
     private fun edit(entry: Entry, predicate: String, changes: Map<String, String>, delete: Boolean) {
         val apply = entry.runtime.prepareEdit(predicate, changes, delete) {
-            if (entry.instances != null && !delete && !supportsEdit(changes)) bridge(entry)
+            if (entry.instances != null && !delete && !supportsEdit(changes)) {
+                bridge(entry, RouteCause.APPEARANCE, RouteAction.EDIT)
+            }
         }
         if (apply() == 0 && entry.instances != null) return
         ParticleInstanceDraws.invalidate()
         trackRibbonEdit(entry, changes)
         if (entry.suspension == Suspension.PRESERVED) {
             ClientParticleEngine.instance()?.let { removeDead(it, entry, keepTrails = false) }
-        } else sync(entry, emitChildren = false)
+        } else sync(entry, emitChildren = false, action = if (delete) RouteAction.REMOVE else RouteAction.EDIT)
     }
 
     private fun setMotion(entry: Entry, predicate: String, motion: Map<String, String>?) {
         val changed = entry.runtime.motionWhere(predicate, motion)
-        if (changed > 0 && entry.instances != null &&
-            (!entry.runtime.independentMotion || !supportsEdit(motion.orEmpty()))) bridge(entry)
+        if (changed > 0) {
+            val action = if (motion == null) RouteAction.RESET else RouteAction.MOTION
+            if (entry.instances != null) {
+                if (!entry.runtime.independentMotion) bridge(entry, RouteCause.DEPENDENCY, action)
+                else if (!supportsEdit(motion.orEmpty())) bridge(entry, RouteCause.APPEARANCE, action)
+            }
+            if (ParticleRoutes.session != null) {
+                entry.nextOperation = action
+                observe(entry, action)
+            }
+        }
         trackRibbonEdit(entry, motion.orEmpty())
     }
 
@@ -395,6 +414,7 @@ internal object ClientParticleSources {
                 for (child in e.childViews.values) e.childOrder.add(child)
                 if (e.runtime.finished && e.children.active.isEmpty()) {
                     sources.remove(id)
+                    ParticleRoutes.session?.release(id, ClientParticleEngine.tickSequence())
                     if (e.local) localCount--
                     sourceOrder.remove(e)
                     translucentRibbons.remove(id)
@@ -419,7 +439,7 @@ internal object ClientParticleSources {
         if (removals.isNotEmpty()) ParticleInstanceDraws.invalidate()
         for ((target, remove) in removals) {
             if (remove() == 0) continue
-            if (target.instances != null) sync(target, emitChildren = false)
+            if (target.instances != null) sync(target, emitChildren = false, action = RouteAction.REPLACE)
             else {
                 removeDead(engine, target, keepTrails = false)
                 linkStrands(target)
@@ -497,23 +517,24 @@ internal object ClientParticleSources {
                 if (batch.dirty) active.invalidate()
                 return true
             }
-            restoreBridges(engine, batch)
+            restoreBridges(engine, batch, if (valid) batch.failure else RouteCause.MEMBERS, RouteAction.TICK)
             return false
         }
         if (entry.instancesChecked || runtime.particles.isEmpty()) return false
         entry.instancesChecked = true
-        if (runtime.particles.size < RecipeInstances.MIN_SIZE) return false
         val fallback = when {
-            entry.replacement != null || entry.members.isNotEmpty() -> "replacement"
-            ShaderCompat.legacyPipelines() || ParticleDrawingConfig.CLIENT.forceLegacyPipelines.get() -> "legacy"
-            !RecipeInstances.supports(runtime, entry.anchor) -> "recipe"
-            runtime.particles.size > engine.availableCapacity() -> "capacity"
-            else -> null
+            entry.replacement != null || entry.members.isNotEmpty() -> RouteCause.REPLACEMENT
+            ShaderCompat.legacyPipelines() || ParticleDrawingConfig.CLIENT.forceLegacyPipelines.get() -> RouteCause.LEGACY
+            runtime.particles.size < RecipeInstances.MIN_SIZE -> RouteCause.SMALL
+            runtime.particles.size > engine.availableCapacity() -> RouteCause.CAPACITY
+            else -> RecipeInstances.restriction(runtime, entry.anchor)
         }
-        val created = if (fallback == null) RecipeInstances.create(entry.id, runtime, engine.bridgeAdmissionEpoch, birthIds::next) else null
+        entry.route = fallback ?: RouteCause.DIRECT
+        val created = if (fallback == null) RecipeInstances.create(entry.id, runtime, engine.bridgeAdmissionEpoch,
+            birthIds::next) { entry.route = it } else null
         if (created != null) runtime.enableRanges(created)
         if (ParticlePerf.enabled) logger.info("[PD-perf] instanced={} count={} local={} motion={} lanes={}",
-            if (created != null) "direct" else fallback ?: "appearance", runtime.particles.size, entry.local,
+            entry.route.key, runtime.particles.size, entry.local,
             runtime.motionBackend, runtime.motionLanes)
         if (created == null) return false
         entry.instances = created
@@ -528,9 +549,9 @@ internal object ClientParticleSources {
         engine.detachInstances(batch)
     }
 
-    private fun bridge(entry: Entry) {
+    private fun bridge(entry: Entry, cause: RouteCause, action: RouteAction) {
         val batch = entry.instances ?: return
-        restoreBridges(requireReplacementEngine(), batch)
+        restoreBridges(requireReplacementEngine(), batch, cause, action)
     }
 
     /** 仅分配例外成员的桥接。直写槽仍记录它的运动，供恢复时使用。 */
@@ -572,6 +593,7 @@ internal object ClientParticleSources {
         checkNotNull(engine.recipeInstances).separate(batch, slot, temporary = false)
         entry.members.add(member)
         ParticleInstanceDraws.invalidate()
+        observe(entry, RouteAction.UUID_WRITE)
         return member.binding.particle
     }
 
@@ -600,7 +622,9 @@ internal object ClientParticleSources {
     }
 
     /** 全局约束变化时才恢复整批。已移交成员保留其原有绑定和外部操作。 */
-    internal fun restoreBridges(engine: ClientParticleEngine, batch: RecipeInstances) {
+    internal fun restoreBridges(
+        engine: ClientParticleEngine, batch: RecipeInstances, cause: RouteCause, action: RouteAction,
+    ) {
         val entry = checkNotNull(sources[batch.owner])
         check(entry.instances === batch)
         val mixed = entry.members.isNotEmpty()
@@ -612,11 +636,62 @@ internal object ClientParticleSources {
         }
         if (mixed) entry.members.sortBy { it.particle.index }
         releaseInstances(engine, entry)
+        entry.route = cause
+        observe(entry, action)
         if (ParticlePerf.enabled) logger.info("[PD-perf] restored={} pending={}", batch.directCount,
             engine.bridgeAdmissionEpoch != batch.epoch)
     }
 
-    private fun sync(e: Entry, emitChildren: Boolean = true, allowCapacityDrop: Boolean = false) {
+    fun observePin(id: UUID) {
+        sources[id]?.let { observe(it, RouteAction.UUID_WRITE) }
+    }
+
+    fun observeRoutes() {
+        for (entry in sourceOrder) observe(entry, RouteAction.OBSERVE)
+    }
+
+    private fun observe(e: Entry, action: RouteAction) {
+        val session = ParticleRoutes.session ?: return
+        val batch = e.instances
+        if (batch == null && e.members.isEmpty() && !session.sources.containsKey(e.id)) return
+        val state = session.sources.getOrPut(e.id) { SourceRoute(e.id, e.local, e.instanced) }
+        if (action == RouteAction.OBSERVE) e.nextOperation = null
+        var count = 0
+        for (i in e.members.indices) {
+            val member = e.members[i]
+            val bridge = member.binding.bridge ?: continue
+            if (!bridge.isAlive) continue
+            if (e.instanced) session.bridges[bridge] = state
+            count++
+            if (batch != null) {
+                state.add(when {
+                    !batch.temporary(member.id) -> RouteCause.PINNED
+                    member.a != 1f -> RouteCause.ALPHA
+                    !member.glow -> RouteCause.SHADING
+                    member.light != 0 -> RouteCause.LIGHT
+                    else -> RouteCause.INTERPOLATION
+                })
+            }
+        }
+        val operation = when {
+            action != RouteAction.TICK -> action
+            state.latest == null -> RouteAction.START
+            e.nextOperation != null -> checkNotNull(e.nextOperation)
+            else -> action
+        }
+        if (action == RouteAction.TICK) e.nextOperation = null
+        session.observe(state, ClientParticleEngine.tickSequence(), operation, e.route,
+            batch?.directCount ?: 0, count, e.runtime.motionLanes, e.runtime.motionOverrides > 0)
+    }
+
+    private fun sync(
+        e: Entry, emitChildren: Boolean = true, allowCapacityDrop: Boolean = false, action: RouteAction = RouteAction.TICK,
+    ) {
+        syncMembers(e, emitChildren, allowCapacityDrop)
+        if (!allowCapacityDrop && ParticleRoutes.session != null) observe(e, action)
+    }
+
+    private fun syncMembers(e: Entry, emitChildren: Boolean, allowCapacityDrop: Boolean) {
         val engine = ClientParticleEngine.instance() ?: return
         val direct = e.instanced && !allowCapacityDrop && syncInstances(engine, e, tick = emitChildren)
         if (direct && e.members.isEmpty()) {
@@ -822,6 +897,7 @@ internal object ClientParticleSources {
     private fun remove(id: UUID) {
         val e = sources.remove(id)
         if (e != null) {
+            ParticleRoutes.session?.release(id, ClientParticleEngine.tickSequence())
             sourceOrder.remove(e)
             if (e.local) localCount--
         }
@@ -836,6 +912,7 @@ internal object ClientParticleSources {
     }
 
     fun clear() {
+        ParticleRoutes.setEnabled(false)
         sources.clear()
         localCount = 0
         sourceOrder.clear()

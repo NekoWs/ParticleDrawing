@@ -229,7 +229,9 @@ class ClientParticleEngine {
     fun submitPendingBridges(engine: ParticleEngine) {
         val active = recipeInstances
         if (active != null && ParticleDrawingConfig.CLIENT.forceLegacyPipelines.get()) {
-            while (active.batches.isNotEmpty()) ClientParticleSources.restoreBridges(this, active.batches.last())
+            while (active.batches.isNotEmpty()) {
+                ClientParticleSources.restoreBridges(this, active.batches.last(), RouteCause.LEGACY, RouteAction.LEGACY)
+            }
         }
         while (pendingBridges.isNotEmpty()) {
             val bridge = pendingBridges.removeFirst()
@@ -656,6 +658,7 @@ class ClientParticleEngine {
         if (!rejoining) ClientAnimationProgramManager.onParticleRemoved(id, local = removed?.managedData != null)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         if (bridge != null) {
+            ParticleRoutes.session?.bridges?.remove(bridge)
             if (trailParticles.isNotEmpty()) trailParticles.remove(bridge)
             if (keepTrail && bridge.detachTrail(elapsedTicks = elapsedTicks)) detachedTrails[id] = bridge
             else bridge.remove()

@@ -1,4 +1,5 @@
 import { mountParticleEditor } from 'particle-viewer/src/editor.ts'
+import { routeNavigator } from 'particle-viewer/src/ui/particle-routes.ts'
 import { setLanguage } from 'particle-viewer/src/i18n/locale.ts'
 import { locatedDiagnosticText } from 'particle-viewer/src/i18n/diagnostics.ts'
 import { parseCommand } from 'particle-viewer/src/command/parse.ts'
@@ -28,6 +29,7 @@ function enhance(snippet) {
     textureFrames: () => player?.catalog ?? new Map(),
     onChange: () => sync(true),
   })
+  const showDiagnostics = routeNavigator(issue, ({ from, to }) => editor.selectField(from, to))
   toggle.hidden = false
   $('pre').hidden = true
   snippet.classList.add('editable')
@@ -60,13 +62,14 @@ function enhance(snippet) {
     toggle.querySelector('span').textContent = open ? t('收起', 'Hide') : t('预览', 'Preview')
   }
 
-  function diagnose(message) {
-    issue.textContent = message
-    issue.hidden = !message
+  function diagnose(message, hints = []) {
+    showDiagnostics(message, hints)
+    issue.hidden = !message && !hints.length
     if (message) player?.clear()
   }
 
   function sync(typing = false) {
+    diagnose('')
     const source = editor.source
     code.textContent = source
     reset.disabled = source === original
@@ -93,8 +96,8 @@ function enhance(snippet) {
         const { createPlayer } = await import('./player.js')
         if (current !== revision) return
         player ??= createPlayer(panel, t, diagnose)
-        await player.load(result.command, () => current === revision, controls && !controls.hidden)
-        if (current === revision) diagnose('')
+        const hints = await player.load(result.command, () => current === revision, controls && !controls.hidden)
+        if (current === revision) diagnose('', hints)
       } catch (error) {
         if (current !== revision) return
         diagnose(error?.key ? locatedDiagnosticText(error, source)

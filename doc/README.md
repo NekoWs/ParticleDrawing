@@ -10,6 +10,7 @@ ParticleDrawing 是面向 NeoForge、Forge 和 Fabric 的粒子绘制、编排�
 | 在聊天栏画出第一个图形 | [在聊天栏画圆](particle-commands.md#在聊天栏画圆) | [图元参数](command-v2-design.md#31-声明与几何) |
 | 用重复组和导轨组织曲线、刻度与光带 | [组合绘制](composed-drawing.md) | [命令入口](command-v2-design.md#1-范围与命令入口) |
 | 将出生参数、每刻状态和每帧外观分开 | [区块发射器](emitter-block.md) | [发射器命令和采样](particle-commands.md#采样与发射窗口) |
+| 定位大批量粒子的性能变化 | [查看配方绘制状态](particle-commands.md#查看配方绘制状态) | [实例绘制条件](known-issues.md#大批量实例绘制) |
 | 从空目录写可部署的数据包 | [编写 ParticleDrawing 数据包](datapacks.md) | [常见命令示例](particle-commands.md) · [完整命令参考](command-v2-design.md) |
 | 在模组里调用 API | [Gradle、Kotlin 和 Java 的完整入口](getting-started.md#在模组中调用-api) | [API 签名、类型、默认值和返回值](api-reference.md) · [使用指南](guide.md) |
 | 播放编辑器动画或用代码创建时间轴 | [动画播放与构建](animation.md) | [动画与特效类型](api-reference.md#动画与特效) |

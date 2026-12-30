@@ -443,6 +443,8 @@ pdraw particle compose bezier_ribbon at ~ ~ ~ { draw curve bezier(vec3(0,0,0), v
 
 大批量的单次发射可用 `rate all max all window 0 until 1 start instanced`。窗口关闭后，变量和线段冲击仍可改变已有粒子的运动。普通行式命令省略模式时沿用 `standard`，发射块根据外观自动选择模式。参照[粒子墙示例](particle-commands.md#一面会回弹的粒子墙)和[实例绘制条件](known-issues.md#大批量实例绘制)。
 
+客户端可用 `/pdperf on` 开始采集，再用 `/pdperf show [ID]` 或 `/pdperf history [ID]` 查看当前状态和选路记录。用 `/pdperf off` 结束。可选的 ID 是来源 UUID 或前缀。`/pdraw particle emitter inspect <名称>` 另列最多 12 个活动来源的短 ID。详见[查看配方绘制状态](particle-commands.md#查看配方绘制状态)。
+
 各平台的显示限制见 [已知限制](known-issues.md)。
 
 ### 4.5 发射示例
