@@ -1,6 +1,7 @@
 package work.nekow.particledrawing
 
 import com.mojang.brigadier.CommandDispatcher
+import com.mojang.brigadier.tree.ArgumentCommandNode
 import work.nekow.particledrawing.core.client.*
 import work.nekow.particledrawing.i18n.translation
 import java.util.Locale
@@ -111,6 +112,30 @@ class ParticleRoutesTest {
         session.observe(source, 3, RouteAction.REMOVE, RouteCause.DIRECT, 99_900, 0, 4, false)
         assertEquals(RouteCause.DELETED, source.latest?.cause)
         assertEquals(100, source.latest?.affected)
+    }
+
+    @Test fun localArgumentsKeepCompletionsWhenTheClientCommandTreeIsMerged() {
+        val dispatcher = CommandDispatcher<Any>()
+        ParticleRouteCommand.register(dispatcher)
+        fun suggestions(input: String) = dispatcher.getCompletionSuggestions(dispatcher.parse(input, Any()))
+            .join().list.map { it.text }
+        for (name in listOf("show", "history")) {
+            val node = dispatcher.root.getChild("pdperf").getChild(name).getChild("source")
+            assertNull((node as ArgumentCommandNode<*, *>).customSuggestions)
+        }
+        assertTrue(suggestions("pdperf show ").isEmpty())
+        ParticleRoutes.setEnabled(true)
+        try {
+            val active = checkNotNull(ParticleRoutes.session)
+            active.sources.putAll(session.sources)
+            assertEquals(listOf(source.id.toString()), suggestions("pdperf show 12AB"))
+            assertTrue(suggestions("pdperf history 12").isEmpty())
+            active.release(source.id, 1)
+            assertTrue(suggestions("pdperf show 12").isEmpty())
+            assertEquals(listOf(source.id.toString()), suggestions("pdperf history 12"))
+        } finally {
+            ParticleRoutes.setEnabled(false)
+        }
     }
 
     @Test fun boundedHistoryAndQueriesBySourceAfterRemoval() {

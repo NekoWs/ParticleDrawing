@@ -1,9 +1,12 @@
 package work.nekow.particledrawing.core.client
 
 import com.mojang.brigadier.CommandDispatcher
+import com.mojang.brigadier.arguments.ArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.brigadier.builder.LiteralArgumentBuilder
 import com.mojang.brigadier.builder.RequiredArgumentBuilder
+import com.mojang.brigadier.context.CommandContext
+import com.mojang.brigadier.suggestion.SuggestionsBuilder
 import work.nekow.particledrawing.i18n.LocalizedText
 import work.nekow.particledrawing.i18n.component
 import work.nekow.particledrawing.i18n.translation
@@ -23,19 +26,21 @@ internal object ParticleRouteCommand {
         for (history in listOf(false, true)) {
             root.then(LiteralArgumentBuilder.literal<S>(if (history) "history" else "show")
                 .executes { report(history, "") }
-                .then(RequiredArgumentBuilder.argument<S, String>("source", StringArgumentType.word())
-                    .suggests { _, builder ->
-                        val session = ParticleRoutes.session
-                        if (session != null) {
-                            val ids = if (history) session.recent.map { it.id }.distinct() else session.sources.keys
-                            ids.asSequence().map { it.toString() }.filter { it.startsWith(builder.remaining, true) }
-                                .take(20).forEach { builder.suggest(it) }
-                        }
-                        builder.buildFuture()
-                    }
+                .then(RequiredArgumentBuilder.argument<S, String>("source", SourceId(history))
                     .executes { report(history, StringArgumentType.getString(it, "source")) }))
         }
         dispatcher.register(root)
+    }
+
+    // 客户端参数自行补全。NeoForge 26.4 合并命令树时要求节点上的额外补全器可由原版解包。
+    private class SourceId(private val history: Boolean) : ArgumentType<String> by StringArgumentType.word() {
+        override fun <S> listSuggestions(context: CommandContext<S>, builder: SuggestionsBuilder) =
+            builder.apply {
+                val session = ParticleRoutes.session ?: return@apply
+                val ids = if (history) session.recent.map { it.id }.distinct() else session.sources.keys
+                ids.asSequence().map { it.toString() }.filter { it.startsWith(remaining, true) }
+                    .take(20).forEach { suggest(it) }
+            }.buildFuture()
     }
 
     private fun reply(text: LocalizedText) {
