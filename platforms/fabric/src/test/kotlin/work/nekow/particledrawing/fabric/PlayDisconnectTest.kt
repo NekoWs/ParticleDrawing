@@ -48,4 +48,48 @@ class PlayDisconnectTest {
         pending.removeFirst().run()
         assertFalse(cleared)
     }
+
+    @Test
+    fun clientTickRecoversCleanupDroppedByMinecraftDisconnect() {
+        val disconnects = ClientPlayDisconnects()
+        val listener = Any()
+        var active: Any? = listener
+        var cleanups = 0
+        disconnects.submit(owner, listener, { active }) { cleanups++ }
+        assertEquals(0, cleanups)
+        pending.clear()
+        active = null
+        disconnects.run()
+        disconnects.run()
+        assertEquals(1, cleanups)
+    }
+
+    @Test
+    fun queuedCallbackAndClientTickOnlyCleanUpOnceInEitherOrder() {
+        for (tickFirst in listOf(false, true)) {
+            val disconnects = ClientPlayDisconnects()
+            val listener = Any()
+            var cleanups = 0
+            disconnects.submit(owner, listener, { listener }) { cleanups++ }
+            if (tickFirst) disconnects.run()
+            pending.removeFirst().run()
+            disconnects.run()
+            assertEquals(1, cleanups)
+        }
+    }
+
+    @Test
+    fun pendingClientCleanupSkipsAReconnectedListenerEvenWhenTheOldQueueWasDiscarded() {
+        data class Listener(val player: String)
+        val disconnects = ClientPlayDisconnects()
+        var active = Listener("player")
+        var cleanups = 0
+        disconnects.submit(owner, active, { active }) { cleanups++ }
+        pending.clear()
+        active = Listener("player")
+        disconnects.run()
+        assertEquals(0, cleanups)
+        disconnects.submit(Executor { it.run() }, active, { active }) { cleanups++ }
+        assertEquals(1, cleanups)
+    }
 }

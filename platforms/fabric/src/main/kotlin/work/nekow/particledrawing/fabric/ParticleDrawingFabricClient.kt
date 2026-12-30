@@ -13,12 +13,16 @@ class ParticleDrawingFabricClient : ClientModInitializer {
     override fun onInitializeClient() {
         ConfigPlatform.loadClient()
         FabricNetwork.registerClient()
-        ClientTickEvents.END_CLIENT_TICK.register { ParticleRenderHandler.onClientTick() }
+        val disconnects = ClientPlayDisconnects()
+        ClientTickEvents.END_CLIENT_TICK.register {
+            disconnects.run()
+            ParticleRenderHandler.onClientTick()
+        }
         ClientEntityEvents.ENTITY_LOAD.register { entity, _ -> ClientAnimationProgramManager.onEntityJoin(entity) }
         ClientEntityEvents.ENTITY_UNLOAD.register { entity, _ -> ClientAnimationProgramManager.onEntityLeave(entity) }
         ClientPlayConnectionEvents.JOIN.register { _, _, _ -> ClientTextureLifecycle.onLoggingIn() }
         ClientPlayConnectionEvents.DISCONNECT.register { listener, client ->
-            onPlayDisconnect(client, listener, { client.connection }) {
+            disconnects.submit(client, listener, { client.connection }) {
                 ClientTextureLifecycle.onLoggingOut()
                 ParticleRenderHandler.onClientLevelUnload()
             }
