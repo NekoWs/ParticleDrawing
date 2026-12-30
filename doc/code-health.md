@@ -4,9 +4,16 @@
 
 ## 1. 证据方法
 
-- 以 `git grep -w <symbol> HEAD -- '*.kt' '*.java'` 复核引用数：只有声明、没有调用点（且不是事件/注册/反射入口）才判定为死代码。
-- 删除后必须通过：`shared/core` 和三平台的构建与测试，以及带 `-PpdSelfTest` 的 GameTest。运行时自检验证真实命令分发。
+- 用 `git grep -w <symbol> HEAD -- '*.kt' '*.java'` 复核引用。只有声明、没有调用点，且已排除事件、注册和反射入口时，才判定为死代码。
+- 删除后检查 `shared/core` 和对应平台的构建与测试。用带 `-PpdSelfTest` 的 GameTest 验证实际命令分发。
+
+<details>
+<summary>已删除的符号和历史清理记录</summary>
+
 - 删除过的项：`HelpChat.divider/HelpButton/buttonsRow/HelpClick.COPY`、`ParticleCommandsV2.checkSyntax`、`RuntimeCommands.TickContext.describe`、`RuntimeJson.meshUvToJson`、`RuntimeGuards.instancesWithGuards`、`ScriptRuntime` 的 9 个零引用私有助手、`ClientAnimationPlayer` 的 `groupSets/buildOwnerSets/groupSpinLocal/groupRotLocal`、`ParticleData.hasVelocity/setLifetime/lifeProgress/toSnapshot`、`ParticleCommandOptions.provided`、`VisualMath.EDITOR_UNIT_WIDTH`、96 个旧语言键（旧帮助/旧 recipe/group/morph 命令文案）。
+
+</details>
+
 - 通配匹配：`CommandNamePattern.matches` 已委托 `NameGlob.matches`，由 `CommandPatternTest` 对同组模式和名字做等价断言。
 - 列表命令统一空态：空列表返回 1 并明确“当前维度没有 …”，避免悬空的“已列出：”。
 - 命令的 `look` 段直接交给外观校验，旧 `key=value` 解析已移除。快路径和解释器共用配方粒子校验。

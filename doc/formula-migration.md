@@ -23,4 +23,4 @@
 Kotlin 和 Java 从 `ParticleGroup.defineEntity` 绑定同一个名称。
 
 更新数据包命令并重载后再运行。动画从编辑器工程迁移，确认脚本和 UV 表达式中的粒子位置都改为 `pos`，再重新导出为
-`.pdrawc v22`。轨道键沿用原格式，例如 `pos.x` 和 `col.r`。
+[`.pdrawc` v22 或更新格式](animation.md#播放动画文件)。轨道键沿用原格式，例如 `pos.x` 和 `col.r`。

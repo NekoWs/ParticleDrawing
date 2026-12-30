@@ -1,12 +1,24 @@
 # 原子运行时（`/pdraw runtime`）
 
-> 面向能力设计而不是某个具体场景：实例身份、所有者、锚点、keyed 成员、世界查询、事件、条件守卫、定义仓库、快照、每维度调度、事务、预算、LOD、指标、采样元数据与覆盖采样。
->
-> 代码入口：核心 `shared/core/.../runtime/`，平台 `platforms/neoforge-common/.../core/runtime/`，命令 `command/runtime/RuntimeCommands.kt`，API `api/ParticleRuntime.kt`。
+只需要定时生成粒子，用[发射器](particle-commands.md#发射器与模板)。如果每个方块都要单独跟踪，方块消失时还要移除对应粒子，就用运行时管理这些成员。
+
+从[方块表面示例](#9-为方块表面生成粒子)开始，或直接查[命令](#4-命令参考)、[存档恢复](#6-持久化)和 [Kotlin API](#8-api)。
 
 ## 1. 定位
 
-`/pdraw particle` 的发射器/配方负责“一次声明生成并驱动一组粒子”。原子运行时补的是它上面的**场景无关组合层**：
+以一片方块上的粒子为例。
+
+| 对象 | 在这个例子中 | 修改时会怎样 |
+| --- | --- | --- |
+| 定义 | 一套可复用的配方绑定 | 修改产生新版本，运行中的实例仍用原绑定快照 |
+| 实例 | 在一个维度里运行的一次效果 | UUID 不复用，改名只改变维度内的别名 |
+| 成员 | 一个要独立跟踪的方块 | 用稳定的键识别，删除时只清理它自己的粒子 |
+| 样本 | 方块表面的一个采样点 | 同一成员可以提供多个点，它们随成员一起移除 |
+
+查询、事件和条件守卫只读取世界。比如移除成员会清掉它的粒子，方块本身不受影响。
+
+<details>
+<summary>展开看对象之间的关系</summary>
 
 ```text
 定义(Definition) + 来源集合(MemberSource) -> 实例(Instance)
@@ -17,19 +29,18 @@
 每维度调度 / 预算 / LOD / 指标 / 可见性 -> 规模与运维
 ```
 
-五条不变量：
-
-1. 定义不可变：修改产生新 revision，运行中的实例持有自己的绑定快照。
-2. 实例身份稳定：`UUID` 永不复用，名字只是维度内别名。
-3. 成员身份稳定：成员 key 不依赖列表下标；增删成员不影响其它成员的粒子。
-4. 成员 ≠ 样本：成员是身份/生命周期单位，样本是成员内部的几何点；删除成员会连带删除其全部粒子。
-5. 世界输入只读：查询/事件/守卫不修改世界，也不自动触发世界写入。
+</details>
 
 ## 2. 能力与实现位置
 
+<details>
+<summary>维护运行时或排查实现时，展开查找对应的类和命令</summary>
+
+核心逻辑在 `shared/core/.../runtime/`，游戏接线在 `platforms/neoforge-common/.../core/runtime/`。命令见 `command/runtime/RuntimeCommands.kt`，API 见 `api/ParticleRuntime.kt`。
+
 | 能力 | 实现 | 命令/API |
 | --- | --- | --- |
-| CP-01 实例注册表 | `runtime/InstanceRegistry`、`core/runtime/RuntimeInstances` | `instance list/inspect/rename/stop/remove`、`ParticleRuntime.instances/instance、RuntimeInstanceHandle.details` |
+| CP-01 实例注册表 | `runtime/InstanceRegistry`、`core/runtime/RuntimeInstances` | `instance list/inspect/rename/stop/remove`、`ParticleRuntime.instances/instance`、`RuntimeInstanceHandle.details` |
 | CP-02 所有者绑定 | `runtime/OwnerRef`、`BlockMatcher`、`OwnerPolicy` | `owner entity/block/region/custom`、`guard`/`policy` |
 | CP-03 锚点提供者 | `runtime/AnchorSpec`、`Frame`、`RuntimeWorlds.resolveAnchor` | `at <坐标>`、`owner`、`instance.inspect` |
 | CP-04 keyed 成员集 | `runtime/KeyedMemberSet`、`MemberRecord` | `instance members/member add/member remove` |
@@ -49,6 +60,8 @@
 | CP-18 覆盖采样器 | `runtime/CoverageSampler` | `sample coverage ...` |
 | CP-19 作用域与可见性 | `runtime/RuntimeScope`、`VisibilityPolicy` | `visibility ...`；服务端同步前过滤 |
 | CP-20 参数模式 | `runtime/ParamSchema`、`ParamSpec`/`ParamValue` | `instantiate ... param <名> <值>`、`definition inspect` |
+
+</details>
 
 ## 3. 对象模型
 
@@ -197,14 +210,23 @@ event.pos.x event.pos.y event.pos.z event.normal.x event.normal.y event.normal.z
 守卫的 `grace` 和 `fade` 按本次服务器运行的游戏刻计时。加载旧存档时，事件仍携带世界累计刻数，
 这段历史时间不会计入新触发的延迟。
 
-`member.present` 只对“方块来源”的成员有意义：区域来源与 `from block` 会为成员记录方块 ID，成员位置所在方块变为空气时为 `0`；被非空气方块替换、区块未加载或非方块成员按 `1`（未知不当作消失）。`unit group` / `unit owner` 只有在组内所有方块 ID 一致时才保留该 ID；通过 API 直接构造的成员没有方块 ID，恒为 `1`。读取会消耗 `queries_per_tick` 预算，预算耗尽时按未知（`1`）处理。因此区域成员可以用 `retire when "member.present == 0" cadence 1` 跟上方块被破坏/替换，而不是自己维护扫描槽位。
+**怎样跟踪方块消失**
 
-注意 `block_break` 事件在方块被移除**之前**触发，所以事件驱动的守卫在同一次 `on block_break` 求值里读到的 `member.present` 仍是 `1`；要跟“变空气”请用周期守卫，或把判断延后到下一 tick。
+在成员守卫中用 `retire when "member.present == 0" cadence 1`，每刻检查一次。
 
-成员级守卫的 `fade <ticks>` 是正式移除前的消退期：到期前 `fadeTicks` 把成员来源的 `closing` 变量置 `1`，配方可在 `move` 里用 `closing` 收缩/淡出；条件在消退期内恢复会把它置回 `0` 并取消移除。`fade` 只作用于 `member <pattern>` 守卫；`grace` 仍是决定退休后的缓冲，两者可叠加，实际移除时刻为 `grace + fade`。配方若要在公式里使用 `closing`，必须先在发射器里声明该变量（例如 `with variable closing 0`）；只写不读时未声明会被忽略，但公式引用未声明变量会导致绑定失败。`bind merged` 只有一份实例级来源，无法按成员单独淡出，因此忽略成员级 `fade`（命令仍接受参数，但不产生过渡）。LOD 解冻/关卡恢复会重绑来源，消退期内的成员会在新来源上重新写 `closing`；`guard remove` 在消退期内会撤销 `closing` 并把成员恢复为可继续状态。
+- `0` 表示记录了方块 ID 的成员所在位置已变成空气。
+- `1` 表示还有方块，或者暂时无法判断。换成另一种非空气方块、区块未加载、`queries_per_tick` 预算耗尽都返回 `1`。
+- 区域来源和 `from block` 会记录 ID。`unit group` 和 `unit owner` 只在组内方块 ID 全相同时保留它。直接用 API 构造的成员没有该 ID，恒为 `1`。
 
-`member_*` 输入（`member.pos.x/y/z/samples/bound/present`）只有成员级守卫能提供；实例级守卫与事件过滤器在编译期拒绝引用它们，避免“编译成功但永不生效”。
+`block_break` 在移除方块前触发，当次事件里读到的仍是 `1`。要检查是否变成空气，请用周期守卫，或延后一刻再查。
 
+**怎样让成员淡出**
+
+1. 在发射器里声明 `with variable closing 0`，再在 `move` 公式中根据 `closing` 收缩或淡出。未声明时写入会被忽略，公式读取则会导致绑定失败。
+2. 给 `member <pattern>` 守卫设置 `fade <ticks>`。宽限期 `grace` 后开始消退，`closing` 变为 `1`，到 `grace + fade` 时才移除成员。
+3. 消退期间条件恢复，或执行 `guard remove`，会取消移除并把 `closing` 置回 `0`。LOD 解冻或关卡恢复后，正在消退的成员会向新来源重新写入 `closing`。
+
+`bind merged` 只有一份实例级来源，接受 `fade` 参数但无法单独淡出成员。只有成员级守卫能读取 `member.pos.x/y/z`、`member.samples`、`member.bound` 和 `member.present`。实例级守卫和事件过滤器会在编译时拒绝这些输入。
 
 ### 4.6 可见性、LOD、预算、指标、快照
 
@@ -364,14 +386,17 @@ pdraw runtime instance inspect pd_demo_surface
 - 指标是服务端计数的近似值（standard 来源的客户端粒子不计入逐粒子统计）。
 - 覆盖采样的 `coverage` 是按样本面积密度估算的值；`actualGap` 取生成间距（不逐点测量最近邻），截断时以 `truncated=true` 为准。
 - JSON 编解码严格执行：未知枚举、非法数字类型、非正快照版本都拒绝加载；数字参数只接受 JSON 数字。
-- `Item` owner 与 `GPU` 实例模式在运行时层显式返回 `unsupported`。定义引用支持命名发射器与命令回放，不解析锚点的发射器模板暂未接入。
+- `Item` owner 与 `GPU` 实例模式在运行时层显式返回 `unsupported`。定义只引用命名发射器（`from emitter`）或回放命令。模板的锚点需要命令源解析，暂不支持。
 - 没有显式 `at` 时实例跟随 owner：实体 owner 每 tick 更新位置/朝向（`bind merged` 的来源锚点同步移动）；`from entities` 的成员位置是实例化时的快照，实体移动后需要重建实例才能刷新。
 - `bind merged` 失败（样本超过 65,536、来源容量不足）会让实例化整体失败；`bind per_member` 允许部分成员未绑定，但会记录每个成员的 `limit` 错误，全部失败则实例化失败。
 - 区域来源超过 `limit` 时显式失败（`error.runtime.region_truncated`），不静默少成员。
-- 定义引用目前支持命名发射器（`from emitter`）与命令回放；模板引用需要命令源解析锚点，暂未接入。
+
 - 单服务器存档范围；不做跨服分布式持久化。
 
 ## 11. 验收
+
+<details>
+<summary>核心测试、服务端自检与覆盖范围</summary>
 
 - 核心纯逻辑：`RuntimeCoreTest`、`RuntimeServicesTest`、`RuntimePersistenceTest`（`gradlew -p shared/core test`）。
 - 服务端集成：`RuntimeSelfTest` 覆盖原子运行时的命令入口，三个目标都用 `-PpdSelfTest` 跑过：
@@ -379,3 +404,5 @@ pdraw runtime instance inspect pd_demo_surface
   `gradlew -p platforms/neoforge-1.21.1 runGameTestServer -PpdSelfTest`、
   `gradlew -p platforms/neoforge-26.2 runGameTestServer -PpdSelfTest`。
 - 覆盖：世界点/区域查询、覆盖采样、定义+实例+成员、表面采样、可见性、LOD、条件守卫、事件订阅/派发/取消、预算扣减、指标、快照 save→restore 往返、自定义事件。
+
+</details>

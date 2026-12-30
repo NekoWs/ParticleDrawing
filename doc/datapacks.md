@@ -4,7 +4,18 @@
 
 ## 从空目录建包
 
-本例提供两个手动入口。启动函数在执行点上方绘制一个青色圆环，持续 80 游戏刻。同名重播会替换旧环。停止函数可提前删除它。按游戏版本选择函数目录、返回值写法和 `pack.mcmeta`。
+启动函数在执行点上方画一个青色圆环，持续 80 游戏刻。重播会替换旧环，停止函数可以提前删除它。
+
+建目录前先看游戏版本。函数 ID 始终是 `pd_demo:ring/start` 和 `pd_demo:ring/stop`。
+
+| Minecraft | 函数目录和加载标签 | 函数内的命令 | `pack.mcmeta` 字段 |
+| --- | --- | --- | --- |
+| 1.20 至 1.20.2 | `functions/`、`tags/functions/` | 直接写 `pdraw …` | `pack_format` |
+| 1.20.3 至 1.20.6 | `functions/`、`tags/functions/` | 可用 `return run pdraw …` | `pack_format` |
+| 1.21 至 1.21.8 | `function/`、`tags/function/` | 可用 `return run pdraw …` | `pack_format` |
+| 1.21.9 及之后 | `function/`、`tags/function/` | 可用 `return run pdraw …` | `min_format`、`max_format` |
+
+下面以 1.21 起的目录为例。
 
 ```text
 pd_demo/
@@ -19,27 +30,29 @@ pd_demo/
 
 将 `pd_demo` 文件夹放进世界的 `datapacks/`。单人存档通常在 `saves/<世界名>/datapacks/`，独立服务器使用其 `level-name` 对应的世界目录。打包成 ZIP 时让 `pack.mcmeta` 和 `data/` 直接位于压缩包根目录。文件保存为 UTF-8。
 
-**Minecraft 1.20 至 1.20.6** 使用复数目录 `functions/` 和 `tags/functions/`。例如启动文件应放在 `data/pd_demo/functions/ring/start.mcfunction`，加载标签放在 `data/minecraft/tags/functions/load.json`。下文的目录示例采用 1.21 起的单数写法，函数 ID 保持不变。
+例如在 1.20.1，启动文件放在 `data/pd_demo/functions/ring/start.mcfunction`，加载标签放在 `data/minecraft/tags/functions/load.json`。
 
-**Minecraft 26.4 的 `pack.mcmeta`**
+### 填写 `pack.mcmeta`
+
+**Minecraft 26.4**
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","min_format":[129,0],"max_format":[129,0]}}
 ```
 
-**Minecraft 26.3 的 `pack.mcmeta`**
+**Minecraft 26.3**
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","min_format":[121,0],"max_format":[121,0]}}
 ```
 
-**Minecraft 26.2 的 `pack.mcmeta`**
+**Minecraft 26.2**
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","min_format":[107,1],"max_format":[107,1]}}
 ```
 
-**Minecraft 1.20 至 1.21.8 的 `pack.mcmeta`**
+**Minecraft 1.20 至 1.21.8**，这里用 1.21 的 `48` 举例。
 
 ```json
 {"pack":{"description":"ParticleDrawing ring","pack_format":48}}
@@ -61,9 +74,18 @@ pd_demo/
 | 1.21.7、1.21.8 | `81` | `64` |
 | 1.21.9、1.21.10 | `[88,0]` | `[69,0]` |
 | 1.21.11 | `[94,1]` | `[75,0]` |
+| 26.2 | `[107,1]` | `[88,0]` |
+| 26.3 | `[121,0]` | `[97,1]` |
 | 26.4 | `[129,0]` | `[104,0]` |
 
-1.20 系列的两个编号取自对应游戏 JAR 的 `version.json` 中的 `pack_version.data` 与 `pack_version.resource`。后续格式依据 [Minecraft 26.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)、[Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
+<details>
+<summary>如何核对格式编号</summary>
+
+在对应版本游戏 JAR 的 `version.json` 中查看 `pack_version.data` 和 `pack_version.resource`。参阅 [Minecraft 26.4](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-4)、[Minecraft 26.3](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-3)、[Minecraft 26.2](https://www.minecraft.net/en-us/article/minecraft-java-edition-26-2)、[Minecraft 1.21](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21) 和 [新版包元数据说明](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-21-9)。
+
+</details>
+
+### 编写启动和停止函数
 
 **`data/pd_demo/function/ring/start.mcfunction`**
 

@@ -1,18 +1,20 @@
 # 粒子命令
 
+[画圆](#在聊天栏画圆) · [写字](#写一行粒子文字) · [让图案变形](#原地形变) · [做拖尾](#自定义截面拖尾) · [绑定实体](#实体绑定与事件) · [清理效果](#按名字批量清理) · [查性能](#查看配方绘制状态)
+
 ## 在聊天栏画圆
 
-在单人世界开启命令，或使用有游戏管理员权限的服务器账号。输入 `/pdraw` 打开入门帮助。点选示例会将命令填入聊天栏，按回车执行。
-
-在聊天栏执行下面这条命令。
+先在单人世界开启命令。联机时需要游戏管理员权限。打开聊天栏，输入下面这行命令。
 
 ```text
 /pdraw draw circle
 ```
 
-圆环以脚下为圆心，半径 1.5 格，由 48 颗粒子组成。省略 `at` 等同于写 `at ~ ~ ~`。想画在视线前方 4 格，可以用 `/pdraw draw circle at ^ ^ ^4`。
+低头看，脚下会出现一圈 48 颗粒子，半径 1.5 格。100 游戏刻后（约 5 秒）自动消失。
 
-经过 100 个游戏刻（正常速度下约 5 秒），粒子会消失。要提前收掉这一圈，点击绘制回显中的「删除此组…」，再按回车执行填好的删除命令。输入 `/pdraw draw ` 后按 Tab 可以选其他形状。
+- **换位置**　默认圆心是 `at ~ ~ ~`。用 `/pdraw draw circle at ^ ^ ^4` 在视线前方 4 格画一个新圆。
+- **提前删除**　点回显中的「删除此组…」，按回车执行填好的命令。
+- **换形状**　在 `/pdraw draw ` 后按 Tab。直接输入 `/pdraw` 可以点选示例填入聊天栏。
 
 要反复调整同一个圆，可以用 `as my_ring` 给它起名，再指定想改的参数。
 
@@ -189,6 +191,10 @@ pdraw particle draw dot at ~ ~2 ~ look texture sheet:example:sequence size_world
 
 ## 发射器与模板
 
+[带参数的模板](#带参数的模板) · [控制发射时间](#采样与发射窗口) · [画光带](#连续光带) · [做碰撞](#一面会回弹的粒子墙) · [贴花](#在液面投影贴花) · [GPU 弹道](#gpu-弹道)
+
+下面五行依次演示启动、停发、爆发、清理和删除。想看粒子持续上升，先只运行第一行。
+
 ```mcfunction
 pdraw particle emitter rising at ~ ~1 ~ move vec3(0,0.04,0) life 20 rate 1 start
 pdraw particle stop rising
@@ -197,7 +203,15 @@ pdraw particle clear emitter rising
 pdraw particle delete emitter rising
 ```
 
-`emitter` 定义完整配方。省略 `start` 或 `burst` 时只存配置。同名完整声明成功后清除旧实例。`stop` 停止出生，已有粒子按寿命运行。`clear` 清理实例并保留配置，`delete` 连同配置一起删除。`dryrun` 校验整条声明并回显样本数。声明段落可按任意顺序填写，例如 `emitter rising life 20 at ~ ~1 ~ start`。
+| 操作 | 新粒子 | 已有粒子 | 配置 |
+| --- | --- | --- | --- |
+| `start` | 按配方发射 | 继续播放 | 保留 |
+| `stop` | 停发根粒子 | 尾迹和事件继续 | 保留 |
+| `burst` | 额外发射一轮 | 继续播放 | 保留 |
+| `clear emitter` | 结束当前实例 | 清除 | 保留 |
+| `delete emitter` | 停发 | 清除 | 删除 |
+
+只声明 `emitter`、省略 `start` 和 `burst` 就能保存配方。重新完整声明同名配方，成功后会清除旧实例。各段可换顺序，例如 `emitter rising life 20 at ~ ~1 ~ start`。用 `dryrun` 检查语法和样本数。
 
 ### 自定义截面拖尾
 
@@ -430,7 +444,7 @@ pdraw particle draw dot at ~ ~2 ~ look through_blocks glow normal size 0.4 life 
 | 渲染粒子的图片 | 客户端资源包、游戏已有粒子贴图，或 API 登记的 PNG | `look texture particle:minecraft:end_rod` 或[预排动画图集](#预排动画图集) |
 | 直接播放已有分镜 | 游戏或服务端工作目录 `animations/<名称>.pdrawc` | `pdraw animation play <名称> [位置]` |
 
-图片和模型的资源 ID 是 `data/<命名空间>/` 后的完整路径，含扩展名。文本与公式可直接写入函数。只需柔边点或条带时，用 `look style soft_dot` 或 `look style line`。关于客户端资源和服务器分发，见[贴图登记与下发](guide.md#贴图登记与下发)。
+图片和模型的资源 ID 是 `data/<命名空间>/` 后的完整路径，含扩展名。文本与公式可直接写入函数。只需柔边点或条带时，用 `look style soft_dot` 或 `look style line`。关于客户端资源和服务器分发，见[贴图登记与下发](guide-particles.md#贴图登记与下发)。
 
 ## 力场
 

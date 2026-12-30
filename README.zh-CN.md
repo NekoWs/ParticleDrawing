@@ -166,7 +166,7 @@ OGG/WAV 音频和带脚本的函数对象。
 - [组合绘制与导轨](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/composed-drawing.md)
 - [区块发射器](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/emitter-block.md)
 - [API 参考](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)
-- [Kotlin 与 Java 示例](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md)
+- [Kotlin 与 Java 示例](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md) · [粒子组动画](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide-groups.md) · [单粒子与发射器](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide-particles.md)
 - [动画播放](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)
 - [多版本布局](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/multiversion.md)
 - [已知问题](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/known-issues.md)

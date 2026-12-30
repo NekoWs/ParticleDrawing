@@ -1,9 +1,18 @@
 # 动态光照
 
+先分清要改变的是哪一处亮度。下面是 `look` 段的参数，可以一起使用。
+
+| 希望看到的效果 | 参数 | 说明 |
+| --- | --- | --- |
+| 粒子在黑暗中仍然明亮 | `glow normal` | 粒子自身全亮 |
+| 粒子边缘有光晕 | `emission 1.6 bloom custom` | 由 PD 生成光晕，也可以[交给光影包](shader-compatibility.md#泛光方式) |
+| 附近的方块也变亮 | `light 15` | 对外投光。只想看见被照亮的物体时，加 `light_only` |
+
+[命令参数](#命令) · [光强曲线](#光强曲线) · [编辑器脚本](#编辑器脚本) · [客户端和光影设置](#客户端配置与光影)
+
 ## 创建光源
 
-全亮与向世界投光是两个属性。命名外观用 `fullBright` 控制全亮，用 `Light.level` 或 `Light.only`
-配置照明。`glowing(true)` / `glow` 只让粒子全亮，不再自动向外投光；需要投光时显式调用 `lightLevel(n)` 或 `emitsLight(true)`（默认等级 0）。
+在模组中，用 `fullBright` 或 `glowing(true)` 让粒子全亮。对外投光用 `Light.level`、`Light.only`，或显式设置 `lightLevel(n)`、`emitsLight(true)`。默认光照等级为 0。
 
 创建纯光源时用 `lightOnly(true)` 隐藏粒子外观。普通发光粒子的有效亮度由光照等级、强度乘数、
 `LIGHT` 曲线、透明度和尺寸包络共同决定。纯光源的亮度只取前三项。
@@ -153,4 +162,3 @@ Fabric 的 Indigo、Sodium 和 NeoForge 1.21 系列、26.2 的 Sodium 都在提�
 
 粒子光写进光图的等级由粒子自身的 `light`（0-15）决定；`[dynamic_lights] lightBrightness`（默认 1.0，0-2）再整体乘一次。
 场景里发光粒子很多、地面被叠得发白，或者加色粒子在亮地面上褪成纯白时，把它调到 0.6-0.8 就能收住。
-

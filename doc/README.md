@@ -1,33 +1,37 @@
 # ParticleDrawing 文档
 
-ParticleDrawing 是面向 NeoForge、Forge 和 Fabric 的粒子绘制、编排和动画播放模组。选择当前任务的入口，再按需查参数参考。
+**第一次用？** [选好安装包](getting-started.md#安装)，进入允许命令的单人世界，在聊天栏输入 `/pdraw draw circle`。低头看，脚下会出现一圈粒子。接着试试[改半径、换颜色、删除圆环](particle-commands.md#在聊天栏画圆)。
 
-| 要完成的任务 | 从哪里开始 | 需要查参数时 |
-| --- | --- | --- |
-| 迁移旧公式和动画脚本 | [属性名称迁移](formula-migration.md) | [实体和世界属性](guide.md#实体和世界属性参考) |
-| 安装或确认版本 | [快速开始](getting-started.md) | [版本与配置差异](known-issues.md) |
-| 只在自己的客户端绘制 | [本地 Kotlin 和 Java 示例](getting-started.md#仅在本机绘制) | [本地绘制与共享绘制](api-reference.md#本地绘制与共享绘制) |
-| 在聊天栏画出第一个图形 | [在聊天栏画圆](particle-commands.md#在聊天栏画圆) | [图元参数](command-v2-design.md#31-声明与几何) |
-| 用重复组和导轨组织曲线、刻度与光带 | [组合绘制](composed-drawing.md) | [命令入口](command-v2-design.md#1-范围与命令入口) |
-| 将出生参数、每刻状态和每帧外观分开 | [区块发射器](emitter-block.md) | [发射器命令和采样](particle-commands.md#采样与发射窗口) |
-| 定位大批量粒子的性能变化 | [查看配方绘制状态](particle-commands.md#查看配方绘制状态) | [实例绘制条件](known-issues.md#大批量实例绘制) |
-| 从空目录写可部署的数据包 | [编写 ParticleDrawing 数据包](datapacks.md) | [常见命令示例](particle-commands.md) · [完整命令参考](command-v2-design.md) |
-| 在模组里调用 API | [Gradle、Kotlin 和 Java 的完整入口](getting-started.md#在模组中调用-api) | [API 签名、类型、默认值和返回值](api-reference.md) · [使用指南](guide.md) |
-| 播放编辑器动画或用代码创建时间轴 | [动画播放与构建](animation.md) | [动画与特效类型](api-reference.md#动画与特效) |
-| 用客户端代码画面片、方粒和飘带 | [程序化场景](procedural-scenes.md) | [API 参考](api-reference.md#程序化场景) |
-| 做点光、射灯、地形或粒子光效 | [动态光照](lighting.md) | [命令外观字段](command-v2-design.md#32-外观-look) |
-| 核对光影包和渲染模组组合 | [光影与渲染模组兼容性](shader-compatibility.md) | [光影配置](known-issues.md#光影包) |
-| 让效果具备成员身份、守卫、持久化和预算 | [原子运行时](atomic-runtime.md) | [一组完整命令](atomic-runtime.md#9-为方块表面生成粒子) · [运行时 API](atomic-runtime.md#8-api) |
-| 录制效果 | [后台截图与录像](background-capture.md) | [自由镜头命令](particle-commands.md#自由镜头-pdraw-camera) |
-| 确认平台和效果边界 | [能力速览](particle-gaps.md) | [已知限制](known-issues.md) |
-| 构建、适配或维护库 | [多版本构建](multiversion.md) | [文档维护](#文档维护) · [维护记录](code-health.md) |
+想先看效果，可以在[在线文档](https://nekows.github.io/ParticleDrawing/docs/)里改参数、看预览、复制命令。下面是完整的中文说明和开发参考。
 
-写数据包时，在目标版本加载函数并检查返回值，再核对定位、同名重播和清理。写 API 调用时，先确定坐标使用 Minecraft 原生类型还是核心类型，再选择组、批次、发射器或动画句柄。语法和行为以对应的命令或 API 参考为准。
+## 用命令做效果
+
+- [命令示例](particle-commands.md)按效果找用法。查关键字、默认值和上限，用[命令参考](command-v2-design.md)。
+- [编写数据包](datapacks.md)从空文件夹开始，讲解版本目录、函数执行位置和清理。
+- [组合绘制](composed-drawing.md)用同一条曲线布置光带和刻度。[区块发射器](emitter-block.md)把出生、运动和逐帧外观分开写。
+- [动画文件](animation.md)介绍如何播放编辑器导出的 `.pdrawc`。[原子运行时](atomic-runtime.md)适合需要响应世界事件、保存状态的效果。
+
+## 在模组里调用
+
+1. [配置依赖，画第一个圆](getting-started.md#在模组中调用-api)。仅自己可见的特效用[客户端入口](getting-started.md#仅在本机绘制)。
+2. 选一组 Kotlin 或 Java 示例，学会[绘制形状](guide.md)、[编排粒子组动画](guide-groups.md)或[控制单粒子与发射器](guide-particles.md)。
+3. 要核对参数、返回值或停止方式，查 [API 参考](api-reference.md#按目标选择入口)。
+4. 绘制面片、方粒和飘带时，查看[客户端程序化场景](procedural-scenes.md)。
+
+## 调试与录制
+
+| 遇到的问题 | 去哪里查 |
+| --- | --- |
+| 粒子亮了，附近的方块却没亮 | [动态光照](lighting.md) · [光影包与泛光](shader-compatibility.md#泛光方式) |
+| 换了加载器或光影包，画面变了 | [已知限制](known-issues.md) · [光影实测](shader-compatibility.md) |
+| 粒子多时卡顿 | [用 `/pdperf` 找原因](particle-commands.md#查看配方绘制状态) · [实例计数与计时](background-capture.md#实例计数和分段计时) |
+| 想固定机位录一段效果 | [自由镜头](particle-commands.md#自由镜头-pdraw-camera) · [后台截图与录像](background-capture.md) |
+| 旧表达式里的属性不再可用 | [属性名迁移](formula-migration.md) · [实体和世界属性](guide-groups.md#实体和世界属性参考) |
 
 ## 文档维护
 
-新增能力或改动公开行为时，在同一个提交或 PR 更新对应的参考和示例。命令变更同步命令参考和游戏内帮助，API 变更同步 API 参考和使用指南，平台与发布变更同步多版本构建文档。新增文档页要补上索引入口，新增示例要通过实际使用入口验证。
+先查[能力范围](particle-gaps.md)、[多版本构建](multiversion.md)和[维护记录](code-health.md)。变更公开用法时，按[贡献说明](../CONTRIBUTING.md)在同一提交或 PR 更新参考、示例和游戏内帮助。新增页面要从这里能找到，新增示例要在对应入口验证。
 
-修改 `/pdraw` 命令语法、候选、默认值、公式求值或执行语义时，在同一任务内同步 ParticleDrawing 和 ParticleViewer。纯编辑器交互可以只在 ParticleViewer 中调整。[ParticleViewer 仓库](https://github.com/NekoWs/ParticleViewer)
+修改 `/pdraw` 语法、候选、默认值、公式或执行行为时，同步更新 [ParticleViewer](https://github.com/NekoWs/ParticleViewer)。纯编辑器交互可以只改 ParticleViewer。
 
-用同一组原始命令在 ParticleViewer 预览和 ParticleDrawing 命令入口验收。两端应接受或拒绝相同输入，并在相同原点、时间和资源条件下得到一致的可观察结果。按改动核对粒子数量和顺序、位置、外观、动画、寿命及错误。记录能复现对照结果的用例。发现差异或缺少验证时，在交付中明确记录，双端验收通过后再宣告一致。
+用同一组原始命令、原点、时间和资源分别检查预览与游戏。核对输入是否被接受、粒子数量与顺序、位置、外观、动画、寿命和错误信息。记录可复现的用例，说明未验证或有差异的部分，两端通过后再标明一致。

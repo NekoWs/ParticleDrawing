@@ -1,10 +1,25 @@
 # API 参考
 
-常用入口位于 `work.nekow.particledrawing.api`。本页的类型和签名采用 Kotlin 写法，
-等号后的值为缺省值。`T?` 表示可能为空。Java 调用使用括号内的参数顺序，默认参数须显式传入，
-或选用下面标明的 Java 重载。[依赖与完整 Java/Kotlin 入口](getting-started.md#在模组中调用-api)
+按下表选对象，右栏给出停止或回收方法。第一次接入请先看[依赖与完整入口](getting-started.md#在模组中调用-api)，照着写效果可看[使用指南](guide.md)。
+
+[本机与共享](#本地绘制与共享绘制) · [坐标类型](#调用环境) · [创建与控制](#创建与控制) · [外观与光照](#外观与光照) · [采样与发射](#采样与运行时生成) · [点集](#点源与点集) · [单位](#单位表达式与退场) · [动画](#动画与特效)
+
+## 按目标选择入口
+
+| 目标 | 创建 | 停止或清理 |
+| --- | --- | --- |
+| 一颗独立粒子 | `ParticleManager.of(level).create().position(pos).lifetime(40).spawn()` | `handle?.remove()` |
+| 一个固定成员的形状或编排 | `Draw.circle(manager, center, 1.5, 32)` | `group.remove()` 或 `group.destroyAfter(80)` |
+| 逐刻增删的粒子流 | `ParticleBatch(manager)` | `batch.clear()` |
+| 沿移动物体等距生成尾迹 | `manager.emitter(Anchor.Fixed(origin)).spacing(0.25).life(12).spawn()` | `handle.stop()`，已生粒子按寿命结束 |
+| 公式、采样、碰撞或同步 | `ParticleSources.start(level, recipe, anchor, burst = true)` | `source.stop()` 停发，`source.remove()` 立即移除 |
+| 播放已签名的时间轴文件 | `Animation.loadFile(name).play(level, origin)` | `animation.stop()` 或 `Animation.stopAll(level)` |
+| 播放已注册的时间轴效果 | `Effects.play(key, level, Anchor.Fixed(origin))` | `effect.stop()` |
+| 跨重启恢复、成员增删和世界条件 | `ParticleRuntime.instantiate(level, spec, name)` | `handle.stop(remove = true)` |
 
 ## 调用环境
+
+常用类型在 `work.nekow.particledrawing.api` 下。签名用 Kotlin 表示，等号后是默认值，`T?` 表示可空。Java 按所列顺序传入所有参数，或使用标明的重载。
 
 | 类型或约定 | 用法 |
 | --- | --- |
@@ -46,19 +61,6 @@ Kotlin 调用构造器时省略 `new`。
 `ClientSourceHandle` 支持 `update`、`anchor`、`variable`、`changeWhere`、`motionWhere`、`removeWhere`、`impulse`、`stop` 和 `remove`。本地实体绑定监听客户端能看到的生物死亡和投射物命中。若命中只在服务端判定，调用方可以在获知结果时调用 `ClientEntityParticleEffects.trigger(entity, ClientEntityParticleEffects.IMPACT, pos)`。未同步到客户端的实体、区块和服务端事件无法用作实时输入。
 
 本地播放由 `ClientEffectHandle` 独立控制，支持锚点、参数、时钟、`onParamChanged` 和 `onFinished`。本地关键帧的 `play` 返回值表示是否提交了读取请求，`isActive()` 包含异步加载阶段。本地自由镜头优先，停止后恢复仍有效的远端镜头。程序化场景继续用 `ClientProceduralScenes`。世界持久化、命令、数据包函数和玩家间同步需要服务端支持。
-
-## 按目标选择入口
-
-| 目标 | 创建 | 停止或清理 |
-| --- | --- | --- |
-| 一颗独立粒子 | `ParticleManager.of(level).create().position(pos).lifetime(40).spawn()` | `handle?.remove()` |
-| 一个固定成员的形状或编排 | `Draw.circle(manager, center, 1.5, 32)` | `group.remove()` 或 `group.destroyAfter(80)` |
-| 逐刻增删的粒子流 | `ParticleBatch(manager)` | `batch.clear()` |
-| 沿移动物体等距生成尾迹 | `manager.emitter(Anchor.Fixed(origin)).spacing(0.25).life(12).spawn()` | `handle.stop()`，已生粒子按寿命结束 |
-| 公式、采样、碰撞或同步 | `ParticleSources.start(level, recipe, anchor, burst = true)` | `source.stop()` 停发，`source.remove()` 立即移除 |
-| 播放已签名的时间轴文件 | `Animation.loadFile(name).play(level, origin)` | `animation.stop()` 或 `Animation.stopAll(level)` |
-| 播放已注册的时间轴效果 | `Effects.play(key, level, Anchor.Fixed(origin))` | `effect.stop()` |
-| 跨重启恢复、成员增删和世界条件 | `ParticleRuntime.instantiate(level, spec, name)` | `handle.stop(remove = true)` |
 
 ## 创建与控制
 
@@ -103,7 +105,7 @@ Kotlin 调用构造器时省略 `new`。
 | `batch.add(handle)` / `batch.remove(handle)` / `batch.clear()` | 加入句柄、从批次移出已出生的粒子、销毁批次成员。移出待出生的成员会取消排程。批次控制各成员，适合不断补充的粒子流 |
 | `ParticleManager.registerTexture(name: String, pngBytes: ByteArray): Boolean` | 登记并同步内嵌 PNG。相同名称沿用第一次登记。返回值表示登记是否成功，实际纹理由客户端解码 |
 
-[按命名空间限制粒子](guide.md#按命名空间限制粒子) · [更多形状与尺寸参数](guide.md#绘制形状) · [动画组](guide.md#编排式动画) · [批量生成](guide.md#批量生成与粒子集)
+[按命名空间限制粒子](guide.md#按命名空间限制粒子) · [更多形状与尺寸参数](guide.md#绘制形状) · [动画组](guide-groups.md#编排式动画) · [批量生成](guide-particles.md#批量生成与粒子集)
 
 ## 外观与光照
 
@@ -122,7 +124,7 @@ Kotlin 调用构造器时省略 `new`。
 | `ParticleLights`、`LightSample` | 在客户端读取光源位置、亮度、形状和 RGB。用 `sampleLevel(pos)` 采样指定坐标，用 `status()` 获取光场版本和地形更新计数 |
 | `ParticleForceFields`、`ParticleForceField` | 在维度内设置、改锚、读取或移除力场。配方通过 `field.acceleration` 读取合成加速度 |
 
-[光照用法](lighting.md) · [贴图用法](guide.md#贴图登记与下发)
+[光照用法](lighting.md) · [贴图用法](guide-particles.md#贴图登记与下发)
 
 ## 采样与运行时生成
 
@@ -245,7 +247,7 @@ fun hitWall(wall: ClientSourceHandle) {
 
 独立安装时可用[客户端诊断](particle-commands.md#查看配方绘制状态)按来源 ID 检查实际绘制。`ClientSources` 创建的来源标为本地，服务端下发的配方标为网络。命令不改变来源的寿命、预算或运动。
 
-完整的配方可直接从[可编译示例](guide.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
+完整的配方可直接从[可编译示例](guide-particles.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 
 配方中的公式、变量和状态表没有固定项数上限。向客户端发送配方时，每项按现有字段长度编码，整份配方受网络载荷大小限制。旧的 `ParticleRecipe.MAX_FIELDS` 常量已移除。
 

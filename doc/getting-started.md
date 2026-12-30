@@ -1,10 +1,40 @@
 # 快速开始
 
+第一次玩，先装模组，在单人世界画一个圆。要在自己的模组中调用 ParticleDrawing，可直接跳到 [Gradle 配置和代码示例](#在模组中调用-api)。
+
 ## 安装
+
+1. 在 [Modrinth](https://modrinth.com/mod/particledrawing/versions) 或 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases) 按 **Minecraft Java 版的版本号和加载器** 选包。
+2. 把一份 JAR 放进游戏实例的 `mods/`。Fabric 还需安装对应版本的 Fabric API。
+3. 重启游戏，进允许命令的单人世界。输入 `/pdraw` 可以查看帮助。试着在聊天栏执行下面这条命令。
+
+```text
+/pdraw draw circle
+```
+
+低头看脚下。默认的圆由 48 颗粒子组成，正常速度下持续约 5 秒。[下一步可以改大小和颜色。](particle-commands.md#在聊天栏画圆)
+
+**选包特例**　1.20.1 的 NeoForge 用 Forge 包。1.20 至 1.20.4 的 Forge 或 NeoForge 整合包如果已有 Kotlin for Forge 4，先看[兼容包说明](#minecraft-120-系列)，避免加载两份 Kotlin。
+
+### 安装与联机
+
+| 在哪里用 | 需要安装的地方 |
+| --- | --- |
+| 单人世界 | 当前实例。集成服务端也会加载 PD，可以用命令和共享 API |
+| 多人共享效果 | 服务端和所有客户端安装匹配版本 |
+| 只有自己能看到的效果 | 由本机模组[调用客户端 API](#仅在本机绘制)。服务器可以不装 PD，此时没有 PD 世界命令、数据包函数和动画目录同步 |
+
+## 选择入口
+
+- [聊天命令与命令方块](particle-commands.md) · [编写数据包](datapacks.md) · [播放动画文件](animation.md#播放动画文件)
+- [Kotlin 或 Java 接入](#在模组中调用-api) · [本机绘制](#仅在本机绘制) · [API 参考](api-reference.md)
+- 查安装要求可选 [1.20 系列](#minecraft-120-系列) 或 [1.21 系列和 26.x](#minecraft-121-系列和-26x)。启动报错时对照[已知限制](known-issues.md)。
+
+## 按游戏版本查依赖
 
 ### Minecraft 1.20 系列
 
-按游戏版本选包。下表列出构建使用的 Forge 和 NeoForge 版本，以及各版本所需的最低 Fabric API。Fabric 还需安装 Fabric Loader 0.16.10 或更新版。
+表中的 Forge、NeoForge 是构建时使用的版本。Fabric API 列出最低版本，另需 Fabric Loader 0.16.10 或更新版。
 
 | Minecraft | Java | Forge | NeoForge | Fabric API |
 | --- | --- | --- | --- | --- |
@@ -25,54 +55,33 @@
 
 ### Minecraft 1.21 系列和 26.x
 
-| Minecraft | 最低 NeoForge | Java | Maven artifact |
-| --- | --- | --- | --- |
-| 1.21 | 21.0.167 | 21 | `particledrawing-neoforge-1.21` |
-| 1.21.1 | 21.1.235 | 21 | `particledrawing-neoforge-1.21.1` |
-| 1.21.2 | 21.2.1-beta | 21 | `particledrawing-neoforge-1.21.2` |
-| 1.21.3 | 21.3.100 | 21 | `particledrawing-neoforge-1.21.3` |
-| 1.21.4 | 21.4.161 | 21 | `particledrawing-neoforge-1.21.4` |
-| 1.21.5 | 21.5.101 | 21 | `particledrawing-neoforge-1.21.5` |
-| 1.21.6 | 21.6.20-beta | 21 | `particledrawing-neoforge-1.21.6` |
-| 1.21.7 | 21.7.25-beta | 21 | `particledrawing-neoforge-1.21.7` |
-| 1.21.8 | 21.8.57 | 21 | `particledrawing-neoforge-1.21.8` |
-| 1.21.9 | 21.9.16-beta | 21 | `particledrawing-neoforge-1.21.9` |
-| 1.21.10 | 21.10.64 | 21 | `particledrawing-neoforge-1.21.10` |
-| 1.21.11 | 21.11.48 | 21 | `particledrawing-neoforge-1.21.11` |
-| 26.2 | 26.2.0.59 | 25 | `particledrawing-neoforge-26.2` |
-| 26.3 | 26.3.0.101 | 25 | `particledrawing-neoforge-26.3` |
-| 26.4 | 26.4.0.0-beta | 25 | `particledrawing-neoforge-26.4` |
+NeoForge 和 Fabric 均支持下列版本。Fabric 需安装对应的 Fabric API。NeoForge 的 Maven artifact 为 `particledrawing-neoforge-<Minecraft 版本>`，例如 `particledrawing-neoforge-26.3`。
 
-NeoForge 和 Fabric 均支持上表中的 1.21 系列和 26.x 版本。Fabric 需要安装对应版本的 Fabric API。
-
-### 安装与联机
-
-将对应游戏版本和加载器的 JAR 放入 `mods/`。两种用法共用同一份 JAR。
-
-- 服务器没有 ParticleDrawing 时，只需在客户端安装。由客户端模组[调用 API 绘制](#仅在本机绘制)，效果只对自己可见。服务器上没有 ParticleDrawing 的世界命令、数据包函数或动画目录同步。
-- 需要共享效果时，服务端和所有客户端安装匹配的构建。单人游戏随客户端一起运行集成服务端，保留原有命令和共享 API。
-
-在独立安装了 ParticleDrawing 的单人世界或服务器中，输入 `/pdraw` 打开入门帮助。有命令权限时，在聊天栏输入下面这条命令就能以脚下为圆心画圆。
-
-```text
-/pdraw draw circle
-```
-
-下载入口见 [Modrinth](https://modrinth.com/mod/particledrawing) 或 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
-
-## 选择入口
-
-| 想做的事 | 入口 |
-| --- | --- |
-| 用聊天命令给圆环改色、调整半径和寿命 | [在聊天栏画圆](particle-commands.md#在聊天栏画圆) |
-| 用命令方块制作效果 | [命令绘制与数据包](particle-commands.md#命令绘制与数据包) |
-| 用 `.mcfunction` 部署可重复调用的效果 | [从空目录编写数据包](datapacks.md) |
-| 在模组中用 Kotlin 或 Java 调用 | [在模组中调用 API](#在模组中调用-api) |
-| 播放编辑器导出的时间轴动画 | [播放动画文件](animation.md#播放动画文件) |
+| Minecraft | 最低 NeoForge | Java |
+| --- | --- | --- |
+| 1.21 | 21.0.167 | 21 |
+| 1.21.1 | 21.1.235 | 21 |
+| 1.21.2 | 21.2.1-beta | 21 |
+| 1.21.3 | 21.3.100 | 21 |
+| 1.21.4 | 21.4.161 | 21 |
+| 1.21.5 | 21.5.101 | 21 |
+| 1.21.6 | 21.6.20-beta | 21 |
+| 1.21.7 | 21.7.25-beta | 21 |
+| 1.21.8 | 21.8.57 | 21 |
+| 1.21.9 | 21.9.16-beta | 21 |
+| 1.21.10 | 21.10.64 | 21 |
+| 1.21.11 | 21.11.48 | 21 |
+| 26.2 | 26.2.0.59 | 25 |
+| 26.3 | 26.3.0.101 | 25 |
+| 26.4 | 26.4.0.0-beta | 25 |
 
 ## 在模组中调用 API
 
-在已有的 NeoForge 模组工程配置依赖。若自己的工程未自动配置 `localRuntime`，将它接入开发运行的运行时配置。坐标为 `work.nekow:<artifact>:<version>`。`<artifact>` 从上表选择，`<version>` 替换为该目标的已发布版本。下面的例子以 26.3 为目标。
+已有依赖可以直接看[本机绘制](#仅在本机绘制)、[服务端 Kotlin](#kotlin-的第一个圆环) 或 [服务端 Java](#java-的第一个圆环)。使用其他加载器时，见 [Forge 与 Fabric 的依赖写法](#forge-与-fabric)。
+
+### NeoForge
+
+下面以 26.3 为例。坐标为 `work.nekow:<artifact>:<version>`，按[游戏版本](#按游戏版本查依赖)填写 artifact，`<version>` 换成已发布的 PD 版本。若工程没有自动配置 `localRuntime`，将它接入开发运行时。
 
 ```kotlin
 // build.gradle.kts
@@ -112,12 +121,16 @@ side = "BOTH"
 
 NeoForge 1.20.2 至 1.20.4 的项目如果已加载 Kotlin for Forge 4，开发运行和内嵌依赖都应使用 `kff` 分类包。例如 `work.nekow:particledrawing-neoforge-1.20.4:<version>:kff`。Kotlin for Forge 的最低版本见[安装](#安装)。
 
+### Forge 与 Fabric
+
 在 Forge 上，开发环境选对应 Minecraft 版本的 Forge 包。1.20 至 1.20.4 的正式包使用 SRG 名称，依赖交给 ForgeGradle 做开发环境重映射。使用本仓库源码构建时，也可直接用同一版本的 `-unobfuscated.jar` 编译，发布和安装时按[安装](#安装)选择主包或 `-kff.jar`。
 Forge 各目标以及 NeoForge 1.20.1 至 1.20.4 的依赖声明放在 `META-INF/mods.toml`。Forge 以及 1.20.1 至 1.20.3 的 NeoForge 把示例中的 `type = "required"` 换成 `mandatory = true`。NeoForge 1.20.5 起使用上面的 `neoforge.mods.toml`。
 
 Fabric 模组使用对应版本的 Fabric JAR，在 Loom 中通过 `modImplementation(files("libs/<Fabric JAR>"))`
 引入 1.20 和 1.21 系列构建。26.x 的 Loom 工程使用 `implementation(files("libs/<Fabric JAR>"))`。
 在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。构建命令见 [Fabric 构建](multiversion.md#fabric)。
+
+### 内嵌与独立安装
 
 Forge、NeoForge Jar-in-Jar 和 Fabric Loom `include` 内嵌加载时自动进入库模式。库模式保留粒子 API、联机载荷、运行时事件和渲染。独立加载时启用 `/pdraw`、客户端命令补全、`#particledrawing:block_place` 数据包函数和动画目录自动同步。API 播放动画仍会随播放请求下发所需动画数据。
 

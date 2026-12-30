@@ -171,7 +171,7 @@ update variables, or stop playback. [Animation playback](https://github.com/Neko
 - [Composed drawing and guide paths](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/composed-drawing.md)
 - [Phased emitter blocks](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/emitter-block.md)
 - [API reference](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/api-reference.md)
-- [Kotlin and Java examples](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md)
+- [Kotlin and Java examples](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide.md) · [Group animation](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide-groups.md) · [Particles and emitters](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/guide-particles.md)
 - [Animation playback](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/animation.md)
 - [Multi-version layout](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/multiversion.md)
 - [Known issues](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/known-issues.md)
