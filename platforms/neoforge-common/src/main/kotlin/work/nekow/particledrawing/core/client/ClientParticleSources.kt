@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.animation.recipe.RecipeChildren
+import work.nekow.particledrawing.animation.recipe.RecipeCollision
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.animation.script.Reg
@@ -387,7 +388,13 @@ internal object ClientParticleSources {
                     setPresentationSuspended(e, false)
                 }
                 e.suspension = Suspension.ACTIVE
-                ParticlePerf.measure(ParticlePerf.CORE_TICK) { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
+                ParticlePerf.measure(ParticlePerf.CORE_TICK) {
+                    val recipe = e.runtime.recipe
+                    if (recipe.collision == RecipeCollision.SOLID && recipe.collisionHalfSize > 0.0 &&
+                        recipe.collisionHalfSize <= 1.0 && e.runtime.particles.size > 1) {
+                        ClientParticleWorld.forOrigin(e.local).withSolidSweeps { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
+                    } else e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
+                }
                 impulses?.forEach { it.apply(e.runtime.particles) }
                 if (e.runtime.curveLimited && !e.warnedCurveLimit) {
                     logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())

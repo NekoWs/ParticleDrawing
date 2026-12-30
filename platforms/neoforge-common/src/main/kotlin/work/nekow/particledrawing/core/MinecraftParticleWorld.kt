@@ -36,6 +36,24 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
     protected open fun checkSweep(from: Vec3, to: Vec3) = Unit
     protected open fun countQuery() = Unit
 
+    private var solidSweeps: Pair<Level, SolidSweepBatch>? = null
+
+    /** 仅在客户端主线程推进一条配方时使用，不跨世界、配方或游戏刻保留。 */
+    internal fun withSolidSweeps(advance: () -> Unit) {
+        val level = level() ?: return advance()
+        val previous = solidSweeps
+        solidSweeps = level to SolidSweepBatch { pos ->
+            if (!level.chunkSource.hasChunk(pos.x shr 4, pos.z shr 4)) return@SolidSweepBatch null
+            val state = level.getBlockState(pos)
+            if (state.block.hasDynamicShape()) null else state.getCollisionShape(level, pos)
+        }
+        try {
+            advance()
+        } finally {
+            solidSweeps = previous
+        }
+    }
+
     override fun cast(mode: RecipeCollision, from: Vec3, to: Vec3): SurfaceHit? =
         cast(ParticleSweep(mode), from, to)
 
@@ -53,8 +71,14 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
                     else -> level.getFluidState(pos).getShape(level, pos)
                 }
             }
-            val result = if (sweep.halfSize > 0.0) traceExpanded(from, to, sweep.halfSize, shapeAt)
-            else traceShape(from, to, shapeAt)?.let { it.blockPos to surface(it, null) }
+            val batch = solidSweeps
+            val result = when {
+                sweep.halfSize == 0.0 -> traceShape(from, to, shapeAt)?.let { it.blockPos to surface(it, null) }
+                solid && batch != null && batch.first === level -> batch.second.trace(from, to, sweep.halfSize) {
+                    traceExpanded(from, to, sweep.halfSize, shapeAt)
+                }
+                else -> traceExpanded(from, to, sweep.halfSize, shapeAt)
+            }
             val (pos, rawHit) = result ?: return null
             val hit = if (solid) rawHit else rawHit.copy(kind = RecipeCollision.LIQUID,
                 position = liquidContact(rawHit.position, rawHit.normal, pos))
