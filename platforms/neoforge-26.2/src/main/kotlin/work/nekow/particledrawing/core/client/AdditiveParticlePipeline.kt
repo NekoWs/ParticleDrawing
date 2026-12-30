@@ -36,3 +36,6 @@ fun particleLayer(texture: Identifier, translucent: Boolean, additive: Boolean):
     val pipeline = if (additive) ADDITIVE_PARTICLE else if (translucent) net.minecraft.client.renderer.RenderPipelines.TRANSLUCENT_PARTICLE else net.minecraft.client.renderer.RenderPipelines.OPAQUE_PARTICLE
     return net.minecraft.client.particle.SingleQuadParticle.Layer(translucent || additive, texture, pipeline)
 }
+
+internal val spotlightRenderType get() = net.minecraft.client.renderer.rendertype.RenderTypes.lightning()
+internal val spotlightScenePipelines: SpotlightPipelines? get() = null

@@ -21,7 +21,8 @@ import java.util.LinkedHashSet
 import java.util.PriorityQueue
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantReadWriteLock
-import kotlin.math.ceil
+import work.nekow.particledrawing.math.SphereIndex
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.sqrt
 import kotlin.math.roundToInt
@@ -72,7 +73,7 @@ internal object LightBakePolicy {
 }
 
 // 动态光照管理器：不放置光源方块，把带小数精度的光照值写进光图坐标，靠 GPU 逐顶点插值得到平滑过渡。
-// 空间哈希（cell=16 格）加速邻近查询；位移在「已请求重建」的基准上累计，脏 section 跨帧排队，
+// 按灯的影响范围建立三轴位集；位移在「已请求重建」的基准上累计，脏 section 跨帧排队，
 // 预算用完不丢请求；读写锁保证线程安全。
 object DynamicLightManager {
 
@@ -93,17 +94,14 @@ object DynamicLightManager {
     private const val DEFAULT_RADIUS = 16.0
     private const val TERRAIN_SAMPLE_RADIUS = 1.6
 
-    /** 以 cell（16 格）为单位的邻近搜索半径，= ceil(lightRadius / 16)。 */
-    @Volatile
-    private var cellRange = 1
-
     private val LOCK = ReentrantReadWriteLock()
 
     /** 活跃光源列表（写锁保护）。 */
     private val sources = ArrayList<LightSource>()
 
-    /** 空间哈希网格：cellKey -> 该 cell 内的光源（写锁保护）。 */
-    private val cellIndex = HashMap<Long, MutableList<LightSource>>()
+    private val index = SphereIndex()
+    // 原查询按 x、y、z 顺序访问区段，区段内保持输入顺序。保留这个次序避免混色舍入变化。
+    private val cellOrder = compareBy<LightSource>({ cellCoord(it.x) }, { cellCoord(it.y) }, { cellCoord(it.z) })
 
     @Volatile
     private var lightBounds: LightBounds? = null
@@ -129,6 +127,9 @@ object DynamicLightManager {
     /** 最近一帧收集到的光源与照射半径：对外只读快照读它，避免读可变列表。 */
     @Volatile
     private var frameSources: Array<LightSource> = emptyArray()
+
+    /** 射灯和阴影索引来自同一帧，只读使用。 */
+    internal fun spotlights() = frameSources.asSequence().filter { it.shape?.isSpot == true }
 
     /**
      * 最近一帧动态光源的只读快照；没有光源或功能关闭时是空列表。
@@ -283,8 +284,6 @@ object DynamicLightManager {
         val shadowLimit = ParticleDrawingConfig.CLIENT.maxShadowedParticleLights.get()
         if (shadowLimit == 0) ClientLightOccluders.clear()
         else ClientLightOccluders.assign(level, newSources, observer, shadowLimit)
-        val range = newSources.maxOfOrNull { it.range } ?: radius
-        val newCellRange = ceil(range / 16.0).toInt()
 
         // 光场变了就抬版本号：位置、亮度、数量或照射半径任一变化都算
         val signature = signatureOf(newSources)
@@ -302,7 +301,7 @@ object DynamicLightManager {
             val shadowed = src.occlusionRevision != 0L
             val dirtySections = sectionQueue(shadowed || (prev?.occlusionRevision ?: 0L) != 0L)
             if (prev == null) {
-                markSectionsAround(dirtySections, src.x, src.y, src.z, src.range)
+                markSectionsAround(dirtySections, src.x, src.y, src.z, src.range, src.shape)
                 nextBaked[src.id] = BakedState(src.x, src.y, src.z, src.lightQ, src.range, src.shape, src.rgb, src.occlusionRevision)
                 continue
             }
@@ -314,8 +313,8 @@ object DynamicLightManager {
                     shadowed,
                 )
             ) {
-                markSectionsAround(dirtySections, prev.x, prev.y, prev.z, prev.range)
-                markSectionsAround(dirtySections, src.x, src.y, src.z, src.range)
+                markSectionsAround(dirtySections, prev.x, prev.y, prev.z, prev.range, prev.shape)
+                markSectionsAround(dirtySections, src.x, src.y, src.z, src.range, src.shape)
                 nextBaked[src.id] = BakedState(src.x, src.y, src.z, src.lightQ, src.range, src.shape, src.rgb, src.occlusionRevision)
             } else {
                 // 小位移继续累计在基准上，只记下这一帧看到的位置
@@ -330,43 +329,42 @@ object DynamicLightManager {
             if (!nextBaked.containsKey(id)) {
                 // 基准可能落后于最后看到的位置（小位移还没触发重建），两处都失效
                 val dirtySections = sectionQueue(prev.occlusionRevision != 0L)
-                markSectionsAround(dirtySections, prev.x, prev.y, prev.z, prev.range)
-                markSectionsAround(dirtySections, prev.lastX, prev.lastY, prev.lastZ, prev.range)
+                markSectionsAround(dirtySections, prev.x, prev.y, prev.z, prev.range, prev.shape)
+                markSectionsAround(dirtySections, prev.lastX, prev.lastY, prev.lastZ, prev.range, prev.shape)
             }
         }
 
         lastBaked.clear()
         lastBaked.putAll(nextBaked)
-        if (changed) {
-            LOCK.writeLock().lock()
-            try {
-                sources.clear()
-                sources.addAll(newSources)
-                cellIndex.clear()
-                cellRange = newCellRange
-                for (src in newSources) {
-                    val key = cellKey(cellCoord(src.x), cellCoord(src.y), cellCoord(src.z))
-                    cellIndex.getOrPut(key) { ArrayList() }.add(src)
-                }
-                frameSources = newSources.toTypedArray()
-                sourceCountSnapshot = newSources.size
-                lightBounds = if (newSources.isEmpty()) null else LightBounds(
-                    newSources.minOf { it.x - it.range },
-                    newSources.minOf { it.y - it.range },
-                    newSources.minOf { it.z - it.range },
-                    newSources.maxOf { it.x + it.range },
-                    newSources.maxOf { it.y + it.range },
-                    newSources.maxOf { it.z + it.range },
-                )
-                lastSignature = signature
-                lastEnabled = true
-                version++
-            } finally {
-                LOCK.writeLock().unlock()
-            }
-        }
+        if (changed) publishSources(newSources, signature)
 
         applyPendingSections()
+    }
+
+    internal fun publishSources(newSources: List<LightSource>, signature: Long = signatureOf(newSources)) {
+        LOCK.writeLock().lock()
+        try {
+            sources.clear()
+            sources.addAll(newSources)
+            if (sources.size > SphereIndex.DIRECT_LIMIT) sources.sortWith(cellOrder)
+            index.reset(sources.size)
+            sources.forEachIndexed { i, src -> index.add(i, src.x, src.y, src.z, src.range) }
+            frameSources = newSources.toTypedArray()
+            sourceCountSnapshot = newSources.size
+            lightBounds = if (newSources.isEmpty()) null else LightBounds(
+                newSources.minOf { it.x - it.range },
+                newSources.minOf { it.y - it.range },
+                newSources.minOf { it.z - it.range },
+                newSources.maxOf { it.x + it.range },
+                newSources.maxOf { it.y + it.range },
+                newSources.maxOf { it.z + it.range },
+            )
+            lastSignature = signature
+            lastEnabled = true
+            version++
+        } finally {
+            LOCK.writeLock().unlock()
+        }
     }
 
     /**
@@ -452,12 +450,13 @@ object DynamicLightManager {
     fun clear() {
         candidates.clear()
         ClientLightOccluders.clear()
+        SpotlightBeams.clear()
         val oldSources = ArrayList<LightSource>()
         LOCK.writeLock().lock()
         try {
             oldSources.addAll(sources)
             sources.clear()
-            cellIndex.clear()
+            index.reset(0)
             lightBounds = null
             sourceCountSnapshot = 0
             frameSources = emptyArray()
@@ -467,10 +466,10 @@ object DynamicLightManager {
 
         // 光源没了也要把旧受光地形排进重建队列，否则关掉动态光后地形还亮着
         for (src in oldSources) {
-            markSectionsAround(sectionQueue(src.occlusionRevision != 0L), src.x, src.y, src.z, src.range)
+            markSectionsAround(sectionQueue(src.occlusionRevision != 0L), src.x, src.y, src.z, src.range, src.shape)
         }
         for (prev in lastBaked.values) {
-            markSectionsAround(sectionQueue(prev.occlusionRevision != 0L), prev.x, prev.y, prev.z, prev.range)
+            markSectionsAround(sectionQueue(prev.occlusionRevision != 0L), prev.x, prev.y, prev.z, prev.range, prev.shape)
         }
         lastBaked.clear()
 
@@ -535,9 +534,16 @@ object DynamicLightManager {
         lightBounds?.contains(x.toDouble(), y.toDouble(), z.toDouble(), margin = 2.0) == true && isTerrainEnabled()
 
     @JvmStatic
-    fun getDynamicLightLevel(x: Double, y: Double, z: Double): Double {
+    fun getDynamicLightLevel(x: Double, y: Double, z: Double): Double = sampleLevel(x, y, z, 0.0)
+
+    // Sodium 按方块中心取整级亮度。锥边按地形采样间距过滤，避免灯扫过中心时整面突亮。
+    // 遮挡仍查中心一条射线，相邻方块由 Sodium 自己插值，避免跨墙混入背面的光。
+    internal fun blockLightAt(x: Int, y: Int, z: Int): Double =
+        sampleLevel(x + 0.5, y + 0.5, z + 0.5, TERRAIN_SAMPLE_RADIUS)
+
+    private fun sampleLevel(x: Double, y: Double, z: Double, coneRadius: Double): Double {
         var brightest = 0.0
-        visitContributions(x, y, z) { _, level ->
+        visitContributions(x, y, z, coneRadius, shadowRadius = 0.0) { _, level ->
             if (level > brightest) brightest = level
         }
         return brightest
@@ -545,43 +551,34 @@ object DynamicLightManager {
 
     private inline fun visitContributions(
         x: Double, y: Double, z: Double,
-        sampleRadius: Double = 0.0,
+        coneRadius: Double = 0.0,
+        shadowRadius: Double = coneRadius,
         visit: (LightSource, Double) -> Unit,
     ) {
         if (lightBounds?.contains(x, y, z) != true) return
         LOCK.readLock().lock()
         try {
-            if (sources.size <= 16) {
-                for (src in sources) visit(src, contribution(src, x, y, z, sampleRadius))
-                return
-            }
-            val cx = cellCoord(x)
-            val cy = cellCoord(y)
-            val cz = cellCoord(z)
-            val range = cellRange
-            for (dx in -range..range) {
-                for (dy in -range..range) {
-                    for (dz in -range..range) {
-                        val cell = cellIndex[cellKey(cx + dx, cy + dy, cz + dz)] ?: continue
-                        for (src in cell) visit(src, contribution(src, x, y, z, sampleRadius))
-                    }
-                }
+            index.visit(sources.size, x, y, z) { i ->
+                val src = sources[i]
+                visit(src, contribution(src, x, y, z, coneRadius, shadowRadius))
             }
         } finally {
             LOCK.readLock().unlock()
         }
     }
 
-    private fun contribution(src: LightSource, x: Double, y: Double, z: Double, sampleRadius: Double): Double {
+    private fun contribution(
+        src: LightSource, x: Double, y: Double, z: Double, coneRadius: Double, shadowRadius: Double,
+    ): Double {
         if (lightScale <= 0.0) return 0.0
         val brightness = LightMath.contributionOf(
             x, y, z, src.x, src.y, src.z, src.luminance, src.range,
-            src.dirX, src.dirY, src.dirZ, src.innerCos, src.outerCos, src.falloff, src.edge, sampleRadius,
+            src.dirX, src.dirY, src.dirZ, src.innerCos, src.outerCos, src.falloff, src.edge, coneRadius,
         )
         if (brightness <= 0.0) return 0.0
         val shadow = src.occlusion
         if (shadow != null) {
-            val visibility = visibilityOf(shadow, x, y, z, sampleRadius)
+            val visibility = visibilityOf(shadow, x, y, z, shadowRadius)
             if (visibility <= 0.0) return 0.0
             return (brightness * visibility * lightScale).coerceAtMost(15.0)
         }
@@ -673,7 +670,7 @@ object DynamicLightManager {
     @JvmStatic
     fun lightDataWithDynamicLight(lightData: Int, x: Int, y: Int, z: Int): Int {
         if (!hasTerrainLightsAt(x, y, z)) return lightData
-        val level = getDynamicLightLevel(x + 0.5, y + 0.5, z + 0.5).roundToInt()
+        val level = blockLightAt(x, y, z).roundToInt()
             .coerceIn(0, 15)
         if (level <= (lightData and 0x0F)) return lightData
         terrainOverrides.increment()
@@ -724,20 +721,62 @@ object DynamicLightManager {
     /**
      * 把指定位置周围受光照影响的区块 section 收进集合。
      */
-    private fun markSectionsAround(
+    internal fun markSectionsAround(
         out: MutableSet<Long>,
         x: Double, y: Double, z: Double,
-        radius: Double,
+        radius: Double, shape: LightShape?,
     ) {
-        // 多留一格，覆盖环境遮蔽取相邻方块亮度的采样。
+        // 保留原来的一格 AO 邻域。对移动前后的光源分别用当时的方向和锥角。
         val margin = radius + 1.0
+        val axis = if (shape != null && shape.isSpot && shape.outerDeg < 90.0)
+            LightMath.directionOf(shape.yawDeg, shape.pitchDeg).normalize() else null
+        val cos = shape?.outerCos() ?: 0.0
+        val sin = sqrt(maxOf(0.0, 1.0 - cos * cos))
+        val back = if (axis == null) 0.0 else
+            -SECTION_HALF * (abs(axis.x) + abs(axis.y) + abs(axis.z)) - TERRAIN_SAMPLE_RADIUS * sin
         for (sx in cellCoord(x - margin)..cellCoord(x + margin)) {
+            val dx = sx * 16.0 + 8.0 - x
+            val mx = maxOf(0.0, abs(dx) - SECTION_HALF)
             for (sy in cellCoord(y - margin)..cellCoord(y + margin)) {
+                val dy = sy * 16.0 + 8.0 - y
+                val my = maxOf(0.0, abs(dy) - SECTION_HALF)
+                val budget = radius * radius - mx * mx - my * my
+                if (budget < 0.0) continue
                 for (sz in cellCoord(z - margin)..cellCoord(z + margin)) {
+                    val dz = sz * 16.0 + 8.0 - z
+                    val mz = maxOf(0.0, abs(dz) - SECTION_HALF)
+                    if (mz * mz > budget) continue
+                    if (axis != null && outsideCone(dx, dy, dz, axis, cos, sin, back)) continue
                     out.add(SectionPos.asLong(sx, sy, sz))
                 }
             }
         }
+    }
+
+    // 区段半宽 + 一格邻域 + 小位移累计至触发重建前的余量。
+    private const val SECTION_HALF = 8.0 + 1.0 + 0.0625
+
+    private fun outsideCone(
+        x: Double, y: Double, z: Double, axis: Vec3, cos: Double, sin: Double, back: Double,
+    ): Boolean {
+        // 先排除完全处于灯后的区段，也覆盖恰好在反向轴上的退化情况。
+        val axial = x * axis.x + y * axis.y + z * axis.z
+        if (axial < back) return true
+        // 取朝区段中心的径向单位向量 u，外切平面的法线 n = u cosθ - axis sinθ。
+        // 当 φ 为入射角且 φ > θ 时，sinθ sin(φ-θ) <= cosθ - cosφ。
+        // 因此 coneFactorOf 的过滤带沿法线最多越出 TERRAIN_SAMPLE_RADIUS 格。
+        val rx = x - axial * axis.x
+        val ry = y - axial * axis.y
+        val rz = z - axial * axis.z
+        val radial = sqrt(rx * rx + ry * ry + rz * rz)
+        if (radial < 1e-6) return false
+        val scale = cos / radial
+        val nx = rx * scale - axis.x * sin
+        val ny = ry * scale - axis.y * sin
+        val nz = rz * scale - axis.z * sin
+        // 区段投影半宽是半边长乘以法线分量绝对值之和。只有整盒都在平面外才舍弃。
+        val extent = SECTION_HALF * (abs(nx) + abs(ny) + abs(nz))
+        return radial * cos - axial * sin > extent + TERRAIN_SAMPLE_RADIUS
     }
 
     private fun sectionQueue(shadowed: Boolean) = if (shadowed) pendingShadowSections else pendingSections

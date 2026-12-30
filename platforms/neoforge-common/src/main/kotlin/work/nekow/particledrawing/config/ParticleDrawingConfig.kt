@@ -52,6 +52,7 @@ object ParticleDrawingConfig {
         val maxDynamicLightsPerCell: Supplier<Int>
         val dynamicLightMaxDistance: Supplier<Double>
         val showSpotlightBeams: Supplier<Boolean>
+        val spotlightEmitterRadius: Supplier<Double>
         val maxShadowedParticleLights: Supplier<Int>
         val enableDynamicLights: Supplier<Boolean>
         val lightBrightness: Supplier<Double>
@@ -79,10 +80,13 @@ object ParticleDrawingConfig {
                 .comment("Multiplier applied to the light level particle lights contribute. Lower it when many strong lights wash out the ground or blow out additive particles on bright surfaces.")
                 .defineInRange("lightBrightness", 1.0, 0.0, 2.0)
             showSpotlightBeams = builder
-                .comment("Draw a faint beam for nearby spotlights.")
+                .comment("Draw visible beams for up to 32 nearby spotlights. Shadowed spotlights can still light surfaces when this is off.")
                 .define("showSpotlightBeams", false)
+            spotlightEmitterRadius = builder
+                .comment("Spotlight emitter radius in blocks for near beams and detailed surface shadows. Zero uses a point emitter.")
+                .defineInRange("spotlightEmitterRadius", 0.20, 0.0, 1.0)
             maxShadowedParticleLights = builder
-                .comment("Number of nearby particle lights with up to 16 blocks of range that cast terrain shadows. Zero disables occlusion; raise it when several lights in a scene still bleed through blocks. Higher values cost more raycasts per frame.")
+                .comment("Number of nearby particle lights with up to 16 blocks of range that cast terrain shadows. The nearest four spotlights can also add detailed surface lighting. Zero disables terrain shadows and detailed surface lighting.")
                 .defineInRange("maxShadowedParticleLights", 0, 0, 16)
             maxDynamicLights = builder
                 .comment("The maximum number of dynamic light sources active at once (global upper bound).")

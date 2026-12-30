@@ -51,3 +51,6 @@ fun particleLayer(texture: Identifier, translucent: Boolean, additive: Boolean):
         else additiveOit.getValue(stage)
     }
 }
+
+internal val spotlightRenderType get() = net.minecraft.client.renderer.rendertype.RenderTypes.lightning()
+internal val spotlightScenePipelines: SpotlightPipelines? get() = null

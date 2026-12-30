@@ -9,15 +9,14 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import work.nekow.particledrawing.lighting.ClientLightOccluders;
 
 @Mixin(ClientLevel.class)
 public abstract class ClientLightOcclusionMixin {
-    @Inject(method = "setBlock", at = @At("RETURN"))
-    private void pd$invalidateBlockShadow(BlockPos pos, BlockState state, int flags, int depth,
-                                          CallbackInfoReturnable<Boolean> result) {
-        if (result.getReturnValueZ()) ClientLightOccluders.blockChanged((ClientLevel) (Object) this, pos);
+    // Server confirmations call Level.setBlock directly, bypassing ClientLevel.setBlock.
+    @Inject(method = "setBlocksDirty", at = @At("RETURN"))
+    private void pd$invalidateBlockShadow(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo result) {
+        ClientLightOccluders.blockChanged((ClientLevel) (Object) this, pos);
     }
 
     @Inject(method = "onChunkLoaded", at = @At("RETURN"))
