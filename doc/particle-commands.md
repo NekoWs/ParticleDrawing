@@ -338,6 +338,16 @@ pdraw particle emitter motion wave set velocity.z "0.8*velocity.z-0.03*pos.z" se
 pdraw particle emitter motion wave reset where "i < 100"
 ```
 
+让前 100 颗半透明。每两行组成一次编辑，分开执行两组就能看到透明度恢复。其余粒子可以继续直写。
+
+```mcfunction
+pdraw particle emitter edit wave with change color.a "0.5"
+pdraw particle emitter apply wave where "i < 100"
+
+pdraw particle emitter edit wave with change color.a "1"
+pdraw particle emitter apply wave where "i < 100"
+```
+
 `window 0 until 1` 只在第一刻发射。`life -1` 让粒子持续运动，结束时用 `/pdraw particle delete emitter wave` 清理。完整显示需要客户端至少还有十万个粒子空位，距离裁剪也会影响画面。旧渲染管线可先用更大的 `step` 减少采样点。参见[大批量实例绘制](known-issues.md#大批量实例绘制)。
 
 ### GPU 弹道

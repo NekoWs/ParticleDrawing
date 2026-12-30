@@ -32,6 +32,15 @@ APPEARANCE = {
 LAYOUTS = {
     1: (789, {**COMMON, "bridged": (730, 775)}),
     2: (909, {**APPEARANCE, "bridged": (865, 895)}),
+    3: (1169, {
+        **APPEARANCE,
+        "mixed": (845, 890),
+        "rejoined": (892, 930),
+        "delete_direct": (930, 970),
+        "mixed_again": (1000, 1025),
+        "delete_mixed": (1025, 1065),
+        "bridged": (1120, 1155),
+    }),
 }
 COLUMNS = "tick frame stamp bytes active direct instance_count instance_draws core_tick bridge_sync instance_pack"
 
@@ -92,7 +101,11 @@ def summarize(rows, check):
             raise ValueError(f"{name} has too few samples")
         if check:
             active = 0 if name == "empty" else 100_000
+            if name in ("delete_direct", "delete_mixed"):
+                active -= 100
             direct = 0 if name == "bridged" else active
+            if name in ("mixed", "mixed_again"):
+                direct -= 100
             submitted = 0 if name == "behind" else active
             for r in frames:
                 counts = (r.active, r.direct, r.instance_count)
@@ -111,6 +124,7 @@ def summarize(rows, check):
             "p50_ms": round(percentiles[49], 3),
             "p95_ms": round(percentiles[94], 3),
             "p99_ms": round(percentiles[98], 3),
+            "max_ms": round(max(times), 3),
             "bytes_per_frame": round(statistics.mean(r.bytes for r in frames)),
             "core_ms_per_tick": round(statistics.median(r.core_tick for r in ticks) / 1e6, 3),
             "bridge_ms_per_tick": round(statistics.median(r.bridge_sync for r in ticks) / 1e6, 3),

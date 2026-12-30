@@ -16,17 +16,23 @@ class InstanceReportTest(unittest.TestCase):
         self.data = self.folder / "instances.bin"
         (self.folder / "instances.names").write_text(COLUMNS + " spare", encoding="utf-8")
 
-    def capture(self, missing_tick=None, lost=False, version=1, wrong_route=False):
+    def capture(self, missing_tick=None, lost=False, version=1, wrong_route=False, duplicate=False):
         if version != 1:
             (self.folder / "instances.version").write_text(str(version), encoding="utf-8")
         record = struct.Struct(">12q")
         with self.data.open("wb") as output:
-            for tick in range(1, 790 if version == 1 else 910):
+            for tick in range(1, {1: 790, 2: 910, 3: 1170}[version]):
                 active = 0 if tick < 100 else 100_000
-                direct = active if tick < (710 if version == 1 else 845) else 0
+                if version == 3 and (930 <= tick < 970 or 1025 <= tick < 1065):
+                    active -= 100
+                direct = active if tick < {1: 710, 2: 845, 3: 1100}[version] else 0
+                if version == 3 and (845 <= tick < 891 or 1000 <= tick < 1025):
+                    direct -= 100
                 if wrong_route and tick == 801:
                     direct = 0
                 submitted = 0 if 450 <= tick < 480 else active
+                if duplicate and tick == 845:
+                    submitted += 100
                 if lost and tick == 756:
                     submitted = 16_384
                 if tick != missing_tick:
@@ -66,6 +72,21 @@ class InstanceReportTest(unittest.TestCase):
             list(summarize(read_rows(self.folder), True))
         self.capture(version=2, lost=True)
         with self.assertRaisesRegex(ValueError, "identity frame"):
+            list(summarize(read_rows(self.folder), True))
+
+    def test_mixed_ownership_and_deletions_have_exact_counts(self):
+        self.capture(version=3)
+        result = {row["phase"]: row for row in summarize(read_rows(self.folder), True)}
+        for phase in ("mixed", "mixed_again"):
+            self.assertEqual("99900", result[phase]["direct"])
+            self.assertEqual("100000", result[phase]["submitted"])
+        self.assertEqual("100000", result["rejoined"]["direct"])
+        for phase in ("delete_direct", "delete_mixed"):
+            for field in ("active", "direct", "submitted"):
+                self.assertEqual("99900", result[phase][field])
+        self.assertEqual("0", result["bridged"]["direct"])
+        self.capture(version=3, duplicate=True)
+        with self.assertRaisesRegex(ValueError, "mixed frame"):
             list(summarize(read_rows(self.folder), True))
 
     def test_reject_missing_ticks_and_partial_records(self):

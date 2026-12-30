@@ -479,7 +479,8 @@ internal object ParticleInstanceDraws {
                 val to = source.to
                 val colors = source.appearance
                 val start = source.previousAppearance
-                for (i in source.ids.indices) {
+                for (i in 0 until source.size) {
+                    if (!source.isDirect(i)) continue
                     val j = i * 3
                     if (lod && !ParticleRenderEffects.visible(source.ids[i], camera, to[j], to[j + 1], to[j + 2])) continue
                     val k = 4 * i

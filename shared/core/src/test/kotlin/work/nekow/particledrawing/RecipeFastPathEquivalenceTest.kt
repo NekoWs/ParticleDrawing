@@ -22,6 +22,47 @@ import kotlin.test.assertTrue
 class RecipeFastPathEquivalenceTest {
 
     @Test
+    fun selectionMatchesInterpreterAfterDeletionWithoutChangingParticleRegisters() {
+        val recipe = ParticleRecipe(
+            seeds = ParticleSampling.count(2049), rate = 2049, maxAlive = 2049, lifetime = 120,
+            variables = mapOf("offset" to 0.25),
+            birth = mapOf("pos.x" to "i * 0.125", "color.g" to "u", "velocity.z" to "1"),
+        )
+        val fast = RecipeRuntime(recipe, burst = true)
+        val reference = RecipeRuntime(recipe, burst = true, preferFast = false)
+        val both = listOf(fast, reference)
+        for (run in both) {
+            repeat(4) { run.tick() }
+            assertEquals(101, run.edit("i < 101", emptyMap(), true))
+        }
+        for (condition in listOf(
+            "i < 128 || (i >= 1023 && i <= 1025) || i == n - 1",
+            "color.g > 0.4 && pos.x < 150 && velocity.z > 0",
+            "age >= 2 && age < life && t >= 150 && dt == 1 && progress > 0 && u < 0.9",
+            "i % 5 == 0 || i == n - 1",
+        )) {
+            assertNotNull(RecipeExpressions(recipe.copy(where = condition)).selectionFilter(), condition)
+            val outputs = mapOf("color.r" to "offset + u * 0.25", "scale" to "scale + 0.5")
+            val count = reference.edit(condition, outputs, false)
+            assertTrue(count > 0, condition)
+            assertEquals(count, fast.edit(condition, outputs, false))
+            for (i in reference.particles.indices) {
+                val a = reference.particles[i]
+                val b = fast.particles[i]
+                assertEquals(a.index, b.index)
+                assertEquals(a.value("color.r"), b.value("color.r"))
+                assertEquals(a.value("scale"), b.value("scale"))
+            }
+        }
+        val before = fast.particles.map { it.regs.toList() }
+        assertEquals(0, fast.motionWhere("i < 0", mapOf("color.b" to "0.5")))
+        assertEquals(before, fast.particles.map { it.regs.toList() })
+        assertNull(RecipeExpressions(recipe.copy(where = "u < offset")).selectionFilter())
+        assertNull(RecipeExpressions(recipe.copy(where = "random() < 0.5")).selectionFilter())
+        assertNull(RecipeExpressions(recipe.copy(lets = mapOf("limit" to "n / 4"), where = "i < limit")).selectionFilter())
+    }
+
+    @Test
     fun scalarConditionsShortCircuit() {
         val recipe = ParticleRecipe(
             seeds = ParticleSampling.count(1),

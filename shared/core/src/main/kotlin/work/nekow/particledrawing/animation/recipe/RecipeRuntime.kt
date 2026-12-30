@@ -510,7 +510,8 @@ class RecipeRuntime(
             else -> "expressions"
         }
 
-    internal val motionLanes get() = if (ranges == null) 1 else RecipeMotionWorkers.lanes
+    internal val motionLanes get() =
+        if (ranges == null || particles.size < RecipeMotionWorkers.MIN_SIZE) 1 else RecipeMotionWorkers.lanes
 
     internal fun disableRanges() {
         motionOutput = null
@@ -931,10 +932,18 @@ class RecipeRuntime(
     private inline fun forSelected(selector: RecipeExpressions, action: (Particle) -> Unit) {
         val reader = RecipeInputReader(selector, world, recipe.entityQuery, recipe.probes)
         val selectionNeighbors = if (reader.readsNeighbors) ParticleNeighbors(recipe.neighborRadius).also(::snapshotNeighbors) else null
+        val filter = if (preferFast && particles.size >= 1024) selector.selectionFilter() else null
         for (particle in particles) {
             if (!particle.alive) continue
-            prepare(particle, expressions = selector, inputs = reader, neighbors = selectionNeighbors)
-            if (selector.accepts()) action(particle)
+            if (filter != null) {
+                if (!filter.accepts(particle, sampleCount, ticks * 50.0)) continue
+                // 删除和持续覆盖只需要成员身份。一次性编辑仅为命中成员准备右值输入。
+                if (selector.birth.isNotEmpty()) prepare(particle, expressions = selector, inputs = reader)
+            } else {
+                prepare(particle, expressions = selector, inputs = reader, neighbors = selectionNeighbors)
+                if (!selector.accepts()) continue
+            }
+            action(particle)
         }
     }
 
@@ -947,6 +956,11 @@ class RecipeRuntime(
             }
         }
         if (neighbors != null && !inputs.readsNeighbors && neighborOverrides == 0) neighbors = null
+        // 删除最后一个带选区运动的成员，与显式清除它的覆盖一样可恢复分片。
+        if (motionOutput != null && ranges == null && particles.size >= RecipeMotionWorkers.MIN_SIZE &&
+            removed.any { it.motionOverride != null } && particles.none { it.motionOverride != null }) {
+            enableRanges(motionOutput)
+        }
     }
 
     companion object {

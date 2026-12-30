@@ -23,7 +23,7 @@ import java.nio.file.StandardOpenOption
 /** Optional 100k client fixture. Uses the normal API and target-specific renderer, without a render injection. */
 internal object LocalInstanceBenchmark {
     private const val COUNT = 100_000
-    private const val END = 910
+    private const val END = 1170
     private val allocation = ManagementFactory.getThreadMXBean() as ThreadMXBean
     private val stages = LongArray(ParticlePerf.names.size)
     private val instances = LongArray(ParticlePerf.instanceNames.size)
@@ -50,7 +50,7 @@ internal object LocalInstanceBenchmark {
                 player.xRot = 0f
                 anchor = RecipeAnchor(Vec3(player.x, player.y + 7.0, player.z + 32.0))
                 val directory = Path.of(System.getenv("PD_CAPTURE_DIR"))
-                Files.writeString(directory.resolve("instances.version"), "2", StandardOpenOption.CREATE_NEW)
+                Files.writeString(directory.resolve("instances.version"), "3", StandardOpenOption.CREATE_NEW)
                 val fields = "tick frame stamp bytes active direct " +
                     (ParticlePerf.instanceNames + ParticlePerf.names).joinToString(" ")
                 Files.writeString(directory.resolve("instances.names"), fields, StandardOpenOption.CREATE_NEW)
@@ -78,10 +78,26 @@ internal object LocalInstanceBenchmark {
                 "color.b" to "0.5 - 0.25 * sin(time.s)",
                 "scale" to "0.25 + 0.05 * cos(time.s)",
             ))
-            835 -> source.motionWhere("i == 0", null)
+            835 -> {
+                source.motionWhere("i == 0", null)
+                source.changeWhere("i < 0", mapOf("color.a" to "0.5"))
+                check(engine.recipeInstances?.count == COUNT)
+            }
+            845 -> source.changeWhere("i < 100", mapOf("color.a" to "0.5"))
+            890 -> {
+                source.changeWhere("i < 100", mapOf("color.a" to "1"))
+                check(engine.recipeInstances?.count == COUNT - 100)
+            }
+            930 -> source.removeWhere("i < 100")
+            970 -> release(COUNT - 100)
+            980 -> start(level, moving = true)
+            1000 -> source.changeWhere("i < 100", mapOf("color.a" to "0.5"))
+            1025 -> source.removeWhere("i < 100")
+            1065 -> release(COUNT - 100)
+            1075 -> start(level, moving = true)
             // 改变整个来源的锚点，保留真实的整体移交对照。
-            845 -> source.anchor(RecipeAnchor(anchor.position.add(Vec3(0.0, 0.0, 0.5))))
-            900 -> release()
+            1100 -> source.anchor(RecipeAnchor(anchor.position.add(Vec3(0.0, 0.0, 0.5))))
+            1160 -> release()
             END -> {
                 samples.close()
                 check(engine.activeCount() == 0 && engine.recipeInstances == null)
@@ -107,8 +123,8 @@ internal object LocalInstanceBenchmark {
         ), anchor)
     }
 
-    private fun release() {
-        check(source.isActive() && engine.activeCount() == COUNT)
+    private fun release(expected: Int = COUNT) {
+        check(source.isActive() && engine.activeCount() == expected)
         source.remove()
         check(engine.activeCount() == 0)
     }

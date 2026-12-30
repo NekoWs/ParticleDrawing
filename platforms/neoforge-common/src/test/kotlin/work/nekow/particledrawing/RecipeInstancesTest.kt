@@ -111,8 +111,10 @@ class RecipeInstancesTest {
         val before = batch.from.copyOf()
         val after = batch.to.copyOf()
         runtime.tick()
-        runtime.particles.last().regs[Reg.A] = 0.25
+        runtime.particles.first().regs[Reg.A] = 0.25
+        runtime.particles.last().regs[Reg.X] = Double.NaN
         assertFalse(batch.advance(runtime))
+        assertEquals(0, batch.transferCount)
         assertContentEquals(before, batch.from)
         assertContentEquals(after, batch.to)
         runtime.edit("i == 4", emptyMap(), true)
@@ -167,12 +169,13 @@ class RecipeInstancesTest {
         val batch = instances(runtime)
         val prior = batch.appearance.copyOf()
         runtime.edit("i == 2", mapOf("color.b" to "0.625"), false)
-        runtime.particles.last().regs[Reg.A] = 0.25
+        val tail = runtime.particles.last().x
+        runtime.particles.last().regs[Reg.X] = Double.NaN
         assertFalse(batch.advance(runtime))
         assertFalse(batch.advance(runtime, tick = false))
         assertContentEquals(prior, batch.appearance)
         assertNull(batch.previousAppearance)
-        runtime.particles.last().regs[Reg.A] = 1.0
+        runtime.particles.last().regs[Reg.X] = tail
         assertTrue(batch.advance(runtime, tick = false))
         assertContentEquals(prior, batch.previousAppearance)
         assertEquals(0.625f, batch.snapshot(2).b)
@@ -452,7 +455,7 @@ class RecipeInstancesTest {
         val start = actual.previousAppearance?.copyOf()
         val before = actual.from.copyOf()
         val after = actual.to.copyOf()
-        split.update(recipe.copy(motion = motion + ("color.a" to "1 - clamp(i - (n - 2), 0, 1)")))
+        split.update(recipe.copy(motion = motion + ("pos.x" to "pos.x + clamp(i - (n - 2), 0, 1) * 1e45")))
         split.tick()
         assertFalse(actual.advance(split))
         assertContentEquals(before, actual.from)
@@ -461,5 +464,120 @@ class RecipeInstancesTest {
         assertContentEquals(start, actual.previousAppearance)
         split.disableRanges()
         assertEquals(1, split.motionLanes)
+    }
+
+    @Test
+    fun parallelTailAndDistantSlotsTransferAfterValidationAndOnlyRejoinOnceOpaque() {
+        val n = 16_401
+        val recipe = template.copy(seeds = ParticleSampling.count(n), rate = n, maxAlive = n,
+            motion = mapOf("color.r" to "0.25", "color.a" to "1 - clamp(i - (n - 2), 0, 1) * 0.5"))
+        val runtime = RecipeRuntime(recipe, true)
+        val batch = instances(runtime)
+        val active = RecipeInstanceSet()
+        active.attach(batch)
+        runtime.enableRanges(batch)
+        runtime.tick()
+        assertTrue(batch.advance(runtime))
+        assertEquals(1, batch.transferCount)
+        val last = batch.ids[n - 1]
+        batch.forEachTransfer {
+            assertEquals(n - 1, it)
+            assertEquals(0.25f, batch.snapshot(0).r)
+            active.separate(batch, it, temporary = true)
+        }
+        assertNull(active.find(last))
+        runtime.edit("i == 0 || i == 127 || i == 128 || i == 8191 || i == 8192",
+            mapOf("color.a" to "0.5"), false)
+        assertTrue(batch.advance(runtime, tick = false))
+        assertEquals(5, batch.transferCount)
+        batch.forEachTransfer { active.separate(batch, it, temporary = true) }
+        assertEquals(n - 6, active.count)
+        val ids = mutableSetOf<UUID>()
+        batch.visit(0.5f, ParticleSample()) { assertTrue(ids.add(it.id)) }
+        assertEquals(n - 6, ids.size)
+        assertFalse(last in ids)
+        assertEquals(-1, batch.ready(last, true, 10L))
+        assertEquals(-1, batch.ready(last, true, 10L))
+        assertEquals(-1, batch.ready(last, false, 11L))
+        assertEquals(-1, batch.ready(last, true, 13L))
+        assertEquals(n - 1, batch.ready(last, true, 14L))
+        active.rejoin(batch, n - 1)
+        assertSame(batch, active.find(last))
+        active.pin(batch.ids[0])
+        assertEquals(-1, batch.ready(batch.ids[0], true, 20L))
+        assertEquals(-1, batch.ready(batch.ids[0], true, 22L))
+        assertEquals(n - 5, active.count)
+        active.detach(batch)
+        assertEquals(0, active.count)
+        runtime.disableRanges()
+    }
+
+    @Test
+    fun compactMovesBothEndpointsAndOnlyDeletesSelectedIds() {
+        val runtime = RecipeRuntime(template, false)
+        val batch = instances(runtime)
+        val active = RecipeInstanceSet()
+        active.attach(batch)
+        val original = batch.ids.copyOf()
+        assertSame(batch, active.find(original.last()))
+        runtime.tick()
+        runtime.edit("i < 4", mapOf("color.a" to "0.5", "scale" to "4", "color.r" to "0.125"), false)
+        assertTrue(batch.advance(runtime))
+        batch.forEachTransfer { active.separate(batch, it, temporary = true) }
+        val start = batch.from.copyOf()
+        val end = batch.to.copyOf()
+        val prior = assertNotNull(batch.previousAppearance).copyOf()
+        val current = batch.appearance.copyOf()
+        assertEquals(5, runtime.edit("i == 0 || i == 2 || i == 4 || i == 8 || i == 18", emptyMap(), true))
+        assertTrue(active.compact(batch, runtime))
+        assertTrue(batch.advance(runtime, tick = false))
+        assertEquals(14, batch.size)
+        assertEquals(12, active.count)
+        for ((slot, p) in runtime.particles.withIndex()) {
+            val i = p.index.toInt()
+            assertSame(p, batch.members[slot])
+            assertEquals(original[i], batch.ids[slot])
+            assertEquals(if (i < 4) -1 else slot, batch.indexOf(original[i]))
+            for (k in 0..2) {
+                assertEquals(start[3 * i + k], batch.from[3 * slot + k])
+                assertEquals(end[3 * i + k], batch.to[3 * slot + k])
+            }
+            for (k in 0..3) {
+                assertEquals(prior[4 * i + k], batch.previousAppearance!![4 * slot + k])
+                assertEquals(current[4 * i + k], batch.appearance[4 * slot + k])
+            }
+        }
+        for (i in listOf(0, 2, 4, 8, 18)) assertNull(active.find(original[i]))
+        assertEquals(-1, batch.ready(original[3], true, 7))
+        assertEquals(1, batch.ready(original[3], true, 8))
+        active.rejoin(batch, 1)
+        assertEquals(13, active.count)
+        active.detach(batch)
+        assertEquals(0, active.count)
+    }
+
+    @Test
+    fun mixedBirthCanTemporarilyTransferEverySlotWithoutLosingItsOwner() {
+        val runtime = RecipeRuntime(template.copy(birth = mapOf("color.a" to "0.5 + 0.5 * clamp(i, 0, 1)")), true)
+        val batch = instances(runtime)
+        val active = RecipeInstanceSet()
+        active.attach(batch)
+        assertEquals(1, batch.transferCount)
+        batch.forEachTransfer { active.separate(batch, it, temporary = true) }
+        runtime.edit("true", mapOf("color.a" to "0.5"), false)
+        assertTrue(batch.advance(runtime, tick = false))
+        assertEquals(18, batch.transferCount)
+        batch.forEachTransfer { active.separate(batch, it, temporary = true) }
+        assertEquals(0, active.count)
+        assertSame(batch, active.batches.single())
+        runtime.edit("true", mapOf("color.a" to "1"), false)
+        runtime.tick()
+        assertTrue(batch.advance(runtime))
+        for (i in 0 until batch.size) {
+            assertEquals(-1, batch.ready(batch.ids[i], true, 6))
+            active.rejoin(batch, batch.ready(batch.ids[i], true, 7))
+        }
+        assertEquals(19, active.count)
+        assertEquals(19, batch.directCount)
     }
 }

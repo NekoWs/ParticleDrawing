@@ -79,6 +79,10 @@ internal object LocalInstanceSmoke {
                 check(direct == !ShaderCompat.legacyPipelines())
                 source.removeWhere("i == 1")
                 if (direct) {
+                    val batch = checkNotNull(engine.recipeInstances).batches.single { it.owner == source.id }
+                    check(batch.directCount == SIZE - 1 && batch.size == SIZE - 1)
+                    check(batch.indexOf(ids[2]) == 1 && batch.ids[1] == ids[2])
+                    check(checkNotNull(engine.snapshot(ids.first())).b == 0.25f)
                     // 在改色的同一刻移交，仍须从最初的颜色和尺寸插值到最后一次修改的结果。
                     val bridge = checkNotNull(engine.bridgeForKeyframes(ids.first()))
                     val sample = ParticleInstanceDraws.Sample()
@@ -86,6 +90,11 @@ internal object LocalInstanceSmoke {
                     check(sample.color0.z == 1f && sample.color1.z == 0.25f)
                     check(sample.width0 == 0.1875f * VisualMath.EDITOR_TO_MC_SCALE)
                     check(sample.width1 == 0.375f * VisualMath.EDITOR_TO_MC_SCALE)
+                    check(batch.directCount == SIZE - 2 && batch.indexOf(ids.first()) == -1)
+                    // 真正的全局变化仍要保留刚才接管的桥接。
+                    source.anchor(RecipeAnchor(origin.add(Vec3(0.0, 0.0, 0.125))))
+                    check(engine.recipeInstances?.batches?.none { it.owner == source.id } != false)
+                    check(engine.bridgeForKeyframes(ids.first()) === bridge)
                 }
                 check(!engine.containsParticle(ids[1]))
                 check(checkNotNull(engine.snapshot(ids.first())).b == 0.25f)

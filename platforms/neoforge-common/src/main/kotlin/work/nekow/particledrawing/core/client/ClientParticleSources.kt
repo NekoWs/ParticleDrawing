@@ -272,17 +272,17 @@ internal object ClientParticleSources {
     fun motionLocal(id: UUID, predicate: String, motion: Map<String, String>?) =
         setMotion(mutableLocal(id), predicate, motion)
 
-    /** 一次性编辑和持续覆盖都可写入每刻的 RGB 与等比尺寸。 */
+    /** 逐刻检查实际输出，只为需要透明混合或光照计算的成员建立桥接。 */
     private fun supportsEdit(changes: Map<String, String>) = changes.keys.all {
         when (it.substringBefore('.')) {
-            "pos", "velocity", "acceleration" -> true
-            else -> it == "color.r" || it == "color.g" || it == "color.b" || it == "scale"
+            "pos", "velocity", "acceleration", "color" -> true
+            else -> it == "scale" || it == "light" || it == "glow"
         }
     }
 
     private fun edit(entry: Entry, predicate: String, changes: Map<String, String>, delete: Boolean) {
         val apply = entry.runtime.prepareEdit(predicate, changes, delete) {
-            if (entry.instances != null && (delete || !supportsEdit(changes))) bridge(entry)
+            if (entry.instances != null && !delete && !supportsEdit(changes)) bridge(entry)
         }
         if (apply() == 0 && entry.instances != null) return
         ParticleInstanceDraws.invalidate()
@@ -414,13 +414,16 @@ internal object ClientParticleSources {
         val removals = replacement.targets.mapNotNull { id ->
             val target = sources[id] ?: return@mapNotNull null
             if (target.local != entry.local) return@mapNotNull null
-            target to target.runtime.prepareEdit(replacement.predicate, emptyMap(), remove = true) { bridge(target) }
+            target to target.runtime.prepareEdit(replacement.predicate, emptyMap(), remove = true)
         }
         if (removals.isNotEmpty()) ParticleInstanceDraws.invalidate()
         for ((target, remove) in removals) {
             if (remove() == 0) continue
-            removeDead(engine, target, keepTrails = false)
-            linkStrands(target)
+            if (target.instances != null) sync(target, emitChildren = false)
+            else {
+                removeDead(engine, target, keepTrails = false)
+                linkStrands(target)
+            }
         }
     }
 
@@ -488,8 +491,10 @@ internal object ClientParticleSources {
                 releaseInstances(engine, entry)
                 return true
             }
-            if (batch.advance(runtime, tick, ClientParticleEngine.tickSequence())) {
-                if (batch.dirty) checkNotNull(engine.recipeInstances).invalidate()
+            val active = checkNotNull(engine.recipeInstances)
+            val valid = batch.size == runtime.particles.size || active.compact(batch, runtime)
+            if (valid && batch.advance(runtime, tick, ClientParticleEngine.tickSequence())) {
+                if (batch.dirty) active.invalidate()
                 return true
             }
             restoreBridges(engine, batch)
@@ -528,46 +533,97 @@ internal object ClientParticleSources {
         restoreBridges(requireReplacementEngine(), batch)
     }
 
-    /** 原有粒子继续使用当前外观、年龄、ID 和插值端点，不重新运行出生公式。 */
+    /** 仅分配例外成员的桥接。直写槽仍记录它的运动，供恢复时使用。 */
+    private fun bindSlot(
+        engine: ClientParticleEngine, batch: RecipeInstances, i: Int, currentOutput: Boolean,
+    ): Member {
+        val p = batch.members[i]
+        val colors = batch.appearance
+        val previous = batch.previousAppearanceAt(ClientParticleEngine.tickSequence()) ?: colors
+        val k = 4 * i
+        val r = colors[k]; val g = colors[k + 1]; val b = colors[k + 2]; val scale = colors[k + 3]
+        val a = if (currentOutput) p.regs[Reg.A].toFloat() else 1f
+        val glow = !currentOutput || p.regs[Reg.GLOW] != 0.0
+        val light = if (currentOutput) p.regs[Reg.LIGHT].toInt() else 0
+        val color = Color.of(previous[k], previous[k + 1], previous[k + 2], 1f)
+        val position = batch.position(i)
+        val binding = engine.restoreRecipeParticle(batch.ids[i], batch.position(i, batch.from), color,
+            previous[k + 3], p.lifetime, p.age, batch.visual)
+        val admitted = engine.bridgeAdmissionEpoch != batch.epoch
+        binding.bridge?.let {
+            it.instanced = true
+            if (admitted) {
+                // 出生占位先写入原插值起点，避免首次同步把两端同时改为目标值。
+                priorSize[0] = previous[k + 3]
+                priorSize[1] = priorSize[0]
+                it.syncRecipeAppearance(color.r, color.g, color.b, 1f, priorSize, true)
+                checkNotNull(engine.recipeInstances).pending.add(it)
+            }
+        }
+        engine.applyRecipeFrame(binding, position.x, position.y, position.z, r, g, b, a, scale, glow, light, direct = !admitted)
+        return Member(p, binding, position.x, position.y, position.z, r, g, b, a, scale, glow, light)
+    }
+
+    private val priorSize = floatArrayOf(1f, 1f, 1f)
+
+    internal fun restoreOne(engine: ClientParticleEngine, batch: RecipeInstances, slot: Int): RenderParticle {
+        val entry = checkNotNull(sources[batch.owner])
+        val member = bindSlot(engine, batch, slot, currentOutput = false)
+        checkNotNull(engine.recipeInstances).separate(batch, slot, temporary = false)
+        entry.members.add(member)
+        ParticleInstanceDraws.invalidate()
+        return member.binding.particle
+    }
+
+    private fun transfer(engine: ClientParticleEngine, entry: Entry, batch: RecipeInstances) {
+        val active = checkNotNull(engine.recipeInstances)
+        val sequence = ClientParticleEngine.tickSequence()
+        val count = batch.directCount
+        entry.members.removeAll { member ->
+            val compatible = member.a == 1f && member.glow && member.light == 0 &&
+                member.binding.bridge?.isAlive == true
+            val i = batch.ready(member.id, compatible, sequence)
+            if (i < 0) return@removeAll false
+            engine.releaseRecipeParticle(member.binding, keepTrail = false, rejoining = true)
+            active.rejoin(batch, i)
+            true
+        }
+        if (batch.transferCount != 0) {
+            entry.members.ensureCapacity(entry.members.size + batch.transferCount)
+            batch.forEachTransfer { i ->
+                val member = bindSlot(engine, batch, i, currentOutput = true)
+                active.separate(batch, i, temporary = true)
+                entry.members.add(member)
+            }
+            ParticleInstanceDraws.invalidate()
+        } else if (batch.directCount != count) ParticleInstanceDraws.invalidate()
+    }
+
+    /** 全局约束变化时才恢复整批。已移交成员保留其原有绑定和外部操作。 */
     internal fun restoreBridges(engine: ClientParticleEngine, batch: RecipeInstances) {
         val entry = checkNotNull(sources[batch.owner])
-        check(entry.instances === batch && entry.members.isEmpty())
-        val active = checkNotNull(engine.recipeInstances)
-        active.detach(batch)
-        entry.runtime.disableRanges()
-        entry.instances = null
-        val queue = engine.bridgeAdmissionEpoch != batch.epoch
-        val colors = batch.appearance
-        val previous = batch.previousAppearanceAt(ClientParticleEngine.tickSequence())
-        val size = if (previous != null) FloatArray(3) else null
+        check(entry.instances === batch)
+        val mixed = entry.members.isNotEmpty()
         entry.members.ensureCapacity(batch.size)
-        for (i in batch.ids.indices) {
-            val p = batch.members[i]
-            if (!p.alive) continue
-            val k = i * 4
-            val r = colors[k]; val g = colors[k + 1]; val b = colors[k + 2]; val scale = colors[k + 3]
-            val color = Color.of(r, g, b, 1f)
-            val binding = engine.restoreRecipeParticle(batch.ids[i], batch.position(i, batch.from), color, scale,
-                p.lifetime, p.age, batch.visual)
-            binding.bridge?.let {
-                it.instanced = true
-                if (previous != null && size != null) {
-                    // 先把新桥接的出生占位同步到旧端点，下面的 applyRecipeFrame 再写本刻目标。
-                    size[0] = previous[k + 3]; size[1] = size[0]; size[2] = 1f
-                    it.syncRecipeAppearance(previous[k], previous[k + 1], previous[k + 2], 1f, size, true)
-                }
-                if (queue) active.pending.add(it)
+        for (i in 0 until batch.size) {
+            if (batch.isDirect(i) && batch.members[i].alive) {
+                entry.members.add(bindSlot(engine, batch, i, currentOutput = false))
             }
-            val position = batch.position(i)
-            entry.members.add(Member(p, binding, position.x, position.y, position.z, r, g, b, 1f, scale, true, 0))
-            engine.applyRecipeFrame(binding, position, color, scale, true, 0)
         }
-        if (ParticlePerf.enabled) logger.info("[PD-perf] restored={} pending={}", entry.members.size, queue)
+        if (mixed) entry.members.sortBy { it.particle.index }
+        releaseInstances(engine, entry)
+        if (ParticlePerf.enabled) logger.info("[PD-perf] restored={} pending={}", batch.directCount,
+            engine.bridgeAdmissionEpoch != batch.epoch)
     }
 
     private fun sync(e: Entry, emitChildren: Boolean = true, allowCapacityDrop: Boolean = false) {
         val engine = ClientParticleEngine.instance() ?: return
-        if (e.instanced && !allowCapacityDrop && syncInstances(engine, e, tick = emitChildren)) return
+        val direct = e.instanced && !allowCapacityDrop && syncInstances(engine, e, tick = emitChildren)
+        if (direct && e.members.isEmpty()) {
+            val batch = e.instances
+            if (batch != null && batch.transferCount != 0) transfer(engine, e, batch)
+            return
+        }
         val frame = e.runtime.frame
         val hidden = e.runtime.recipe.follow && frame == null
         val subEmit = e.runtime.recipe.subEmit
@@ -576,11 +632,12 @@ internal object ClientParticleSources {
         var birthColor: Color? = null
         val particles = e.runtime.particles
         val order = e.members
-        if (particles.size > order.size) order.ensureCapacity(particles.size)
+        if (!direct && particles.size > order.size) order.ensureCapacity(particles.size)
         var slot = 0
 
-        for (index in particles.indices) {
-            val p = particles[index]
+        val length = if (direct) order.size else particles.size
+        for (index in 0 until length) {
+            val p = if (direct) order[index].particle else particles[index]
             // 贴花未命中或子发射达到容量时，未入场的粒子不占用桥接槽。
             val member = order.getOrNull(slot)?.takeIf { it.particle === p }
             if (member != null) slot++
@@ -674,6 +731,10 @@ internal object ClientParticleSources {
             engine.applyRecipeFrame(member.binding, member.x, member.y, member.z, member.r, member.g, member.b, member.a, scale, glow, light)
         }
 
+        if (direct) {
+            e.instances?.let { transfer(engine, e, it) }
+            return
+        }
         linkStrands(e)
 
         // 优先补主发射器的成员，余下的容量再给子粒子。

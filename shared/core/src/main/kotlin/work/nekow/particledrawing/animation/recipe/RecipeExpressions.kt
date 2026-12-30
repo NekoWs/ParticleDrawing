@@ -481,6 +481,37 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         initialVariables = next
     }
 
+    /** 只筛选已有成员。复用数值条件编译器，不改写粒子自己的寄存器或随机状态。 */
+    internal fun selectionFilter(): SelectionFilter? {
+        if (lets.isNotEmpty() || externalInputs.isNotEmpty() || probeKeys.isNotEmpty()) return null
+        val condition = conditionNode(where)
+        val names = mutableSetOf<String>()
+        if (!visitFormula(condition, { true }, references = names)) return null
+        if (names.any { it !in Reg.ATTR_SLOTS && it !in SELECTION_INPUTS }) return null
+        val program = compileRegisterCode(listOf(WHERE_TEMP to condition),
+            slots.map + (WHERE_TEMP to SELECTION_RESULT), SELECTION_RESULT + 1, setOf(WHERE_TEMP)) ?: return null
+        return SelectionFilter(program)
+    }
+
+    internal class SelectionFilter(private val code: RegisterCode) {
+        private val registers = DoubleArray(SELECTION_RESULT + 1 + code.tempCount)
+        private val stack = DoubleArray(maxOf(code.stackSize, 1))
+
+        fun accepts(p: RecipeRuntime.Particle, count: Int, timeMs: Double): Boolean {
+            p.regs.copyInto(registers, Reg.X, Reg.X, Reg.LIGHT + 1)
+            registers[Reg.I] = p.index.toDouble()
+            registers[Reg.N] = count.toDouble()
+            registers[Reg.T] = timeMs
+            registers[U] = p.seed.u
+            registers[DT] = 1.0
+            registers[AGE] = p.age.toDouble()
+            registers[LIFE] = p.lifetime.toDouble()
+            registers[PROGRESS] = if (p.lifetime > 0) p.age.toDouble() / p.lifetime else 0.0
+            code.program.exec(registers, stack, null)
+            return registers[SELECTION_RESULT] != 0.0
+        }
+    }
+
     private fun buildFast(recipe: ParticleRecipe): RecipeFast? {
         val constants = (recipe.variables - recipe.emitterUpdate.keys).mapKeys { (name) -> bindingName(name) }
         val lets = lets.map { (name, runner) -> name to runner.node }
@@ -1011,6 +1042,8 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         const val AGE = Reg.VAR_START + 2
         const val LIFE = Reg.VAR_START + 3
         const val PROGRESS = Reg.VAR_START + 4
+        private const val SELECTION_RESULT = PROGRESS + 1
+        private val SELECTION_INPUTS = setOf("i", "n", "t", "u", "dt", "age", "life", "progress")
         const val DX = Reg.VAR_START + 5
         const val DY = Reg.VAR_START + 6
         const val DZ = Reg.VAR_START + 7

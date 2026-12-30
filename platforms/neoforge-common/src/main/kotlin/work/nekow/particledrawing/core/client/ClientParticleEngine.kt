@@ -47,23 +47,25 @@ class ClientParticleEngine {
     internal fun detachInstances(batch: RecipeInstances) {
         val active = checkNotNull(recipeInstances)
         active.detach(batch)
-        if (active.count == 0 && active.pending.isEmpty()) recipeInstances = null
+        if (active.batches.isEmpty() && active.pending.isEmpty()) recipeInstances = null
     }
 
     fun completeBridgeAdmission() {
         recipeInstances?.let {
             it.admitted(bridgeAdmissionEpoch)
-            if (it.count == 0) recipeInstances = null
+            if (it.batches.isEmpty()) recipeInstances = null
         }
         bridgeAdmissionEpoch++
     }
 
     /** 只读观察直接读端点。单颗写操作必须先恢复原有的控制、寿命和索引。 */
     private fun mutableParticle(id: UUID): RenderParticle? {
-        particles[id]?.let { return it }
+        particles[id]?.let {
+            recipeInstances?.pin(id)
+            return it
+        }
         val batch = recipeInstances?.find(id) ?: return null
-        ClientParticleSources.restoreBridges(this, batch)
-        return particles[id]
+        return ClientParticleSources.restoreOne(this, batch, batch.indexOf(id))
     }
 
     private val particles: MutableMap<UUID, RenderParticle> = ConcurrentHashMap()
@@ -627,7 +629,9 @@ class ClientParticleEngine {
     /**
      * 摘掉一个粒子：桥接粒子、各索引与 track 缓冲一并清掉。
      */
-    private fun removeOne(id: UUID, keepTrail: Boolean = false, elapsedTicks: ((Float) -> Float)? = null) {
+    private fun removeOne(
+        id: UUID, keepTrail: Boolean = false, elapsedTicks: ((Float) -> Float)? = null, rejoining: Boolean = false,
+    ) {
         val removed = particles.remove(id) ?: if (recipeInstances != null && mutableParticle(id) != null) {
             particles.remove(id)
         } else null
@@ -649,7 +653,7 @@ class ClientParticleEngine {
             untrackScaleEase(particle)
             particle.frameBridge = null
         }
-        ClientAnimationProgramManager.onParticleRemoved(id, local = removed?.managedData != null)
+        if (!rejoining) ClientAnimationProgramManager.onParticleRemoved(id, local = removed?.managedData != null)
         if (!keepTrail) detachedTrails.remove(id)?.remove()
         if (bridge != null) {
             if (trailParticles.isNotEmpty()) trailParticles.remove(bridge)
@@ -1008,10 +1012,10 @@ class ClientParticleEngine {
 
     internal class RecipeBinding(val particle: RenderParticle, val bridge: BridgeParticle?, val visual: ResolvedVisual)
 
-    internal fun releaseRecipeParticle(binding: RecipeBinding, keepTrail: Boolean) {
+    internal fun releaseRecipeParticle(binding: RecipeBinding, keepTrail: Boolean, rejoining: Boolean = false) {
         val particle = binding.particle
         // 引擎先于配方推进寿命。自然到期的成员已经从全部索引中移除，强制销毁仍须清理残留拖尾。
-        if (particle.tickSlot >= 0) removeOne(particle.id(), keepTrail)
+        if (particle.tickSlot >= 0) removeOne(particle.id(), keepTrail, rejoining = rejoining)
         else if (!keepTrail && binding.bridge != null && detachedTrails.remove(particle.id(), binding.bridge)) {
             binding.bridge.remove()
         }

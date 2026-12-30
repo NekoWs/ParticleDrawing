@@ -8,6 +8,7 @@ import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.perf.ParticlePerf
 import work.nekow.particledrawing.render.ParticleOutput
+import java.util.BitSet
 import java.util.UUID
 
 /**
@@ -21,9 +22,19 @@ internal class RecipeInstances private constructor(
     val visual: ResolvedVisual,
     nextId: () -> UUID,
 ) : RecipeMotionWorkers.Output {
+    // 删减只压紧前 size 个槽。粒子本身及配方 i/n 不变，已分配的数值缓冲继续复用。
     val members = runtime.particles.toTypedArray()
-    val size get() = members.size
+    var size = members.size
+        private set
     val ids = Array(size) { nextId() }
+    private var separated: BitSet? = null
+    private class Return(var slot: Int, var opaqueSince: Long = Long.MAX_VALUE)
+    private var returns: HashMap<UUID, Return>? = null
+    var directCount = size
+        private set
+    var transferCount = 0
+        private set
+    private var transferLanes = 0
     private var lookup: HashMap<UUID, Int>? = null
     private enum class State { INVALID, STILL, MOVED }
     private class Slice {
@@ -33,6 +44,10 @@ internal class RecipeInstances private constructor(
         var first = 0
         var limit = 0
         var elapsed = 0L
+        var transfers: BitSet? = null
+        fun transfer(slot: Int) {
+            (transfers ?: BitSet().also { transfers = it }).set(slot)
+        }
     }
     private val slices = Array(if (size >= RecipeMotionWorkers.MIN_SIZE) RecipeMotionWorkers.lanes else 1) { Slice() }
     val appearance = FloatArray(size * 4) // RGB, scale
@@ -53,10 +68,106 @@ internal class RecipeInstances private constructor(
 
     fun indexOf(id: UUID): Int {
         val map = lookup ?: HashMap<UUID, Int>(size * 4 / 3 + 1).also {
-            for (i in ids.indices) it[ids[i]] = i
+            for (i in 0 until size) it[ids[i]] = i
             lookup = it
         }
-        return map[id] ?: -1
+        val slot = map[id] ?: return -1
+        return if (isDirect(slot)) slot else -1
+    }
+
+    fun isDirect(slot: Int) = separated?.get(slot) != true
+
+    /** 仅在全部工作分片通过校验并发布端点后，由客户端线程执行。 */
+    fun forEachTransfer(action: (Int) -> Unit) {
+        for (lane in 0 until transferLanes) {
+            val slots = slices[lane].transfers ?: continue
+            var i = slots.nextSetBit(0)
+            while (i >= 0) {
+                action(i)
+                i = slots.nextSetBit(i + 1)
+            }
+        }
+        transferCount = 0
+    }
+
+    fun separate(slot: Int, temporary: Boolean) {
+        check(slot in 0 until size && isDirect(slot))
+        (separated ?: BitSet().also { separated = it }).set(slot)
+        if (temporary) {
+            val map = returns ?: HashMap<UUID, Return>().also { returns = it }
+            map[ids[slot]] = Return(slot)
+        }
+        directCount--
+    }
+
+    /** 外部按 UUID 接管的属性不在配方寄存器中，不能在归并时覆盖。 */
+    fun pin(id: UUID) { returns?.remove(id) }
+
+    fun ready(id: UUID, eligible: Boolean, sequence: Long): Int {
+        val state = returns?.get(id) ?: return -1
+        if (!eligible) state.opaqueSince = Long.MAX_VALUE
+        else if (state.opaqueSince < sequence) return state.slot
+        else state.opaqueSince = sequence
+        return -1
+    }
+
+    fun rejoin(slot: Int) {
+        check(!isDirect(slot) && returns?.remove(ids[slot])?.slot == slot)
+        checkNotNull(separated).clear(slot)
+        if (++directCount == size) {
+            separated = null
+            returns = null
+        }
+    }
+
+    /** 先验证幸存者仍为原序列的子序列，再一起搬移身份、掩码和两端插值。 */
+    fun compact(runtime: RecipeRuntime): Boolean {
+        val current = runtime.particles
+        if (current.isEmpty() || current.size >= size) return false
+        var count = 0
+        for (i in 0 until size) if (members[i].alive) {
+            if (current.getOrNull(count++) !== members[i]) return false
+        }
+        if (count != current.size) return false
+        val mask = separated
+        var target = 0
+        var i = 0
+        while (i < size) {
+            if (!members[i].alive) {
+                if (isDirect(i)) directCount-- else returns?.remove(ids[i])
+                i++
+                continue
+            }
+            val start = i
+            while (i < size && members[i].alive) i++
+            if (target != start) {
+                // 连续删除后，整段幸存者只搬一次。掩码按原下标读取，向前写不会覆盖未读项。
+                if (mask != null) for (j in start until i) {
+                    val slot = target + j - start
+                    mask.set(slot, mask[j])
+                    if (mask[j]) returns?.get(ids[j])?.slot = slot
+                }
+                ids.copyInto(ids, target, start, i)
+                members.copyInto(members, target, start, i)
+                from.copyInto(from, target * 3, start * 3, i * 3)
+                to.copyInto(to, target * 3, start * 3, i * 3)
+                appearance.copyInto(appearance, target * 4, start * 4, i * 4)
+                previousAppearance?.let { it.copyInto(it, target * 4, start * 4, i * 4) }
+            }
+            target += i - start
+        }
+        // 释放尾部已死对象，保留容量供下次压紧。
+        members.fill(members[0], target, size)
+        ids.fill(ids[0], target, size)
+        mask?.clear(target, size)
+        size = target
+        if (directCount == size) {
+            separated = null
+            returns = null
+        }
+        lookup = null
+        slices[0].tick = Long.MIN_VALUE
+        return true
     }
 
     fun position(i: Int, coords: DoubleArray = to): Vec3 {
@@ -75,7 +186,8 @@ internal class RecipeInstances private constructor(
         val start = from
         val end = to
         val prior = previousAppearance
-        for (i in ids.indices) {
+        for (i in 0 until size) {
+            if (!isDirect(i)) continue
             val j = i * 3
             sample.id = ids[i]
             sample.x = start[j] + (end[j] - start[j]) * f
@@ -94,7 +206,7 @@ internal class RecipeInstances private constructor(
     }
 
     fun advance(runtime: RecipeRuntime, tick: Boolean = true, sequence: Long = runtime.ticks): Boolean {
-        if (runtime.particles.size != size || runtime.removedParticles.isNotEmpty()) return false
+        if (runtime.particles.size != size) return false
         return readFrame(runtime, birth = false, tick = tick, sequence = sequence)
     }
 
@@ -118,11 +230,14 @@ internal class RecipeInstances private constructor(
         var staging: FloatArray? = null
         slice.first = 0
         slice.limit = 0
+        slice.transfers?.clear()
         for (i in begin until end) {
             val p = members[i]
             if (runtime.particles[i] !== p || !p.alive) return State.INVALID
             val r = p.regs
-            if (r[Reg.GLOW] == 0.0 || r[Reg.A].toFloat() != 1f || r[Reg.LIGHT].toInt() != 0) return State.INVALID
+            if ((r[Reg.GLOW] == 0.0 || r[Reg.A].toFloat() != 1f || r[Reg.LIGHT].toInt() != 0) && isDirect(i)) {
+                slice.transfer(i)
+            }
             val k = 4 * i
             if (birth) {
                 writeAppearance(appearance, k, r)
@@ -180,6 +295,10 @@ internal class RecipeInstances private constructor(
             state == State.MOVED
         }
         slices[0].tick = Long.MIN_VALUE
+        transferLanes = if (parallel) lanes else 1
+        transferCount = 0
+        for (i in 0 until transferLanes) transferCount += slices[i].transfers?.cardinality() ?: 0
+        if (birth && transferCount == size) return false
         val lastPosition = positionTick != Long.MIN_VALUE && positionTick != sequence
         val lastAppearance = appearanceTick != Long.MIN_VALUE && appearanceTick != sequence
         dirty = birth || changed || lastPosition || lastAppearance
@@ -239,14 +358,38 @@ internal class RecipeInstanceSet {
 
     fun attach(batch: RecipeInstances) {
         batches.add(batch)
-        count += batch.size
+        count += batch.directCount
     }
 
     fun detach(batch: RecipeInstances) {
         check(batches.remove(batch))
-        count -= batch.size
+        count -= batch.directCount
         if (count == 0) ParticleInstanceDraws.releaseDirect(this)
         invalidate()
+    }
+
+    fun compact(batch: RecipeInstances, runtime: RecipeRuntime): Boolean {
+        val before = batch.directCount
+        if (!batch.compact(runtime)) return false
+        count += batch.directCount - before
+        invalidate()
+        return true
+    }
+
+    fun separate(batch: RecipeInstances, slot: Int, temporary: Boolean) {
+        batch.separate(slot, temporary)
+        count--
+        invalidate()
+    }
+
+    fun rejoin(batch: RecipeInstances, slot: Int) {
+        batch.rejoin(slot)
+        count++
+        invalidate()
+    }
+
+    fun pin(id: UUID) {
+        for (i in batches.indices) batches[i].pin(id)
     }
 
     fun invalidate() { revision++ }
