@@ -481,6 +481,31 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         initialVariables = next
     }
 
+    /** 完整网格中 i 与槽位相同。只缩小扫描范围，边界处仍用原条件检查，保留小数和越界语义。 */
+    internal fun selectionRange(count: Int): IntRange {
+        val all = 0 until count
+        val eq = conditionNode(where) as? BinaryNode ?: return all
+        val value = when {
+            (eq.left as? VarNode)?.name == "i" -> eq.right
+            eq.op == "==" && (eq.right as? VarNode)?.name == "i" -> eq.left
+            else -> return all
+        }
+        val bound = when (value) {
+            is NumNode -> value.value
+            is BinaryNode -> {
+                if (value.op != "-" || (value.left as? VarNode)?.name != "n") return all
+                count - ((value.right as? NumNode)?.value ?: return all)
+            }
+            else -> return all
+        }.toInt().coerceIn(all)
+        return when (eq.op) {
+            "==" -> bound..bound
+            "<", "<=" -> 0..bound
+            ">", ">=" -> bound until count
+            else -> all
+        }
+    }
+
     /** 只筛选已有成员。复用数值条件编译器，不改写粒子自己的寄存器或随机状态。 */
     internal fun selectionFilter(): SelectionFilter? {
         if (lets.isNotEmpty() || externalInputs.isNotEmpty() || probeKeys.isNotEmpty()) return null

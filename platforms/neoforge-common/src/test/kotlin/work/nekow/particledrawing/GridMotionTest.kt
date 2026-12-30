@@ -43,6 +43,10 @@ class GridMotionTest {
             if (RecipeMotionWorkers.lanes > 1) assertEquals("grid", runtime.motionBackend)
         }
 
+        fun checkIndependent(n: Int) {
+            if (RecipeMotionWorkers.lanes > 1) assertEquals(n, runtime.gridMotion?.independentCount)
+        }
+
         fun sync(tick: Boolean = true) = assertTrue(batch.advance(runtime, tick))
         fun step() {
             runtime.tick()
@@ -84,15 +88,171 @@ class GridMotionTest {
             run.compare(old)
         }
         val impulse = RecipeSegmentImpulse(Vec3(20.0, 10.0, -4.0), Vec3(20.0, 10.0, 4.0), 1.25, 0.5, 1.0, 0.1, 0.3)
-        for (r in listOf(run, old)) impulse.apply(r.runtime.particles)
-        run.compareParticles(old)
-        assertEquals("compiled", run.runtime.motionBackend)
+        run.runtime.applyImpulse(impulse)
+        impulse.apply(old.runtime.particles)
+        run.checkShared()
         repeat(3) {
             run.step()
             old.step()
             run.compare(old)
         }
         run.compareParticles(old)
+    }
+
+    @Test fun hitsOnSharedAxesAtBirthAndRepeatedEditsNeverSpreadToUnselectedParticles() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        fun hit(x: Double, y: Double) {
+            val impulse = RecipeSegmentImpulse(Vec3(x, y, -10.0), Vec3(x, y, 10.0), 0.4, 0.05, 0.35, 0.07, 0.25)
+            run.runtime.applyImpulse(impulse)
+            impulse.apply(old.runtime.particles)
+        }
+        fun step() {
+            run.step()
+            old.step()
+            run.compare(old)
+            run.checkShared()
+        }
+        hit(0.0, 0.0)
+        hit(0.0, 5.0)
+        hit(18.0, 0.0)
+        hit(0.0, 0.0)
+        run.checkIndependent(3)
+        repeat(5) { step() }
+        for (r in listOf(run, old)) {
+            assertEquals(1, r.runtime.edit("i == n - 1", mapOf(
+                "pos.x" to "-7", "pos.y" to "2", "velocity.x" to "velocity.z + age", "color.g" to "0.5",
+            ), false))
+            r.sync(tick = false)
+            assertEquals(1, r.runtime.edit("0 == i", mapOf(
+                "pos.z" to "pos.z + 0.3", "acceleration.y" to "0.03", "scale" to "2",
+            ), false))
+            r.sync(tick = false)
+        }
+        run.compare(old)
+        run.checkIndependent(4)
+        hit(-7.0, 2.0)
+        hit(-7.0, 2.0)
+        hit(128.0, 130.0)
+        run.checkIndependent(4)
+        for (r in listOf(run, old)) assertTrue(r.runtime.rebindVariables(mapOf("east" to 0.25)))
+        repeat(7) { step() }
+        run.compareParticles(old)
+    }
+
+    @Test fun changingSelectionAndDeferredCommitReadCurrentStateWithoutDisturbingTheBatch() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        for (r in listOf(run, old)) {
+            repeat(4) { r.step() }
+            val change = r.runtime.prepareEdit("pos.z > 0 && pos.x == 18 && age == 4",
+                mapOf("velocity.y" to "pos.z + age", "scale" to "1 + pos.z"), false)
+            if (r === run) r.checkIndependent(0)
+            assertTrue(change() in 1..128)
+            r.sync(tick = false)
+            assertEquals(0, r.runtime.edit("i == 52.3", mapOf("velocity.z" to "1"), false))
+            assertEquals(0, r.runtime.edit("i == n", emptyMap(), true))
+            repeat(4) { r.step() }
+        }
+        run.checkShared()
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun overlappingAndReversedSegmentsMatchAllThreePlanesIncludingBoundaryCases() {
+        val planes = listOf(Vec3(128.0, 130.0, 0.0), Vec3(128.0, 0.0, 130.0), Vec3(0.0, 128.0, 130.0))
+        val random = kotlin.random.Random(8273)
+        for ((flat, max) in planes.withIndex()) {
+            val axis = if (flat == 0) "y" else "z"
+            val recipe = spec.copy(
+                seeds = ParticleSampling.gridSequence(Vec3.ZERO, max, 1.0),
+                motion = spec.motion + ("velocity.z" to "velocity.z * 0.8 + 0.03 * (sin(time.s + seed.pos.$axis) - pos.z)"),
+            )
+            val run = Run(recipe)
+            val old = Run(recipe, expose = true)
+            fun point(a: Double, b: Double, c: Double) = when (flat) {
+                0 -> Vec3(a, b, c)
+                1 -> Vec3(a, c, b)
+                else -> Vec3(c, a, b)
+            }
+            fun hit(start: Vec3, end: Vec3, radius: Double) {
+                val impulse = RecipeSegmentImpulse(start, end, radius, 0.15, 0.6, 0.12, 0.27)
+                run.runtime.applyImpulse(impulse)
+                impulse.apply(old.runtime.particles)
+            }
+            val origin = point(7.0, 7.0, 0.0)
+            hit(origin, origin, 1.0)
+            hit(point(7.0, 7.0, -1.0), origin, 1.0)
+            run.checkIndependent(0)
+            hit(origin, point(7.0, 7.0, -1.0), 1.0)
+            run.checkIndependent(1)
+            repeat(18) {
+                val a = random.nextDouble(-1.0, 130.0)
+                val b = random.nextDouble(-1.0, 131.0)
+                val start = point(a, b, -5.0)
+                val end = point(a + 4.0, b - 2.5, 5.0)
+                hit(start, end, 2.5)
+                hit(end, start, 1.5)
+                run.step()
+                old.step()
+                run.compare(old)
+                run.checkShared()
+            }
+            run.compareParticles(old)
+        }
+    }
+
+    @Test fun contiguousSelectionKeepsSharingAndDenseSelectionRestoresEveryParticle() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        for (r in listOf(run, old)) {
+            r.step()
+            assertEquals(1000, r.runtime.edit("i < 999.5", mapOf("velocity.z" to "velocity.z + 0.1"), false))
+            assertEquals(2, r.runtime.edit("i >= n - 2", mapOf("pos.x" to "pos.x + 0.25"), false))
+            r.sync(tick = false)
+            repeat(3) { r.step() }
+        }
+        run.checkIndependent(1002)
+        run.compare(old)
+        val hit = RecipeSegmentImpulse(Vec3(64.0,65.0,-5.0), Vec3(64.0,65.0,5.0), 120.0, 0.5, 0.5, 0.15, 0.05)
+        run.runtime.applyImpulse(hit)
+        hit.apply(old.runtime.particles)
+        assertNull(run.runtime.gridMotion)
+        run.step()
+        old.step()
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun fullRowWithPotentialZeroDivisorAndDeletionBelowWorkerThresholdRestoreIndividualMotion() {
+        val divide = spec.copy(
+            variables = mapOf("east" to 1.0),
+            motion = spec.motion + ("velocity.z" to "velocity.z * 0.8 + 0.3 / (pos.y + east)"),
+        )
+        for (remove in listOf(true, false)) {
+            val run = Run(divide)
+            val old = Run(divide, expose = true)
+            for (r in listOf(run, old)) {
+                r.step()
+                assertEquals(1, r.runtime.edit("i == 1024", mapOf("velocity.y" to "3"), false))
+                r.step()
+                if (r === run) r.checkIndependent(1)
+                if (remove) {
+                    assertEquals(600, r.runtime.edit("i < 600", emptyMap(), true))
+                    assertTrue(r.batch.compact(r.runtime))
+                    assertTrue(r.batch.size < RecipeMotionWorkers.MIN_SIZE)
+                } else {
+                    // 全部原 y=0 的成员均已移动，不能继续用旧的 y=0 副本求值。
+                    assertEquals(129, r.runtime.edit("i < 129", mapOf("pos.y" to "1", "velocity.z" to "3"), false))
+                    assertTrue(r.runtime.rebindVariables(mapOf("east" to 0.0)))
+                }
+                assertNull(r.runtime.gridMotion)
+                r.sync(tick = false)
+                repeat(3) { r.step() }
+            }
+            run.compare(old)
+            run.compareParticles(old)
+        }
     }
 
     @Test fun sameTickEditTransferAndCompactionKeepIdentityAndInterpolation() {

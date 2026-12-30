@@ -170,7 +170,7 @@ internal object ClientParticleSources {
         for (id in payload.targets) {
             val entry = sources[id] ?: continue
             if (entry.local) continue
-            if (entry.attemptedFirstTick) payload.impulse.apply(entry.runtime.particles)
+            if (entry.attemptedFirstTick) entry.runtime.applyImpulse(payload.impulse)
             else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it })
                 .add(payload.impulse)
         }
@@ -322,7 +322,7 @@ internal object ClientParticleSources {
     fun impulseLocal(targets: List<UUID>, impulse: RecipeSegmentImpulse) {
         val entries = targets.distinct().map(::mutableLocal)
         for (entry in entries) {
-            if (entry.attemptedFirstTick) impulse.apply(entry.runtime.particles)
+            if (entry.attemptedFirstTick) entry.runtime.applyImpulse(impulse)
             else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it }).add(impulse)
         }
     }
@@ -396,7 +396,6 @@ internal object ClientParticleSources {
                         ClientParticleWorld.forOrigin(e.local).withWorldQueries { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
                     } else e.runtime.tickInFrame(anchor, orbitOut = orbitOut)
                 }
-                impulses?.forEach { it.apply(e.runtime.particles) }
                 if (e.runtime.curveLimited && !e.warnedCurveLimit) {
                     logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
                     e.warnedCurveLimit = true
@@ -406,6 +405,8 @@ internal object ClientParticleSources {
                     localizedError(translation("error.command.v2.replace_births"))
                 }
                 ParticlePerf.measure(ParticlePerf.BRIDGE_SYNC) { sync(e) }
+                // 首刻冲击只改速度，先按出生位置建立实例批，再在下一次积分前施加。
+                impulses?.forEach { e.runtime.applyImpulse(it) }
                 if (replacement != null) {
                     val engine = requireReplacementEngine()
                     if (spawnEpoch == null) replacement.spawnEpoch = engine.bridgeAdmissionEpoch
