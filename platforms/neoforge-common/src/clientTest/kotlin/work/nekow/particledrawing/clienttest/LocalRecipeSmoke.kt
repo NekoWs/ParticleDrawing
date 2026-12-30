@@ -13,6 +13,7 @@ import work.nekow.particledrawing.api.ForceFieldKind
 import work.nekow.particledrawing.api.ParticleForceField
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
+import work.nekow.particledrawing.api.ParticleSampling
 import work.nekow.particledrawing.api.ParticleSeed
 import work.nekow.particledrawing.api.ParticleVisual
 import work.nekow.particledrawing.api.RecipeAnchor
@@ -94,7 +95,17 @@ internal object LocalRecipeSmoke {
                 instanced.remove()
                 check(bindingName !in ClientEntityParticleEffects.names(player))
                 check(fieldId !in ClientForceFields.ids(level))
+
+                // 跨过最大实例批次，余下 129 条同时覆盖一个整页和一个不满的小页。
+                val count = 8_192 + 129
+                gpu = ClientSources.burstGpu(level, ParticleRecipe(
+                    ParticleSampling.countSequence(count), rate = count, maxAlive = count, lifetime = 7,
+                    birth = mapOf("pos.x" to "8 * u", "scale" to "0.125"),
+                    visual = ParticleVisual().glowing(true).additive(true),
+                ), anchor)
             }
+            55 -> check(gpu.isActive() && !gpu.isContinuouslyEmitting())
+            60 -> check(!gpu.isActive())
         }
         LocalInstanceSmoke.tick(level, age, anchor)
     }

@@ -24,6 +24,7 @@ internal object ClientGpuParticles {
         val blocks: List<ParticleInstanceDraws.Block>, val count: Int, val throughBlocks: Boolean, val local: Boolean,
     ) {
         var tick = -1L
+        var pages: ParticleInstanceDraws.CpuPages? = null
     }
 
     private val bursts = linkedMapOf<UUID, Burst>()
@@ -88,6 +89,7 @@ internal object ClientGpuParticles {
     private fun release(burst: Burst) {
         reserved -= burst.count
         if (burst.local) localBursts--
+        burst.pages?.close()
         for (block in burst.blocks) block.close()
     }
 
@@ -97,9 +99,18 @@ internal object ClientGpuParticles {
 
     fun hasDraws() = bursts.isNotEmpty()
 
-    fun forEach(camera: Vec3, draw: (Identifier, List<ParticleInstanceDraws.Block>, ParticleInstanceDraws.Frame, Boolean) -> Unit) {
+    fun forEach(
+        camera: Vec3, uniformCapacity: Int,
+        draw: (Identifier, List<ParticleInstanceDraws.Block>, ParticleInstanceDraws.Frame, Boolean) -> Unit,
+    ) {
         for (burst in bursts.values) {
             if (burst.tick < 0) continue
+            // 每轮 GPU 弹道有独立的常驻缓冲。半批以下保留小页，避免短发射器各自占满一大块。
+            if (uniformCapacity > ParticleInstanceDraws.CAPACITY && burst.count > uniformCapacity / 2 &&
+                burst.pages == null
+            ) {
+                burst.pages = ParticleInstanceDraws.CpuPages(seeds = true).also { pages -> burst.blocks.forEach(pages::add) }
+            }
             draw(burst.texture, burst.blocks, ParticleInstanceDraws.Frame(burst.origin.subtract(camera),
                 burst.tick.toFloat(), burst.lifetime.toFloat(), burst.lastBirth.toFloat(), partialTick), burst.throughBlocks)
         }

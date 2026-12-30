@@ -57,6 +57,7 @@ internal object GlParticlePasses {
     fun render(world: GlParticleFrame, weighted: List<GlParticleBatch>, scene: List<GlParticleBatch>) {
         try {
             if (reload) {
+                instances?.resetShader()
                 programs.values.forEach(GlParticleProgram::close)
                 programs.clear()
                 bloom.reloadShader()
@@ -108,7 +109,7 @@ internal object GlParticlePasses {
                     program.bindBlock("PDInstances", 0)
                     program.bindBlock("PDFrame", 1)
                     program.applyFrame(frame)
-                    renderer.render(frame)
+                    renderer.render(frame, program)
                 }
                 glDepthMask(false)
                 if (weighted.isNotEmpty()) renderWeighted(frame, current, weighted)

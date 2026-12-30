@@ -7,7 +7,7 @@ import org.lwjgl.system.MemoryStack
 
 internal class GlParticleProgram(name: String, vertex: String, fragment: String, attributes: List<String>) : AutoCloseable {
     private val uniforms = hashMapOf<String, Int>()
-    private val id: Int
+    val id: Int
 
     init {
         val vert = compile("$name vertex", GL_VERTEX_SHADER, vertex)

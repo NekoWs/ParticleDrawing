@@ -9,20 +9,14 @@ import org.lwjgl.system.MemoryUtil
 
 internal class GlParticleInstances : AutoCloseable {
     private data class Geometry(val vao: Int, val buffer: Int)
-    private data class Arena(val buffer: Int, var revision: Long = Long.MIN_VALUE)
-
+    private val buffers = GlInstanceBuffers()
     private val frameBuffer = glGenBuffers()
-    private val resident = hashMapOf<ParticleInstanceDraws.Block, Int>()
-    private val used = hashSetOf<ParticleInstanceDraws.Block>()
-    private val arenas = hashMapOf<ParticleInstanceDraws.CpuPages, Arena>()
-    private val usedArenas = hashSetOf<ParticleInstanceDraws.CpuPages>()
     private val geometry = hashMapOf<ParticleModelRenderer.Model?, Geometry>()
     private val usedGeometry = hashSetOf<ParticleModelRenderer.Model?>()
 
-    fun render(frame: GlParticleFrame) {
-        val alignment = glGetInteger(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT)
-        val blockSize = ParticleInstanceDraws.BLOCK_BYTES
-        val stride = (blockSize + alignment - 1) / alignment * alignment
+    fun resetShader() = buffers.resetShader()
+
+    fun render(frame: GlParticleFrame, program: GlParticleProgram) {
         glBindBufferBase(GL_UNIFORM_BUFFER, 1, frameBuffer)
         val textures = Minecraft.getInstance().textureManager
 
@@ -32,7 +26,7 @@ internal class GlParticleInstances : AutoCloseable {
             var previousBlend: ParticleInstanceDraws.Blend? = null
             var throughBlocks = false
             var previousFrame: ParticleInstanceDraws.Frame? = null
-            ParticleInstanceDraws.forEach(frame.camera, frame.view, frame.frustum) { material, block, state, order, count ->
+            buffers.render(program, program.id, frame.camera, frame.view, frame.frustum) { material, block, state, order, count ->
                 if (throughBlocks != material.throughBlocks) {
                     throughBlocks = material.throughBlocks
                     if (throughBlocks) glDisable(GL_DEPTH_TEST) else glEnable(GL_DEPTH_TEST)
@@ -54,7 +48,7 @@ internal class GlParticleInstances : AutoCloseable {
                     glBufferData(GL_UNIFORM_BUFFER, uniforms, GL_STREAM_DRAW)
                     previousFrame = state.takeIf { order == null }
                 }
-                bindBlock(block, stride, blockSize)
+                buffers.bind(block, count)
                 val model = material.model
                 usedGeometry += model
                 glBindVertexArray(geometry.getOrPut(model) { createGeometry(model) }.vao)
@@ -67,41 +61,11 @@ internal class GlParticleInstances : AutoCloseable {
     }
 
     fun endFrame() {
-        resident.entries.removeIf { (block, buffer) ->
-            if (block in used) false else { glDeleteBuffers(buffer); true }
-        }
-        used.clear()
-        arenas.entries.removeIf { (pages, arena) ->
-            if (pages in usedArenas) false else { glDeleteBuffers(arena.buffer); true }
-        }
-        usedArenas.clear()
+        buffers.endFrame()
         geometry.entries.removeIf { (model, value) ->
             if (model in usedGeometry) false else { release(value); true }
         }
         usedGeometry.clear()
-    }
-
-    private fun bindBlock(block: ParticleInstanceDraws.Block, stride: Int, blockSize: Int) {
-        val pages = block.pageSet
-        if (pages == null) {
-            used += block
-            val buffer = resident.getOrPut(block) {
-                glGenBuffers().also {
-                    glBindBuffer(GL_UNIFORM_BUFFER, it)
-                    glBufferData(GL_UNIFORM_BUFFER, block.bytes(), GL_STATIC_DRAW)
-                }
-            }
-            glBindBufferBase(GL_UNIFORM_BUFFER, 0, buffer)
-        } else {
-            usedArenas += pages
-            val arena = arenas.getOrPut(pages) { Arena(glGenBuffers()) }
-            if (arena.revision != pages.revision) {
-                glBindBuffer(GL_UNIFORM_BUFFER, arena.buffer)
-                glBufferData(GL_UNIFORM_BUFFER, pages.bytes(stride), GL_STREAM_DRAW)
-                arena.revision = pages.revision
-            }
-            glBindBufferRange(GL_UNIFORM_BUFFER, 0, arena.buffer, block.pageIndex.toLong() * stride, blockSize.toLong())
-        }
     }
 
     private fun createGeometry(model: ParticleModelRenderer.Model?): Geometry {
@@ -129,8 +93,7 @@ internal class GlParticleInstances : AutoCloseable {
     }
 
     override fun close() {
-        resident.values.forEach { glDeleteBuffers(it) }
-        arenas.values.forEach { glDeleteBuffers(it.buffer) }
+        buffers.close()
         geometry.values.forEach(::release)
         glDeleteBuffers(frameBuffer)
     }

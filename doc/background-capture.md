@@ -129,6 +129,7 @@ for ($i = 0; $i -lt 500; $i++) {
 在开发客户端设置 `PD_CAPTURE_DIR` 为新的空目录，启动前同时设置 `PD_CAPTURE_TIMING=1`、`PD_CAPTURE_STAGES=1`。在该目录创建 `capture.start` 开始采样，创建 `capture.stop` 结束。等 `frames.meta` 写完，确认 `format=timing`，再读取 `stages.names` 和 `stages.bin`。每帧按字段名顺序存放大端 64 位整数。计时字段的单位是纳秒，`allocated` 记录渲染线程的分配字节数。
 
 - `instance_draws` 统计实际发出的实例绘制调用，`instance_texel_draws` 是其中使用纹理缓冲区的调用次数。`instance_count` 累加这些调用提交的实例数。多次绘制同一实例会重复计数，裁剪、容量限制和延迟入场都会影响它与存活数的对应关系。
+- 在 1.20.x 和 1.21.x 上，查看客户端日志里的 `[PD-UBO]`。其中 `limit` 是单个统一缓冲块的字节上限，`capacity` 是当前程序选定的每批最大颗数。仅有小批次时可能没有选择大批次的记录。十万颗同材质、连续且全可见的实例，在 128、512、8192 三档分别需要 782、196、13 次提交。
 - `core_tick`、`bridge_sync` 分别记录配方模拟和客户端表现同步的 CPU 侧耗时。一帧可能推进多个游戏刻，按相邻行的 `game_tick` 差值判断是否发生追赶。
 - `instance_pack`、`staging_copy`、`buffer_upload`、`draw_submit` 分别计装页、临时复制、上传和提交的 CPU 侧耗时。后端没有相应阶段或复用缓存时可为零。GPU 执行时间需另测。
 

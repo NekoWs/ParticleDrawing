@@ -222,7 +222,7 @@ internal object ParticleInstanceDraws {
     }
 
     /** 同一批 CPU 页合并上传，按设备要求的对齐量绑定单页。 */
-    class CpuPages : AutoCloseable {
+    class CpuPages(val seeds: Boolean = false) : AutoCloseable {
         private val blocks = arrayListOf<Block>()
         private var staging: ByteBuffer? = null
         var revision = 0L
@@ -251,9 +251,13 @@ internal object ParticleInstanceDraws {
             revision++
         }
 
-        override fun close() {
+        fun releaseStaging() {
             staging?.let { MemoryUtil.memFree(it) }
             staging = null
+        }
+
+        override fun close() {
+            releaseStaging()
             reset()
         }
     }
@@ -378,6 +382,14 @@ internal object ParticleInstanceDraws {
         val data = CpuPages()
         val transparent = TransparentBatch()
         var appearanceChanged = false
+
+        // 材质和空间分区可能交错出生。按原有绘制组依次排入上传缓冲，保持组内顺序和页级裁剪。
+        fun indexUniformPages() {
+            for (group in groups.values) {
+                val pages = group.pages
+                for (i in pages.indices) data.add(pages[i].block)
+            }
+        }
     }
 
     private val fixed = Batches()
@@ -416,7 +428,7 @@ internal object ParticleInstanceDraws {
     fun hasDraws() = fixed.offered.isNotEmpty() || sampled.offered.isNotEmpty() || ClientGpuParticles.hasDraws() ||
         ClientParticleEngine.instance()?.recipeInstances != null
 
-    private fun pack(batch: Batches, partialTick: Float) {
+    private fun pack(batch: Batches, partialTick: Float, groupPages: Boolean) {
         if (!batch.cache.needsPacking(ClientParticleEngine.tickSequence(), TextureCache.version(),
                 batch.offered, batch.appearanceChanged)) return
         recyclePages(batch)
@@ -459,7 +471,7 @@ internal object ParticleInstanceDraws {
                 val pool = if (capacity == CAPACITY) available else availableLarge
                 Page(group, pool.removeFirstOrNull() ?: Block(capacity)).also {
                     group.pages.add(it)
-                    if (!it.block.texels) batch.data.add(it.block)
+                    if (!groupPages && !it.block.texels) batch.data.add(it.block)
                 }
             }
             val block = page.block
@@ -468,6 +480,7 @@ internal object ParticleInstanceDraws {
             if (strand) block.appendStrand(sample, bridge, page.group.origin) else block.append(sample, page.group.origin)
         }
         sample.lights.end()
+        if (groupPages) batch.indexUniformPages()
         if (batch.transparent.size != 0) invalidateTransparent()
     }
 
@@ -481,7 +494,7 @@ internal object ParticleInstanceDraws {
         private var cameraDependent = false
         private var pageSize = 0
 
-        fun pack(camera: Vec3, epoch: Long, frustum: Frustum?) {
+        fun pack(camera: Vec3, epoch: Long, frustum: Frustum?, groupPages: Boolean) {
             val lod = ParticleDrawingConfig.CLIENT.particleLodDistance.get() > 0.0
             val capacity = unorderedCapacity
             if (!lod && !cameraDependent && revision == owner.revision && textureVersion == TextureCache.version() &&
@@ -536,7 +549,7 @@ internal object ParticleInstanceDraws {
                     val tail = group.pages.lastOrNull()?.block
                     val block = if (tail != null && tail.count < tail.capacity) tail else {
                         val fresh = pool.removeFirstOrNull() ?: Block(capacity)
-                        if (!fresh.texels) batch.data.add(fresh)
+                        if (!groupPages && !fresh.texels) batch.data.add(fresh)
                         group.pages.add(Page(group, fresh))
                         fresh
                     }
@@ -555,6 +568,7 @@ internal object ParticleInstanceDraws {
                     block.append(point, group.origin)
                 }
             }
+            if (groupPages) batch.indexUniformPages()
             revision = owner.revision
             textureVersion = TextureCache.version()
         }
@@ -581,7 +595,7 @@ internal object ParticleInstanceDraws {
         while (availableLarge.size > 1) availableLarge.removeLast().close()
     }
 
-    private fun packDirect(camera: Vec3, frustum: Frustum?): DirectPages? {
+    private fun packDirect(camera: Vec3, frustum: Frustum?, groupPages: Boolean): DirectPages? {
         val engine = ClientParticleEngine.instance()
         val active = engine?.recipeInstances
         if (direct?.owner !== active) {
@@ -599,7 +613,7 @@ internal object ParticleInstanceDraws {
         }
         if (active.count == 0) return null
         val pages = direct ?: DirectPages(active).also { direct = it }
-        pages.pack(camera, engine.bridgeAdmissionEpoch, frustum)
+        pages.pack(camera, engine.bridgeAdmissionEpoch, frustum, groupPages)
         return pages
     }
 
@@ -620,13 +634,17 @@ internal object ParticleInstanceDraws {
         return if (high != 0) high else batchA.leastSignificantBits(indexA).compareTo(batchB.leastSignificantBits(indexB))
     }
 
-    fun forEach(camera: Vec3, matrix: Matrix4fc, frustum: Frustum? = null, draw: DrawConsumer) {
+    fun forEach(
+        camera: Vec3, matrix: Matrix4fc, frustum: Frustum? = null,
+        uniformCapacity: Int = CAPACITY, draw: DrawConsumer,
+    ) {
         val partialTick = ClientGpuParticles.partialTick.coerceIn(0f, 1f)
         val routes = ParticleRoutes.session
         routes?.beginDraw(ClientParticleEngine.tickSequence())
         val packStart = ParticlePerf.start()
-        val bulk = packDirect(camera, frustum)
-        for (batch in batches) pack(batch, partialTick)
+        val groupPages = uniformCapacity > CAPACITY
+        val bulk = packDirect(camera, frustum, groupPages)
+        for (batch in batches) pack(batch, partialTick, groupPages)
         ParticlePerf.end(ParticlePerf.INSTANCE_PACK, packStart)
         fun submit(page: Page, indices: IntArray?, count: Int) {
             val material = page.key.material
@@ -690,7 +708,7 @@ internal object ParticleInstanceDraws {
         }
         submitUnordered(Blend.ADDITIVE)
         routes?.finishDraw()
-        ClientGpuParticles.forEach(camera) { texture, blocks, frame, throughBlocks ->
+        ClientGpuParticles.forEach(camera, uniformCapacity) { texture, blocks, frame, throughBlocks ->
             val material = Material(texture, null, Blend.ADDITIVE, throughBlocks = throughBlocks)
             for (block in blocks) draw.draw(material, block, frame, null, block.count)
         }

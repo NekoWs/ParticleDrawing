@@ -20,11 +20,7 @@ internal object ParticleInstancePass {
     private var boundShader: LegacyShader? = null
     private var frame = 0
     private data class Geometry(val vao: Int, val buffer: Int)
-    private data class Arena(val buffer: Int, var revision: Long = Long.MIN_VALUE)
-    private val resident = hashMapOf<ParticleInstanceDraws.Block, Int>()
-    private val used = hashSetOf<ParticleInstanceDraws.Block>()
-    private val arenas = hashMapOf<ParticleInstanceDraws.CpuPages, Arena>()
-    private val usedArenas = hashSetOf<ParticleInstanceDraws.CpuPages>()
+    private val buffers = GlInstanceBuffers()
     private val geometry = hashMapOf<ParticleModelRenderer.Model?, Geometry>()
     private val usedGeometry = hashSetOf<ParticleModelRenderer.Model?>()
 
@@ -48,14 +44,7 @@ internal object ParticleInstancePass {
             renderInstances(active, camera, lightmap, frustum)
         } finally {
             ParticleInstanceDraws.endFrame()
-            resident.entries.removeIf { (block, buffer) ->
-                if (block in used) false else { glDeleteBuffers(buffer); true }
-            }
-            used.clear()
-            arenas.entries.removeIf { (pages, arena) ->
-                if (pages in usedArenas) false else { glDeleteBuffers(arena.buffer); true }
-            }
-            usedArenas.clear()
+            buffers.endFrame()
             geometry.entries.removeIf { (model, mesh) ->
                 if (model in usedGeometry) false else { release(mesh); true }
             }
@@ -72,9 +61,6 @@ internal object ParticleInstancePass {
         val previousUniform = glGetInteger(GL_UNIFORM_BUFFER_BINDING)
         val previousInstances = UniformBinding(0)
         val previousFrame = UniformBinding(1)
-        val alignment = glGetInteger(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT)
-        val blockSize = ParticleInstanceDraws.BLOCK_BYTES
-        val stride = (blockSize + alignment - 1) / alignment * alignment
         val depth = glIsEnabled(GL_DEPTH_TEST)
         val writeDepth = glGetBoolean(GL_DEPTH_WRITEMASK)
         val blend = glIsEnabled(GL_BLEND)
@@ -99,12 +85,13 @@ internal object ParticleInstancePass {
                 var blendMode: ParticleInstanceDraws.Blend? = null
                 var throughBlocks = false
                 var previousFrameData: ParticleInstanceDraws.Frame? = null
-                ParticleInstanceDraws.forEach(camera, view, frustum) { material, block, state, order, count ->
+                buffers.render(active, active.legacyId(), camera, view, frustum) { material, block, state, order, count ->
                     if (throughBlocks != material.throughBlocks) {
                         throughBlocks = material.throughBlocks
                         if (throughBlocks) RenderSystem.disableDepthTest() else RenderSystem.enableDepthTest()
                     }
                     if (texture != material.texture) {
+                        buffers.useBase()
                         texture = material.texture
                         RenderSystem.setShaderTexture(0, material.texture)
                         active.setDefaultUniforms(VertexFormat.Mode.TRIANGLES, view, RenderSystem.getProjectionMatrix(), mc.window)
@@ -127,26 +114,7 @@ internal object ParticleInstancePass {
                     usedGeometry += model
                     val mesh = geometry.getOrPut(model) { createGeometry(model) }
                     GlStateManager._glBindVertexArray(mesh.vao)
-                    val pages = block.pageSet
-                    if (pages == null) {
-                        used += block
-                        val buffer = resident.getOrPut(block) {
-                            glGenBuffers().also {
-                                glBindBuffer(GL_UNIFORM_BUFFER, it)
-                                glBufferData(GL_UNIFORM_BUFFER, block.bytes(), GL_STATIC_DRAW)
-                            }
-                        }
-                        glBindBufferBase(GL_UNIFORM_BUFFER, 0, buffer)
-                    } else {
-                        usedArenas += pages
-                        val arena = arenas.getOrPut(pages) { Arena(glGenBuffers()) }
-                        if (arena.revision != pages.revision) {
-                            glBindBuffer(GL_UNIFORM_BUFFER, arena.buffer)
-                            glBufferData(GL_UNIFORM_BUFFER, pages.bytes(stride), GL_STREAM_DRAW)
-                            arena.revision = pages.revision
-                        }
-                        glBindBufferRange(GL_UNIFORM_BUFFER, 0, arena.buffer, block.pageIndex.toLong() * stride, blockSize.toLong())
-                    }
+                    buffers.bind(block, count)
                     val topology = if (model == null) GL_TRIANGLE_STRIP else GL_TRIANGLES
                     glDrawArraysInstanced(topology, 0, ParticleInstanceGeometry.count(model), count)
                     ParticlePerf.instanceDraw(count, texels = false)
@@ -205,12 +173,7 @@ internal object ParticleInstancePass {
 
     fun close() {
         ParticleInstanceDraws.close()
-        for (buffer in resident.values) glDeleteBuffers(buffer)
-        resident.clear()
-        used.clear()
-        for (arena in arenas.values) glDeleteBuffers(arena.buffer)
-        arenas.clear()
-        usedArenas.clear()
+        buffers.close()
         for (mesh in geometry.values) release(mesh)
         geometry.clear()
         usedGeometry.clear()
