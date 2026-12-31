@@ -91,6 +91,10 @@ internal object LocalRegionBenchmark {
             log.info("[PD-REGION-BENCH] start={} warm={} ticks={} rounds={} center={} modes={}", trials.size, warm,
                 measured, rounds, center, Mode.entries)
         } else {
+            check(kotlin.math.abs(player.x - center.x) < 1e-5 &&
+                kotlin.math.abs(player.y + 7.0 - center.y) < 1e-5 &&
+                kotlin.math.abs(player.z + 32.0 - center.z) < 1e-5 &&
+                player.xRot == 0f && player.yRot == 0f) { "benchmark camera moved" }
             if (age == warm - 1) {
                 workers = bean.allThreadIds.filter { bean.getThreadInfo(it)?.threadName?.startsWith("PD-Recipe-") == true }
                     .toLongArray()
