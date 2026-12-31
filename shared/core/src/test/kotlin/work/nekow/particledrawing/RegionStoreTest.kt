@@ -98,6 +98,78 @@ class RegionStoreTest {
         assertEquals(RegionSupport.SUPPORTED, store.support(targets, path, null))
     }
 
+    @Test fun sharedPredicatesReserveTheEntireSelectionBeforePublishingAnyChunks() {
+        val selection = "i % 2 == 0"
+        val many = List(1025) { UUID(11, it.toLong()) }
+        val budgets = mutableMapOf<UUID, Int>()
+        val server = RegionStore(RegionOwner.SERVER, { spec }, serverLimit = { budgets[it] ?: 4096 })
+        val sent = arrayListOf<RegionChange>()
+        val first = many.take(1024)
+        assertEquals(RegionSupport.BUDGET, server.support(many, null, selection))
+        assertEquals(RegionSupport.BUDGET, server.support(many, drift, selection))
+        assertFailsWith<IllegalArgumentException> {
+            server.bind(many, space, selection, drift, pose) { _, change -> sent += change }
+        }
+        assertTrue(sent.isEmpty())
+        assertTrue(server.forSource(many.first()).isEmpty())
+        val link = server.bind(first + first, space, selection, drift, pose)
+        assertEquals(RegionSupport.SUPPORTED, server.support(many, drift, null))
+        assertEquals(RegionSupport.SUPPORTED, server.support(first, null, selection))
+        assertEquals(RegionSupport.BUDGET, server.support(many.takeLast(1), drift, selection))
+        assertFailsWith<IllegalArgumentException> { server.validateUpdate(first[0], spec, 4097) }
+        server.validateUpdate(first[0], spec, 1024)
+        assertEquals(RegionSupport.BUDGET, server.support(many.takeLast(1), drift, selection))
+        server.detach(first.last())
+        server.validateUpdate(first[0], spec, 8192)
+        budgets[first[0]] = 8192
+        server.commitLimit(first[0], 8192)
+        assertEquals(RegionSupport.BUDGET, server.support(many.takeLast(1), drift, selection))
+        link.close()
+        budgets.clear()
+        assertEquals(RegionSupport.SUPPORTED, server.support(first, drift, selection))
+    }
+
+    @Test fun serverPopulationBoundUsesEmissionWindowsCadenceAndEarlierGenerations() {
+        val recipe = spec.copy(rate = 9, interval = 3, lifetime = 10)
+        val short = RegionPopulation(recipe, false)
+        assertEquals(36, short.maximum)
+        assertEquals(3, RegionPopulation(recipe, true).maximum)
+        assertEquals(9, RegionPopulation(recipe.copy(emitFromTick = 6, emitUntilTick = 7), false).maximum)
+        assertEquals(5, RegionPopulation(recipe.copy(maxAlive = 5), false).maximum)
+        val altered = RegionPopulation(recipe.copy(lifetime = 1, interval = 2, rate = 4), false, short)
+        assertTrue(altered.maximum >= short.maximum)
+        val far = recipe.copy(lifetime = -1, interval = 1_000_000)
+        assertEquals(Int.MAX_VALUE, RegionPopulation(far, false).maximum)
+        assertEquals(17, RegionPopulation(far.copy(maxAlive = 17), false).maximum)
+        assertTrue(RegionPopulation(recipe.copy(spacing = 2.0), false).maximum >= 32 * 9 * 10)
+        val dense = recipe.copy(rate = ParticleRecipe.MAX_RATE, lifetime = ParticleRecipe.MAX_LIFETIME)
+        assertEquals(Int.MAX_VALUE, RegionPopulation(dense, false).maximum)
+    }
+
+    @Test fun plannedPopulationCoversLiveMembersAfterCadenceAndLifetimeChanges() {
+        val random = kotlin.random.Random(2459)
+        repeat(12) { run ->
+            fun plan() = spec.copy(rate = random.nextInt(1, 10), interval = random.nextInt(1, 6),
+                lifetime = if (run == 1) -1 else random.nextInt(1, 20),
+                emitFromTick = random.nextInt(0, 4), emitUntilTick = if (run % 2 == 0) 36 else -1,
+                maxAlive = random.nextInt(40, 190),
+                spacing = if (run % 3 == 0) random.nextDouble(1.0, 32.0) else 0.0)
+            val recipe = plan()
+            val runtime = RecipeRuntime(recipe, false)
+            var bound = RegionPopulation(recipe, false)
+            repeat(48) { tick ->
+                if (tick == 8 || tick == 21) {
+                    val next = plan()
+                    runtime.update(next)
+                    bound = RegionPopulation(next, false, bound)
+                }
+                val x = if (tick % 4 < 2) 64.0 else 0.0
+                runtime.tickInFrame(RecipeFrame(Vec3(x, 0.0, 0.0)))
+                assertTrue(runtime.particleCount <= bound.maximum, "run=$run tick=$tick")
+            }
+        }
+    }
+
     @Test fun chunkedReplicationAndResetNeverReselectReusedIds() {
         val store = store(RegionOwner.REPLICA)
         val link = store.bind(ids.take(1), space, "i == 2", drift, pose)

@@ -13,6 +13,7 @@ import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.recipe.RegionStore
+import work.nekow.particledrawing.animation.recipe.RegionPopulation
 import work.nekow.particledrawing.animation.recipe.RegionChange
 import work.nekow.particledrawing.animation.recipe.RegionOwner
 import work.nekow.particledrawing.animation.recipe.requireSupported
@@ -68,7 +69,22 @@ internal object ServerParticleSources {
         var maxTail = RecipeRuntime.detachedTrailBudget(recipe)
         var retireAt = retirement(recipe, burst)
 
-        fun updated(next: ParticleRecipe) {
+        // 普通源启动时不建选区。只有首次筛选或改动发射计划时才记录存活数上限。
+        private var population: RegionPopulation? = null
+        fun limit(): RegionPopulation =
+            population ?: RegionPopulation(recipe, burst).also { population = it }
+
+        fun limitAfter(next: ParticleRecipe): RegionPopulation? {
+            if (!emitting) return limit()
+            if (recipe.rate == next.rate && recipe.interval == next.interval && recipe.lifetime == next.lifetime &&
+                recipe.maxAlive == next.maxAlive && recipe.spacing == next.spacing &&
+                recipe.emitFromTick == next.emitFromTick && recipe.emitUntilTick == next.emitUntilTick &&
+                (!burst || recipe.seeds.size == next.seeds.size)) return population
+            return RegionPopulation(next, burst, limit())
+        }
+
+        fun updated(next: ParticleRecipe, bound: RegionPopulation?) {
+            population = bound
             val previousTail = maxTail
             maxTail = maxOf(maxTail, RecipeRuntime.detachedTrailBudget(next))
             if (!emitting) {
@@ -106,7 +122,8 @@ internal object ServerParticleSources {
         }
     }
     private val entries = linkedMapOf<UUID, Entry>()
-    private val regions = RegionStore(RegionOwner.SERVER, { entries[it]?.recipe })
+    private val regions = RegionStore(RegionOwner.SERVER, { entries[it]?.recipe },
+        serverLimit = { entries.getValue(it).limit().maximum })
     // 只在来源注册、首次 stop、删除时改变，避免高频 stop/批量绑定反复扫描 entries。
     private var stoppedOnlyCount = 0
     private var activeSyncedCount = 0
@@ -189,9 +206,9 @@ internal object ServerParticleSources {
     internal fun checkUpdate(id: UUID, recipe: ParticleRecipe, anchor: RecipeAnchor) {
         val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(entry)
-        regions.validateUpdate(id, recipe)
         RecipeRuntime.requireCadence(recipe, entry.burst)
         ParticleRecipeExecution.validate(recipe, anchor, entry.burst, entry.mode)
+        regions.validateUpdate(id, recipe, entry.limitAfter(recipe)?.maximum)
         if (entry.replacement != null) ParticleRecipeExecution.validateReplacement(recipe, anchor)
         requireLocalized(entry.recipe.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
         requireLocalized(ProceduralSamples.same(entry.recipe.seeds, recipe.seeds)) { translation("error.command.v2.live_sample") }
@@ -225,9 +242,10 @@ internal object ServerParticleSources {
         recipe.validate()
         val e = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(e)
-        regions.validateUpdate(id, recipe)
         RecipeRuntime.requireCadence(recipe, e.burst)
         ParticleRecipeExecution.validate(recipe, e.anchor, e.burst, e.mode)
+        val bound = e.limitAfter(recipe)
+        regions.validateUpdate(id, recipe, bound?.maximum)
         if (e.replacement != null) ParticleRecipeExecution.validateReplacement(recipe, e.anchor)
         requireLocalized(e.recipe.state.keys == recipe.state.keys) { translation("error.recipe.state_change") }
         requireLocalized(e.curve == (recipe.seeds as? ProceduralSamples.Curve)?.sampling) {
@@ -239,7 +257,8 @@ internal object ServerParticleSources {
             SyncedRecipe.validate(frozen)
             e.synced.simulation.runtime.update(frozen)
         }
-        e.updated(frozen)
+        e.updated(frozen, bound)
+        if (bound != null) regions.commitLimit(id, bound.maximum)
         e.recipe = frozen
         send(e, level, ParticleRecipePayload(id, RecipeOperation.UPDATE, recipe = e.recipe))
     }

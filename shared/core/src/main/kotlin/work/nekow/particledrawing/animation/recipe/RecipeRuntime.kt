@@ -1095,7 +1095,7 @@ class RecipeRuntime(
         private const val MAX_EVENTS_PER_TICK = 65_536
 
         /** 瞬移保护：单刻位移超过该距离时按传送处理，丢掉这一段的里程发射，避免沿传送路径铺满粒子。 */
-        private const val MAX_EMISSION_STEP = 64.0
+        internal const val MAX_EMISSION_STEP = 64.0
 
         internal fun requireCadence(recipe: ParticleRecipe, burst: Boolean) {
             requireLocalized(!burst || recipe.spacing == 0.0) { translation("error.recipe.distance_burst") }
