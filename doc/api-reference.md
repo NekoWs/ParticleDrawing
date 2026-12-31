@@ -220,7 +220,7 @@ fun rainContacts(rain: ParticleRecipe, ripple: ParticleRecipe, splash: ParticleR
 | `ParticleSampling.countSequence` / `rangeSequence` / `gridSequence` | 按索引生成样本，联机只发送采样参数。把返回值直接传给 `ParticleRecipe` 可使用大范围采样 |
 | `ParticleRecipe(seeds, rate = 8, interval = 1, lifetime = 80, maxAlive = Int.MAX_VALUE, …)` | Kotlin 用命名参数设置 `birth`、`motion`、`lets`、`variables`、`state`、`where`、`kill` 等。`birth/motion/lets` 使用 `Map<String, String>`，`where/kill` 是独立表达式字符串，状态和变量用 `Map<String, Double>` |
 | `RecipeAnchor(position: CoreVec3, entity: UUID? = null, entityId: Int = -1, offset: CoreVec3 = ZERO, local: Boolean = false)` | 固定锚点只给位置。实体锚点使用 UUID，数字 ID 为客户端查找提示。游戏坐标可先 `toCore()` |
-| `ParticleSources.start(level, recipe, anchor, burst: Boolean = false): ParticleSourceHandle` | 客户端本地推进。`burst = true` 消费一轮采样。Java 可用三参或四参静态重载 |
+| `ParticleSources.start(level, recipe, anchor, burst: Boolean = false): ParticleSourceHandle` | 服务端声明并下发，由各接收客户端推进。仅自己可见时用 `ClientSources.start`。`burst = true` 消费一轮采样。Java 可用三参或四参静态重载 |
 | `ParticleSources.startSynced(level, recipe, anchor, burst = false)` | 服务端推进并补发当前状态。它和 `startInstanced(level, recipe, anchor, burst = false)` 都有三参和四参 Java 静态重载 |
 | `ParticleSources.burstGpu(level, recipe, anchor)` | 固定坐标、有限寿命的 GPU 弹道爆发 |
 | `source.update(recipe)` / `source.variable(name, value)` / `source.anchor(anchor)` | 热更新声明、已声明变量或锚点。GPU 模式有更新限制。更改既有状态字段的名称集合会被拒绝 |
@@ -263,6 +263,14 @@ fun hitWall(wall: ClientSourceHandle) {
 ```
 
 保存 `val wall = startWall(level, origin)`。在后续输入回调中调用 `hitWall(wall)` 打出冲击，再用 `wall.variable("east", 4.0)` 将目标向东平移四格。途中可改成 `wall.variable("east", -2.0)`，也可以设为 `0.0` 归位。这些操作保留当前速度。用 `wall.remove()` 清场，无限寿命的粒子在停发后仍会留在场中。
+
+让整面墙逐刻变色并缩放时，在 `startWall` 的 `motion` 映射中追加 `"color.r" to "0.5 + 0.4 * cos(time.s * 2)"` 和 `"scale" to "0.28 + 0.07 * sin(time.s * 2)"` 即可。原有两条速度公式继续执行。全亮、不透明等[直写条件](known-issues.md#大批量实例绘制)满足时，GPU 仍按前后两刻插值。若只想让部分粒子变化，可用 `motionWhere`，它会替换所选成员的整套运动公式。清除覆盖后恢复来源的计算规则，不会倒带到选中前的状态。
+
+要让正中一颗粒子暂时单独运动，可以调用 `wall.motionWhere("i == 48200", mapOf("pos.z" to "2 * sin(time.s)"))`。稍后用 `wall.motionWhere("i == 48200", null)` 恢复它的原运动公式。这里的 `i` 按此来源的原始采样顺序计数，第一颗的序号是 0。
+
+让前 100 颗粒子半透明时调用 `wall.changeWhere("i < 100", mapOf("color.a" to "0.5"))`。若要恢复，稍后用同一条件把 `color.a` 设为 `"1"`。当其他外观条件也满足时，下一客户端刻这些成员就能重新直写。调用 `wall.removeWhere("i < 100")` 会只删除这 100 颗，其余成员仍用原来的 `i` 和 `n`。
+
+独立安装时可用[客户端诊断](particle-commands.md#查看配方绘制状态)按来源 ID 检查实际绘制。`ClientSources` 创建的来源标为本地，服务端下发的配方标为网络。命令不改变来源的寿命、预算或运动。
 
 ### 区域作用
 
@@ -332,14 +340,7 @@ ParticleSources.select(level, sources).local().once(
 
 聊天和函数文件里的 [`impulse … segment`](particle-commands.md) 原样保留。旧组合仍用 `recipe_impulse`，每包最多 4096 个可见来源。新增 `recipe_region` 每包最多 1024 个，限服务端下发。后加入者只接收当时仍有效的绑定，从当前姿态开始，不重放瞬时作用或旧轨迹。跨端使用时服务端与客户端均需支持协议 71。旧冲击类型和四个旧调用入口保留二进制兼容，编译时提示迁移。
 
-
-让整面墙逐刻变色并缩放时，在上面的 `motion` 映射中追加 `"color.r" to "0.5 + 0.4 * cos(time.s * 2)"` 和 `"scale" to "0.28 + 0.07 * sin(time.s * 2)"` 即可。原有两条速度公式继续执行。全亮、不透明等[直写条件](known-issues.md#大批量实例绘制)满足时，GPU 仍按前后两刻插值。若只想让部分粒子变化，可用 `motionWhere`，它会替换所选成员的整套运动公式。清除覆盖后恢复来源的计算规则，不会倒带到选中前的状态。
-
-要让正中一颗粒子暂时单独运动，可以调用 `wall.motionWhere("i == 48200", mapOf("pos.z" to "2 * sin(time.s)"))`。稍后用 `wall.motionWhere("i == 48200", null)` 恢复它的原运动公式。这里的 `i` 按此来源的原始采样顺序计数，第一颗的序号是 0。
-
-让前 100 颗粒子半透明时调用 `wall.changeWhere("i < 100", mapOf("color.a" to "0.5"))`。若要恢复，稍后用同一条件把 `color.a` 设为 `"1"`。当其他外观条件也满足时，下一客户端刻这些成员就能重新直写。调用 `wall.removeWhere("i < 100")` 会只删除这 100 颗，其余成员仍用原来的 `i` 和 `n`。
-
-独立安装时可用[客户端诊断](particle-commands.md#查看配方绘制状态)按来源 ID 检查实际绘制。`ClientSources` 创建的来源标为本地，服务端下发的配方标为网络。命令不改变来源的寿命、预算或运动。
+### 更多配方用法
 
 完整的配方可直接从[可编译示例](guide-particles.md#配方生命周期)开始。字段、公式输入、单位和模式限制见 [发射器参考](command-v2-design.md#4-发射器)。Java 可复制[完整的配方构造示例](guide.md#java-的配方爆发)，或使用更短的 `ParticleEmitter` Builder。
 

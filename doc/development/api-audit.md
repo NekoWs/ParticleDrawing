@@ -84,6 +84,8 @@ python -B tools/api-audit/legacy.py check $env:AUDIT_CP "$out/consumer.jar"
 
 ## 从命令和数据反查
 
+本节的计数对应基线，迁移后的网络变更见下文。
+
 | 入口 | 校验、执行和状态 |
 | --- | --- |
 | `ParticleDrawCommands`、`ParticleCommandsV2.usages` | 33 处 Brigadier 字面量调用，加上 15 个表驱动动词。补全和执行经 `CommandInput`，`draw` 短写也经过 V2。别名如 glowing/glow、intensity/light_intensity 归同一外观参数。检查错误游标、预览和 dryrun，勿从 literal 数推算子命令数。 |
@@ -122,6 +124,94 @@ python -B tools/api-audit/legacy.py check $env:AUDIT_CP "$out/consumer.jar"
 | `ParticleKeyframes.play/stop` 与 `ClientKeyframes`（`531a597b`、`d4c483c7`）分别以接收者和本地槽为单位。 | 保留。等待资源和实际播放均占槽，取消应使旧异步结果失效。多轨实例化需先定义叠加和停止寻址，不能把单槽 stop 转为停止所有动画。 |
 | `ParticleSampling.grid`、`CoverageRequest`（`223c8a3b`、`033de8db`）及 `RecipeEmission.forMaterials`。 | 网格按顺序产样，覆盖采样按间距与预算产样，表面接触按命中次序分发。保留种子元数据和规则短写。见 `RuntimeContractTest`、`RecipeContactTest`。 |
 
-### 保留的短写
+## 已完成的迁移
 
-`helix`、`sineWave` 交给曲线放置，`hexagram` 由两次三角形绘制组成，保留双色、旋转、两段点序和 stagger。寿命末端 `fadeOut/shrinkTo` 由 `LifeCurveSugar` 合成乘数，保留各入口的校验时机。场中采样的加速度、单粒子 applyForce、motionWhere 程序覆盖、changeWhere 属性编辑和方块碰撞仍独立。读取世界会使 `RecipeRuntime.independentMotion` 为假，`RecipeInstances.restriction` 必须继续返回 DEPENDENCY。不能把局部区域作用伪装成世界输入。
+新增一族 `region`。几何查询、速度增量和持续作用共用形状定义。区域负责距离与方向，作用负责强度与时间，来源保留坐标系、预算和生命周期。下表的 8 个旧声明均保留原包、名称、参数和返回值，Kotlin 与 Java 重新编译时可见弃用警告。
+
+| 旧声明 | 等价用法 | 边界 |
+| --- | --- | --- |
+| `RecipeSegmentImpulse` | 已有对象用 `spec.asKick()`。新对象用[半开柱组合](../api-reference.md#从线段冲量迁移) | 原构造器仍按旧范围检查，保留解构、复制和错误翻译。零长无效果，球爆单独选球。 |
+| `ClientSources.impulse`、`ParticleSources.impulse` | 对应入口的 `select(level, sources).local().once(spec.asKick())` | 旧入口返回 Unit。新入口返回统计，目标按 ID 去重，整组通过检查才执行。 |
+| `ClientSourceHandle.impulse`、`ParticleSourceHandle.impulse` | `source.select().local().once(spec.asKick())` | 旧方法返回原句柄。迁移链式调用时继续使用 `source`。 |
+| `ParticleGroup.pulse` | `group.oscillate(ratio, halfPeriodTicks, cycles)` | 仍使用三角波同时改变轴距与尺寸，保留无限循环、停止点与重放。可由 IDE 自动替换。 |
+| `AnimInstruction.Pulse` | 普通调用走 `oscillate`。直接构造周期轨道用 `Oscillate`，指定 `BOTH` 和 `TRIANGLE` | 原始指令以毫秒为单位，保留旧标签和编码。新指令检查参数，要求原字节时继续用旧标签。 |
+| `ParticleGroup.shrinkAndRemove` | `group.exit { fade(ExitChannels.SIZE_AND_LIGHT, over, easing).removeWhenComplete() }` | 保留运动和可见成员的完成回报。[只改尺寸或光强](../guide-groups.md#保持运动并收束外观)使用同一套组退场。普通 `particleSize.to` 仍按成员目标尺寸结算。 |
+
+### 共用实现后保留的入口
+
+| 入口 | 调用边界与证据 |
+| --- | --- |
+| `start`、`startInstanced`、`burstGpu`、`startSynced` | 对应 [SourceLaunch 计划](../api-reference.md#启动计划)，普通入口仍按 STANDARD 启动。自动模式按材质与带状几何选路。GPU 只接收爆发，服务端模拟单独拥有同步状态。见 `SourceLaunchTest`、`SourceLaunchJavaTest`。 |
+| `startBlock`、`startComposition`、`startReplacing` | 块和合成共用一次解析、全批预检、提交和逆序撤销。空图层不占名额，dryrun 不创建来源。替换保留谓词校验和新成员成功入场后再删旧成员的顺序。 |
+| `hexagram`、`sineWave`、`helix` | 两个三角形和曲线采样各有稳定点序、方向与错峰语义。折线与文字在现有绘制入口补充完整外观或坐标基，见 `DrawPlaneTest` 和 `LocalDrawingSmokeTest`。 |
+| `fadeOut`、`shrinkTo` | 单颗、批量、发射器和句柄都由 `LifeCurveSugar` 装配寿命末段，保留显式曲线的乘数、无限寿命报错和超长区间规则。见 `ParticleCurveTest`。 |
+
+### 保留独立语义的接口
+
+| 能力 | 生效时机和所有权 |
+| --- | --- |
+| `ParticleForceField`、`ParticleHandle.applyForce` | 前者是世界中可主动采样的加速度，后者持续改变单粒子的受力。配方读取 `field.acceleration` 需要世界输入，仍由 `RecipeInstances.restriction` 报 `DEPENDENCY`。 |
+| `motionWhere`、`changeWhere`、`SourceRegion.where` | 分别替换运动程序、改写当刻属性和冻结选中成员的原始序号。未带筛选的持续作用覆盖后续出生，冻结选区不会每刻重新求值。 |
+| `RecipeCollision` 与 `KeepOutside` | 方块、实体和液体接触由世界查询决定，还会触发子发射。移动区域按相对运动做连续约束。两套碰撞同时修改端点的组合提前拒绝。只叠加平流时，位移发生在方块查询前。 |
+
+### 实现与回归位置
+
+| 改动 | 提交 | 主检查 |
+| --- | --- | --- |
+| 清点与基线 | `12d253c3`、`dc0de278` | Kotlin/Java 声明、JVM 签名、独立 `SegmentReference` 及协议 67 字节 |
+| 形状、速度与点集 | `386b8250` | 半开柱、闭段、球心、轴心、缩放、反向与边界。同一组球或盒参数可用于查询，也可作用于活粒子 |
+| 轨迹、积分和约束 | `ac3d787c` | `RegionFieldTest`、`RecipeMotionWorkersTest` 检查出生、暂停、覆盖位置、碰撞先后、上一刻与本刻姿态、串并行端点 |
+| 本地、共享、命令与旧包 | `e0aa45df`、`e996664b` | `RegionStoreTest`、`RegionPacketTest`、`SegmentWireCompatibilityTest`、`RuntimeSelfTest` |
+| 末段曲线、启动与绘制 | `4a31f233`、`0f482e07`、`270f05d0` | 上表。启动计划不接管资源所有权，绘制不增加渲染后端 |
+| 周期和退场 | `87568ac3`、`4cf225bb` | `ProgramReplayTest`、`AnimationProgramInstructionTest`、`GroupExitLifecycleTest`、`ParticleStepExitTest` 核对重定向、追加成员、完成令牌、回调和掉线 |
+| 网格和验证工具 | `227de385`、`3f6fb487`、`4d70d580`、`8f71032b` | `GridMotionTest` 对比逐颗寄存器和实例传输，客户端回归核对直绘与实际提交，旧调用方独立编译 |
+
+### 命令、函数与网络
+
+[命令文档](../particle-commands.md) 的命名发射器和按组选择两种用法沿用原顺序。函数文件省略开头的斜线，聊天栏补上。下面的命令与 API 都在各来源的局部坐标中修改速度，内圈满强度，外圈平滑衰减。
+
+```mcfunction
+pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0
+```
+
+```kotlin
+wave.select().local().once(
+    ParticleRegion.cylinder(Vec3(0.0, 0.0, -2.0), Vec3(0.0, 0.0, 2.0), 6.0),
+    RegionVector.axis(1.2, 0.35), RegionWeight.smooth(1.0)
+)
+```
+
+`pulse` 命令和旧线段命令均不逐刻输出弃用信息。新的区域绑定、波形和单通道退场通过 Java/Kotlin 组合。数据包没有新增私有二进制文件，也不需要改动旧函数。
+
+共享端和客户端使用协议 71。旧的局部半开柱组合继续下发 `recipe_impulse`，每包 1 至 4096 个可见 ID。其他作用走仅下行的 `recipe_region`，每包最多 1024 个 ID。后加入者只同步仍有效的来源、绑定姿态、暂停状态及有限时长的进度。历史路径和一次性冲击不补播。周期缩放在旧序号后追加 `OSCILLATE`，单通道退场另用 `particle_exit_channels`。旧包字节保持不等于允许不同协议端混连。
+
+### 同期变化
+
+基线后同步到 `c1db2e3d`。光照与空间采样改动在 `c2e67706`，固体、邻域与实体查询分别在 `ee7c454d`、`9e0256fb`、`731a1b4b`。这些索引只减少候选，沿用原来世界查询与命中语义，见 `SolidSweepBatchTest`、`ParticleNeighborsTest`、`EntitySearchBatchTest` 和 `IndexedWorldSamplingTest`。
+
+`67b04167`、`c1db2e3d` 允许完整平面网格共享行列，局部修改仅拆分受影响的成员。区域作用沿用此机制，先筛行列，再检查命中点。已拆分的粒子按实际坐标参与，每次只处理一次。`133ff7f6` 为密集脱离成员分块积分和写出；参与共享的寄存器与代表逐位相同才重新归并。普通源不建立持续作用批。真实世界输入仍会导致实例化依赖检查失败。
+
+## 实机迁移验证
+
+- `f6a7a37d` 的 NeoForge 26.3 集成服使用基线编译的 Java/Kotlin 调用方 JAR，不重新编译，实际执行旧来源启动、冲击和组退场。独立服务端与客户端验证 4097 个来源的选区额度、旧包按 4096 加 1 分包、新包 1024 上限、暂停及晚加入和重进；一次性冲击不补发。这些运行早于 `133ff7f6` 的合并。
+- 26.3 的下游迁移夹具使用公开 API 对四组各 50,000 颗执行移动避让、尾流和局部射线冲击。关闭交互时检测到 22 个中心穿透、79 个相对扫掠穿透；打开后连续 781 刻未检测到两类穿透。粒子 ID 保持，直绘始终为 200,000 颗，实际提交随视锥在 116,316 至 200,000 颗间变化。停下 6 刻后有风和无风的同 ID 样本相差平均 2.296 格，停下 92 刻后距初始位置的平均偏差为 0.0152 格。这是独立测试世界的结果，未改动下游工程，也不要求新旧软推轨迹逐位一致。
+
+### 固定机位采样
+
+以下是 `d95e4102` 和 `f6a7a37d` 之前的 26.3 开发客户端记录。JDK 25、RX 7800 XT、OpenGL；固定观察机位，每种场景四轮，每轮预热 20 刻、采样 48 刻。矩阵覆盖 0、10 万、20 万颗，静止/移动以及关闭作用、旧冲量、单次作用、持续场、硬约束和混合。表中摘录常规粒子与动态网格，用于区分帧耗时和每刻模拟耗时。
+
+| 场景 | 帧 P50 / P95 / P99（毫秒） | 模拟 P50 / P95（毫秒/刻） | 分配（字节/帧） | 存活 / 直绘 / 提交 |
+| --- | ---: | ---: | ---: | ---: |
+| 常规粒子 | 0.321 / 2.510 / 3.869 | 0.073 / 0.237 | 78,847 | 1,000 / 0 / 不采集 |
+| 20 万动态，关闭区域作用 | 0.398 / 2.670 / 8.603 | 0.433 / 0.550 | 79,101 | 200,000 / 200,000 / 200,000 |
+| 20 万动态，混合作用 | 0.467 / 2.565 / 14.796 | 5.434 / 6.397 | 79,746 | 200,000 / 200,000 / 200,000 |
+
+合并后的构建不沿用这组性能结论。与 `c1db2e3d` 的同机位对照中，20 万动态关闭作用的 P95 从 2.468 到 2.670 毫秒；不同机位的样本不用于比较。未对合并版本做完整交替复测，不能据此排除各环境的性能回归。复测入口见[后台验收与录制](../background-capture.md)。
+
+### 合并后复验
+
+独立核心 `build` 通过；NeoForge 1.21.1、26.2、26.3 的 `build` 和 `runGameTestServer -PpdSelfTest` 通过，每端 112 项运行时自检。1.21.1 的单元测试有 2 项跳过。
+
+从已存的审查基线主包抽取同名的核心与上述三个 NeoForge 制品，对比合并后构建。旧包有 60,535 个按包计的签名，其中 39,673 个是公开候选；未发现候选签名需要复核，有 75 个隐藏项变化。其余加载器和版本的旧包只纳入基线清点，未逐个重建并做同名比对。
+
+`GridMotionTest` 的 22 项检查通过，覆盖静止和短公式网格、局部作用、整墙重复受击、归并及失败时保留上一刻端点。用合并后的 26.3 主包加载原 Java/Kotlin JAR，不重编调用方，构造、解构、默认参数、静态和链式入口均可链接。随后在隐藏桌面运行 26.3 集成服，旧 JAR 实际调用、区域作用、实例直绘与客户端自检均通过。
