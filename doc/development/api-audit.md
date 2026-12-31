@@ -56,6 +56,32 @@ git blame d03edae0 -- shared/core/src/main/kotlin/work/nekow/particledrawing/ani
 
 `declarations.tsv` 从左到右为族、文件、行、源码可见性、全名、声明类型和特征。`descriptors.tsv` 为族、JAR、源文件、JVM 属主、类型、名字、描述符、访问位、属主及成员元数据可见性。成员栏为 `-` 表示元数据没有直接映射，不推断为公开 API。`families.tsv` 和 `artifacts.tsv` 给出总数。以后增减文件，分母应随目标提交变化。
 
+### 二进制兼容性复验
+
+先各自构建基线和待测提交。在两个工作树里运行同一版 `scan.py`，目录分别记为 `before`、`after`。两份清单须有同名、同版本的主包。比较器逐个 JAR 匹配类、字段和方法描述符，检查静态位、可见性、final、abstract 和接口标志。保留 `copy$default`、默认参数桥和重载。Kotlin internal、私有外层类和编译器生成的 `access$` 单列。版本号不一致时，先将副本按游戏和加载器改成相同文件名，再通过 `--jars` 指定目录。
+
+```sh
+python -B tools/api-audit/compare.py before after compatibility
+```
+
+`compatibility.tsv` 按包列出原条数、新条数、候选数、新增数、隐藏项变化和待复核数。退出码 1 表示有公开候选变化，逐条查看 `changes.tsv` 中的 `review`。签名相同仍需测试调用行为、序号和网络字节。
+
+下面在两个 Gradle 项目导出类路径，旧端只编译一次 [Java](../../tools/api-audit/legacy/Before.java) 和 [Kotlin](../../tools/api-audit/legacy/Before.kt) 调用方。示例在新工作树根目录执行，`PD_BASELINE` 指向旧工作树，`JAVA_HOME` 指向 JDK 25。每次选择新的输出目录。
+
+```powershell
+$init = (Resolve-Path tools/api-audit/classpath.gradle).Path
+$out = Join-Path $PWD 'build/abi-check'
+$env:AUDIT_CP = Join-Path $out 'before.cp'
+$old = Join-Path $env:PD_BASELINE 'platforms/neoforge-26.3'
+python -B tools/recording/gradle_job.py -- -p $old -I $init exportApiTestPath
+python -B tools/api-audit/legacy.py freeze $env:AUDIT_CP "$out/consumer.jar"
+$env:AUDIT_CP = Join-Path $out 'after.cp'
+python -B tools/recording/gradle_job.py -- -p platforms/neoforge-26.3 -I $init exportApiTestPath
+python -B tools/api-audit/legacy.py check $env:AUDIT_CP "$out/consumer.jar"
+```
+
+两次打印的 SHA-256 应相同。`freeze` 在 JAR 旁保留编译目录，`check` 仅加载旧 JAR。普通 JVM 下运行构造、解构、复制，按真实方法描述符链接两端入口。实际发射、冲击、脉冲和退场还需要游戏世界。
+
 ## 从命令和数据反查
 
 | 入口 | 校验、执行和状态 |

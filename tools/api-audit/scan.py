@@ -49,7 +49,7 @@ def family(source, package):
     if package in ("core/easing", "math", "i18n", "util"):
         return "value"
     if package in ("core/client", "core/server", "render", "core", "animation"):
-        if re.search("Recipe|ParticleSources|World$|ParticleFields", name):
+        if re.search("Recipe|ParticleSources|World$|ParticleFields|EntitySearchBatch|SolidSweepBatch", name):
             return "simulation"
         if re.search("Animation|Playback|Camera|Clock|PendingEffects|Effect|Audio|Uv|VelocityIntegral|Pdrawc|TrackPr|Keyframe", name):
             return "playback"
@@ -62,7 +62,7 @@ def family(source, package):
     return "platform"
 
 
-def scan(out, jars):
+def compiler_classpath():
     cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1"
     def library(group, artifact, version):
         base = cache / group / artifact / version
@@ -73,13 +73,20 @@ def scan(out, jars):
         library("org.jetbrains.kotlinx", "kotlinx-coroutines-core-jvm", "1.10.2"),
         library("org.jetbrains", "annotations", "26.0.2"),
     ]
-    cp = os.pathsep.join(map(str, libs))
+    return os.pathsep.join(map(str, libs))
+
+
+def scan(out, jars):
+    cp = compiler_classpath()
     run = [str(Path(os.environ["JAVA_HOME"]) / "bin/java"), "-Xmx3g"]
     sources = subprocess.check_output(["git", "-c", "core.quotepath=false", "ls-files", "*.java", "*.kt"],
                                       encoding="utf8").splitlines()
     out.mkdir(parents=True, exist_ok=True)
     (out / "sources").write_text("\n".join(sources), encoding="utf8")
-    (out / "jars").write_text("\n".join(map(str, sorted(jars))), encoding="utf8")
+    ordered = sorted(jars, key=lambda file: file.name)
+    if not ordered or len({file.name for file in ordered}) != len(ordered):
+        raise ValueError("Expected nonempty JARs with distinct names")
+    (out / "jars").write_text("\n".join(map(str, ordered)), encoding="utf8")
     tool = str(out / "scanner.jar")
     subprocess.run([*run, "-cp", cp, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
                     "-cp", cp, "-d", tool, HERE / "Inventory.kt"], check=True)

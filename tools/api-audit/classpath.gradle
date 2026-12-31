@@ -1,0 +1,11 @@
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    project.tasks.register('exportApiTestPath') {
+        dependsOn project.tasks.named('testClasses')
+        doLast {
+            def destination = new File(System.getenv('AUDIT_CP'))
+            destination.parentFile.mkdirs()
+            destination.setText(project.sourceSets.test.runtimeClasspath.asPath, 'UTF-8')
+        }
+    }
+}
