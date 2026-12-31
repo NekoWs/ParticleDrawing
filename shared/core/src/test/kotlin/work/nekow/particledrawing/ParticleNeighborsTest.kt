@@ -56,6 +56,58 @@ class ParticleNeighborsTest {
     }
 
     @Test
+    fun thinSnapshotKeepsEverySampleBitAndHandlesChangesAndDistantQueries() {
+        val rng = Random(5921)
+        val positions = MutableList(640) { i ->
+            if (i < 48) Vec3(0.25, 0.25, -0.0)
+            else {
+                val x = rng.nextDouble(-9.0, 9.0)
+                Vec3(if (x >= 0.0 && x < 1.0) x + 1.0 else x, rng.nextDouble(-4.0, 4.0), rng.nextDouble(-0.2, 0.2))
+            }
+        }
+        val live = particles(positions.size + 2)
+        val neighbors = ParticleNeighbors(1.0)
+        fun velocity(i: Int) = Vec3(if (i % 3 == 0) 1e17 else if (i % 3 == 1) -1e17 else 0.5,
+            -0.0, if (i % 2 == 0) Double.MIN_VALUE else -Double.MIN_VALUE)
+        fun add(i: Int) = neighbors.add(live[i], positions[i], velocity(i))
+        for (i in positions.indices) add(i)
+        for (pass in 0..2) {
+            // 独立按原出生顺序取样。第二轮改变密集格采样步长，第三轮扩大到稀疏范围。
+            val buckets = positions.indices.groupBy { i ->
+                val p = positions[i]
+                Triple(floor(p.x).toLong(), floor(p.y).toLong(), floor(p.z).toLong())
+            }
+            val queries = positions + listOf(Vec3(9.0, 0.0, 0.0), Vec3(-9.01, 0.0, -0.0),
+                Vec3(0.25, 0.25, 1.0), Vec3(4294967296.0, 0.0, 0.0))
+            for ((i, p) in queries.withIndex()) {
+                val particle = live[i % live.size]
+                var count = 0
+                var sum = Vec3.ZERO
+                var speed = Vec3.ZERO
+                for (y in -1..1) for (z in -1..1) for (x in -1..1) {
+                    val bucket = buckets[Triple(floor(p.x).toLong() + x, floor(p.y).toLong() + y,
+                        floor(p.z).toLong() + z)] ?: continue
+                    for (j in bucket.indices step ((bucket.size + 23) / 24)) {
+                        val k = bucket[j]
+                        if (live[k] === particle || p.distanceToSqr(positions[k]) > 1.0) continue
+                        sum = sum.add(positions[k].subtract(p))
+                        speed = speed.add(velocity(k))
+                        count++
+                    }
+                }
+                val inv = if (count == 0) 0.0 else 1.0 / count
+                assertEquals(ParticleNeighbors.Sample(count, sum.scale(inv), speed.scale(inv)), neighbors.at(particle, p))
+                assertEquals(count, neighbors.at(particle, p, countOnly = true).count)
+            }
+            if (pass == 2) break
+            positions.add(if (pass == 0) Vec3(0.75, 0.25, 0.0) else Vec3(4294967296.0, 0.0, 0.0))
+            add(positions.lastIndex)
+        }
+        neighbors.clear()
+        assertEquals(ParticleNeighbors.EMPTY, neighbors.at(live.first(), positions.first()))
+    }
+
+    @Test
     fun newBirthOutsideTightBoundsAndSnapshotChangesUseCurrentCandidates() {
         val particles = particles(12)
         val snapshot = ParticleNeighbors(1.0)

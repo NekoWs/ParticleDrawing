@@ -49,6 +49,8 @@ internal class ParticleNeighbors(private val radius: Double) {
     }
 
     private val cells = hashMapOf<Cell, Bucket>()
+    private var compact: Compact? = null
+    private var indexedSize = 0
     private val radiusSquared = radius * radius
     private var size = 0
     private var dense = false
@@ -56,6 +58,8 @@ internal class ParticleNeighbors(private val radius: Double) {
 
     fun clear() {
         cells.clear()
+        compact = null
+        indexedSize = 0
         size = 0
         dense = false
         cached = 0
@@ -68,12 +72,75 @@ internal class ParticleNeighbors(private val radius: Double) {
         if (bucket.size == MIN_GROUP) dense = true
     }
 
+    /**
+     * 紧凑快照按 y、z、x 和格内出生次序排放原有样本。相邻三列共享两个端点，
+     * 查询最多读九段。只改候选的存放方式，三维距离、排除自身和逐项加法保持原序。
+     */
+    private class Compact(
+        val low: Cell, val nx: Int, val ny: Int, val nz: Int, cells: Map<Cell, Bucket>,
+    ) {
+        private val offsets = IntArray(nx * ny * nz + 1)
+        private val samples = ArrayList<Member>()
+
+        init {
+            val ordered = arrayOfNulls<Bucket>(offsets.size - 1)
+            for ((cell, bucket) in cells) {
+                val yz = (cell.y - low.y).toInt() * nz + (cell.z - low.z).toInt()
+                ordered[yz * nx + (cell.x - low.x).toInt()] = bucket
+            }
+            for (i in ordered.indices) {
+                val bucket = ordered[i]
+                if (bucket != null) {
+                    for (j in bucket.indices step stride(bucket.size)) samples.add(bucket[j])
+                }
+                offsets[i + 1] = samples.size
+            }
+        }
+
+        inline fun visit(cell: Cell, read: (Member) -> Unit) {
+            // 出生和编辑查询可能位于快照外。先用 Long 判断，防止远处查询截断后落回盒内。
+            val x = cell.x - low.x
+            val y = cell.y - low.y
+            val z = cell.z - low.z
+            if (x !in -1L..nx.toLong() || y !in -1L..ny.toLong() || z !in -1L..nz.toLong()) return
+            val begin = maxOf(0, x.toInt() - 1)
+            val end = minOf(nx, x.toInt() + 2)
+            for (row in maxOf(0, y.toInt() - 1)..minOf(ny - 1, y.toInt() + 1)) {
+                for (layer in maxOf(0, z.toInt() - 1)..minOf(nz - 1, z.toInt() + 1)) {
+                    val base = (row * nz + layer) * nx
+                    for (i in offsets[base + begin] until offsets[base + end]) read(samples[i])
+                }
+            }
+        }
+    }
+
+    private fun compactSnapshot(): Compact? {
+        // 小快照不做额外整理，密集团继续复用紧致候选，远距离稀疏分布仍用哈希表。
+        if (size < 256 || size > cells.size * 6) return null
+        val budget = minOf(32_768, size * 6)
+        var x0 = Long.MAX_VALUE; var y0 = Long.MAX_VALUE; var z0 = Long.MAX_VALUE
+        var x1 = Long.MIN_VALUE; var y1 = Long.MIN_VALUE; var z1 = Long.MIN_VALUE
+        for (c in cells.keys) {
+            x0 = minOf(x0, c.x); x1 = maxOf(x1, c.x)
+            y0 = minOf(y0, c.y); y1 = maxOf(y1, c.y)
+            z0 = minOf(z0, c.z); z1 = maxOf(z1, c.z)
+        }
+        // 饱和坐标沿用原来的 Long 环绕语义。逐轴限长后再相乘，避免体积溢出。
+        if (minOf(x0, y0, z0) == Long.MIN_VALUE || maxOf(x1, y1, z1) == Long.MAX_VALUE) return null
+        val nx = x1 - x0 + 1
+        val ny = y1 - y0 + 1
+        val nz = z1 - z0 + 1
+        if (nx !in 1L..budget || ny !in 1L..budget || nz !in 1L..budget || nx * ny * nz > budget) return null
+        return Compact(Cell(x0, y0, z0), nx.toInt(), ny.toInt(), nz.toInt(), cells)
+    }
+
     private inline fun sampled(cell: Cell, visit: (Member) -> Unit) {
+        val index = compact
+        if (index != null) return index.visit(cell, visit)
         for (y in -1L..1L) for (z in -1L..1L) for (x in -1L..1L) {
             val nearby = cells[Cell(cell.x + x, cell.y + y, cell.z + z)] ?: continue
             // 按出生顺序分布取样，让密集粒子团的开销有上界。
-            val stride = (nearby.size + CELL_BUDGET - 1) / CELL_BUDGET
-            for (index in nearby.indices step stride) visit(nearby[index])
+            for (index in nearby.indices step stride(nearby.size)) visit(nearby[index])
         }
     }
 
@@ -94,12 +161,17 @@ internal class ParticleNeighbors(private val radius: Double) {
     }
 
     private inline fun visit(cell: Cell, position: Vec3, read: (Member) -> Unit) {
+        // 即使总体稀疏，也要给局部密集粒子团保留包围盒裁剪。
         val list = if (dense) candidates(cell, position) else null
         if (list == null) sampled(cell, read)
         else for (i in list.indices) read(list[i])
     }
 
     fun at(particle: RecipeRuntime.Particle, position: Vec3, countOnly: Boolean = false): Sample {
+        if (indexedSize != size) {
+            compact = compactSnapshot()
+            indexedSize = size
+        }
         val cell = cellOf(position)
         var count = 0
         if (countOnly) {
@@ -137,6 +209,7 @@ internal class ParticleNeighbors(private val radius: Double) {
         private const val CELL_BUDGET = 24
         private const val MIN_GROUP = 4
         private const val MAX_CACHED = 262_144
+        private fun stride(size: Int) = (size + CELL_BUDGET - 1) / CELL_BUDGET
         val EMPTY = Sample(0, Vec3.ZERO, Vec3.ZERO)
     }
 }
