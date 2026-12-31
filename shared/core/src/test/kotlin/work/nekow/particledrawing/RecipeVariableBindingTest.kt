@@ -6,6 +6,39 @@ import work.nekow.particledrawing.api.ParticleSampling
 import kotlin.test.*
 
 class RecipeVariableBindingTest {
+    @Test
+    fun signedZeroInitialValueResetsEmitterForLiveParticlesAndNewBirths() {
+        for (old in listOf(0.0, -0.0)) for (fast in listOf(true, false)) for (rebind in listOf(true, false)) {
+            if (rebind && !fast) continue
+            val outputs = mapOf("pos.x" to "atan2(gain,-1)", "pos.y" to "counter")
+            val recipe = ParticleRecipe(ParticleSampling.count(4), rate = 1, maxAlive = 4,
+                variables = mapOf("gain" to old, "counter" to old),
+                emitterUpdate = mapOf("gain" to "gain", "counter" to "counter+1"),
+                birth = outputs, motion = outputs)
+            val runtime = RecipeRuntime(recipe, false, preferFast = fast)
+            fun change(value: Double) {
+                val next = mapOf("gain" to value, "counter" to value)
+                if (rebind) assertTrue(runtime.rebindVariables(next))
+                else runtime.update(recipe.copy(variables = next))
+            }
+            runtime.tick()
+            change(old)
+            runtime.tick()
+            assertEquals(2.0, runtime.particles.first().y)
+            change(-old)
+            val expected = if (old.toRawBits() == 0L) -Math.PI else Math.PI
+            assertEquals(1, runtime.edit("i==0", outputs, false))
+            assertEquals(expected, runtime.particles.first().x)
+            assertEquals((-old).toRawBits(), runtime.particles.first().y.toRawBits())
+            runtime.tick()
+            assertEquals(3, runtime.particles.size)
+            for (p in runtime.particles) {
+                assertEquals(expected, p.x)
+                assertEquals(1.0, p.y)
+            }
+        }
+    }
+
     private val spec = ParticleRecipe(
         ParticleSampling.count(16), rate = 4, maxAlive = 16, lifetime = 4,
         variables = mapOf("target" to 0.25, "counter" to 2.0),

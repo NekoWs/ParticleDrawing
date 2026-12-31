@@ -184,11 +184,15 @@ class RecipeRuntime(
         val next = recipe.variables + changes
         expressions.rebindVariables(next)
         for ((name, value) in changes) {
-            if (name !in recipe.emitterUpdate || recipe.variables[name] != value) variables[name] = value
+            if (!keepsEmitterValue(name, value, recipe)) variables[name] = value
         }
         recipe = recipe.copy(variables = next)
         return true
     }
+
+    // 初值逐位不变时才延续累积值。改变零的符号也会影响 atan2 等后续公式。
+    private fun keepsEmitterValue(name: String, initial: Double, next: ParticleRecipe) =
+        name in next.emitterUpdate && recipe.variables[name]?.toRawBits() == initial.toRawBits()
 
     fun update(next: ParticleRecipe) {
         next.validateParameters()
@@ -207,7 +211,7 @@ class RecipeRuntime(
             previousOrigin = null
         }
         variables = ordered.variables.mapValuesTo(linkedMapOf()) { (name, initial) ->
-            if (name in ordered.emitterUpdate && recipe.variables[name] == initial) variables.getValue(name) else initial
+            if (keepsEmitterValue(name, initial, ordered)) variables.getValue(name) else initial
         }
         recipe = ordered
         expressions = compiled
