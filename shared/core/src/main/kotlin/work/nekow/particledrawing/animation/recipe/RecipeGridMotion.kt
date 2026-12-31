@@ -40,7 +40,10 @@ internal class RecipeGridMotion private constructor(
     private val independent = BitSet()
     private val rowCounts = if (divisorAxes and ROW != 0) IntArray(rows.size) else null
     private val columnCounts = if (divisorAxes and COLUMN != 0) IntArray(width) else null
+    private val motionDivisor = divisorAxes and MOTION != 0
     private val candidates = IntArray(width)
+    private val rejoinSpan = (particles.size + 31) / 32
+    private var rejoinCursor = 0
     var independentCount = 0
         private set
     var needsExpansion = false
@@ -61,6 +64,10 @@ internal class RecipeGridMotion private constructor(
     }
 
     inline fun forIndependent(begin: Int, end: Int, step: (RecipeRuntime.Particle) -> Unit) {
+        if (independentCount == particles.size) {
+            for (i in begin until end) step(particles[i])
+            return
+        }
         var i = independent.nextSetBit(begin)
         while (i >= 0 && i < end) {
             step(particles[i])
@@ -69,6 +76,13 @@ internal class RecipeGridMotion private constructor(
     }
 
     inline fun positions(begin: Int, end: Int, write: (Int, Double, Double, Double, RecipeRuntime.Particle?) -> Unit) {
+        if (independentCount == particles.size) {
+            for (i in begin until end) {
+                val p = particles[i]
+                write(i, p.x, p.y, p.z, p)
+            }
+            return
+        }
         var row = begin / width
         var col = begin % width
         var next = independent.nextSetBit(begin)
@@ -95,6 +109,7 @@ internal class RecipeGridMotion private constructor(
         forIndependent(0, particles.size) { p ->
             if (velocity.applyAt(p.index, p.x, p.y, p.z, transform, selected, probe) { p }) hits++
         }
+        if (independentCount == particles.size) return hits
         val shape = velocity.geometry
         val bounds = if (world) shape.bounds.inFrame(frame) else null
         fun acceptsX(v: Double) = if (bounds == null) shape.mayHitX(v) else v in bounds.min.x..bounds.max.x
@@ -142,6 +157,7 @@ internal class RecipeGridMotion private constructor(
     private class Start(val x: DoubleArray, val y: DoubleArray, val z: DoubleArray)
     private var start: Start? = null
     private var maxRadius = -1.0
+    private fun radius(scale: Double) = scale.toFloat() * VisualMath.EDITOR_TO_MC_SCALE * kotlin.math.sqrt(2.0)
 
     fun saveStart() {
         val old = start
@@ -154,11 +170,12 @@ internal class RecipeGridMotion private constructor(
 
     /** 先按行、列的运动区间剔除。只在主线程拆分命中成员，然后工作分片才读取位集。 */
     fun applyFields(batch: RegionBatch, runtime: RecipeRuntime, fast: RecipeFast) {
+        if (independentCount == particles.size) return
         val old = checkNotNull(start)
         val bounds = batch.inFrame(frame)
         // 共享路径不允许逐刻修改外观，独立成员另用各自的实际尺寸。
         if (batch.extent && maxRadius < 0.0) {
-            maxRadius = particles.maxOf { it.regs[Reg.SC] }.toFloat() * VisualMath.EDITOR_TO_MC_SCALE * kotlin.math.sqrt(2.0)
+            maxRadius = radius(particles.maxOf { it.regs[Reg.SC] })
         }
         val pad = if (batch.extent) maxRadius else 0.0
         fun possible(k: Int, column: Boolean): Boolean =
@@ -233,13 +250,47 @@ internal class RecipeGridMotion private constructor(
         }
         independent.set(i)
         independentCount++
-        // 仅当除数依赖该行/列时，最后一个共享成员脱离后才有额外的除零风险。
-        // 独立成员占多数时，直接按连续区间执行，省去位集查找。
+        // 除数对应的行、列或整墙失去最后一个共享成员时，旧轨迹可能独自触发除零。
         if (rowCounts != null && ++rowCounts[row] == width ||
-            columnCounts != null && ++columnCounts[col] == rows.size || independentCount > particles.size / 2) {
+            columnCounts != null && ++columnCounts[col] == rows.size ||
+            motionDivisor && independentCount == particles.size) {
             needsExpansion = true
         }
         return p
+    }
+
+    /** 各分片完成且本刻外观已发布。只在主线程更改位集和代表，整墙受击时也保留原轨迹。 */
+    fun rejoinSettled() {
+        if (independentCount == 0) return
+        // 少量成员直接检查，大批冲击的检查分摊到连续的 32 刻。
+        val small = independentCount <= 64
+        val begin = if (small) 0 else rejoinCursor
+        val end = if (small) particles.size else minOf(particles.size, begin + rejoinSpan)
+        rejoinCursor = if (end == particles.size) 0 else end
+        var i = independent.nextSetBit(begin)
+        while (i >= 0 && i < end) {
+            val row = i / width
+            val col = i % width
+            val p = particles[i]
+            if (matches(p.regs, columns[col].regs, columnSlots) && matches(p.regs, rows[row].regs, rowSlots)) {
+                // 首行和首列的真身重新参与推进，原点同时代表两轴。
+                if (row == 0) columns[col] = p
+                if (col == 0) rows[row] = p
+                // 独立期间可能放大过，后续区域避让仍须覆盖该成员的可见范围。
+                if (maxRadius >= 0.0) maxRadius = maxOf(maxRadius, radius(p.regs[Reg.SC]))
+                independent.clear(i)
+                independentCount--
+                if (rowCounts != null) rowCounts[row]--
+                if (columnCounts != null) columnCounts[col]--
+            }
+            i = independent.nextSetBit(i + 1)
+        }
+    }
+
+    private fun matches(actual: DoubleArray, shared: DoubleArray, slots: IntArray): Boolean {
+        // 后续改参可能放大任意微小差异，连正负零和临时槽也必须精确一致。
+        for (slot in slots) if (actual[slot].toRawBits() != shared[slot].toRawBits()) return false
+        return true
     }
 
     fun expand() {
@@ -273,6 +324,7 @@ internal class RecipeGridMotion private constructor(
         private const val COLUMN = 1
         private const val ROW = 2
         private const val BOTH = COLUMN or ROW
+        private const val MOTION = 4
 
         /** 仅在直线寄存器程序绑定成功后调用，不接受随机、分支、外观写入或逐颗输入。 */
         fun bind(recipe: ParticleRecipe, fast: RecipeFast, particles: List<RecipeRuntime.Particle>): RecipeGridMotion? {
@@ -300,15 +352,18 @@ internal class RecipeGridMotion private constructor(
                     axes.last() -> ROW
                     else -> 0
                 }
-                deps[Reg.X + axis] = mask
+                deps[Reg.X + axis] = mask or MOTION
                 deps[DX + axis] = mask
                 deps[SX + axis] = mask
-                deps[Reg.VX + axis] = 0
-                deps[AX + axis] = 0
+                deps[Reg.VX + axis] = MOTION
+                deps[AX + axis] = MOTION
                 written[Reg.X + axis] = true
                 written[Reg.VX + axis] = true
+                // 未由公式写入的加速度也能被单颗编辑改变，并在下刻继续参与积分。
+                written[AX + axis] = true
             }
             val divisorAxes = analyze(fast, deps, written) ?: return null
+            for (slot in deps.indices) deps[slot] = deps[slot] and BOTH
             return RecipeGridMotion(width, particles, deps, written, divisorAxes)
         }
 
@@ -331,14 +386,17 @@ internal class RecipeGridMotion private constructor(
                             ScalarOp.POP_REG -> {
                                 if (arg < fast.base && !motionSlot(arg)) return@compileRegisters null
                                 val mask = stack[--top] or (if (arg < fast.base) deps[arg] else 0)
-                                if (mask == BOTH) return@compileRegisters null
+                                if (mask and BOTH == BOTH) return@compileRegisters null
                                 if (arg < fast.base && mask != deps[arg]) changed = true
                                 written[arg] = true
                                 deps[arg] = mask
                             }
                             else -> {
                                 if (op.pops <= 0) return@compileRegisters null
-                                if (op == ScalarOp.DIV) divisorAxes = divisorAxes or stack[top - 1]
+                                // 只有读取可被冲击或编辑改变的运动量，除数才可能与旧轨迹不同。
+                                if (op == ScalarOp.DIV && stack[top - 1] and MOTION != 0) {
+                                    divisorAxes = divisorAxes or stack[top - 1]
+                                }
                                 var mask = 0
                                 repeat(op.pops) { mask = mask or stack[--top] }
                                 stack[top++] = mask
@@ -350,7 +408,7 @@ internal class RecipeGridMotion private constructor(
                         val p = Reg.X + axis
                         val velocity = deps[v] or deps[AX + axis]
                         val position = deps[p] or velocity
-                        if (position == BOTH) return@compileRegisters null
+                        if (position and BOTH == BOTH) return@compileRegisters null
                         if (deps[v] != velocity || deps[p] != position) changed = true
                         deps[v] = velocity
                         deps[p] = position

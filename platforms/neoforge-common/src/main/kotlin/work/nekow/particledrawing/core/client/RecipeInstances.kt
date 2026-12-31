@@ -228,20 +228,24 @@ internal class RecipeInstances private constructor(
         val start = ParticlePerf.start()
         val slice = slices[lane]
         val grid = runtime.gridMotion
-        slice.result = if (grid != null) readGrid(grid, slice, from, until)
+        val append = grid != null && slice.tick == runtime.ticks
+        if (append && slice.result.cause != null) return
+        slice.result = if (grid != null) readGrid(grid, slice, from, until, append)
             else readRange(runtime, false, slice, from, until)
         slice.tick = runtime.ticks
-        if (start != 0L) slice.elapsed = System.nanoTime() - start
+        if (start != 0L) slice.elapsed = (if (append) slice.elapsed else 0L) + (System.nanoTime() - start)
     }
 
-    private fun readGrid(grid: RecipeGridMotion, slice: Slice, begin: Int, end: Int): State {
+    private fun readGrid(grid: RecipeGridMotion, slice: Slice, begin: Int, end: Int, append: Boolean = false): State {
         val current = to
         val output = pending
         val point = slice.point
-        var changed = false
-        slice.first = 0
-        slice.limit = 0
-        slice.transfers?.clear()
+        var changed = append && slice.result == State.MOVED
+        if (!append) {
+            slice.first = 0
+            slice.limit = 0
+            slice.transfers?.clear()
+        }
         grid.positions(begin, end) { i, x, y, z, individual ->
             if (individual != null) stageAppearance(slice, i, individual.regs)
             grid.frame.positionInto(x, y, z, point)
@@ -386,6 +390,8 @@ internal class RecipeInstances private constructor(
             }
             positionTick = if ((changed || corrected != null) && !birth) sequence else Long.MIN_VALUE
         }
+        // 仅在本刻所有独立成员的外观已提交、没有待移交成员时，才可省略后续的逐颗读取。
+        if (parallel && supportsGridMotion) runtime.gridMotion?.rejoinSettled()
         return true
     }
 

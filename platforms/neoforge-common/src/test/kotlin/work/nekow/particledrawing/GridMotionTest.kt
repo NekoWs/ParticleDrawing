@@ -119,6 +119,29 @@ class GridMotionTest {
         run.compareParticles(old)
     }
 
+    @Test fun enlargedMemberStillAvoidsRegionsAfterRejoining() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        val obstacle = RegionField(ParticleRegion.sphere(Vec3(-0.75, 0.0, 0.0), 0.1), RegionAction.KeepOutside())
+        val use = RegionUse(RegionTimeline(obstacle, RegionSpace.LOCAL).advance(RegionPose.IDENTITY)!!)
+        for (r in listOf(run, old)) {
+            val field = RegionBatch().apply { configure(listOf(use)) }
+            r.runtime.regions = field
+            r.step()
+            assertFalse(field.hasCorrections)
+            r.runtime.regions = null
+            assertEquals(1, r.runtime.edit("i == 0", mapOf("scale" to "8"), false))
+            r.step()
+            if (r === run) r.checkIndependent(0)
+            r.runtime.regions = field
+            r.step()
+            assertTrue(field.hasCorrections)
+        }
+        run.compare(old)
+        assertEquals(old.runtime.regions!!.stats(0, 0), run.runtime.regions!!.stats(0, 0))
+        run.compareParticles(old)
+    }
+
     @Test fun projectedBirthOfARepresentativeCannotDisplaceItsRowOrColumn() {
         val field = RegionField(ParticleRegion.sphere(Vec3.ZERO, 0.4), RegionAction.KeepOutside())
         val first = RegionUse(RegionTimeline(field, RegionSpace.LOCAL).advance(RegionPose.IDENTITY)!!)
@@ -262,7 +285,7 @@ class GridMotionTest {
         }
     }
 
-    @Test fun contiguousSelectionKeepsSharingAndDenseSelectionRestoresEveryParticle() {
+    @Test fun contiguousSelectionAndFullWallImpulseKeepIndependentMotionAccurate() {
         val run = Run(spec)
         val old = Run(spec, expose = true)
         for (r in listOf(run, old)) {
@@ -277,9 +300,170 @@ class GridMotionTest {
         val hit = RecipeSegmentImpulse(Vec3(64.0,65.0,-5.0), Vec3(64.0,65.0,5.0), 120.0, 0.5, 0.5, 0.15, 0.05)
         run.runtime.applyImpulse(hit)
         hit.apply(old.runtime.particles)
-        assertNull(run.runtime.gridMotion)
+        run.checkIndependent(seeds.size)
         run.step()
         old.step()
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun wholeWallSettlesAfterRepeatedHitsAndCanBeHitAgainOnBothAxes() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        fun hit(x: Double, y: Double, radius: Double) {
+            val impulse = RecipeSegmentImpulse(Vec3(x, y, -20.0), Vec3(x, y, 20.0), radius, 0.1, 1.2, 0.35, 0.0)
+            run.runtime.applyImpulse(impulse)
+            impulse.apply(old.runtime.particles)
+        }
+        fun step() {
+            run.step()
+            old.step()
+            run.compare(old)
+        }
+        hit(64.0, 65.0, 110.0)
+        run.checkIndependent(seeds.size)
+        repeat(3) {
+            repeat(8) { step() }
+            hit(0.0, 0.0, 5.0)
+        }
+        repeat(550) { tick ->
+            if (tick % 67 == 0) for (r in listOf(run, old)) {
+                assertTrue(r.runtime.rebindVariables(mapOf("east" to kotlin.math.sin(tick * 0.2))))
+            }
+            step()
+        }
+        run.checkIndependent(0)
+        hit(0.0, 0.0, 3.0)
+        hit(17.0, 0.0, 3.0)
+        hit(0.0, 20.0, 3.0)
+        if (RecipeMotionWorkers.lanes > 1) assertTrue(assertNotNull(run.runtime.gridMotion).independentCount > 0)
+        repeat(5) { step() }
+        run.compareParticles(old)
+    }
+
+    @Test fun identicalPositionsDoNotHideVelocityPersistentAccelerationOrNegativeZero() {
+        val recipe = spec.copy(motion = mapOf(
+            "pos.x" to "seed.pos.x + sin(time.s + seed.pos.x) * 0.1",
+            "pos.y" to "seed.pos.y", "pos.z" to "seed.pos.z",
+            "velocity.x" to "-acceleration.x",
+        ))
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        run.checkShared()
+        for (r in listOf(run, old)) {
+            assertEquals(1, r.runtime.edit("i == 0", mapOf("acceleration.x" to "0.125"), false))
+            assertEquals(1, r.runtime.edit("i == 1", mapOf("velocity.y" to "1e-100"), false))
+            assertEquals(1, r.runtime.edit("i == 130", mapOf("acceleration.z" to "-0.0"), false))
+            repeat(3) { r.step() }
+        }
+        run.checkIndependent(3)
+        run.compare(old)
+        for (r in listOf(run, old)) {
+            assertEquals(3, r.runtime.edit("i == 0 || i == 1 || i == 130",
+                mapOf("acceleration.x" to "0", "velocity.y" to "0", "acceleration.z" to "0"), false))
+            repeat(3) { r.step() }
+        }
+        run.checkIndependent(0)
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun rejoiningAcrossWorkerBoundariesWaitsForPublicationAndKeepsEditedAppearance() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        val boundary = seeds.size / 4
+        for (r in listOf(run, old)) {
+            r.step()
+            assertEquals(2, r.runtime.edit("i >= ${boundary - 1} && i <= $boundary",
+                mapOf("scale" to "2", "color.r" to "0.1"), false))
+            r.runtime.tick()
+            if (r === run) r.checkIndependent(2)
+            r.sync()
+            if (r === run) r.checkIndependent(0)
+        }
+        run.compare(old)
+        for (r in listOf(run, old)) {
+            assertEquals(1, r.runtime.edit("i == $boundary", mapOf("color.a" to "0.5"), false))
+            repeat(2) {
+                r.step()
+                assertEquals(1, r.batch.transferCount)
+            }
+            if (r === run) r.checkIndependent(1)
+            assertEquals(1, r.runtime.edit("i == $boundary", mapOf("color.a" to "1", "scale" to "3"), false))
+            r.sync(tick = false)
+            r.step()
+            if (r === run) r.checkIndependent(0)
+            assertEquals(1, r.runtime.edit("i == 0", emptyMap(), true))
+            assertTrue(r.batch.compact(r.runtime))
+            r.sync(tick = false)
+            r.step()
+        }
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun denseMotionKeepsEarlyChangesTransfersAndFailuresAcrossTheWholeSlice() {
+        val still = spec.copy(motion = spec.motion +
+            ("velocity.z" to "velocity.z * 0.8 + 0.03 * (seed.pos.z - pos.z)"))
+        val run = Run(still)
+        val old = Run(still, expose = true)
+        run.checkShared()
+        for (r in listOf(run, old)) {
+            r.step()
+            assertEquals(5000, r.runtime.edit("i < 5000", mapOf("velocity.x" to "0"), false))
+            assertEquals(1, r.runtime.edit("i == 0", mapOf(
+                "velocity.z" to "1", "color.a" to "0.5", "scale" to "3",
+            ), false))
+            assertEquals(1, r.runtime.edit("i == 2049", mapOf("color.g" to "0.1", "scale" to "2"), false))
+            r.step()
+            assertEquals(1, r.batch.transferCount)
+        }
+        run.compare(old)
+        val before = run.batch.to.copyOf()
+        for (r in listOf(run, old)) {
+            assertEquals(1, r.runtime.edit("i == 1", mapOf("velocity.z" to "1e100"), false))
+            r.runtime.tick()
+            assertFalse(r.batch.advance(r.runtime))
+            assertContentEquals(before, r.batch.to)
+        }
+        run.compareParticles(old)
+    }
+
+    @Test fun settledMembersRestoreRowAndColumnCountsForDivisors() {
+        val recipe = spec.copy(motion = mapOf(
+            "pos.x" to "1 / (seed.pos.x + velocity.x + 1)", "pos.y" to "1 / (seed.pos.y + velocity.y + 1)",
+            "pos.z" to "sin(time.s + seed.pos.y) * 0.8",
+        ))
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        run.checkShared()
+        repeat(2) {
+            for (r in listOf(run, old)) {
+                // 首行和首列各留一颗，下一轮复用同一批槽位。
+                assertEquals(257, r.runtime.edit("i < 128 || (seed.pos.x == 0 && seed.pos.y < 130)",
+                    mapOf("pos.x" to "-3", "pos.y" to "-5"), false))
+                if (r === run) r.checkIndependent(257)
+                repeat(34) { r.step() }
+            }
+            run.checkIndependent(0)
+            run.compare(old)
+        }
+        run.compareParticles(old)
+    }
+
+    @Test fun fullyEditedWallNeverEvaluatesAnUnusedZeroDivisor() {
+        val recipe = spec.copy(
+            variables = mapOf("east" to 1.0),
+            motion = spec.motion + ("velocity.z" to "velocity.z + 0.3 / (velocity.z + east)"),
+        )
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        run.checkShared()
+        for (r in listOf(run, old)) {
+            assertEquals(seeds.size, r.runtime.edit("true", mapOf("velocity.z" to "1"), false))
+            assertTrue(r.runtime.rebindVariables(mapOf("east" to 0.0)))
+            r.step()
+        }
         run.compare(old)
         run.compareParticles(old)
     }

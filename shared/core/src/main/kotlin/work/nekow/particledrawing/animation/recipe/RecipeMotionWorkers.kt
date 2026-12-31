@@ -24,7 +24,7 @@ internal class RecipeMotionWorkers(
 
     /** 已积分的区间可并行写入独占的数值缓冲，发布仍在所有分段返回之后。 */
     fun interface Output {
-        /** 允许直接消费行列坐标，不要求每刻读取单颗粒子的寄存器。 */
+        /** 允许直接消费行列坐标。同一刻同一分片的写入可分多次按下标连续追加。 */
         val supportsGridMotion: Boolean get() = false
         fun write(runtime: RecipeRuntime, lane: Int, from: Int, until: Int)
     }

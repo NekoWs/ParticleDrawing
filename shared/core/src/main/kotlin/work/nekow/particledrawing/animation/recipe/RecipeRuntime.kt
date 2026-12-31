@@ -567,15 +567,22 @@ class RecipeRuntime(
             val grid = gridMotion
             if (grid != null) {
                 val region = regions?.lanes?.get(lane)
-                grid.forIndependent(from, until) { p ->
-                    // 本刻刚脱离的成员已和共享代表一起积分过，不能再算一次。
-                    if (p.age != grid.age) {
-                        if (region != null) region.priorSize = p.regs[Reg.SC]
-                        p.age++
-                        advanceFastParticle(p, fast, readers[lane], region, stacks[lane], compiled)
+                // 密集冲击时，趁刚积分的寄存器还在缓存里直接写出这一段。
+                val block = if (grid.independentCount >= live.size / 4) 1024 else until - from
+                var begin = from
+                while (begin < until) {
+                    val end = minOf(until, begin + block)
+                    grid.forIndependent(begin, end) { p ->
+                        // 本刻刚脱离的成员已和共享代表一起积分过，不能再算一次。
+                        if (p.age != grid.age) {
+                            if (region != null) region.priorSize = p.regs[Reg.SC]
+                            p.age++
+                            advanceFastParticle(p, fast, readers[lane], region, stacks[lane], compiled)
+                        }
                     }
+                    checkNotNull(output).write(this, lane, begin, end)
+                    begin = end
                 }
-                checkNotNull(output).write(this, lane, from, until)
                 return@RecipeMotionWorkers false
             }
             val reader = readers[lane]
