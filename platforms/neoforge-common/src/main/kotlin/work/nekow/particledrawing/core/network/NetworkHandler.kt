@@ -25,7 +25,7 @@ internal interface PayloadRegistry {
 /** 各加载器共用载荷集合、编解码器和运行时处理器。 */
 internal object NetworkHandler {
     // SimpleChannel 的方向内编号按注册顺序生成。变更顺序、载荷或解码边界导致旧端无法读取时提升版本号。
-    const val PROTOCOL = "68"
+    const val PROTOCOL = "69"
 
     fun register(registrar: PayloadRegistry) {
         registrar.playToClient(ParticleKeyframesPayload.TYPE, ParticleKeyframesPayload.CODEC) { payload, context ->

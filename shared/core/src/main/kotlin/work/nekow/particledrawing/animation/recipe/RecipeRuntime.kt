@@ -143,6 +143,7 @@ class RecipeRuntime(
         gridMotion = null
     }
 
+    @Suppress("DEPRECATION")
     internal fun applyImpulse(impulse: RecipeSegmentImpulse) {
         if (impulse.empty) return
         applyRegion(RegionVelocity(impulse.asKick()), false, null)

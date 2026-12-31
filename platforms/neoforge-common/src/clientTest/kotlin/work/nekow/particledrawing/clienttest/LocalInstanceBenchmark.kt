@@ -4,7 +4,9 @@ import com.sun.management.ThreadMXBean
 import net.minecraft.client.Minecraft
 import net.minecraft.world.level.Level
 import org.apache.logging.log4j.LogManager
-import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
+import work.nekow.particledrawing.api.ParticleRegion
+import work.nekow.particledrawing.api.RegionVector
+import work.nekow.particledrawing.api.RegionWeight
 import work.nekow.particledrawing.api.ClientSourceHandle
 import work.nekow.particledrawing.api.ClientSources
 import work.nekow.particledrawing.api.ParticleRecipe
@@ -63,8 +65,9 @@ internal object LocalInstanceBenchmark {
             100 -> start(level, moving = false)
             230 -> release()
             245 -> start(level, moving = true)
-            355 -> source.impulse(RecipeSegmentImpulse(
-                Vec3(0.0, 0.0, -5.0), Vec3(0.0, 0.0, 5.0), 6.0, 1.0, 1.2, 0.35, 0.0))
+            355 -> source.select().local().once(
+                ParticleRegion.cylinder(Vec3(0.0, 0.0, -5.0), Vec3(0.0, 0.0, 5.0), 6.0),
+                RegionVector.axis(1.2, 0.35), RegionWeight.smooth(1.0))
             400 -> source.variable("east", 1.5)
             450 -> player.yRot = 180f
             480 -> player.yRot = 0f

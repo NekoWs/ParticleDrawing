@@ -90,9 +90,18 @@ sealed class ParticleRegion {
 }
 
 /** 空间权重。inner 与 RegionHit.distance 同单位。 */
-class RegionWeight private constructor(internal val kind: Kind, val inner: Double) {
+class RegionWeight private constructor(
+    internal val kind: Kind, val inner: Double, internal val jitter: Double = 0.0, internal val seed: Int = 39,
+) {
     internal enum class Kind { FLAT, SMOOTH, QUADRATIC }
-    init { regionRange(inner >= 0.0 && inner.isFinite()) }
+    init { regionRange(inner >= 0.0 && inner.isFinite() && jitter in 0.0..1.0) }
+
+    /** 整个向量共用一个按原始序号确定的乘数，范围 [1 - amount, 1]。 */
+    @JvmOverloads fun randomize(amount: Double, seed: Int = 39) = RegionWeight(kind, inner, amount, seed)
+
+    override fun equals(other: Any?) = other is RegionWeight && kind == other.kind &&
+        inner.toBits() == other.inner.toBits() && jitter.toBits() == other.jitter.toBits() && seed == other.seed
+    override fun hashCode() = 31 * (31 * (31 * kind.hashCode() + inner.hashCode()) + jitter.hashCode()) + seed
 
     internal fun at(distance: Double, edge: Double): Double {
         if (kind == Kind.FLAT) return 1.0
@@ -125,6 +134,9 @@ class RegionVector internal constructor(internal val terms: List<Term>) {
     }
 
     init { regionRange(terms.size in 1..MAX_TERMS) }
+
+    override fun equals(other: Any?) = other is RegionVector && terms == other.terms
+    override fun hashCode() = terms.hashCode()
 
     operator fun plus(other: RegionVector) = RegionVector(terms + other.terms)
 

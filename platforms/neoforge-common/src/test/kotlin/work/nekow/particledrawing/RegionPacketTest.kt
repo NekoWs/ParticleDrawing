@@ -50,11 +50,11 @@ class RegionPacketTest {
             val shot = if (shape is ParticleRegion.Cylinder || shape is ParticleRegion.Capsule)
                 vector + RegionVector.axis(3.0,0.125,77) else vector
             check(ParticleRegionPayload.Once(ids, RegionSpace.WORLD, predicate,
-                RegionKick(shape, shot, RegionWeight.smooth(0.15), pose)))
+                RegionKick(shape, shot, RegionWeight.smooth(0.15).randomize(0.35, 932), pose)))
             val travel = RegionVector.alongPath(0.4) + RegionVector.pathVelocity(1.7) +
                 RegionVector.perpendicularOffset(0.12,-0.03)
-            val field = RegionField(shape, RegionAction.Advect(travel, 0.4, RegionWeight.quadratic()), path, 21, 5.0)
-            check(ParticleRegionPayload.Attach(id, ids, RegionSpace.LOCAL, null, field, pose, true))
+            val field = RegionField(shape, RegionAction.Advect(travel, 0.4, RegionWeight.quadratic()), path, 21, 5.0, RegionFade.LINEAR)
+            check(ParticleRegionPayload.Attach(id, ids, RegionSpace.LOCAL, null, field, pose, true, 12))
             check(ParticleRegionPayload.Update(id, RegionField(shape, RegionAction.Acceleration(shot))))
         }
         check(ParticleRegionPayload.Update(id, RegionField(ParticleRegion.box(a,b), RegionAction.KeepOutside(0.02, false))))
@@ -76,6 +76,10 @@ class RegionPacketTest {
             val invalid = raw.copyOf()
             invalid[offset] = 99
             assertFailsWith<IllegalArgumentException>("offset=$offset") { decode(invalid) }
+        }
+        val field = RegionField(kick.region, RegionAction.KeepOutside(), durationTicks = 4)
+        assertFailsWith<IllegalArgumentException> {
+            decode(encode(ParticleRegionPayload.Attach(id, ids, RegionSpace.WORLD, null, field, pose, false, 4)))
         }
         val move = encode(ParticleRegionPayload.Move(id, pose, false))
         java.nio.ByteBuffer.wrap(move).putDouble(17, Double.NaN)

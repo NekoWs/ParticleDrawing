@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.animation.recipe.*
@@ -140,6 +142,30 @@ class RegionStoreTest {
         assertFalse(link.active)
         assertEquals(listOf(RegionChange.ATTACH, RegionChange.MOVE, RegionChange.MOVE, RegionChange.MOVE,
             RegionChange.UPDATE, RegionChange.CLOSE), log)
+    }
+
+    @Test fun finiteEnvelopeCanRunWithoutHistoryAndLateAttachmentsUseCurrentPhase() {
+        val field = RegionField.builder(drift.region, drift.action).duration(4).fade(RegionFade.LINEAR).build()
+        val replica = store(RegionOwner.REPLICA)
+        replica.bind(ids, space, null, field, pose, age = 2)
+        repeat(4) { replica.tickAll() }
+        assertEquals(0.1875, runtimes.values.first().particles.first().y)
+        val random = drift.copy(action = RegionAction.Advect(RegionVector.fixed(Vec3(1.0,0.0,0.0)),
+            weight = RegionWeight.FLAT.randomize(0.8, 73)))
+        val step = RegionTimeline(random, space).advance(pose)!!
+        fun sample(i: Long) = RegionProbe().also { step.vectorAt(0.0,0.0,0.0,i,it) }.dx
+        assertEquals(sample(1), sample(1))
+        assertNotEquals(sample(0), sample(1))
+        assertTrue(sample(2) in 0.2..1.0)
+        val capped = drift.copy(action = RegionAction.Advect(RegionVector.pathVelocity(1.0)),
+            history = RegionHistory(2, maxSpeed = 1.25))
+        val path = RegionTimeline(capped, space)
+        path.advance(pose)
+        val step2 = path.advance(RegionPose(Vec3(3.0,0.0,0.0)))!!
+        val out = RegionProbe()
+        assertTrue(step2.vectorAt(1.5,0.0,0.0,0,out))
+        assertEquals(1.25, out.dx)
+        assertFailsWith<IllegalArgumentException> { field.copy(durationTicks = 0) }
     }
 
     @Test fun onlyLosslessKicksReuseSegmentPayloads() {

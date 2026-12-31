@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package work.nekow.particledrawing
 
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime

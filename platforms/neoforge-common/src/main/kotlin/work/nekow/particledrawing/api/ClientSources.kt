@@ -70,6 +70,9 @@ object ClientSources {
         return SourceSelection(ClientParticleSources.endpoint(level, idsInLevel(level, targets)))
     }
 
+    /** 旧写法保留返回类型与本地坐标语义。 */
+    @Suppress("DEPRECATION")
+    @Deprecated("Use ClientSources.select(level, targets).local().once(impulse.asKick())", level = DeprecationLevel.WARNING)
     @JvmStatic
     fun impulse(level: Level, targets: Collection<ClientSourceHandle>, impulse: RecipeSegmentImpulse) {
         select(level, targets).local().once(impulse.asKick())
@@ -104,7 +107,10 @@ class ClientSourceHandle internal constructor(val id: UUID, internal val level: 
         ClientParticleSources.motionLocal(id, predicate, motion)
     }
     fun select() = ClientSources.select(level, listOf(this))
-    fun impulse(impulse: RecipeSegmentImpulse) = apply { ClientSources.impulse(level, listOf(this), impulse) }
+    @Suppress("DEPRECATION")
+    @Deprecated("Use select().local().once(impulse.asKick()) and retain this handle for chaining",
+        level = DeprecationLevel.WARNING)
+    fun impulse(impulse: RecipeSegmentImpulse) = apply { select().local().once(impulse.asKick()) }
     fun isContinuouslyEmitting(): Boolean { checkLevel(); return ClientParticleSources.emittingLocal(id) }
     fun isActive(): Boolean { checkLevel(); return ClientParticleSources.activeLocal(id) }
 

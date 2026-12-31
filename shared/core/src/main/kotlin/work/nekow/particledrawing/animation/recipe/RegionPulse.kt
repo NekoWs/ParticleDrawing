@@ -11,10 +11,11 @@ internal class RegionPulse(private val space: RegionSpace, val predicate: String
 }
 
 /** 旧协议可以无损表示的局部组合继续使用原来的载荷与字段顺序。 */
+@Suppress("DEPRECATION")
 internal fun RegionKick.segmentOrNull(space: RegionSpace, predicate: String?): RecipeSegmentImpulse? {
     val cylinder = region as? ParticleRegion.Cylinder ?: return null
     if (space != RegionSpace.LOCAL || predicate != null || pose != RegionPose.IDENTITY ||
-        weight.kind != RegionWeight.Kind.SMOOTH || !cylinder.start.bounded(1e6) || !cylinder.end.bounded(1e6)) return null
+        weight.kind != RegionWeight.Kind.SMOOTH || weight.jitter != 0.0 || !cylinder.start.bounded(1e6) || !cylinder.end.bounded(1e6)) return null
     var axis: RegionVector.Term? = null
     var radial: RegionVector.Term? = null
     for (term in vector.terms) {

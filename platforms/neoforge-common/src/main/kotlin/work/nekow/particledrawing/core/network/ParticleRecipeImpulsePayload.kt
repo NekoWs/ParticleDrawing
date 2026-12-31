@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf

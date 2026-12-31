@@ -21,40 +21,46 @@ internal class RegionTimeline(private val field: RegionField, private val space:
         stationary = null
     }
 
-    fun advance(pose: RegionPose): RegionStep? {
+    private fun envelope(fade: RegionFade, age: Double) = when (fade) {
+        RegionFade.CONSTANT -> 1.0
+        RegionFade.LINEAR -> 1.0 - age
+        RegionFade.QUADRATIC -> (1.0 - age) * (1.0 - age)
+    }
+
+    fun advance(pose: RegionPose, elapsed: Long = 0): RegionStep? {
         val prev = last
         val same = prev?.pose == pose
         val next = if (same) prev else RegionGeometry(field.region, pose)
         last = next
         val history = field.history
-        if (same && history == null) stationary?.let { return it }
+        val steady = field.fade == RegionFade.CONSTANT
+        if (same && history == null && steady) stationary?.let { return it }
+        val gain = if (steady) 1.0 else envelope(field.fade, (elapsed.toDouble() / field.durationTicks).coerceAtMost(1.0))
         val distance = prev?.pose?.origin?.distanceTo(pose.origin) ?: 0.0
         val cut = distance > field.breakDistance
         if (cut) marks.clear()
         if (history == null) {
             val before = if (prev == null || cut) next else prev
-            val step = RegionStep(field, space, arrayOf(RegionSlice(next)), before)
+            val step = RegionStep(field, space, arrayOf(RegionSlice(next, strength = gain)), before)
             stationary = if (before === next) step else null
             return step
         }
         tick++
         while (marks.isNotEmpty() && tick - marks.first().tick >= history.ticks) marks.removeFirst()
         if (prev != null && !cut && distance > history.minSpeed) {
-            val velocity = pose.origin.subtract(prev.pose.origin)
+            val direction = pose.origin.subtract(prev.pose.origin).scale(1.0 / distance)
+            val speed = min(distance, history.maxSpeed)
+            val velocity = direction.scale(speed)
             val mid = pose.copy(origin = pose.origin.lerp(prev.pose.origin, 0.5))
             marks.addLast(Mark(tick, RegionGeometry(field.region, mid), velocity,
-                velocity.scale(1.0 / distance), min(1.0, distance / history.fullSpeed)))
+                direction, min(1.0, speed / history.fullSpeed)))
         }
         if (marks.isEmpty()) return null
         // 最新段在前，等权时保持第一次命中。
         val samples = Array(marks.size) { i ->
             val mark = marks[marks.lastIndex - i]
             val age = (tick - mark.tick).toDouble() / history.ticks
-            val strength = mark.strength * when (history.fade) {
-                RegionFade.CONSTANT -> 1.0
-                RegionFade.LINEAR -> 1.0 - age
-                RegionFade.QUADRATIC -> (1.0 - age) * (1.0 - age)
-            }
+            val strength = mark.strength * envelope(history.fade, age) * gain
             RegionSlice(mark.shape, mark.direction, mark.velocity, age, strength)
         }
         return RegionStep(field, space, samples, next)
@@ -107,7 +113,7 @@ internal class RegionStep(
         for (slice in samples) {
             val shape = slice.shape
             if (!shape.sample(x, y, z, probe)) continue
-            val gain = slice.strength * weight.at(probe.distance, shape.edge)
+            val gain = slice.strength * shape.weight(weight, probe, index)
             if (gain <= 0 || strongest && gain <= best) continue
             shape.evaluate(dir, probe, index, gain, slice.age, slice.direction, slice.velocity)
             if (strongest) {

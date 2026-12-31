@@ -174,6 +174,13 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
         p.nz = axes.worldZ(a, b, c) * n
     }
 
+    fun weight(w: RegionWeight, p: RegionProbe, index: Long): Double {
+        val result = w.at(p.distance, edge)
+        if (w.jitter == 0.0) return result
+        p.random.a = (index + w.seed).toInt()
+        return result * (1.0 - w.jitter * p.random.next())
+    }
+
     fun evaluate(
         vector: RegionVector, p: RegionProbe, index: Long, weight: Double, age: Double = 0.0,
         travel: Vec3 = Vec3.ZERO, velocity: Vec3 = Vec3.ZERO,

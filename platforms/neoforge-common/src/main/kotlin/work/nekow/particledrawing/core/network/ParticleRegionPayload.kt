@@ -14,7 +14,7 @@ internal sealed class ParticleRegionPayload : CustomPacketPayload {
 
     class Attach(
         val id: UUID, val targets: List<UUID>, val space: RegionSpace, val predicate: String?,
-        val field: RegionField, val pose: RegionPose, val paused: Boolean,
+        val field: RegionField, val pose: RegionPose, val paused: Boolean, val age: Int = 0,
     ) : ParticleRegionPayload()
 
     class Move(val id: UUID, val pose: RegionPose, val paused: Boolean) : ParticleRegionPayload()
@@ -94,13 +94,14 @@ private object RegionCodec : StreamCodec<FriendlyByteBuf, ParticleRegionPayload>
     private fun FriendlyByteBuf.weight(p: RegionWeight) {
         writeByte(p.kind.ordinal)
         if (p.kind != RegionWeight.Kind.FLAT) writeDouble(p.inner)
+        writeDouble(p.jitter); writeInt(p.seed)
     }
 
     private fun FriendlyByteBuf.weight() = when (choice(RegionWeight.Kind.entries)) {
         RegionWeight.Kind.FLAT -> RegionWeight.FLAT
         RegionWeight.Kind.SMOOTH -> RegionWeight.smooth(readDouble())
         RegionWeight.Kind.QUADRATIC -> RegionWeight.quadratic(readDouble())
-    }
+    }.randomize(readDouble(), readInt())
 
     private fun FriendlyByteBuf.motion(v: RegionVector) {
         writeByte(v.terms.size)
@@ -138,10 +139,10 @@ private object RegionCodec : StreamCodec<FriendlyByteBuf, ParticleRegionPayload>
         writeBoolean(p.history != null)
         p.history?.let { h ->
             writeByte(h.ticks); writeDouble(h.minSpeed); writeDouble(h.fullSpeed)
-            writeByte(h.fade.ordinal); writeByte(h.combine.ordinal); writeDouble(h.limit)
+            writeByte(h.fade.ordinal); writeByte(h.combine.ordinal); writeDouble(h.limit); writeDouble(h.maxSpeed)
         }
         writeVarInt(p.durationTicks)
-        writeDouble(p.breakDistance)
+        writeDouble(p.breakDistance); writeByte(p.fade.ordinal)
     }
 
     private fun FriendlyByteBuf.field(): RegionField {
@@ -152,8 +153,8 @@ private object RegionCodec : StreamCodec<FriendlyByteBuf, ParticleRegionPayload>
             else -> RegionAction.KeepOutside(readDouble(), flag())
         }
         val path = if (flag()) RegionHistory(tag(RegionHistory.MAX_TICKS + 1), readDouble(), readDouble(),
-            choice(RegionFade.entries), choice(RegionCombine.entries), readDouble()) else null
-        return RegionField(area, action, path, readVarInt(), readDouble())
+            choice(RegionFade.entries), choice(RegionCombine.entries), readDouble(), readDouble()) else null
+        return RegionField(area, action, path, readVarInt(), readDouble(), choice(RegionFade.entries))
     }
 
     override fun encode(buf: FriendlyByteBuf, p: ParticleRegionPayload) {
@@ -165,7 +166,7 @@ private object RegionCodec : StreamCodec<FriendlyByteBuf, ParticleRegionPayload>
                 }
                 is ParticleRegionPayload.Attach -> {
                     writeByte(1); writeUUID(p.id); ids(p.targets); writeByte(p.space.ordinal); filter(p.predicate)
-                    field(p.field); pose(p.pose); writeBoolean(p.paused)
+                    field(p.field); pose(p.pose); writeBoolean(p.paused); writeVarInt(p.age)
                 }
                 is ParticleRegionPayload.Move -> { writeByte(2); writeUUID(p.id); pose(p.pose); writeBoolean(p.paused) }
                 is ParticleRegionPayload.Update -> { writeByte(3); writeUUID(p.id); field(p.field) }
@@ -179,7 +180,10 @@ private object RegionCodec : StreamCodec<FriendlyByteBuf, ParticleRegionPayload>
         when (tag(6)) {
             0 -> ParticleRegionPayload.Once(ids(), choice(RegionSpace.entries), filter(),
                 RegionKick(shape(), motion(), weight(), pose()))
-            1 -> ParticleRegionPayload.Attach(readUUID(), ids(), choice(RegionSpace.entries), filter(), field(), pose(), flag())
+            1 -> ParticleRegionPayload.Attach(readUUID(), ids(), choice(RegionSpace.entries), filter(),
+                field(), pose(), flag(), readVarInt()).also {
+                valid(it.age in 0 until maxOf(1, it.field.durationTicks))
+            }
             2 -> ParticleRegionPayload.Move(readUUID(), pose(), flag())
             3 -> ParticleRegionPayload.Update(readUUID(), field())
             4 -> ParticleRegionPayload.Close(readUUID())

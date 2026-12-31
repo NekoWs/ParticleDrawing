@@ -32,15 +32,16 @@ internal class RegionStore(
 
     private fun cost(field: RegionField) = field.history?.ticks ?: 1
 
-    fun support(ids: Collection<UUID>, field: RegionField?, predicate: String?, replacing: Link? = null): RegionSupport {
+    fun support(ids: Collection<UUID>, field: RegionField?, predicate: String?, replacing: Link? = null,
+                appending: Boolean = false): RegionSupport {
         if (ids.isEmpty()) return RegionSupport.EMPTY
         if (field != null) {
             val delta = cost(field) - (replacing?.let { cost(it.field) } ?: 0)
             if (ids.size > MAX_TARGETS || samples + delta.toLong() * ids.size > MAX_SAMPLES ||
-                replacing == null && groups.size >= MAX_GROUPS) return RegionSupport.BUDGET
+                replacing == null && !appending && groups.size >= MAX_GROUPS) return RegionSupport.BUDGET
         }
         val check = predicate?.let { RecipeExpressions.SelectorCheck(it) }
-        var count = selections
+        var count = if (field == null) 0L else selections
         for (id in ids) {
             val r = recipe(id) ?: return RegionSupport.ENDED
             if (field != null) {
@@ -49,7 +50,7 @@ internal class RegionStore(
                 if (result != RegionSupport.SUPPORTED) return result
             }
             if (check != null) {
-                if (field != null && replacing == null && owner != RegionOwner.SERVER) {
+                if (replacing == null && owner != RegionOwner.SERVER) {
                     count += runtime(id)?.particleCount ?: 0
                     if (count > MAX_SELECTED) return RegionSupport.BUDGET
                 }
@@ -73,7 +74,7 @@ internal class RegionStore(
     /** 拆包及重入视距不会重复安装已知来源，也不会清空该绑定在其他来源上的轨迹。 */
     fun bind(
         ids: Collection<UUID>, space: RegionSpace, predicate: String?, field: RegionField, pose: RegionPose,
-        tracker: RegionTracker? = null, id: UUID = UUID.randomUUID(), paused: Boolean = false,
+        tracker: RegionTracker? = null, id: UUID = UUID.randomUUID(), paused: Boolean = false, age: Int = 0,
         publish: ((Link, RegionChange) -> Unit)? = null,
     ): Link {
         val existing = groups[id]
@@ -89,13 +90,13 @@ internal class RegionStore(
             if (unique.size + existing.targets.size > MAX_TARGETS) RegionSupport.BUDGET.requireSupported()
         }
         val use = existing?.field ?: field
-        support(unique, use, predicate).requireSupported()
+        support(unique, use, predicate, appending = existing != null).requireSupported()
         val selected = linkedMapOf<UUID, LongArray?>()
         for (source in unique) {
             selected[source] = if (predicate != null && owner != RegionOwner.SERVER)
                 requireNotNull(runtime(source)).regionIndices(predicate) else null
         }
-        val link = existing ?: Link(id, space, predicate, field, pose, tracker, paused, publish)
+        val link = existing ?: Link(id, space, predicate, field, pose, tracker, paused, age, publish)
         for ((source, indices) in selected) {
             link.members[source] = indices
             sources.getOrPut(source) { arrayListOf() }.add(link)
@@ -116,6 +117,7 @@ internal class RegionStore(
 
     fun detach(source: UUID) {
         val links = sources.remove(source) ?: return
+        runtime(source)?.regions = null
         for (link in links) {
             selections -= link.members.remove(source)?.size ?: 0
             samples -= cost(link.field)
@@ -178,7 +180,7 @@ internal class RegionStore(
 
     inner class Link(
         val id: UUID, val space: RegionSpace, val predicate: String?, field: RegionField, pose: RegionPose,
-        private var tracker: RegionTracker?, paused: Boolean,
+        private var tracker: RegionTracker?, paused: Boolean, age: Int,
         private var publish: ((Link, RegionChange) -> Unit)?,
     ) : RegionBinding {
         private val thread = Thread.currentThread()
@@ -192,7 +194,8 @@ internal class RegionStore(
             private set
         private var pending = pose
         private var timeline = RegionTimeline(field, space)
-        private var elapsed = 0L
+        private var elapsed = age.toLong()
+        val phase get() = if (this.field.durationTicks == 0) 0 else minOf(elapsed.toInt(), this.field.durationTicks - 1)
         val expired get() = this.field.durationTicks > 0 && elapsed >= this.field.durationTicks
         var step: RegionStep? = null
             private set
@@ -251,7 +254,7 @@ internal class RegionStore(
                 close()
                 return
             }
-            if (paused) return
+            if (paused || owner == RegionOwner.REPLICA && expired) return
             val next = tracker?.sample() ?: pending
             if (!active || paused) return
             pending = next
@@ -261,7 +264,7 @@ internal class RegionStore(
                 ready = true
                 publish?.invoke(this, change)
             }
-            if (owner != RegionOwner.SERVER) step = timeline.advance(pose)
+            if (owner != RegionOwner.SERVER) step = timeline.advance(pose, elapsed)
             elapsed++
         }
 
@@ -279,7 +282,10 @@ internal class RegionStore(
                 for ((source, indices) in members) {
                     val list = sources[source] ?: continue
                     list.remove(this)
-                    if (list.isEmpty()) sources.remove(source)
+                    if (list.isEmpty()) {
+                        sources.remove(source)
+                        runtime(source)?.regions = null
+                    }
                     selections -= indices?.size ?: 0
                 }
                 samples -= cost(field) * members.size

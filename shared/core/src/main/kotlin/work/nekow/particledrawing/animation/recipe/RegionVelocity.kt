@@ -27,7 +27,7 @@ internal class RegionVelocity(val kick: RegionKick) {
         if (!geometry.sample(frame?.worldX(x, y, z) ?: x, frame?.worldY(x, y, z) ?: y,
                 frame?.worldZ(x, y, z) ?: z, probe)) return false
         if (selected != null && selected.binarySearch(index) < 0) return false
-        geometry.evaluate(kick.vector, probe, index, kick.weight.at(probe.distance, geometry.edge))
+        geometry.evaluate(kick.vector, probe, index, geometry.weight(kick.weight, probe, index))
         val r = hit().regs
         val a = probe.dx; val b = probe.dy; val c = probe.dz
         r[Reg.VX] += frame?.localX(a, b, c) ?: a

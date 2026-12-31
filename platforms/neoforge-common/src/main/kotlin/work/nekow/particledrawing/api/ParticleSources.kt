@@ -78,6 +78,9 @@ object ParticleSources {
         return SourceSelection(ServerParticleSources.endpoint(level, idsInLevel(level, targets)))
     }
 
+    /** 旧写法保留返回类型与本地坐标语义。 */
+    @Suppress("DEPRECATION")
+    @Deprecated("Use ParticleSources.select(level, targets).local().once(impulse.asKick())", level = DeprecationLevel.WARNING)
     @JvmStatic
     fun impulse(level: ServerLevel, targets: Collection<ParticleSourceHandle>, impulse: RecipeSegmentImpulse) {
         select(level, targets).local().once(impulse.asKick())
@@ -124,7 +127,10 @@ class ParticleSourceHandle internal constructor(val id: UUID, internal val level
         prepareMotion(predicate, motion)()
     }
     fun select() = ParticleSources.select(level, listOf(this))
-    fun impulse(impulse: RecipeSegmentImpulse) = apply { ParticleSources.impulse(level, listOf(this), impulse) }
+    @Suppress("DEPRECATION")
+    @Deprecated("Use select().local().once(impulse.asKick()) and retain this handle for chaining",
+        level = DeprecationLevel.WARNING)
+    fun impulse(impulse: RecipeSegmentImpulse) = apply { select().local().once(impulse.asKick()) }
 
     /** Whether this continuous source is still emitting. Bursts always return false. */
     fun isContinuouslyEmitting(): Boolean = ServerParticleSources.isContinuouslyEmitting(id)

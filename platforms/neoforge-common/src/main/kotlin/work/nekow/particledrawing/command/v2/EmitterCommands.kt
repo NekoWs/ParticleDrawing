@@ -5,7 +5,7 @@ import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
-import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
+import work.nekow.particledrawing.animation.recipe.segmentKick
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.api.ParticleSourceHandle
@@ -484,7 +484,7 @@ internal object EmitterCommands {
         input.expect("radial")
         val radial = input.number("radial")
         input.finish()
-        val kick = RecipeSegmentImpulse(start, end, outer, inner, speed, jitter, radial).asKick()
+        val kick = segmentKick(start, end, outer, inner, speed, jitter, radial)
         return command {
             val drafts = if (grouped) CommandParticleRecipes.group(dimension, name) else listOf(CommandParticleRecipes.get(dimension, name))
             val handles = drafts.flatMap { it.activeHandles() }

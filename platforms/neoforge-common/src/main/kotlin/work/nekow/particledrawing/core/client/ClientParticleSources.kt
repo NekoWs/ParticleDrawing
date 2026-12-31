@@ -207,7 +207,7 @@ internal object ClientParticleSources {
                 is ParticleRegionPayload.Attach -> {
                     val ids = sharedEntries(payload.targets).map { it.id }
                     if (ids.isNotEmpty()) sharedFields.bind(ids, payload.space, payload.predicate, payload.field,
-                        payload.pose, id = payload.id, paused = payload.paused)
+                        payload.pose, id = payload.id, paused = payload.paused, age = payload.age)
                 }
                 is ParticleRegionPayload.Move -> sharedFields.find(payload.id)?.apply {
                     move(payload.pose)

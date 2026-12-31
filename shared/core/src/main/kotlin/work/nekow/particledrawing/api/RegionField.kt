@@ -31,10 +31,12 @@ data class RegionHistory @JvmOverloads constructor(
     val fade: RegionFade = RegionFade.QUADRATIC,
     val combine: RegionCombine = RegionCombine.STRONGEST,
     val limit: Double = 1.0,
+    val maxSpeed: Double = 1024.0,
 ) {
     init {
         regionRange(ticks in 1..MAX_TICKS && minSpeed in 0.0..128.0 &&
-            fullSpeed > 0.0 && fullSpeed <= 128.0 && limit > 0.0 && limit <= 128.0)
+            fullSpeed > 0.0 && fullSpeed <= 128.0 && limit > 0.0 && limit <= 128.0 &&
+            maxSpeed > minSpeed && maxSpeed <= 1024.0)
     }
 
     companion object {
@@ -49,9 +51,11 @@ data class RegionField @JvmOverloads constructor(
     val history: RegionHistory? = null,
     val durationTicks: Int = 0,
     val breakDistance: Double = 16.0,
+    val fade: RegionFade = RegionFade.CONSTANT,
 ) {
     init {
         regionRange(durationTicks in 0..1_728_000 && breakDistance > 0.0 && breakDistance <= 1024.0)
+        regionRange(fade == RegionFade.CONSTANT || (durationTicks > 0 && action !is RegionAction.KeepOutside))
         when (action) {
             is RegionAction.Acceleration -> validate(action.vector, action.weight)
             is RegionAction.Advect -> validate(action.vector, action.weight)
@@ -69,10 +73,12 @@ data class RegionField @JvmOverloads constructor(
         private var history: RegionHistory? = null
         private var ticks = 0
         private var distance = 16.0
+        private var fade = RegionFade.CONSTANT
         fun history(path: RegionHistory) = apply { history = path }
         fun duration(ticks: Int) = apply { this.ticks = ticks }
         fun breakDistance(blocks: Double) = apply { distance = blocks }
-        fun build() = RegionField(region, action, history, ticks, distance)
+        fun fade(curve: RegionFade) = apply { fade = curve }
+        fun build() = RegionField(region, action, history, ticks, distance, fade)
     }
 
     companion object {

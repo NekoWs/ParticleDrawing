@@ -365,7 +365,7 @@ internal object ServerParticleSources {
     }
 
     private fun RegionStore.Link.attach(ids: List<UUID>) =
-        ParticleRegionPayload.Attach(id, ids, space, predicate, field, pose, paused)
+        ParticleRegionPayload.Attach(id, ids, space, predicate, field, pose, paused, phase)
 
     private fun publish(level: ServerLevel, link: RegionStore.Link, change: RegionChange) {
         for (player in level.players()) {

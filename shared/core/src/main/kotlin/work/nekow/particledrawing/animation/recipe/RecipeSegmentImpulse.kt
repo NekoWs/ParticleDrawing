@@ -5,7 +5,12 @@ import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
 
-/** One-shot velocity change along a finite segment in the recipe's local coordinates. */
+/** 兼容旧的局部半开柱速度增量。新代码用 RegionKick 与 SourceRegion.once。 */
+@Deprecated(
+    "Use RegionKick(ParticleRegion.cylinder(start, end, outer), RegionVector.axis(speed, jitter) + " +
+        "RegionVector.perpendicularOffset(radial), RegionWeight.smooth(inner)) with select().local().once(...).",
+    level = DeprecationLevel.WARNING,
+)
 data class RecipeSegmentImpulse(
     val start: Vec3, val end: Vec3,
     val outer: Double, val inner: Double, val speed: Double, val jitter: Double, val radial: Double,
@@ -30,3 +35,9 @@ data class RecipeSegmentImpulse(
         RegionVelocity(asKick()).apply(particles)
     }
 }
+
+/** 命令解析沿用旧构造器的参数范围、异常类型和本地化错误。 */
+@Suppress("DEPRECATION")
+internal fun segmentKick(
+    start: Vec3, end: Vec3, outer: Double, inner: Double, speed: Double, jitter: Double, radial: Double,
+) = RecipeSegmentImpulse(start, end, outer, inner, speed, jitter, radial).asKick()
