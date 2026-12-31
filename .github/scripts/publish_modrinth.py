@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 
-from ci_platforms import check_tag, properties, targets
+from ci_platforms import check_tag, properties, targets, version_type
 from release_http import HttpError, request, retry_request, with_retry
 
 
@@ -42,15 +42,6 @@ def verify_artifact(path, checksums):
         raise ValueError(f"SHA256 checksum mismatch for {path.name}")
 
 
-def version_type(version):
-    version = version.upper()
-    if "ALPHA" in version:
-        return "alpha"
-    if "BETA" in version or "RC" in version:
-        return "beta"
-    return "release"
-
-
 def metadata(target, version, changelog):
     loader = target.loader
     minecraft = target.minecraft
@@ -75,15 +66,23 @@ def version_index(body):
     versions = json.loads(body)
     if not isinstance(versions, list):
         raise ValueError("Unexpected Modrinth version list response")
-    return {version_key(version): version["id"] for version in versions}
+    return {version_key(version): version for version in versions}
 
 
 def version_key(version):
     return version["version_number"], tuple(sorted(version["loaders"])), tuple(version["game_versions"])
 
 
+def existing_id(existing, data):
+    version = existing.get(version_key(data))
+    if version is None:
+        return None
+    if version["version_type"] != data["version_type"]:
+        raise ValueError(f"Modrinth version type does not match {data['version_number']}")
+    return version["id"]
+
+
 def upload(paths, data, headers):
-    key = version_key(data)
     number = data["version_number"]
     forms = []
     for part in data["file_parts"]:
@@ -96,8 +95,8 @@ def upload(paths, data, headers):
         if attempted:
             # A timed-out or failed response may still have created the version.
             existing = version_index(request(VERSION_LIST, *headers))
-            if key in existing:
-                return existing[key]
+            if found := existing_id(existing, data):
+                return found
         attempted = True
         result = request(
             f"{API}/version", *headers,
@@ -111,8 +110,8 @@ def upload(paths, data, headers):
     except HttpError as error:
         if error.transient:
             existing = version_index(retry_request(VERSION_LIST, *headers))
-            if key in existing:
-                return existing[key]
+            if found := existing_id(existing, data):
+                return found
         raise
 
 
@@ -137,7 +136,7 @@ def publish_release(tag, assets, loader, sync_readme, token):
     pending = []
     for target in selected:
         data = metadata(target, mod["mod_version"], changelog)
-        if version_key(data) in existing:
+        if existing_id(existing, data):
             print(f"Already published: {data['version_number']}", flush=True)
             continue
         paths = {part: assets / (target.artifact(mod) + suffix)

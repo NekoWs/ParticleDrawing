@@ -9,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from ci_platforms import check_tag, properties, targets
+from ci_platforms import check_tag, properties, targets, version_type
 
 
 NETWORK = "platforms/neoforge-common/src/main/kotlin/work/nekow/particledrawing/core/network"
@@ -160,18 +160,21 @@ def publish(tag, assets):
     notes = assets / "changelog.md"
     notes.write_text(release_notes(tag), encoding="utf-8")
 
-    view = ["release", "view", tag, "--json", "url,body,isDraft,assets"]
+    prerelease = version_type(mod["mod_version"]) != "release"
+    view = ["release", "view", tag, "--json", "url,body,isDraft,isPrerelease,assets"]
     released = subprocess.run(["gh", *view],
                               capture_output=True, text=True, encoding="utf-8")
     if not released.returncode:
         release = json.loads(released.stdout)
     elif "release not found" in released.stderr.lower() or "http 404" in released.stderr.lower():
-        prerelease = ["--prerelease", "--latest=false"] if re.search("ALPHA|BETA|RC", tag, re.I) else []
+        flags = ["--prerelease", "--latest=false"] if prerelease else []
         gh("release", "create", tag, "--verify-tag", "--draft", "--title", f"ParticleDrawing {tag[1:]}",
-           "--notes-file", str(notes), *prerelease)
+           "--notes-file", str(notes), *flags)
         release = json.loads(gh(*view))
     else:
         raise RuntimeError(released.stderr.strip())
+    if release["isPrerelease"] != prerelease:
+        raise ValueError(f"GitHub prerelease flag does not match {tag}")
     upload_missing(tag, release, [*(assets / name for name in expected), sums])
     if release["isDraft"]:
         gh("release", "edit", tag, "--draft=false")

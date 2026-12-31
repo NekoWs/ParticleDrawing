@@ -251,4 +251,5 @@ Modrinth 校验 GitHub Release 的运行时 JAR 后，按加载器和游戏版�
 Maven 发布前通过 [Central Publisher API](https://central.sonatype.com/api-doc) 逐个核对坐标。只有明确返回未发布的坐标才会加入签名包。发布接口返回 HTTP 429 时，工作流默认等待 30 秒、60 秒后重试。若服务端要求等待更久，按 `Retry-After` 执行，超过 180 秒则停止本轮尝试。
 工作流为 Central 部署预留 60 分钟。状态变化时立即记录进度，等待期间每 5 分钟记录一次。进入 `PUBLISHING` 后每 30 秒查询一次，截止时再检查一次。
 若仅 `publish` 作业失败，在原标签运行中选择 **Re-run failed jobs** 即可复用仍在保留期内的构建产物。已保存的 Central 部署 ID 会用于恢复发布，已发布的 GitHub 文件会重新核对校验值，Modrinth 会跳过已有版本。
+RC 在 GitHub 标为预发布，不设为最新正式版，在 Modrinth 归入 `beta`。恢复发布时若 GitHub 草稿、已有 Release 或对应的 Modrinth 版本类型与标签不符，脚本会停在该渠道，需先核对版本标记。
 已有 GitHub Release 的标签可从 Actions 的 **Publish to Modrinth** 按加载器补发。

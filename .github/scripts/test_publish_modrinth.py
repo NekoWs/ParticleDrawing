@@ -106,6 +106,14 @@ class PublishModrinthTest(unittest.TestCase):
             self.publish_release()
         post.assert_not_called()
 
+    def test_wrong_existing_version_type_is_not_counted_as_success(self):
+        existing = modrinth.metadata(self.neoforge, self.mod["mod_version"], "")
+        existing.update(id="wrong-type", version_type="release")
+        with (patch.object(modrinth, "retry_request", return_value=json.dumps([existing])),
+              patch.object(modrinth, "request") as post, self.assertRaisesRegex(ValueError, "version type")):
+            self.publish_release()
+        post.assert_not_called()
+
     def test_loader_selection_only_uploads_selected_jar(self):
         self.fabric_jar.unlink()
         with (patch.object(modrinth, "retry_request", return_value="[]"),

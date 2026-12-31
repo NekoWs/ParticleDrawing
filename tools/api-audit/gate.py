@@ -69,17 +69,20 @@ def signatures(out, name):
 
 
 def check(previous, current, additions):
+    if previous.keys() & additions.keys():
+        raise ValueError('Reviewed additions overlap the published baseline')
     errors = []
     for key, row in (previous | additions).items():
         reason = incompatibility(row, current.get(key))
         if reason:
             errors.append(f'{reason}: {" ".join(key)}')
     # Adding a required method to a user-implemented interface breaks existing implementors.
-    for key in current.keys() - previous.keys() - additions.keys():
+    for key in current.keys() - previous.keys():
         owner, kind, name, desc = key
         access = int(current[key][7])
+        owner_key = (owner, 'class', '-', '-')
         if (kind == 'method' and access & ABSTRACT and not access & STATIC and
-                ((owner, 'class', '-', '-') in previous or (owner, 'class', '-', '-') in additions)):
+                (owner_key in previous or (owner_key in additions and key not in additions))):
             errors.append(f'new abstract member: {owner}.{name}{desc}')
     if errors:
         raise ValueError('\n'.join(sorted(errors)))

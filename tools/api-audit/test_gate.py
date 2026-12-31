@@ -46,3 +46,13 @@ class GateTest(unittest.TestCase):
             self.assertEqual(signatures(Path(d), 'lib.jar'), indexed(api('api/Draw')))
             with self.assertRaisesRegex(ValueError, 'digest mismatch'):
                 baseline(inventory)
+
+    def test_reviewed_delta_cannot_override_published_contracts(self):
+        owner = indexed(api('api/Draw', None))
+        abstract = indexed(api('api/Draw', access=PUBLIC | ABSTRACT))
+        with self.assertRaisesRegex(ValueError, 'new abstract member'):
+            check(owner, owner | abstract, abstract)
+        with self.assertRaisesRegex(ValueError, 'overlap'):
+            check(owner | indexed(api('api/Draw')), owner | abstract, abstract)
+        # Declaring a new interface with its own required methods is additive.
+        check({}, owner | abstract, owner | abstract)

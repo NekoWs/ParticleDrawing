@@ -1,4 +1,5 @@
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +59,28 @@ class ReleaseNotesTest(unittest.TestCase):
         for tag in ("", "v0"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 publish(tag, Path("."))
+
+    @patch("publish_github.properties", return_value={"mod_version": "2.0.0-RC.1"})
+    @patch("publish_github.targets", return_value=[])
+    @patch("publish_github.release_notes", return_value="notes")
+    @patch("publish_github.subprocess.run")
+    @patch("publish_github.gh")
+    def test_candidate_cannot_resume_a_stable_draft(self, gh, run, *_):
+        run.return_value.returncode = 0
+        run.return_value.stdout = '{"isDraft":true,"isPrerelease":false,"assets":[]}'
+        with TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, 'prerelease flag'):
+            publish('v2.0.0-RC.1', Path(directory))
+        self.assertIn('isPrerelease', run.call_args.args[0][-1])
+        gh.assert_not_called()
+
+        run.return_value.returncode = 1
+        run.return_value.stderr = 'release not found'
+        gh.return_value = run.return_value.stdout
+        with TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, 'prerelease flag'):
+            publish('v2.0.0-RC.1', Path(directory))
+        create = gh.call_args_list[0].args
+        self.assertIn('--prerelease', create)
+        self.assertIn('--latest=false', create)
 
     @patch("publish_github.gh", return_value='[{"tagName":"v4"},{"tagName":"v2"}]')
     @patch("publish_github.git", side_effect=["v3\nv2\nv1", "", "- Feature"])

@@ -95,6 +95,15 @@ def check_tag(tag, mod):
         raise ValueError(f"Tag {tag!r} does not match mod_version {mod['mod_version']!r}")
 
 
+def version_type(version):
+    version = version.upper()
+    if "ALPHA" in version:
+        return "alpha"
+    if "BETA" in version or "RC" in version:
+        return "beta"
+    return "release"
+
+
 def staging_directory(value):
     # Gradle's project.uri accepts remote URLs too. Only pass an absolute disk path.
     path = Path(value)
