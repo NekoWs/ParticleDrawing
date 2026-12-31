@@ -45,6 +45,8 @@ ring.exit { fade(ExitChannels.SIZE_AND_LIGHT, 6.ticks, Ease.IN_OUT).removeWhenCo
 ```
 
 Java 可用 `ParticleManager.of(level, "examplemod", new ParticleBudget(1200, 8, 400))`。
+
+还没测出适合的上限时，可以先用 `ParticleBudget.conservative()`。用 `manager.budgetSnapshot()` 查看当前占用，区分已出生的粒子和延迟绘制预订。见[预算档位和计数示例](budgets.md)。
 命名空间由 1 至 256 个小写英文字母、数字、下划线、点或连字符组成。关卡存续期间保持同一份限额。
 组与成员必须属于同一命名空间，跨命名空间调用 `getGroup` 返回空值。
 

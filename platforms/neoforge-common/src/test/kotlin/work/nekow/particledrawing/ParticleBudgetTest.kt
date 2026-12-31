@@ -37,6 +37,46 @@ class ParticleBudgetTest {
         ParticleVisual().orderedAlpha(true), null, Vec3.ZERO, true, 0, 10)
 
     @Test
+    fun presetsAreOrdinaryBudgetsWithJavaStaticFactories() {
+        fun checkPreset(name: String, actual: ParticleBudget, expected: ParticleBudget) {
+            assertEquals(expected, actual)
+            assertEquals(expected, ParticleBudget::class.java.getMethod(name).invoke(null))
+            assertSame(engine.budget(name, actual), engine.budget(name, expected))
+        }
+        checkPreset("conservative", ParticleBudget.conservative(), ParticleBudget(1024, 4, 1024))
+        checkPreset("balanced", ParticleBudget.balanced(), ParticleBudget(4096, 16, 4096))
+        checkPreset("high", ParticleBudget.high(), ParticleBudget(8192, 32, 8192))
+        checkPreset("unlimited", ParticleBudget.unlimited(), ParticleBudget(Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE))
+    }
+
+    @Test
+    fun snapshotsUseOnlyTheRequestedNamespaceAndStayUnchangedAfterRelease() {
+        val store = engine.store
+        val budget = store.budget("fx", limits)
+        val other = store.budget("other", limits)
+        val plain = store.createGroup(UUID.randomUUID(), Vec3.ZERO)
+        store.reserveDraw(plain.id, 2)
+        budget.occupy(3)
+        assertTrue(budget.startEmitter())
+        assertFalse(budget.startEmitter())
+        val full = store.budgetSnapshot(budget)
+        assertEquals("fx", full.namespace)
+        assertEquals(limits, full.limits)
+        assertEquals(3, full.activeParticles)
+        assertEquals(0, full.reservedParticles)
+        assertEquals(0, store.budgetSnapshot(other).usedParticles)
+        assertEquals(0, store.budgetSnapshot(other).activeEmitters)
+        assertEquals(0, budget.available)
+        budget.release(3)
+        budget.stopEmitter()
+        val empty = store.budgetSnapshot(budget)
+        assertEquals(0, empty.usedParticles)
+        assertEquals(0, empty.activeEmitters)
+        assertEquals(3, full.usedParticles)
+        assertEquals(1, full.activeEmitters)
+    }
+
+    @Test
     fun entityEmitterVisibilityUsesWorldPositionAndOffset() {
         val entityAnchor = Anchor.Entity(42, Vec3(1.0, 2.0, -3.0))
         val actual = ServerEmitterManager.anchorPos(entityAnchor) {

@@ -50,6 +50,12 @@ class ParticleManager private constructor(
     internal val gameTime get() = actions.gameTime
     internal val store get() = actions.store
 
+    /**
+     * 在所属主线程读取同一端、同一关卡、同一命名空间的共享占用；未指定命名空间时返回 null。
+     * 只在查询时汇总绘制预订，不预留容量，也不向客户端请求统计。
+     */
+    fun budgetSnapshot(): ParticleBudgetSnapshot? = budget?.let { store.budgetSnapshot(it) }
+
     internal fun requireSameWorld(other: ParticleManager) {
         session?.requireActive()
         requireLocalized(world === other.world && session === other.session) { translation("error.manager.world") }

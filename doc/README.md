@@ -17,6 +17,7 @@
 2. 选一组 Kotlin 或 Java 示例，学会[绘制形状](guide.md)、[编排粒子组动画](guide-groups.md)或[控制单粒子与发射器](guide-particles.md)。
 3. 要核对参数、返回值或停止方式，查 [API 参考](api-reference.md#按目标选择入口)。
 4. 绘制面片、方粒和飘带时，查看[客户端程序化场景](procedural-scenes.md)。
+5. 多个效果同时运行时，按模组[限制和查询粒子占用](budgets.md)。
 
 ## 调试与录制
 

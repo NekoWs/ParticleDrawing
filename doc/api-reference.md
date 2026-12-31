@@ -83,6 +83,8 @@ Kotlin 调用构造器时省略 `new`。
 | `ParticleManager.of(level: ServerLevel): ParticleManager` | Kotlin 与 Java 均可直接静态调用 |
 | `ParticleManager.of(level: Level, namespace: String, budget: ParticleBudget)` | 传入服务端关卡和模组命名空间。同一维度的同名管理器共用额度，重复登记不同上限会抛出 `IllegalArgumentException`。关卡卸载后需重新获取 |
 | `ParticleBudget(maxParticles: Int, maxEmitters: Int, maxEmitterParticles: Int)` | 依次限制常规粒子与绘制预订的总数、已登记发射器数、每个客户端上这些发射器生成的存活粒子总数。三项均可为零 |
+| `ParticleBudget.conservative()` / `balanced()` / `high()` / `unlimited()` | [显式选择预算](budgets.md#选档位)，不修改全局上限 |
+| `manager.budgetSnapshot()` | [查询当前占用](budgets.md#读取占用)，没指定命名空间时返回 `null`。不包含各客户端的发射存量 |
 | `manager.create(): ParticleHandle.Builder` | 用 `position(Vec3)`、`color(Color)`、`scale(Float)`、`lifetime(Int)`、`visual(ParticleVisual)`、`delay(Int)` 配置出生。累计达到维度容量时，`spawn(): ParticleHandle?` 返回空值 |
 | `handle.move(target: Vec3, durationTicks: Int, easing: EasingType)` | 移动单颗到绝对坐标。`moveInstant(target)` 立即到位。`position(): Vec3?` 读取仍可用的位置。`EasingType` 位于 `work.nekow.particledrawing.core.easing` |
 | `handle.setVelocity(velocity: Vec3)` / `handle.applyForce(acceleration: Vec3, ticks: Int)` | 设置格/刻速度，或施加格/刻²的加速度。力的 `ticks = -1` 表示持续施力 |

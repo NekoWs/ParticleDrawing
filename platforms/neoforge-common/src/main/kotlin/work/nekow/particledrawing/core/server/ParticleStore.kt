@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.server
 
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.api.ParticleBudget
+import work.nekow.particledrawing.api.ParticleBudgetSnapshot
 import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
@@ -31,6 +32,14 @@ internal class ParticleStore(
         }
         requireLocalized(current.limits == limits) { translation("error.manager.budget_conflict", namespace) }
         return current
+    }
+
+    fun budgetSnapshot(budget: NamespaceBudget): ParticleBudgetSnapshot {
+        var reserved = 0
+        for ((groupId, count) in drawReservations) {
+            if (groups[groupId]?.budget === budget) reserved += count
+        }
+        return budget.snapshot(reserved)
     }
 
     fun requireOwner(groupId: UUID, budget: NamespaceBudget?) {
