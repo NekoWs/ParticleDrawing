@@ -365,7 +365,8 @@ internal object ClientParticleSources {
                 bridge(entry, RouteCause.APPEARANCE, RouteAction.EDIT)
             }
         }
-        if (apply() == 0 && entry.instances != null) return
+        // 出生前没有实例批，空编辑也不应进入逐颗同步。
+        if (apply() == 0 && entry.runtime.removedParticles.isEmpty()) return
         ParticleInstanceDraws.invalidate()
         trackRibbonEdit(entry, changes)
         if (entry.suspension == Suspension.PRESERVED) {

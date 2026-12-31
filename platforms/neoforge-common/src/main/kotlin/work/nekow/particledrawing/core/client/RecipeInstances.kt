@@ -222,6 +222,10 @@ internal class RecipeInstances private constructor(
         return readFrame(runtime, birth = false, tick = tick, sequence = sequence)
     }
 
+    override fun invalidatePendingFrame() {
+        slices[0].tick = Long.MIN_VALUE
+    }
+
     /** 只读取本段的配方粒子，写入尚未发布的位置和外观。工作线程不接触游戏和渲染资源。 */
     override fun write(runtime: RecipeRuntime, lane: Int, from: Int, until: Int) {
         if (runtime.particleCount != size) return
@@ -246,8 +250,8 @@ internal class RecipeInstances private constructor(
             slice.limit = 0
             slice.transfers?.clear()
         }
-        grid.positions(begin, end) { i, x, y, z, individual ->
-            if (individual != null) stageAppearance(slice, i, individual.regs)
+        grid.positions(begin, end) { i, x, y, z, appearanceSource ->
+            if (appearanceSource != null) stageAppearance(slice, i, appearanceSource.regs)
             grid.frame.positionInto(x, y, z, point)
             if (!ParticleOutput.position(point[0], point[1], point[2])) return State.INVALID_POSITION
             val j = 3 * i
@@ -391,7 +395,10 @@ internal class RecipeInstances private constructor(
             positionTick = if ((changed || corrected != null) && !birth) sequence else Long.MIN_VALUE
         }
         // 仅在本刻所有独立成员的外观已提交、没有待移交成员时，才可省略后续的逐颗读取。
-        if (parallel && supportsGridMotion) runtime.gridMotion?.rejoinSettled()
+        if (supportsGridMotion) runtime.gridMotion?.let { grid ->
+            grid.appearancePublished()
+            if (parallel) grid.rejoinSettled()
+        }
         return true
     }
 

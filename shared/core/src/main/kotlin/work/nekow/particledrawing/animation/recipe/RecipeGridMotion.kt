@@ -38,6 +38,7 @@ internal class RecipeGridMotion private constructor(
     private val y = DoubleArray(if (yColumn) columns.size else rows.size)
     private val z = DoubleArray(if (zColumn) columns.size else rows.size)
     private val independent = BitSet()
+    private val appearanceEdits = BitSet()
     private val rowCounts = if (divisorAxes and ROW != 0) IntArray(rows.size) else null
     private val columnCounts = if (divisorAxes and COLUMN != 0) IntArray(width) else null
     private val motionDivisor = divisorAxes and MOTION != 0
@@ -86,13 +87,19 @@ internal class RecipeGridMotion private constructor(
         var row = begin / width
         var col = begin % width
         var next = independent.nextSetBit(begin)
+        var edit = appearanceEdits.nextSetBit(begin)
         for (i in begin until end) {
+            // 编辑后又被冲击的成员同时在两个集合中，只发布一次。
+            val edited = if (i == edit) {
+                edit = appearanceEdits.nextSetBit(i + 1)
+                particles[i]
+            } else null
             if (i == next) {
                 val p = particles[i]
                 write(i, p.x, p.y, p.z, p)
                 next = independent.nextSetBit(i + 1)
             } else {
-                write(i, x[if (xColumn) col else row], y[if (yColumn) col else row], z[if (zColumn) col else row], null)
+                write(i, x[if (xColumn) col else row], y[if (yColumn) col else row], z[if (zColumn) col else row], edited)
             }
             if (++col == width) {
                 col = 0
@@ -163,6 +170,15 @@ internal class RecipeGridMotion private constructor(
     private var start: Start? = null
     private var maxRadius = -1.0
     private fun radius(scale: Double) = scale.toFloat() * VisualMath.EDITOR_TO_MC_SCALE * kotlin.math.sqrt(2.0)
+
+    fun appearanceChanged(p: RecipeRuntime.Particle) {
+        if (independent[p.index.toInt()]) return
+        appearanceEdits.set(p.index.toInt())
+        // 下一刻可能在发布外观前先做区域避让，放大后立即扩展裁剪范围。
+        if (maxRadius >= 0.0) maxRadius = maxOf(maxRadius, radius(p.regs[Reg.SC]))
+    }
+
+    fun appearancePublished() = appearanceEdits.clear()
 
     fun saveStart() {
         val old = start

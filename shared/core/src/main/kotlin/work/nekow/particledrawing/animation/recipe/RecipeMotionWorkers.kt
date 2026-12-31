@@ -27,6 +27,8 @@ internal class RecipeMotionWorkers(
         /** 允许直接消费行列坐标。同一刻同一分片的写入可分多次按下标连续追加。 */
         val supportsGridMotion: Boolean get() = false
         fun write(runtime: RecipeRuntime, lane: Int, from: Int, until: Int)
+        /** 选区提交可能发生在分片写完之后、发布之前。 */
+        fun invalidatePendingFrame() {}
     }
 
     private inner class Range(val lane: Int) : Runnable {

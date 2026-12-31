@@ -72,6 +72,22 @@ class ParticleCommandV2InputTest {
         assertEquals(2.0, draft.recipe.spacing)
     }
 
+    @Test fun draftOnlyEditsDoNotResendTheLiveRecipe() {
+        fun changesRecipe(text: String): Boolean {
+            val input = CommandInput(text)
+            val without = EmitterDeclaration.without(input)
+            val declaration = EmitterDeclaration.parse(input, emptyList())
+            input.finish()
+            return without.changesRecipe || declaration.changesRecipe
+        }
+        assertFalse(changesRecipe("with change { color.r = 0.5; scale = 2; }"))
+        assertFalse(changesRecipe("without change"))
+        assertFalse(changesRecipe("with group rings with select \"i > 0\" with change scale 2"))
+        assertFalse(changesRecipe("without group.rings without select without change.scale"))
+        assertTrue(changesRecipe("without move with change scale 2"))
+        assertTrue(changesRecipe("look glow with change scale 2"))
+    }
+
     @Test fun overridesRetainLetOrderAndUnchangedAppearance() {
         val binding = EmitterDeclaration.Binding(null, "sample")
         val draft = Draft(RecipeAnchor(Vec3.ZERO))

@@ -148,7 +148,68 @@ class GridMotionTest {
         run.compareParticles(old)
     }
 
-    @Test fun enlargedMemberStillAvoidsRegionsAfterRejoining() {
+    @Test fun unmatchedEditsBeforeBirthKeepGridEligible() {
+        val runtime = RecipeRuntime(spec.copy(birth = emptyMap()), false)
+        runtime.update(spec)
+        assertFails { runtime.edit("true", mapOf("scale" to "("), false) }
+        val change = mapOf("scale" to "2", "color.r" to "0.5")
+        val pending = runtime.prepareEdit("true", change, false) { fail("empty edit handed off members") }
+        assertEquals(0, pending())
+        assertEquals(0, runtime.edit("i == 0", emptyMap(), true))
+        runtime.tickInFrame(frame)
+        var serial = 0L
+        val batch = assertNotNull(RecipeInstances.create(UUID(1, 2), runtime, 1) { UUID(2, serial++) })
+        runtime.enableRanges(batch)
+        if (RecipeMotionWorkers.lanes > 1) assertEquals("grid", runtime.motionBackend)
+        assertEquals(0f, batch.appearance[0])
+    }
+
+    @Test fun sameTickAppearanceEditsKeepRepresentativesAndInteriorsShared() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        for (r in listOf(run, old)) {
+            repeat(3) { r.step() }
+            val colors = mapOf("color.g" to "0.25", "scale" to "2 + u")
+            assertEquals(4, r.runtime.edit("i == 0 || i == 1 || i == 129 || i == 130", colors, false))
+            r.sync(tick = false)
+            if (r === run) r.checkIndependent(0)
+            assertEquals(2, r.runtime.edit("i == 0 || i == n - 1", mapOf("color.g" to "0.75"), false))
+            r.sync(tick = false)
+            if (r === run) r.checkIndependent(0)
+        }
+        run.compare(old)
+        repeat(3) { run.step(); old.step(); run.compare(old) }
+        run.compareParticles(old)
+    }
+
+    @Test fun editsAfterWorkerOutputArePublishedEvenWhenAnEditedMemberWasHit() {
+        val run = Run(spec)
+        val old = Run(spec, expose = true)
+        val hit = RecipeSegmentImpulse(Vec3(0.0, 0.0, -2.0), Vec3(0.0, 0.0, 2.0), 0.4, 0.05, 0.35, 0.07, 0.25)
+        for (r in listOf(run, old)) {
+            assertEquals(2, r.runtime.edit("i == 0 || i == 130", mapOf("scale" to "2"), false))
+            r.runtime.applyImpulse(hit)
+            r.runtime.tick()
+            assertEquals(1, r.runtime.edit("i == 131", mapOf("color.g" to "0.125"), false))
+            r.sync()
+            assertEquals(2f, r.batch.appearance[3])
+            assertEquals(2f, r.batch.appearance[130 * 4 + 3])
+            assertEquals(0.125f, r.batch.appearance[131 * 4 + 1])
+        }
+        run.checkIndependent(1)
+        run.compare(old)
+        run.step()
+        old.step()
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun enlargedSharedMemberStillAvoidsRegions() = checkEnlargedMember(mapOf("scale" to "8"), 0)
+
+    @Test fun enlargedMemberStillAvoidsRegionsAfterRejoining() =
+        checkEnlargedMember(mapOf("scale" to "8", "velocity.x" to "0"), 1)
+
+    private fun checkEnlargedMember(changes: Map<String, String>, detached: Int) {
         val run = Run(spec)
         val old = Run(spec, expose = true)
         val obstacle = RegionField(ParticleRegion.sphere(Vec3(-0.75, 0.0, 0.0), 0.1), RegionAction.KeepOutside())
@@ -159,7 +220,8 @@ class GridMotionTest {
             r.step()
             assertFalse(field.hasCorrections)
             r.runtime.regions = null
-            assertEquals(1, r.runtime.edit("i == 0", mapOf("scale" to "8"), false))
+            assertEquals(1, r.runtime.edit("i == 0", changes, false))
+            if (r === run) r.checkIndependent(detached)
             r.step()
             if (r === run) r.checkIndependent(0)
             r.runtime.regions = field
@@ -397,7 +459,7 @@ class GridMotionTest {
         run.compareParticles(old)
     }
 
-    @Test fun rejoiningAcrossWorkerBoundariesWaitsForPublicationAndKeepsEditedAppearance() {
+    @Test fun sharedEditsAcrossWorkerBoundariesKeepAppearanceAndPendingTransfers() {
         val run = Run(spec)
         val old = Run(spec, expose = true)
         val boundary = seeds.size / 4
@@ -406,20 +468,24 @@ class GridMotionTest {
             assertEquals(2, r.runtime.edit("i >= ${boundary - 1} && i <= $boundary",
                 mapOf("scale" to "2", "color.r" to "0.1"), false))
             r.runtime.tick()
-            if (r === run) r.checkIndependent(2)
+            if (r === run) r.checkIndependent(0)
             r.sync()
             if (r === run) r.checkIndependent(0)
         }
         run.compare(old)
         for (r in listOf(run, old)) {
             assertEquals(1, r.runtime.edit("i == $boundary", mapOf("color.a" to "0.5"), false))
+            assertEquals(1, r.runtime.edit("i == 0", mapOf("glow" to "0"), false))
+            assertEquals(1, r.runtime.edit("i == n - 1", mapOf("light" to "5"), false))
             repeat(2) {
                 r.step()
-                assertEquals(1, r.batch.transferCount)
+                assertEquals(3, r.batch.transferCount)
             }
-            if (r === run) r.checkIndependent(1)
+            if (r === run) r.checkIndependent(0)
+            assertEquals(2, r.runtime.edit("i == 0 || i == n - 1", mapOf("glow" to "1", "light" to "0"), false))
             assertEquals(1, r.runtime.edit("i == $boundary", mapOf("color.a" to "1", "scale" to "3"), false))
             r.sync(tick = false)
+            assertEquals(0, r.batch.transferCount)
             r.step()
             if (r === run) r.checkIndependent(0)
             assertEquals(1, r.runtime.edit("i == 0", emptyMap(), true))
@@ -646,6 +712,7 @@ class GridMotionTest {
     @Test fun heldReferencesAndStaggeredBirthsAlwaysUseIndividualState() {
         val runtime = RecipeRuntime(spec, false)
         val held = runtime.particles
+        runtime.update(spec)
         runtime.tick()
         val last = held.last().regs
         var index = 0L

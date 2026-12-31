@@ -447,8 +447,10 @@ internal object EmitterCommands {
                     }
                     draft.prepareRecipe()
                     val handles = existing.activeHandles()
-                    val recipeChanged = !ProceduralSamples.same(draft.recipe.seeds, existing.recipe.seeds) ||
-                        draft.recipe.copy(seeds = existing.recipe.seeds) != existing.recipe
+                    // prepareRecipe 会重建 visual，仅修改草稿时不能按新对象的身份判定配方变化。
+                    val recipeChanged = (without.changesRecipe || declaration.changesRecipe) &&
+                        (!ProceduralSamples.same(draft.recipe.seeds, existing.recipe.seeds) ||
+                            draft.recipe.copy(seeds = existing.recipe.seeds) != existing.recipe)
                     if (recipeChanged) handles.forEach { it.checkUpdate(draft.recipe, draft.anchor) }
                     if (draft.anchor != existing.anchor) handles.forEach { it.checkAnchor(draft.anchor) }
                     if (!dryrun) {

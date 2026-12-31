@@ -39,6 +39,8 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
 
     val empty get() = changes.isEmpty()
     val changesSampling get() = changes.any { it.field == "sample" }
+    // 选区、待应用的改动和分组只属于草稿，不会改写正在播放的配方。
+    val changesRecipe get() = changes.any { it.field.substringBefore('.') !in draftFields }
 
     fun declaredVariables(): Set<String> =
         changes.mapNotNullTo(linkedSetOf()) { change ->
@@ -55,6 +57,7 @@ internal data class EmitterDeclaration(private val changes: List<Change>) {
     }
 
     companion object {
+        private val draftFields = setOf("select", "change", "group")
         private val outputFields = RecipeExpressions.OUTPUTS
         private val collisions = mapOf(
             "none" to RecipeCollision.NONE, "solid" to RecipeCollision.SOLID, "liquid" to RecipeCollision.LIQUID,

@@ -199,8 +199,9 @@ class RecipeRuntime(
         }
         val ordered = next.copy(state = recipe.state.keys.associateWith(next.state::getValue))
         val compiled = RecipeExpressions(ordered, preferFast)
-        requireIndividualMotion()
-        if (next.emissions != recipe.emissions) for (particle in particles) particle.triggered = 0L
+        // 首批出生前没有旧状态需要展开，已交出过成员列表的来源仍保持逐颗推进。
+        if (live.isNotEmpty()) requireIndividualMotion()
+        if (next.emissions != recipe.emissions) for (particle in live) particle.triggered = 0L
         if (recipe.spacing != ordered.spacing) {
             distance = distanceAdvance(ordered)
             previousOrigin = null
@@ -219,7 +220,7 @@ class RecipeRuntime(
         rebuildLayout()
         // 新的临时槽可能更多：按需扩容已有粒子的寄存器
         registerCount = regSize()
-        for (p in particles) {
+        for (p in live) {
             if (p.regs.size < registerCount) p.regs = p.regs.copyOf(registerCount)
             p.slots = compiled.slots
             p.letCache = null
@@ -986,22 +987,31 @@ class RecipeRuntime(
     ): () -> Int {
         val plan = recipe.copy(lets = recipe.lets, birth = changes, motion = emptyMap(), where = predicate, kill = "false")
         val edit = plan.validatedExpressions(preferFast = false)
+        // 出生前仍要校验公式，但不能通过收集死粒子或邻居快照提前交出成员。
+        if (live.isEmpty()) return { removed.clear(); 0 }
+        val appearanceOnly = edit.birth.all { group ->
+            group.registers.all { it in Reg.R..Reg.A || it in Reg.SC..Reg.LIGHT }
+        }
         val selected = arrayListOf<Pair<Particle, Map<String, Double>>>()
         forSelected(edit) { p ->
             selected += p to if (remove) emptyMap() else HashMap(edit.evaluate(edit.birth))
         }
         return {
             // 多来源替换会先准备全部选择。只有实际提交的非空选择才需要移交成员。
-            if (selected.isNotEmpty()) beforeWrite?.invoke()
-            if (remove && selected.isNotEmpty()) requireIndividualMotion()
+            if (selected.isNotEmpty()) {
+                beforeWrite?.invoke()
+                motionOutput?.invalidatePendingFrame()
+                if (remove) requireIndividualMotion()
+            }
             for ((p, outputs) in selected) {
                 if (remove) {
                     p.alive = false
                 } else {
-                    if (outputs.isNotEmpty()) gridMotion?.detach(p.index.toInt())
+                    if (!appearanceOnly) gridMotion?.detach(p.index.toInt())
                     storeOutputs(p, outputs)
                     if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
                     validateParticle(p)
+                    if (appearanceOnly && outputs.isNotEmpty()) gridMotion?.appearanceChanged(p)
                 }
             }
             if (gridMotion?.needsExpansion == true) requireIndividualMotion()
