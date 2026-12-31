@@ -1,11 +1,9 @@
 package work.nekow.particledrawing.animation.recipe
 
-import work.nekow.particledrawing.animation.script.RandState
-import work.nekow.particledrawing.animation.script.Reg
+import work.nekow.particledrawing.api.*
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
-import kotlin.math.sqrt
 
 /** One-shot velocity change along a finite segment in the recipe's local coordinates. */
 data class RecipeSegmentImpulse(
@@ -20,35 +18,13 @@ data class RecipeSegmentImpulse(
         }
     }
 
-    private val segment = end.subtract(start)
-    private val length = segment.length()
-    private val heading = if (length > 0.0) segment.scale(1.0 / length) else Vec3.ZERO
-    private val radius2 = outer * outer
+    fun asKick() = RegionKick(
+        ParticleRegion.Cylinder(start, end, outer),
+        RegionVector.axis(speed, jitter) + RegionVector.perpendicularOffset(radial),
+        RegionWeight.smooth(inner),
+    )
 
     internal fun apply(particles: List<RecipeRuntime.Particle>) {
-        if (length == 0.0) return
-        val random = RandState(0)
-        for (particle in particles) {
-            if (!particle.alive) continue
-            val dx = particle.x - start.x
-            val dy = particle.y - start.y
-            val dz = particle.z - start.z
-            val distanceAlong = dx * heading.x + dy * heading.y + dz * heading.z
-            if (distanceAlong < 0.0 || distanceAlong >= length) continue
-            val px = dx - heading.x * distanceAlong
-            val py = dy - heading.y * distanceAlong
-            val pz = dz - heading.z * distanceAlong
-            val distance2 = px * px + py * py + pz * pz
-            if (distance2 >= radius2) continue
-            val t = ((sqrt(distance2) - inner) / (outer - inner)).coerceIn(0.0, 1.0)
-            val strength = 1.0 - t * t * (3.0 - 2.0 * t)
-            random.a = (particle.index + 39).toInt()
-            val along = (speed + jitter * random.next()) * strength
-            val outward = radial * strength
-            val r = particle.regs
-            r[Reg.VX] += heading.x * along + px * outward
-            r[Reg.VY] += heading.y * along + py * outward
-            r[Reg.VZ] += heading.z * along + pz * outward
-        }
+        RegionVelocity(asKick()).apply(particles)
     }
 }

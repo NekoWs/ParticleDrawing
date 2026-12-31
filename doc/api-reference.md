@@ -262,6 +262,8 @@ fun hitWall(wall: ClientSourceHandle) {
 | `PointSource` | 可被形变等消费者使用的点来源：`Formula` / `Text` / `Image` / `Mesh` / `GroupRef` / `NamedSet` / `Points`，也可自定义实现 |
 | `PointSource.prepare(context, members)`、`PreparedPointSource.morphPoints(context, anchor, local)` | 准备阶段缓存采样点；真正使用时才取组/点集快照，并按 `world` / `local` 落锚点 |
 | `PointSet` | `work.nekow.particledrawing.pointset` 中的不可变点集，每集最多 65,536 点：`transformed` / `concatenated` / `filteredByFormula` / `sortedBy` / `shuffled`，所有操作返回新对象 |
+| `PointSet.indicesIn(region, pose)` | 用 `ParticleRegion` 的球、椭球、盒、平头柱或胶囊筛选原索引。表面不计入，柱体含起始面、不含结束面。`indicesNearSegment` 保留闭段和边界 |
+| `ParticleRegion.bounds(pose)` / `sample(point, pose, index)` | 取得包围盒或命中距离、单位法线和离轴向量。姿态按缩放、Z/X/Y 旋转、平移的顺序应用。无命中返回 null |
 | `PointAxis`、`PointTransform` | 平移、绕轴旋转、缩放、镜像；旋转与缩放相对原点，按顺序应用 |
 | `ParticleGroup.morph(source)` / `morph(pointSet)` | 直接以点源或核心点集为目标，槽位数按点集长度生成 |
 | `PointSets` | 维度内命名点集库：`define` / `find` / `get` / `names` / `remove` / `discard`，只存相对坐标 |

@@ -74,6 +74,8 @@ val aqua = ParticleVisual().apply {
 
 ## 绘制形状
 
+已有点集可以先按区域选点。`points.indicesIn(ParticleRegion.sphere(center, 4.0))` 返回离中心不足 4 格的原索引。换成 `ParticleRegion.box(min, max)` 就能选一个长方体内的点。这里的向量用 `work.nekow.particledrawing.math.Vec3`。
+
 `Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 和 `Draw.cuboidEdgePoints` 返回采样坐标。
 
 通用可选参数：

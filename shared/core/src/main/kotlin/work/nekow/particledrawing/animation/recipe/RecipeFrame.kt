@@ -38,9 +38,13 @@ internal class RecipeFrame private constructor(
     fun localPosition(p: Vec3): Vec3 = localVelocity(p.subtract(origin))
     fun localVelocity(v: Vec3): Vec3 = Vec3(v.dot(xAxis), v.dot(yAxis), v.dot(zAxis))
 
-    private fun worldX(x: Double, y: Double, z: Double) = origin.x + xAxis.x * x + yAxis.x * y + zAxis.x * z
-    private fun worldY(x: Double, y: Double, z: Double) = origin.y + xAxis.y * x + yAxis.y * y + zAxis.y * z
-    private fun worldZ(x: Double, y: Double, z: Double) = origin.z + xAxis.z * x + yAxis.z * y + zAxis.z * z
+    fun localX(x: Double, y: Double, z: Double) = xAxis.x * x + xAxis.y * y + xAxis.z * z
+    fun localY(x: Double, y: Double, z: Double) = yAxis.x * x + yAxis.y * y + yAxis.z * z
+    fun localZ(x: Double, y: Double, z: Double) = zAxis.x * x + zAxis.y * y + zAxis.z * z
+
+    fun worldX(x: Double, y: Double, z: Double) = origin.x + xAxis.x * x + yAxis.x * y + zAxis.x * z
+    fun worldY(x: Double, y: Double, z: Double) = origin.y + xAxis.y * x + yAxis.y * y + zAxis.y * z
+    fun worldZ(x: Double, y: Double, z: Double) = origin.z + xAxis.z * x + yAxis.z * y + zAxis.z * z
 
     companion object {
         private val RIGHT = Vec3(1.0, 0.0, 0.0)

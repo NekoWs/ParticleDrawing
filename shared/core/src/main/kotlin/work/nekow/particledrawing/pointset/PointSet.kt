@@ -1,6 +1,10 @@
 package work.nekow.particledrawing.pointset
 
 import work.nekow.particledrawing.animation.recipe.NumericFormula
+import work.nekow.particledrawing.animation.recipe.RegionGeometry
+import work.nekow.particledrawing.animation.recipe.RegionProbe
+import work.nekow.particledrawing.api.ParticleRegion
+import work.nekow.particledrawing.api.RegionPose
 import work.nekow.particledrawing.animation.recipe.RecipeNumericCompiler
 import work.nekow.particledrawing.animation.script.CommandFormulaNames
 import work.nekow.particledrawing.animation.script.FormulaMath
@@ -143,6 +147,19 @@ data class PointSet(val points: List<Vec3>) {
             if (keep) kept += point
         }
         return PointSet(kept)
+    }
+
+    /** 用与粒子作用相同的开边界选点，保持原索引顺序。 */
+    @JvmOverloads
+    fun indicesIn(region: ParticleRegion, pose: RegionPose = RegionPose.IDENTITY): List<Int> {
+        val shape = RegionGeometry(region, pose)
+        val probe = RegionProbe()
+        val result = arrayListOf<Int>()
+        for (i in points.indices) {
+            val point = points[i]
+            if (shape.sample(point.x, point.y, point.z, probe)) result.add(i)
+        }
+        return result
     }
 
     /** Original indices of points within [radius] of the closed segment, in source order. */

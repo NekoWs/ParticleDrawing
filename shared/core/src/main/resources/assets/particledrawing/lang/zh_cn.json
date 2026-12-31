@@ -641,6 +641,7 @@
   "particledrawing.error.visual.trail_length": "拖尾长度必须是有限的非负格数。",
   "particledrawing.error.visual.aniso": "各向异性尺寸必须是有限值且不超过 1024。",
   "particledrawing.error.visual.spin": "自转角必须是有限值。",
+  "particledrawing.error.region.range": "区域的尺寸、姿态、权重或作用参数超出范围。",
   "particledrawing.error.recipe.impulse_range": "线段冲量参数超出范围。",
   "particledrawing.error.recipe.impulse_mode": "线段冲量需要由客户端模拟的发射器。",
   "particledrawing.error.recipe.source_level": "所有粒子来源都必须属于同一个关卡。",

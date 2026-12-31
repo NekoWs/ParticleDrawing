@@ -641,6 +641,7 @@
   "particledrawing.error.visual.trail_length": "Trail length must be a finite, nonnegative number of blocks.",
   "particledrawing.error.visual.aniso": "Anisotropic size must be finite and at most 1024.",
   "particledrawing.error.visual.spin": "Spin angle must be finite.",
+  "particledrawing.error.region.range": "Invalid region dimensions, pose, weight or action parameters.",
   "particledrawing.error.recipe.impulse_range": "Segment impulse values are out of range.",
   "particledrawing.error.recipe.impulse_mode": "Segment impulses require client-simulated emitters.",
   "particledrawing.error.recipe.source_level": "All particle sources must belong to the same level.",
