@@ -232,6 +232,9 @@ internal object RuntimeServer {
     fun claimSourceOwner(sourceId: java.util.UUID, instanceId: java.util.UUID) =
         RuntimeInstances.claimSource(sourceId, instanceId)
 
+    fun unclaimSourceOwner(sourceId: java.util.UUID, instanceId: java.util.UUID) =
+        RuntimeInstances.unclaimSource(sourceId, instanceId)
+
     // ── 预算 ────────────────────────────────────────────────────────────────
 
     fun requestQueries(count: Long): Long = budget.request(

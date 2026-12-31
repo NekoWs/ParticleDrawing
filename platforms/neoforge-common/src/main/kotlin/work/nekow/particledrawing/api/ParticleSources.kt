@@ -3,7 +3,6 @@ package work.nekow.particledrawing.api
 import net.minecraft.server.level.ServerLevel
 import work.nekow.particledrawing.animation.recipe.ParticleComposition
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
-import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -14,53 +13,56 @@ import java.util.UUID
 object ParticleSources {
     @JvmStatic
     @JvmOverloads
-    fun start(
-        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false,
-    ): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst), level)
+    fun start(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ParticleSourceHandle =
+        launch(level, recipe, anchor, SourceLaunch.using(ParticleRecipeMode.STANDARD, SourceLaunch.cadence(burst)))
 
     /** 服务端计算碰撞和事件，玩家进入视距时接收已运行的状态和尾迹。 */
     @JvmStatic
     @JvmOverloads
     fun startSynced(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false,
-    ): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, synced = true), level)
+    ): ParticleSourceHandle = launch(level, recipe, anchor, SourceLaunch.synced(SourceLaunch.cadence(burst)))
 
     @JvmStatic
     @JvmOverloads
-    fun startInstanced(
-        level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false,
-    ): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst, mode = ParticleRecipeMode.INSTANCED), level)
+    fun startInstanced(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ParticleSourceHandle =
+        launch(level, recipe, anchor, SourceLaunch.using(ParticleRecipeMode.INSTANCED, SourceLaunch.cadence(burst)))
 
     @JvmStatic
     fun burstGpu(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor): ParticleSourceHandle =
-        ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, burst = true, mode = ParticleRecipeMode.GPU), level)
+        launch(level, recipe, anchor, SourceLaunch.using(ParticleRecipeMode.GPU, SourceLaunch.Cadence.BURST))
 
-    /** Validates and starts a parsed block. Dry-run plans validate and return null. */
+    /** 检查当前配方、锚点、执行方式和容量，返回配方模式，不预留名额。 */
     @JvmStatic
-    fun startBlock(level: ServerLevel, plan: ParticleEmitterBlock.Plan, anchor: RecipeAnchor): ParticleSourceHandle? {
-        val recipe = plan.toRecipe()
-        val start = prepareValidatedStart(level, recipe, anchor, plan.burst, false, automaticMode(recipe))
-        return if (plan.dryRun) null else start()
+    fun checkLaunch(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, plan: SourceLaunch): ParticleRecipeMode {
+        recipe.validate()
+        val mode = plan.modeFor(recipe)
+        prepareValidatedStart(level, recipe, anchor, plan.burst, plan.serverSimulation, mode)
+        return mode
     }
 
-    /** Resolves point sets and validates all batches before starting any of them. Dry runs return an empty list. */
     @JvmStatic
-    fun startComposition(
-        level: ServerLevel, plan: ParticleComposition.Plan, anchor: RecipeAnchor,
-    ): List<ParticleSourceHandle> {
-        val recipes = plan.batches.mapNotNull { batch ->
-            batch.toRecipe(plan.lifetime, batch.resolveSeeds { name -> PointSets.get(level, name).points.points })
-        }
-        val starts = recipes.map { recipe ->
-            prepareValidatedStart(
-                level, recipe, anchor, true, false, automaticMode(recipe), batchSize = recipes.size,
-            )
-        }
-        return if (plan.dryRun) emptyList() else starts.map { it() }
+    fun launch(level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, plan: SourceLaunch): ParticleSourceHandle {
+        val mode = plan.modeFor(recipe)
+        return ParticleSourceHandle(ServerParticleSources.start(level, recipe, anchor, plan.burst, plan.serverSimulation, mode), level)
     }
+
+    private fun batches(level: ServerLevel, anchor: RecipeAnchor) = SourceBatches(
+        prepare = { recipe, plan, count ->
+            prepareValidatedStart(level, recipe, anchor, plan.burst, plan.serverSimulation, plan.modeFor(recipe), batchSize = count)
+        },
+        remove = { it.remove() },
+    )
+
+    /** dry-run 校验后返回 null。 */
+    @JvmStatic
+    fun startBlock(level: ServerLevel, plan: ParticleEmitterBlock.Plan, anchor: RecipeAnchor): ParticleSourceHandle? =
+        batches(level, anchor).block(plan)
+
+    /** 所有批次通过校验后才启动。dry-run 或筛选为空时返回空列表。 */
+    @JvmStatic
+    fun startComposition(level: ServerLevel, plan: ParticleComposition.Plan, anchor: RecipeAnchor): List<ParticleSourceHandle> =
+        batches(level, anchor).composition(plan) { name -> PointSets.get(level, name).points.points }
 
     /** Starts a one-tick instanced source, replacing particles selected from the given sources. */
     @JvmStatic
@@ -88,10 +90,7 @@ object ParticleSources {
 
     internal data class Replacement(val targets: Collection<ParticleSourceHandle>, val predicate: String)
 
-    internal fun automaticMode(recipe: ParticleRecipe): ParticleRecipeMode =
-        if (recipe.visual.sceneMaterial.active || recipe.strandSamples != 0 && !ParticleRecipeExecution.canInstanceStrand(recipe))
-            ParticleRecipeMode.STANDARD
-        else ParticleRecipeMode.INSTANCED
+    internal fun automaticMode(recipe: ParticleRecipe): ParticleRecipeMode = SourceLaunch.automaticMode(recipe)
 
     internal fun prepareValidatedStart(
         level: ServerLevel, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean,

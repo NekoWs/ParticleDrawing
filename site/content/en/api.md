@@ -81,6 +81,18 @@ fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
 
 Java can also pass `ClientParticles.of(level)` to `Draw.circle`. Client-only NeoForge mods can set the dependency `side` to `"CLIENT"`. Client-only Fabric mods can set their own `environment` to `"client"`.
 
+## Start a recipe
+
+Use the same automatic selection as an emitter block. For a shared simulation that sends current state to new viewers, use `ParticleSources.launch` on the server with `SourceLaunch.synced()`.
+
+```kotlin
+import net.minecraft.world.level.Level
+import work.nekow.particledrawing.api.*
+
+fun play(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor): ClientSourceHandle =
+    ClientSources.launch(level, recipe, anchor, SourceLaunch.automatic())
+```
+
 ## Push nearby particles outward
 
 Pass the source handles from one level and a world-space hit position. The kick changes velocity once. The recipe continues to control subsequent motion.

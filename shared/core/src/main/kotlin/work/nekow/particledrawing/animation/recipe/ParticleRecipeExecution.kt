@@ -27,6 +27,19 @@ internal object ParticleRecipeExecution {
         }
     }
 
+    fun validateStart(recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode) {
+        RecipeRuntime.requireCadence(recipe, burst)
+        validate(recipe, anchor, burst, mode)
+    }
+
+    fun validateReplacement(recipe: ParticleRecipe, anchor: RecipeAnchor) {
+        requireLocalized(anchor.entity == null && recipe.simulationRange == 0.0 && recipe.spacing == 0.0 &&
+            recipe.emitFromTick == 0 && recipe.emitUntilTick == 1 &&
+            recipe.seeds !is ProceduralSamples.Curve && recipe.seeds.size == minOf(recipe.rate, recipe.maxAlive)) {
+            translation("error.command.v2.replace_launch")
+        }
+    }
+
     fun validate(recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode) {
         val strand = recipe.strandSamples != 0
         val instancedStrand = strand && mode == ParticleRecipeMode.INSTANCED && canInstanceStrand(recipe)

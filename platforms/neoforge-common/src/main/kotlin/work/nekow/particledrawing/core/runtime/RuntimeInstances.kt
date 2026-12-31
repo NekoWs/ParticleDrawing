@@ -667,6 +667,10 @@ internal object RuntimeInstances {
         sourceOwners[sourceId] = instanceId
     }
 
+    fun unclaimSource(sourceId: UUID, instanceId: UUID) {
+        sourceOwners.remove(sourceId, instanceId)
+    }
+
     // ── 成员操作 ────────────────────────────────────────────────────────────
 
     fun addMember(level: ServerLevel, instanceId: UUID, element: SourceElement): MemberAddResult {

@@ -50,7 +50,7 @@ Kotlin 调用构造器时省略 `new`。
 | 形状、单粒子、批量、组编排、发射器 | 两端都使用 `Draw`、`ParticleHandle`、`ParticleBatch`、`ParticleGroup` 和 `manager.emitter(...)` | 同左，传入服务端管理器 |
 | PNG | `ClientParticles.registerTexture(name, pngBytes): String?` 返回用于 `texture(...)` 的本地名字，失败返回 `null` | `ParticleManager.registerTexture(name, pngBytes): Boolean` 登记并同步 |
 | 命名点集 / 力场 | `ClientPointSets` / `ClientForceFields` | `PointSets` / `ParticleForceFields` |
-| 配方、发射块、组合 | `ClientSources.start`、`startInstanced`、`burstGpu`、`startBlock`、`startComposition`、`startReplacing`、`impulse` | `ParticleSources`，另有由服务端模拟并补发的 `startSynced` |
+| 配方、发射块、组合 | `ClientSources.start`、`startInstanced`、`burstGpu`、`startBlock`、`startComposition`、`startReplacing`、`launch`、`select` | `ParticleSources`，另有由服务端模拟并补发的 `startSynced` |
 | 实体事件 | `ClientEntityParticleEffects.bind`、`trigger`、`unbind` | `EntityParticleEffects` |
 | 代码动画或文件 | `ClientEffects.play(animation, anchor, options)` | `animation.play(level, origin)` |
 | 已注册的特效 | `ClientEffects.register(key, bytes)`、`play(key, anchor, options)`、`unregister(key)` | `Effects.register`、`Effects.play` |
@@ -139,6 +139,7 @@ Kotlin 调用构造器时省略 `new`。
 | `ParticleRecipe`、`RecipeAnchor` | 用样本、公式、筛选、发射窗口（`emitFromTick` / `emitUntilTick`）和锚点声明出生与运动，配置方块或液体碰撞 |
 | `SubEmit` | 在配方粒子自然到期或满足 `kill` 时沿球面方向发射一层子粒子 |
 | `ParticleSources`、`ParticleSourceHandle` | 启动单轮或持续生成，修改现有实例并停止或移除 |
+| `ClientSources.launch(level, recipe, anchor, plan)` / `ParticleSources.launch(level, recipe, anchor, plan)` | 使用 [SourceLaunch](#启动计划) 指定时机和执行模式。将 `launch` 换成 `checkLaunch` 只预检，返回解析出的 `ParticleRecipeMode` |
 | `ParticleSources.startBlock(level, plan, anchor)` / `startComposition(level, plan, anchor)` | 从区块发射计划或组合批次计划启动配方，返回运行句柄。区块 `dryRun` 时返回空值 |
 | `ParticleSources.startReplacing(level, recipe, anchor, targets, predicate)` | 启动实例化发射器，并按同一谓词替换目标实例中已出生的粒子 |
 | `ClientSources.select(level, handles)` / `ParticleSources.select(level, handles)` / `handle.select()` | 同一关卡内按来源 ID 去重。选择 `world()` 或 `local()` 后调用 `once`、`bind` 或 `support`。见[区域作用](#区域作用) |
@@ -157,6 +158,25 @@ Kotlin 调用构造器时省略 `new`。
 [曲线采样](particle-commands.md#曲线采样)可在发射器命令中使用。它沿用配方的出生、运动和外观处理，曲线声明由命令构建。
 
 发射器命令的 `both` 将同一公式写入配方的 `birth` 和 `motion`。命令模板的参数与 `all` 采样数量在构建配方时解析。 [命令写法](particle-commands.md#发射器与模板)
+
+### 启动计划
+
+`start` 默认使用标准模式。`SourceLaunch.automatic()` 沿用发射块和组合的选路规则，场景材质和不适合实例化的光带用标准模式，其他配方尝试实例化。用 `checkLaunch` 检查配方、锚点、模式限制及当前容量。预检不预留容量，也不保证每个图层都能直接绘制。直接启动时只调用 `launch` 即可，启动前会做相同的检查。
+
+| 计划 | 时机和模拟端 |
+| --- | --- |
+| `SourceLaunch.using(ParticleRecipeMode.INSTANCED)` | 按配方窗口发射，客户端推进。等价于 `startInstanced(level, recipe, anchor)` |
+| `SourceLaunch.using(ParticleRecipeMode.GPU, SourceLaunch.Cadence.BURST)` | GPU 弹道仅支持一次爆发，等价于 `burstGpu` |
+| `SourceLaunch.synced()` | 仅限服务端入口，由服务端推进并同步状态，等价于 `startSynced` |
+
+三种工厂都接受 `SourceLaunch.Cadence.START`（默认）或 `BURST`，指定 GPU 时必须传 `BURST`。同一配方可复用不同计划。Java 中让服务端模拟一次爆发可写成：
+
+```java
+var plan = SourceLaunch.synced(SourceLaunch.Cadence.BURST);
+var handle = ParticleSources.launch(level, recipe, anchor, plan);
+```
+
+`startBlock` 预演返回 `null`。`startComposition` 先在当前关卡解析点集并预检全部非空批次，预演或全部筛空返回空列表。提交中途失败时逆序移除本次已启动的来源。`startReplacing` 只接受固定锚点、窗口 `0 until 1` 且一次能生出全部样本的实例化配方。先校验全部目标和谓词，客户端等新成员都成功入场再移除匹配的旧粒子。
 
 ### 在液面画涟漪
 

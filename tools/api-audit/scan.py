@@ -16,7 +16,7 @@ API = {
     "group": "ParticleGroup GroupClock GroupProgramCondition ProgramUpdates ParticleMorphSlot ReadableExit ReadableExpression",
     "geometry": "Draw ReadableShapes AdaptiveCurveParameters CurveSampling",
     "sampling": "ClientPointSets PointSets PointSource SampleAsset ParticleSampling ParticleImageSampler ParticleMeshSampler ParticleTextSampler ParticleTerrainSnapshot ClientParticleTerrain",
-    "source": "ClientSources ParticleSources ParticleRecipe ParticleRecipeMode RecipeEmission ClientEntityParticleEffects EntityParticleEffects",
+    "source": "ClientSources ParticleSources SourceLaunch ParticleRecipe ParticleRecipeMode RecipeEmission ClientEntityParticleEffects EntityParticleEffects",
     "field": "ClientForceFields ParticleForceField ParticleForceFields",
     "region": "ParticleRegion RegionField SourceRegion",
     "light": "LightSample ParticleLights",

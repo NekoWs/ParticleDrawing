@@ -39,6 +39,8 @@ import work.nekow.particledrawing.command.help.HelpCommands
 import work.nekow.particledrawing.core.runtime.RuntimeDefinitions
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.server.AnimationScheduler
+import work.nekow.particledrawing.api.SourceLaunch
+import work.nekow.particledrawing.api.ParticleRecipeMode
 import work.nekow.particledrawing.core.server.ServerParticleSources
 import work.nekow.particledrawing.core.server.ServerEntityParticleEffects
 import work.nekow.particledrawing.core.server.ServerRecipeWorld
@@ -1998,9 +2000,12 @@ object RuntimeSelfTest {
                 val recipe = ParticleRecipe(seeds = ParticleSampling.count(1), rate = 1, lifetime = 2, maxAlive = 2)
                 val anchor = work.nekow.particledrawing.api.RecipeAnchor(CoreVec3(0.5, 64.0, 0.5))
                 val sources = work.nekow.particledrawing.api.ParticleSources
+                val plan = SourceLaunch.synced()
+                if (sources.checkLaunch(level, recipe, anchor, plan) != ParticleRecipeMode.STANDARD ||
+                    ServerParticleSources.activeCount() != baseline) return@check false
                 val finite = sources.start(level, recipe, anchor)
                 val infinite = sources.start(level, recipe.copy(lifetime = -1), anchor)
-                val synced = sources.startSynced(level, recipe, anchor)
+                val synced = sources.launch(level, recipe, anchor, plan)
                 try {
                     if (ServerParticleSources.activeCount() != baseline + 3) return@check false
                     infinite.stop()

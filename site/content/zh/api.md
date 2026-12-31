@@ -81,6 +81,18 @@ fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
 
 Java 同样可以调用 `ClientParticles.of(level)` 并传给 `Draw.circle`。NeoForge 的纯客户端模组可将依赖声明中的 `side` 设为 `"CLIENT"`。Fabric 的纯客户端模组可将自身 `environment` 设为 `"client"`。
 
+## 启动配方
+
+下面的本机配方沿用发射块的自动选路。要让后进入视距的玩家收到当前状态，改在服务端调用 `ParticleSources.launch` 并传入 `SourceLaunch.synced()`。
+
+```kotlin
+import net.minecraft.world.level.Level
+import work.nekow.particledrawing.api.*
+
+fun play(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor): ClientSourceHandle =
+    ClientSources.launch(level, recipe, anchor, SourceLaunch.automatic())
+```
+
 ## 推开附近的粒子
 
 传入同一关卡的来源句柄和世界坐标 `hit`。这次冲击只改变当前速度，后续运动仍由原配方计算。

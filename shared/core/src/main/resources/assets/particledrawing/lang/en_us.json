@@ -649,6 +649,7 @@
   "particledrawing.error.region.packet": "Invalid region interaction payload.",
   "particledrawing.log.region.failure": "Stopped region interaction %1$s after an error.",
   "particledrawing.command.help.cmd.emitter.impulse": "impulse <name> segment <start> <end> radius <outer> inner <inner> speed <axial> <jitter> radial <factor> adds velocity once. Coordinates are local to each source. Includes the start plane and excludes the end plane. Also accepts group <name>.",
+  "particledrawing.error.recipe.local_synced": "Server simulation requires ParticleSources.launch and a server level.",
   "particledrawing.error.recipe.impulse_range": "Segment impulse values are out of range.",
   "particledrawing.error.recipe.impulse_mode": "Segment impulses require client-simulated emitters.",
   "particledrawing.error.recipe.source_level": "All particle sources must belong to the same level.",

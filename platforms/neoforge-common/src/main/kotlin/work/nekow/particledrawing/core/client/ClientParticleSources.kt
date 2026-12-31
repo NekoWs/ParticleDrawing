@@ -138,8 +138,11 @@ internal object ClientParticleSources {
                     val recipe = requireNotNull(p.recipe)
                     val anchor = requireNotNull(p.anchor)
                     val replacing = p.operation == RecipeOperation.START_REPLACING
-                    if (replacing && p.mode != ParticleRecipeMode.INSTANCED) {
-                        localizedError(translation("error.command.v2.replace_launch"))
+                    if (replacing) {
+                        requireLocalized(!p.burst && p.mode == ParticleRecipeMode.INSTANCED) {
+                            translation("error.command.v2.replace_launch")
+                        }
+                        ParticleRecipeExecution.validateReplacement(recipe, anchor)
                     }
                     // 调试旧管线时以 CPU 启动 GPU 配方。CPU 实例在渲染阶段按帧选择管线。
                     val legacy = ShaderCompat.legacyPipelines()
@@ -268,11 +271,17 @@ internal object ClientParticleSources {
     fun prepareLocal(recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode,
                      targets: List<UUID> = emptyList(), predicate: String? = null): () -> UUID {
         recipe.validate()
-        RecipeRuntime.requireCadence(recipe, burst)
-        ParticleRecipeExecution.validate(recipe, anchor, burst, mode)
+        return prepareValidatedLocal(recipe, anchor, burst, mode, targets, predicate)
+    }
+
+    internal fun prepareValidatedLocal(
+        recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean, mode: ParticleRecipeMode,
+        targets: List<UUID> = emptyList(), predicate: String? = null,
+    ): () -> UUID {
+        ParticleRecipeExecution.validateStart(recipe, anchor, burst, mode)
         if (predicate != null) {
             requireLocalized(!burst && mode == ParticleRecipeMode.INSTANCED) { translation("error.command.v2.replace_launch") }
-            validateReplacement(recipe, anchor)
+            ParticleRecipeExecution.validateReplacement(recipe, anchor)
             val selector = RecipeExpressions.SelectorCheck(predicate)
             targets.forEach { selector.validateFor(mutableLocal(it).runtime.recipe) }
         }
@@ -298,20 +307,12 @@ internal object ClientParticleSources {
         }
     }
 
-    private fun validateReplacement(recipe: ParticleRecipe, anchor: RecipeAnchor) {
-        requireLocalized(anchor.entity == null && recipe.simulationRange == 0.0 && recipe.spacing == 0.0 &&
-            recipe.emitFromTick == 0 && recipe.emitUntilTick == 1 &&
-            recipe.seeds !is ProceduralSamples.Curve && recipe.seeds.size == minOf(recipe.rate, recipe.maxAlive)) {
-            translation("error.command.v2.replace_launch")
-        }
-    }
-
     fun updateLocal(id: UUID, recipe: ParticleRecipe) {
         val entry = mutableLocal(id)
         val frozen = freezeRecipe(recipe)
         frozen.validate()
         ParticleRecipeExecution.validate(frozen, entry.anchor, entry.burst, entry.mode)
-        if (entry.replacement != null) validateReplacement(frozen, entry.anchor)
+        if (entry.replacement != null) ParticleRecipeExecution.validateReplacement(frozen, entry.anchor)
         localFields.validateUpdate(id, frozen)
         entry.runtime.update(frozen)
         checkUpdatedRecipe(entry)
@@ -327,7 +328,7 @@ internal object ClientParticleSources {
     fun anchorLocal(id: UUID, anchor: RecipeAnchor) {
         val entry = mutableLocal(id)
         ParticleRecipeExecution.validate(entry.runtime.recipe, anchor, entry.burst, entry.mode)
-        if (entry.replacement != null) validateReplacement(entry.runtime.recipe, anchor)
+        if (entry.replacement != null) ParticleRecipeExecution.validateReplacement(entry.runtime.recipe, anchor)
         setAnchor(entry, anchor)
     }
 

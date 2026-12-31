@@ -38,7 +38,10 @@ internal object LocalRegionSmoke {
                 val recipe = ParticleRecipe(listOf(ParticleSeed(Vec3.ZERO)), rate = 1, maxAlive = 1,
                     lifetime = -1, emitUntilTick = 1, birth = mapOf("scale" to "0.15625"),
                     visual = ParticleVisual().glowing(true))
-                instanced = ClientSources.startInstanced(level, recipe, anchor)
+                val launch = SourceLaunch.automatic()
+                check(ClientSources.checkLaunch(level, recipe, anchor, launch) == ParticleRecipeMode.INSTANCED)
+                check(runCatching { ClientSources.launch(level, recipe, anchor, SourceLaunch.synced()) }.isFailure)
+                instanced = ClientSources.launch(level, recipe, anchor, launch)
                 standard = ClientSources.start(level, recipe, anchor)
                 val group = ClientSources.select(level, listOf(standard, instanced, standard))
                 selection = group.world()

@@ -14,46 +14,57 @@ object ClientSources {
     @JvmStatic
     @JvmOverloads
     fun start(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ClientSourceHandle =
-        launch(level, recipe, anchor, burst, ParticleRecipeMode.STANDARD)
+        launch(level, recipe, anchor, SourceLaunch.using(ParticleRecipeMode.STANDARD, SourceLaunch.cadence(burst)))
 
     @JvmStatic
     @JvmOverloads
     fun startInstanced(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor, burst: Boolean = false): ClientSourceHandle =
-        launch(level, recipe, anchor, burst, ParticleRecipeMode.INSTANCED)
+        launch(level, recipe, anchor, SourceLaunch.using(ParticleRecipeMode.INSTANCED, SourceLaunch.cadence(burst)))
 
     @JvmStatic
     fun burstGpu(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor): ClientSourceHandle =
-        launch(level, recipe, anchor, true, ParticleRecipeMode.GPU)
+        launch(level, recipe, anchor, SourceLaunch.using(ParticleRecipeMode.GPU, SourceLaunch.Cadence.BURST))
 
+    /** 检查当前配方、锚点、执行方式和容量，返回配方模式，不预留名额。 */
     @JvmStatic
-    fun startBlock(level: Level, plan: ParticleEmitterBlock.Plan, anchor: RecipeAnchor): ClientSourceHandle? {
+    fun checkLaunch(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor, plan: SourceLaunch): ParticleRecipeMode {
         LocalParticleWorld.requireCurrent(level)
-        val recipe = plan.toRecipe()
+        plan.requireLocal()
         ClientParticleSources.validateLocalBatch(1)
-        val start = ClientParticleSources.prepareLocal(recipe, anchor, plan.burst, ParticleSources.automaticMode(recipe))
-        return if (plan.dryRun) null else ClientSourceHandle(start(), level)
+        val mode = plan.modeFor(recipe)
+        ClientParticleSources.prepareLocal(recipe, anchor, plan.burst, mode)
+        return mode
     }
 
     @JvmStatic
-    fun startComposition(level: Level, plan: ParticleComposition.Plan, anchor: RecipeAnchor): List<ClientSourceHandle> {
+    fun launch(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor, plan: SourceLaunch): ClientSourceHandle {
         LocalParticleWorld.requireCurrent(level)
-        val recipes = plan.batches.mapNotNull { batch ->
-            batch.toRecipe(plan.lifetime, batch.resolveSeeds { name -> ClientPointSets.get(level, name).points.points })
-        }
-        ClientParticleSources.validateLocalBatch(recipes.size)
-        val starts = recipes.map { recipe ->
-            ClientParticleSources.prepareLocal(recipe, anchor, true, ParticleSources.automaticMode(recipe))
-        }
-        if (plan.dryRun) return emptyList()
-        val started = arrayListOf<ClientSourceHandle>()
-        try {
-            for (start in starts) started.add(ClientSourceHandle(start(), level))
-        } catch (failure: RuntimeException) {
-            started.forEach { it.remove() }
-            throw failure
-        }
-        return started
+        plan.requireLocal()
+        val mode = plan.modeFor(recipe)
+        return ClientSourceHandle(ClientParticleSources.prepareLocal(recipe, anchor, plan.burst, mode)(), level)
     }
+
+    private fun batches(level: Level, anchor: RecipeAnchor): SourceBatches<ClientSourceHandle> {
+        LocalParticleWorld.requireCurrent(level)
+        return SourceBatches(
+            capacity = ClientParticleSources::validateLocalBatch,
+            prepare = { recipe, plan, _ ->
+                val start = ClientParticleSources.prepareValidatedLocal(recipe, anchor, plan.burst, plan.modeFor(recipe))
+                return@SourceBatches { ClientSourceHandle(start(), level) }
+            },
+            remove = { it.remove() },
+        )
+    }
+
+    /** dry-run 校验后返回 null。 */
+    @JvmStatic
+    fun startBlock(level: Level, plan: ParticleEmitterBlock.Plan, anchor: RecipeAnchor): ClientSourceHandle? =
+        batches(level, anchor).block(plan)
+
+    /** 所有批次通过校验后才启动。dry-run 或筛选为空时返回空列表。 */
+    @JvmStatic
+    fun startComposition(level: Level, plan: ParticleComposition.Plan, anchor: RecipeAnchor): List<ClientSourceHandle> =
+        batches(level, anchor).composition(plan) { name -> ClientPointSets.get(level, name).points.points }
 
     @JvmStatic
     fun startReplacing(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor,
@@ -76,12 +87,6 @@ object ClientSources {
     @JvmStatic
     fun impulse(level: Level, targets: Collection<ClientSourceHandle>, impulse: RecipeSegmentImpulse) {
         select(level, targets).local().once(impulse.asKick())
-    }
-
-    private fun launch(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor,
-                       burst: Boolean, mode: ParticleRecipeMode): ClientSourceHandle {
-        LocalParticleWorld.requireCurrent(level)
-        return ClientSourceHandle(ClientParticleSources.prepareLocal(recipe, anchor, burst, mode)(), level)
     }
 
     private fun idsInLevel(level: Level, targets: Collection<ClientSourceHandle>): List<UUID> {

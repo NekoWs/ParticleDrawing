@@ -72,6 +72,17 @@ val aqua = ParticleVisual().apply {
 
 普通粒子配方支持 `strand 4 edge_pairs`。为四个样本依次提供左下、右下、左上、右上的位置，即可搭出一个具有连续 UV 的带面。增加样本对后，可以通过位置公式弯曲、转动带面或把两端收成尖角。每个顶点的颜色和透明度由它自己的采样与运动公式计算。
 
+## 选择配方的执行方式
+
+`ClientSources.start` 在本机按标准模式播放。想沿用发射块的自动选路，可以直接传计划。已知要用实例绘制时，将计划换为 `SourceLaunch.using(ParticleRecipeMode.INSTANCED)`。
+
+```kotlin
+val plan = SourceLaunch.automatic()
+val handle = ClientSources.launch(level, recipe, anchor, plan)
+```
+
+共享效果用 `ParticleSources.launch`。需要服务端记录当前状态时传 `SourceLaunch.synced()`。详见[启动计划](api-reference.md#启动计划)。
+
 ## 绘制形状
 
 已有点集可以先按区域选点。`points.indicesIn(ParticleRegion.sphere(center, 4.0))` 返回离中心不足 4 格的原索引。换成 `ParticleRegion.box(min, max)` 就能选一个长方体内的点。这里的向量用 `work.nekow.particledrawing.math.Vec3`。
