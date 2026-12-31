@@ -133,7 +133,7 @@ fun push(level: Level, handles: List<ClientSourceHandle>, hit: Vec3) {
 }
 ```
 
-每个来源使用自己的相对坐标时，改用 `local()`。共享效果用 `ParticleSources.select(serverLevel, handles)`。
+已有线段冲量 `spec` 可写成 `source.select().local().once(spec.asKick())`。`local()` 按每个来源的相对坐标计算。共享效果用 `ParticleSources.select(serverLevel, handles)`。区域作用支持标准和实例模式，GPU 弹道与服务端逐粒同步模式不支持。
 
 ## 让同一颗雨滴按落点播放效果
 

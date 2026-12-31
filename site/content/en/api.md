@@ -133,7 +133,7 @@ fun push(level: Level, handles: List<ClientSourceHandle>, hit: Vec3) {
 }
 ```
 
-Use `local()` for coordinates relative to each source. For a shared effect, start with `ParticleSources.select(serverLevel, handles)`.
+For an existing segment impulse `spec`, use `source.select().local().once(spec.asKick())`. The `local()` coordinates are relative to each source. For shared effects, start with `ParticleSources.select(serverLevel, handles)`. Regions support standard and instanced sources. GPU bursts and server-simulated sources reject them.
 
 ## Choose an effect at the point of contact
 
