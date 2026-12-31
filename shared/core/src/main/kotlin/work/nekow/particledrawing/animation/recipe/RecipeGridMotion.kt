@@ -93,7 +93,7 @@ internal class RecipeGridMotion private constructor(
         var hits = 0
         // 先处理已经脱离的粒子，再按行列排除候选。新脱离的成员不能在本次再次命中。
         forIndependent(0, particles.size) { p ->
-            if (velocity.applyAt(p.index, p.x, p.y, p.z, transform, selected, probe) { p }) hits++
+            if (velocity.applyTo(p, transform, selected, probe)) hits++
         }
         val shape = velocity.geometry
         val bounds = if (world) shape.bounds.inFrame(frame) else null
@@ -112,12 +112,17 @@ internal class RecipeGridMotion private constructor(
                 val col = candidates[j]
                 val i = row * width + col
                 if (independent[i]) continue
-                if (velocity.applyAt(i.toLong(), x[if (xColumn) col else row], y[if (yColumn) col else row],
-                        z[if (zColumn) col else row], transform, selected, probe) { detach(i) }) hits++
+                if (applyCandidate(velocity, transform, selected, probe, row, col, i)) hits++
             }
         }
         return hits
     }
+
+    private fun applyCandidate(
+        velocity: RegionVelocity, transform: RecipeFrame?, selected: LongArray?, probe: RegionProbe,
+        row: Int, col: Int, i: Int,
+    ) = velocity.applyAt(i.toLong(), x[if (xColumn) col else row], y[if (yColumn) col else row],
+        z[if (zColumn) col else row], transform, selected, probe) { detach(i) }
 
     val age get() = columns[0].age
 

@@ -67,6 +67,26 @@ class ParticleRegionTest {
         assertTrue(frame.velocity(velocity(sim.particles.single())).distanceTo(end)<1e-6)
     }
 
+    @Test fun compiledAndFilteredVelocityAgreeAtBothCapsWithArbitrarySignsAndSeeds() {
+        val axial = RegionVector.axis(-0.25, 0.45, -72) + RegionVector.perpendicularOffset(-0.7)
+        val ids = LongArray(sample.size) { it.toLong() }
+        for (region in listOf(ParticleRegion.cylinder(o, end, 1.0), ParticleRegion.capsule(o, end, 1.0),
+                ParticleRegion.capsule(o, o, 1.0))) {
+            for (weight in listOf(RegionWeight.FLAT, RegionWeight.quadratic(), RegionWeight.smooth(0.1))) {
+                val shift = RegionPose(Vec3(0.125, -0.125, 0.25))
+                val impulse = RegionVelocity(RegionKick(region, axial, weight, shift))
+                val a = runtime(sample)
+                val b = runtime(sample)
+                repeat(3) {
+                    assertEquals(impulse.apply(a.particles), impulse.apply(b.particles, selected = ids))
+                    a.tick()
+                    b.tick()
+                    for (i in sample.indices) assertContentEquals(a.particles[i].regs, b.particles[i].regs)
+                }
+            }
+        }
+    }
+
     @Test fun invalidDescriptionsFailBeforeTheyTouchParticles() {
         assertFailsWith<IllegalArgumentException> { RegionPose(o, Vec3(1.0,0.0,1.0)) }
         assertFailsWith<IllegalArgumentException> { RegionPose(o, yaw = Double.NaN) }

@@ -156,6 +156,22 @@ class RegionFieldTest {
         assertTrue(stuck.particles.single().x.isFinite())
     }
 
+    @Test fun aLargeBillboardPassingABoxCornerKeepsTheEntireChordClear() {
+        val half = v(0.3, 0.9, 0.3)
+        val shape = RegionGeometry(ParticleRegion.box(half.scale(-1.0), half), RegionPose.IDENTITY)
+        val sweep = RegionBarrier(shape, shape, RegionAction.KeepOutside(0.09))
+        val pad = 0.2322
+        val p = RegionContact()
+        p.reset(3.34, -1.04, 1.72, 0.531, -1.077, 0.509, -2.809, -0.037, -1.211)
+        fun outside(t: Double) = abs(p.ax + (p.bx - p.ax) * t) > half.x + pad ||
+            abs(p.ay + (p.by - p.ay) * t) > half.y + pad ||
+            abs(p.az + (p.bz - p.az) * t) > half.z + pad
+        assertFalse(outside(1.0))
+        assertTrue(sweep.solve(p, 57L, pad))
+        for (i in 0..256) assertTrue(outside(i / 256.0))
+        assertFalse(sweep.solve(p, 57L, pad, checkOnly = true))
+    }
+
     @Test fun movingRotatedAndRescaledObstaclesLeaveTheWholeVisibleChordOutside() {
         val rng = Random(971)
         val poses = listOf(

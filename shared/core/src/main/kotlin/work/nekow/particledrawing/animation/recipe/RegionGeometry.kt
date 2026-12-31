@@ -62,7 +62,7 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
     private val scale: Vec3
     private val identity: Boolean
     private val axis: Vec3
-    private val direction: Vec3
+    val direction: Vec3
     private val length: Double
     private val square = edge * edge
     private val cylinder = shape is ParticleRegion.Cylinder
@@ -114,20 +114,35 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
         return !(delta - maxOf(0.0, span) > edge || delta - minOf(0.0, span) < -edge)
     }
 
+    val unscaledSegment get() = segment && identity
+
+    /** 公用的有限轴投影。仅在精确命中后才读粒子或拆分网格成员。 */
+    inline fun segmentAt(
+        dx: Double, dy: Double, dz: Double,
+        accept: (qx: Double, qy: Double, qz: Double, distance: Double) -> Unit,
+    ): Boolean {
+        val s = dx * axis.x + dy * axis.y + dz * axis.z
+        if (cylinder && (length == 0.0 || s < 0.0 || s >= length)) return false
+        val along = if (cylinder) s else s.coerceIn(0.0, length)
+        val qx = dx - axis.x * along
+        val qy = dy - axis.y * along
+        val qz = dz - axis.z * along
+        val distance2 = qx * qx + qy * qy + qz * qz
+        if (!(distance2 < square)) return false
+        accept(qx, qy, qz, sqrt(distance2))
+        return true
+    }
+
     fun sample(x: Double, y: Double, z: Double, p: RegionProbe): Boolean {
         val a = x - center.x
         val b = y - center.y
         val c = z - center.z
-        var dx = if (identity) a else axes.projectX(a, b, c) / scale.x
-        var dy = if (identity) b else axes.projectY(a, b, c) / scale.y
-        var dz = if (identity) c else axes.projectZ(a, b, c) / scale.z
-        if (segment) {
-            val s = dx * axis.x + dy * axis.y + dz * axis.z
-            if (cylinder && (length == 0.0 || s < 0.0 || s >= length)) return false
-            val along = if (cylinder) s else s.coerceIn(0.0, length)
-            dx -= axis.x * along
-            dy -= axis.y * along
-            dz -= axis.z * along
+        val dx = if (identity) a else axes.projectX(a, b, c) / scale.x
+        val dy = if (identity) b else axes.projectY(a, b, c) / scale.y
+        val dz = if (identity) c else axes.projectZ(a, b, c) / scale.z
+        if (segment) return segmentAt(dx, dy, dz) { qx, qy, qz, distance ->
+            p.distance = distance
+            writeOffsets(qx, qy, qz, p)
         }
         if (box) {
             p.distance = maxOf(abs(dx), abs(dy), abs(dz))
@@ -137,6 +152,11 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
             if (!(distance2 < square)) return false
             p.distance = sqrt(distance2)
         }
+        writeOffsets(dx, dy, dz, p)
+        return true
+    }
+
+    private fun writeOffsets(dx: Double, dy: Double, dz: Double, p: RegionProbe) {
         if (identity) {
             p.qx = dx; p.qy = dy; p.qz = dz
         } else {
@@ -146,7 +166,6 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
             p.qz = axes.worldZ(u, v, w)
         }
         p.nx = dx; p.ny = dy; p.nz = dz
-        return true
     }
 
     fun normal(p: RegionProbe, index: Long) {
@@ -190,10 +209,7 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
         for (i in vector.terms.indices) {
             val t = vector.terms[i]
             val k = t.amount + (t.end - t.amount) * age
-            val f = if (t.jitter == 0.0) k * weight else {
-                p.random.a = (index + t.seed).toInt()
-                (k + t.jitter * p.random.next()) * weight
-            }
+            val f = t.vary(k, index, p.random) * weight
             when (t.kind) {
                 RegionVector.Kind.NORMAL -> {
                     if (!unit) { normal(p, index); unit = true }
@@ -222,4 +238,10 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
         }
         p.dx = x; p.dy = y; p.dz = z
     }
+}
+
+internal fun RegionVector.Term.vary(value: Double, index: Long, random: RandState): Double {
+    if (jitter == 0.0) return value
+    random.a = (index + seed).toInt()
+    return value + jitter * random.next()
 }

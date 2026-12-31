@@ -89,6 +89,33 @@ class GridMotionTest {
         }
     }
 
+    @Test fun shortAndIdleGridsStaySharedAfterLocalForcesWithoutChangingTheReference() {
+        for (motion in listOf(emptyMap(), mapOf("velocity.x" to "velocity.x * 0.95"))) {
+            val recipe = spec.copy(motion = motion)
+            val run = Run(recipe)
+            val old = Run(recipe, expose = true)
+            val force = RegionField(ParticleRegion.sphere(Vec3.ZERO, 1.6),
+                RegionAction.Acceleration(RegionVector.fixed(Vec3(0.03, -0.25, 0.0))))
+            val field = RegionTimeline(force, RegionSpace.LOCAL)
+            val impulse = RecipeSegmentImpulse(Vec3.ZERO, Vec3(15.0, 0.0, 0.0), 1.0, 0.1, 0.5, 0.1, 0.02)
+            repeat(8) { tick ->
+                val input = field.advance(RegionPose(Vec3(tick.toDouble(), 1.0, 0.0)))!!
+                for (batch in listOf(run, old)) {
+                    if (tick == 2) batch.runtime.applyImpulse(impulse)
+                    batch.runtime.regions = if (tick < 5) RegionBatch().apply { configure(listOf(RegionUse(input))) } else null
+                    batch.step()
+                }
+                run.checkShared()
+                run.compare(old)
+                assertNull(old.runtime.gridMotion)
+            }
+            run.compareParticles(old)
+        }
+        assertNull(Run(spec.copy(motion = mapOf("velocity.x" to "pos.y * 0.01"))).runtime.gridMotion)
+        assertNull(Run(spec.copy(motion = emptyMap(), lifetime = 40)).runtime.gridMotion)
+        assertNull(Run(spec.copy(motion = emptyMap(), birth = mapOf("velocity.z" to "0.3"))).runtime.gridMotion)
+    }
+
     @Test fun movingWorldConstraintAndFilteredKicksSplitOnlyAffectedCells() {
         val run = Run(spec)
         val old = Run(spec, expose = true)

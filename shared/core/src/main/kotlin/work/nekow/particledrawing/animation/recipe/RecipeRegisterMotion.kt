@@ -28,17 +28,23 @@ internal class RecipeRegisterMotion private constructor(
         private val stage = Type.getInternalName(RecipeMotionKernel::class.java)
         private val helper = Type.getInternalName(RecipeRegisterMotion::class.java)
 
-        fun bind(program: ScalarProgram): RecipeRegisterMotion? = program.compileRegisters { ops, args, constants ->
-            if (ops.size !in 24..512 || args.any { it !in 0..65535 }) return@compileRegisters null
-            val key = buildString(ops.size * 2) {
-                for (i in ops.indices) {
-                    append(ops[i].ordinal.toChar())
-                    append(args[i].toChar())
+        fun bind(program: ScalarProgram) = bind(program, false)
+
+        fun bindShortGrid(program: ScalarProgram) = bind(program, true)
+
+        private fun bind(program: ScalarProgram, short: Boolean): RecipeRegisterMotion? =
+            program.compileRegisters { ops, args, constants ->
+                if (ops.size !in (if (short) 1..23 else 24..512) || args.any { it !in 0..65535 } ||
+                    short && ScalarOp.F_RANDOM in ops) return@compileRegisters null
+                val key = buildString(ops.size * 2) {
+                    for (i in ops.indices) {
+                        append(ops[i].ordinal.toChar())
+                        append(args[i].toChar())
+                    }
                 }
+                val kernel = cache.get(key) { compile(ops, args) }
+                kernel?.let { RecipeRegisterMotion(it, constants) }
             }
-            val kernel = cache.get(key) { compile(ops, args) }
-            kernel?.let { RecipeRegisterMotion(it, constants) }
-        }
 
         private fun compile(ops: Array<ScalarOp>, args: IntArray): RecipeMotionKernel? = try {
             val bytes = ParticlePerf.measure(ParticlePerf.BYTECODE_EMIT) { emit(ops, args) }

@@ -548,20 +548,29 @@ class RecipeRuntime(
         disableRanges()
         motionOutput = output
         val fast = expressions.fast ?: return
-        if (live.size < RecipeMotionWorkers.MIN_SIZE || !fast.tick.program.supportsRanges() ||
-            !independentMotion || recipe.follow || recipe.subEmit != null || recipe.emissions.isNotEmpty()) return
-        val compiled = RecipeRegisterMotion.bind(fast.tick.program)
-        motion = compiled
+        if (live.size < RecipeMotionWorkers.MIN_SIZE || !independentMotion || recipe.follow ||
+            recipe.subEmit != null || recipe.emissions.isNotEmpty()) return
         val count = RecipeMotionWorkers.lanes
-        // 覆盖运动的读取器和求值栈需要串行使用。其余成员仍可用原有数值程序。
-        if (count <= 1 || motionOverrides > 0) return
-        if (compiled != null && gridEligible && cursor == live.size.toLong() && output?.supportsGridMotion == true &&
-            expressions.externalInputs.isEmpty() && (!emitting || recipe.maxAlive == live.size ||
-                recipe.emitUntilTick >= 0 && ticks >= recipe.emitUntilTick)) {
+        val share = count > 1 && motionOverrides == 0 && gridEligible && recipe.seeds is ProceduralSamples.Grid &&
+            cursor == live.size.toLong() && output?.supportsGridMotion == true && expressions.externalInputs.isEmpty() &&
+            (!emitting || recipe.maxAlive == live.size || recipe.emitUntilTick >= 0 && ticks >= recipe.emitUntilTick)
+        val program = fast.tick.program
+        val rangesAllowed = program.supportsRanges()
+        // 短程序逐颗分片通常不划算。网格可共享行列时，只需推进代表及少量脱离成员。
+        val compiled = when {
+            rangesAllowed -> RecipeRegisterMotion.bind(program)
+            share -> RecipeRegisterMotion.bindShortGrid(program)
+            else -> return
+        }
+        if (share && compiled != null) {
             gridMotion = RecipeGridMotion.bind(recipe, fast, live)
             regions?.lanes?.first()?.projectedBirths?.let { gridMotion?.projectBirths(it) }
             if (gridMotion?.needsExpansion == true) requireIndividualMotion()
         }
+        if (!rangesAllowed && gridMotion == null) return
+        motion = compiled
+        // 覆盖运动的读取器和求值栈需要串行使用。其余成员仍可用原有数值程序。
+        if (count <= 1 || motionOverrides > 0) return
         val readers = Array(count) { RecipeInputReader(expressions, null, recipe.entityQuery, emptyList()) }
         val stacks = Array(count) { DoubleArray(fast.tickStack.size) }
         ranges = RecipeMotionWorkers(count, RecipeMotionWorkers.pool) { lane, from, until ->

@@ -179,6 +179,7 @@ internal class RegionLane(private val batch: RegionBatch) {
         p: RecipeRuntime.Particle, runtime: RecipeRuntime,
         x: Double, y: Double, z: Double, birth: Boolean = false,
     ) {
+        if (!batch.advects && !batch.constrains) return
         val frame = runtime.frameOf(p)
         val previous = if (runtime.recipe.follow && !birth) batch.previousFrame ?: frame else frame
         val pad = if (batch.extent) max(if (birth) 0.0 else priorSize, p.regs[Reg.SC]).toFloat() *
