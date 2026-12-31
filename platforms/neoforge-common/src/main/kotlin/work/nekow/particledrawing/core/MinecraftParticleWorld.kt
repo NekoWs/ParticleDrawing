@@ -80,7 +80,7 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
             val batch = activeBatch
             val result = when {
                 sweep.halfSize == 0.0 -> traceShape(from, to, shapeAt)?.let { it.blockPos to surface(it, null) }
-                solid && batch != null && batch.level === level -> batch.solids.trace(from, to, sweep.halfSize) {
+                solid && batch != null && batch.level === level -> batch.solids.trace(from, to, sweep.halfSize, crossCells = true) {
                     traceExpanded(from, to, sweep.halfSize, shapeAt)
                 }
                 else -> traceExpanded(from, to, sweep.halfSize, shapeAt)
