@@ -1,6 +1,8 @@
 package work.nekow.particledrawing;
 
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
+import work.nekow.particledrawing.api.Frames;
 import work.nekow.particledrawing.api.Acceleration;
 import work.nekow.particledrawing.api.Color;
 import work.nekow.particledrawing.api.Draw;
@@ -91,5 +93,11 @@ public final class ReadableApiJavaCompile {
         Exits.apply(exit);
 
         group.fadeOut(Time.ticks(8));
+    }
+
+    static ParticleGroup lettering(ParticleManager manager, Vec3 center, ParticleVisual look) {
+        var plane = Frames.fixed(center, new Vec3(0, 1, 0), new Vec3(0, 0, -1));
+        var points = Draw.textPoints("HI", plane, 128, 2.0);
+        return Draw.polyline(manager, points, look, 0.1f, false);
     }
 }

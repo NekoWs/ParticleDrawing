@@ -91,6 +91,8 @@ Kotlin 调用构造器时省略 `new`。
 | `Draw.helix(manager, center, radius, height, turns, count)` | 绕世界 Y 轴绘制，`turns` 支持负数。均匀采样包含起点，最后一颗位于终点之前。返回粒子组，支持 `taper` 和通用绘制参数 |
 | `Draw.sineWave(manager, center, width, amplitude, cycles, count, axis = Draw.Axis.XY)` | `width` 沿平面的第一坐标轴，`amplitude` 沿第二坐标轴。`count > 1` 时包含两端，单点取起点。返回粒子组，支持通用绘制参数 |
 | `Draw.cuboidEdgePoints(center, width, height, depth, particlesPerEdge)` | 按底面、竖棱、顶面的顺序返回各棱上新增的世界坐标。三轴尺寸须为正，`particlesPerEdge` 至少为 2。角点只出现一次，跳过已经没有新点的棱 |
+| `Draw.polyline(manager, points, visual, thickness, taper)` | 沿相邻顶点逐段复制外观，覆盖朝向和世界尺寸。跳过相邻重合点，按弧长采色和渐细，按有效段错峰。仍可直接指定贴图、加色和全亮 |
+| `Draw.textPoints(text, frame, count, height)` | 在 `CoordinateFrame` 的局部 XY 平面排字，取当前世界坐标快照。地面文字可用向上的法线和指北的字顶方向 |
 | `Draw.textPoints(text, center, right, count, height)` | 生成可传给 `Draw.points` 或 `group.morph` 的世界坐标。`right` 是读者右方的非零水平向量，按单位长度使用。省略方向的重载默认 `+X`，两个重载都支持指定 `Font` |
 | `Draw.formulaPoints`、`Draw.arcPoints`、`Draw.sourcePoints` | 采用绘图命令使用的公式变量、弧线和点源采样规则，返回世界坐标 |
 | `Draw.Placement`、`Draw.stylePlacements`、`Draw.validate`、`Draw.place` | 声明位置、外观、寿命、延迟和初始运动。可设置逐点错峰、分段延迟和颜色公式。用 `Draw.place(group, placements, actions)` 在成员就绪后开始编排 |

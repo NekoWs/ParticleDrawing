@@ -174,9 +174,18 @@ object Draw {
         return polyline(manager, points, thickness, taper, visual, colorFn, stagger, group, lifeCurve, lifetime)
     }
 
+    /** 每段复制 [visual]，再按线段方向和世界尺寸放置。相邻重合点不消耗错峰序号。 */
+    @JvmStatic
+    @JvmOverloads
+    fun polyline(
+        manager: ParticleManager, points: List<Vec3>, visual: ParticleVisual,
+        thickness: Float = 0.1f, taper: Boolean = true, colorFn: ColorSource = ColorSource.of(Color.WHITE),
+        stagger: Int = 0, group: ParticleGroup? = null, lifeCurve: ParticleLifeCurve? = null, lifetime: Int = -1,
+    ): ParticleGroup = polyline(manager, points, thickness, taper, visual, colorFn, stagger, group, lifeCurve, lifetime)
+
     internal fun polyline(
         manager: ParticleManager, points: List<Vec3>, thickness: Float, taper: Boolean,
-        visual: ParticleVisual, colorFn: ColorSource, stagger: Int, group: ParticleGroup?,
+        template: ParticleVisual, colorFn: ColorSource, stagger: Int, group: ParticleGroup?,
         lifeCurve: ParticleLifeCurve?, lifetime: Int,
     ): ParticleGroup {
         val first = points.firstOrNull() ?: return manager.createGroup(Vec3.ZERO)
@@ -200,7 +209,7 @@ object Draw {
             arc += len
 
             val width = (thickness * taperFactor(taper, sin(PI * t.coerceIn(0.0, 1.0)))).toFloat()
-            val look = visual.copy()
+            val look = template.copy()
             if (look.texture == null && taper) look.style(ParticleStyle.LINE)
             look.anisoWorld(len.toFloat(), width)
             look.alignTo(a, b)
@@ -230,11 +239,31 @@ object Draw {
         require(right.y == 0.0 && length.isFinite() && length > 0.0) { "Text right vector must be horizontal, finite and nonzero" }
         val rightX = right.x / length
         val rightZ = right.z / length
-        return ParticleTextSampler.sample(text, count, height, font).map {
-            val point = center.add(rightX * it.x, it.y, rightZ * it.x)
-            requireLocalized(point.x.isFinite() && point.y.isFinite() && point.z.isFinite()) { translation("error.text.coordinates") }
-            point
+        return sampleText(text, count, height, font) { x, y -> center.add(rightX * x, y, rightZ * x) }
+    }
+
+    /** 在 [frame] 的局部 XY 平面排字，返回采样时的世界坐标快照。 */
+    @JvmStatic
+    @JvmOverloads
+    fun textPoints(
+        text: String, frame: CoordinateFrame, count: Int, height: Double,
+        font: Font = Font(Font.SANS_SERIF, Font.BOLD, 1),
+    ): List<Vec3> {
+        val origin = frame.origin
+        requireLocalized(origin.x.isFinite() && origin.y.isFinite() && origin.z.isFinite()) { translation("error.text.center") }
+        val r = frame.right
+        val u = frame.up
+        return sampleText(text, count, height, font) { x, y ->
+            origin.add(r.x * x + u.x * y, r.y * x + u.y * y, r.z * x + u.z * y)
         }
+    }
+
+    private inline fun sampleText(
+        text: String, count: Int, height: Double, font: Font, place: (Double, Double) -> Vec3,
+    ): List<Vec3> = ParticleTextSampler.sample(text, count, height, font).map {
+        val point = place(it.x, it.y)
+        requireLocalized(point.x.isFinite() && point.y.isFinite() && point.z.isFinite()) { translation("error.text.coordinates") }
+        point
     }
 
     /**

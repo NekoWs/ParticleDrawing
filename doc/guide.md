@@ -167,6 +167,13 @@ val letters = Draw.textPoints("HI", center, Vec3(0.0, 0.0, -1.0), count = 128, h
 Draw.points(m, center, letters)
 ```
 
+把字铺到地面，让字顶朝北。第二个向量是平面法线，第三个向量给出字顶方向。
+
+```kotlin
+val floor = Frames.fixed(center, Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, -1.0))
+Draw.points(m, center, Draw.textPoints("HI", floor, 128, 2.0))
+```
+
 ### 贴图与柔边形状
 
 程序化粒子的默认外观是纯白硬边方块。需要柔边圆点、丝线或辉光时通过 `visual` 或形状专用参数给外观：
@@ -185,6 +192,10 @@ Draw.line(m, a, b, count = 24, scale = 0.4f,
 
 // 一条丝 = 一颗粒子（内置线段贴图，长轴自动对齐线段方向）
 Draw.polyline(m, points, thickness = 0.1f, taper = true, additive = true, glowing = true)
+
+// 每段沿用同一套外观，方向和尺寸由线段决定
+val guide = ParticleVisual().throughBlocks(true).glowing(true)
+Draw.polyline(m, points, guide, thickness = 0.1f, taper = false)
 
 // 自己登记的贴图，尺寸按世界格给
 Draw.polyline(m, points, thickness = 0.2f, texture = "mymod:bolt", additive = true)

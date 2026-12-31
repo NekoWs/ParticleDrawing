@@ -51,7 +51,7 @@ internal object FigureDrawing {
             )
             "beam" -> Draw.polyline(
                 m, listOf(plan.start, checkNotNull(plan.end)),
-                o.thickness, o.taper, o.visual, o.color, 0,
+                o.visual, o.thickness, o.taper, o.color, 0,
                 group, o.lifeCurve, plan.lifetime,
             )
             "helix" -> Draw.helix(

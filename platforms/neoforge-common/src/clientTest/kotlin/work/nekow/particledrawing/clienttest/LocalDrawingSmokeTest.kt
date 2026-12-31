@@ -33,6 +33,8 @@ internal object LocalDrawingSmokeTest {
     private lateinit var member: UUID
     private lateinit var expression: ParticleGroup
     private lateinit var morph: ParticleGroup
+    private lateinit var delayedBeam: ParticleGroup
+    private lateinit var delayedStar: ParticleGroup
     private lateinit var delayed: ParticleGroup
     private lateinit var shrinking: ParticleGroup
     private lateinit var emitter: EmitterHandle
@@ -84,6 +86,9 @@ internal object LocalDrawingSmokeTest {
                 check(shiftedDistance(attached) < 0.1)
             }
             12 -> {
+                check(delayedBeam.size() == 2 && delayedStar.size() == 12)
+                delayedBeam.remove()
+                delayedStar.remove()
                 checkNear(expression, origin.add(4.0, 0.0, 0.0))
                 checkNear(morph, origin.add(0.0, 2.0, 0.0))
                 morph.remove()
@@ -178,6 +183,7 @@ internal object LocalDrawingSmokeTest {
         check(runCatching { ParticleManager.of(level) }.isFailure)
         check(runCatching { manager.getEngine() }.isFailure)
         val unscoped = ClientParticles.of(level)
+        checkShapes(unscoped)
         val old = unscoped.createGroup(origin)
         old.remove()
         check(runCatching { Draw.dot(unscoped, origin, group = old) }.isFailure)
@@ -231,6 +237,51 @@ internal object LocalDrawingSmokeTest {
         emitter = manager.emitter(Anchor.Fixed(origin)).interval(1).life(4).spawn()
         check(emitter.isActive() && !manager.emitter(Anchor.Fixed(origin)).spawn().isActive())
         if (integrated) startServerGroup() else check(LoaderPlatform.currentServer == null)
+    }
+
+    private fun checkShapes(m: ParticleManager) {
+        fun members(group: ParticleGroup) =
+            checkNotNull(m.store.getGroup(group.id)).memberIds().map { checkNotNull(m.store.getParticle(it)) }
+        val pts = listOf(origin, origin, origin.add(2.0, 0.0, 0.0), origin.add(2.0, 3.0, 0.0))
+        val look = ParticleVisual().throughBlocks(true).additive(true).glowing(true)
+        val colors = ColorSource.gradient(Color.RED, Color.CYAN)
+        val beam = Draw.polyline(m, pts, look, 0.2f, colorFn = colors)
+        val old = Draw.polyline(m, pts, 0.2f, additive = true, glowing = true, colorFn = colors)
+        val lines = members(beam)
+        val reference = members(old)
+        check(lines.size == 2 && reference.size == 2)
+        check(lines.map { it.color() } == listOf(colors.colorAt(0.2), colors.colorAt(0.7)))
+        for (i in lines.indices) {
+            val a = checkNotNull(lines[i].visual())
+            val b = checkNotNull(reference[i].visual())
+            check(a.throughBlocks && !b.throughBlocks && a.additive && a.glowing)
+            check(a.scaleW == b.scaleW && a.scaleH == b.scaleH && a.texture == b.texture)
+            check(lines[i].position() == reference[i].position())
+        }
+        check(look.texture == null && look.scaleW == 0f && look.billboard)
+        check(lines[0].visual() !== lines[1].visual())
+        beam.remove()
+        old.remove()
+        delayedBeam = Draw.polyline(m, pts, look, taper = false, stagger = 2)
+        check(delayedBeam.size() == 1 && delayedBeam.ticksUntilDrawReady() == 3L)
+
+        val red = ColorSource.of(Color.RED)
+        val cyan = ColorSource.of(Color.CYAN)
+        val star = Draw.hexagram(m, origin, 2.0, 2, colorFn1 = red, colorFn2 = cyan)
+        val points = members(star)
+        check(points.map { it.color() } == List(6) { Color.RED } + List(6) { Color.CYAN })
+        check(points[0].position() == origin.add(2.0, 0.0, 0.0))
+        check(points[6].position().distanceTo(origin.add(1.0, 0.0, kotlin.math.sqrt(3.0))) < 1e-9)
+        star.remove()
+        delayedStar = Draw.hexagram(m, origin, 2.0, 2, stagger = 1)
+        check(delayedStar.size() == 2 && delayedStar.ticksUntilDrawReady() == 6L)
+        val wave = Draw.sineWave(m, origin, 4.0, 1.0, 1.0, 5)
+        val sine = members(wave).map { it.position() }
+        check(sine[1] == origin.add(-1.0, 1.0, 0.0) && sine.last().distanceTo(origin.add(2.0, 0.0, 0.0)) < 1e-9)
+        wave.remove()
+        val helix = Draw.helix(m, origin, 2.0, 4.0, -1.0, 4)
+        check(members(helix).last().position().distanceTo(origin.add(0.0, 1.0, 2.0)) < 1e-9)
+        helix.remove()
     }
 
     private fun startServerGroup() {
