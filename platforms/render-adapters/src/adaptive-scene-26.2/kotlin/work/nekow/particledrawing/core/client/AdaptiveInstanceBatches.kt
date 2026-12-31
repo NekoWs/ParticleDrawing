@@ -19,7 +19,7 @@ import work.nekow.particledrawing.core.client.SceneUniformBatches.Variant
 
 internal fun createSceneUniformBatches(): SceneUniformBatches? = AdaptiveInstanceBatches()
 
-/** 26.2 的 DeviceLimits 只暴露了偏移对齐，块上限必须取自实际渲染设备。 */
+/** 26.2 的 DeviceLimits 只提供偏移对齐，块上限从实际的 OpenGL 或 Vulkan 设备读取。 */
 private class AdaptiveInstanceBatches : SceneUniformBatches {
     private val logger = LogManager.getLogger("ParticleDrawing")
     private val variants = arrayOfNulls<Variant>(SceneGpuFormat.entries.size * Blend.entries.size * 4)

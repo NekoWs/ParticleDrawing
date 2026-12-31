@@ -60,6 +60,11 @@ def familySources = target.getProperty('fabric_adapter').tokenize(',').collect {
     if (!adapter.isDirectory()) throw new GradleException("Unknown Fabric adapter: ${name}")
     adapter
 }
+def targetOverlays = target.getProperty('source_overlays', '').tokenize(',').collect { relative ->
+    def overlay = new File(repositoryRoot, relative.trim())
+    if (!overlay.isDirectory()) throw new GradleException("Unknown Fabric source overlay: ${relative}")
+    overlay
+}
 def minecraftSources = []
 def minecraft120 = minecraftVersion == '1.20' || minecraftVersion.startsWith('1.20.')
 if (minecraft120) {
@@ -100,7 +105,7 @@ def loaderFiles = [
 if (!minecraft120) loaderFiles.add('mixin/ParticleFrustumInvoker.java')
 def loaderPaths = loaderFiles.collect { "work/nekow/particledrawing/$it".toString() }.toSet()
 def sharedGameRoots = [sharedSource] + nativeSources
-def sourcePriority = [targetSource] + minecraftSources + familySources + [fabricSource, sodiumSource] + nativeSources + [sharedSource, coreSource]
+def sourcePriority = [targetSource] + targetOverlays + minecraftSources + familySources + [fabricSource, sodiumSource] + nativeSources + [sharedSource, coreSource]
 def sourceRoots = ['java', 'kotlin', 'resources'].collectEntries { type ->
     [(type): sourcePriority.collect { new File(it, type).toPath().toAbsolutePath().normalize() }]
 }

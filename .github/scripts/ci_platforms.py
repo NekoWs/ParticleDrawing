@@ -75,7 +75,8 @@ def build_order(loader, mode):
     if loader == "forge":
         # Exercise SimpleChannel, ChannelBuilder, and the non-SRG runtime.
         return [target for target in ordered if target.minecraft in {"1.20.1", "1.20.2", "1.20.6"}]
-    versions = {ordered[0].minecraft, "1.21.1", "1.20.6"}
+    # 1.21.11 reuses the 26.2 adapter but renders through the 1.21 OpenGL path.
+    versions = {ordered[0].minecraft, "1.21.11", "1.21.1", "1.20.6"}
     versions.update({"1.20.2", "1.20.4"} if loader == "neoforge" else {"1.20.1"})
     # Both loaders compile these adapters. A shared pass must work with each API.
     for target in ordered:

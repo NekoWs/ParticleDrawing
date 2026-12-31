@@ -69,7 +69,7 @@ class CiPlatformsTest(unittest.TestCase):
             with self.subTest(loader=loader):
                 versions = [target.minecraft for target in build_order(loader, "quick")]
                 self.assertEqual(versions[0], targets(loader)[-1].minecraft)
-                self.assertTrue({"26.4", "26.3", "26.2", "1.21.1", "1.20.6"}.issubset(versions), versions)
+                self.assertTrue({"26.4", "26.3", "26.2", "1.21.11", "1.21.1", "1.20.6"}.issubset(versions), versions)
                 self.assertEqual(len(versions), len(set(versions)))
 
     def test_full_checks_latest_first_without_losing_targets_or_changing_publish_order(self):

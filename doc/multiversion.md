@@ -37,9 +37,11 @@ Minecraft 1.20 系列提供 Forge、NeoForge 和 Fabric 目标。1.20.1 的 Forg
 漏写或删掉目标文件不会报错，共享版本被排除、又没有替代品，类和测试就这么静默消失了。
 构建期会校验 `shared_replacements` 指定的文件位于目标目录或它的适配层。
 
-NeoForge 在 `target.properties` 中通过 `minecraft_adapter` 复用现有游戏目标，通过 `source_overlays`
+NeoForge 和 Fabric 在 `target.properties` 中通过 `minecraft_adapter` 复用现有游戏目标，通过 `source_overlays`
 按优先级列出包含 `java/`、`kotlin/` 或 `resources/` 的适配目录。路径相对仓库根目录，目标自己的
-`src/main/` 优先。继承目标的共享文件排除可用 `allow_shared` 恢复。用 `source_exclusions` 从低优先级
+`src/main/` 优先。`source_overlays` 不随 `minecraft_adapter` 继承：26.2 的设备批处理只由 26.2 目标选入，
+1.21.9–1.21.11 复用 26.2 的通用适配，但继续走自己的 OpenGL 入口。
+NeoForge 继承目标的共享文件排除可用 `allow_shared` 恢复。用 `source_exclusions` 从低优先级
 目录排除不适用的文件，可使用以 `/**` 结尾的目录模式。CI、Maven Central、Modrinth 和 GitHub Release 会发现
 `platforms/neoforge-*/target.properties` 中声明的目标。
 
@@ -142,7 +144,7 @@ Fabric 联机使用相同的载荷定义和命令实现。安装了 ParticleDraw
 
 新增 Fabric 版本时，在 `platforms/fabric/targets/<版本>/target.properties` 声明依赖和 Java 工具链，
 并选择现有 Minecraft 源码适配。1.20 和 1.21 系列使用官方映射重映射，26.x 使用官方原生命名。CI 和 GitHub Release 自动读取这些目标。
-`fabric_adapter` 按逗号列出 `platforms/fabric/src/` 下的适配层，靠前的同路径源码和资源优先，目标目录的 `src/main/` 优先级最高。
+`fabric_adapter` 按逗号列出 `platforms/fabric/src/` 下的适配层，靠前的同路径源码和资源优先。目标的 `src/main/`、`source_overlays` 依次优先于这些适配层。
 用 `source_exclusions` 排除当前渲染接口用不到的旧宿主文件。命令、配置定义、网络编解码、运行时和自检由所有版本复用。
 客户端用同一场景验证默认渲染和 Iris 下的动态光照、加权 OIT 与相机，另行验证专服。
 
@@ -208,7 +210,7 @@ Iris 最终合成钩子由客户端 Mixin 插件按目标类和方法签名注�
 
 `master` 推送和 PR 都会触发 **Build**，同一分支或 PR 只保留最新任务。仅推送一个只修改 `mod_version` 的提交时，分支任务跳过构建，由发布标签触发全量验证。
 
-- 快速检查运行 CI 脚本测试、独立核心测试，以及三个加载器的编译和单元测试。Forge 选择 1.20.1、1.20.2、1.20.6，NeoForge 和 Fabric 各自覆盖 1.20 的代表目标、1.21.1、最新目标及提供 `SceneParticleGraphics.kt` 的游戏版本。共享渲染代码通过 `SceneTextureHandle` 引用纹理，26.2 和 26.3 使用 `AbstractTexture`，26.4 使用 `TextureHandle`。
+- 快速检查运行 CI 脚本测试、独立核心测试，以及三个加载器的编译和单元测试。Forge 选择 1.20.1、1.20.2、1.20.6，NeoForge 和 Fabric 各自覆盖 1.20 的代表目标、1.21.1、1.21.11、最新目标及提供 `SceneParticleGraphics.kt` 的游戏版本。共享渲染代码通过 `SceneTextureHandle` 引用纹理，26.2 和 26.3 使用 `AbstractTexture`，26.4 使用 `TextureHandle`。
 - **Full build and release** 按游戏版本从新到旧构建每个加载器的全部目标，逐个执行服务端自检。构建或自检失败时，日志会标出加载器、游戏版本和失败阶段，发布步骤不会执行。手动启动时将标签留空可只验证所选分支。
 - 发布前先推送代码并确认 **Build** 通过，再提交版本号和对应标签。已推送的标签固定了源码，修复编译错误后需用新标签发布。
 
