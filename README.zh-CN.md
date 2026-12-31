@@ -46,7 +46,7 @@ ParticleDrawing 是一个支持 NeoForge、Forge 和 Fabric 的 Minecraft 粒子
 
 下载地址见 [Modrinth](https://modrinth.com/mod/particledrawing) 与 [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases)。
 
-两种加载器都支持上表的 Minecraft 版本。构建命令与制品文件名见[多版本构建](doc/multiversion.md)。
+各加载器支持的游戏版本不同，请按上表选包。另见[构建与文件名](doc/multiversion.md)、[兼容与升级](doc/compatibility.md)、[变更记录](CHANGELOG.md)和[获取帮助](SUPPORT.md)。
 
 ## 命令
 

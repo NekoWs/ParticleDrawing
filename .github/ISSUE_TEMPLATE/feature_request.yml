@@ -1,0 +1,27 @@
+name: 功能或文档建议
+description: 说明希望实现的效果、现有用法的限制或文档缺口。
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        搜索[已有建议](https://github.com/NekoWs/ParticleDrawing/issues)后再提交。疑似漏洞请改用[安全报告流程](https://github.com/NekoWs/ParticleDrawing/blob/master/SECURITY.md)。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 想解决什么问题？
+      description: 说明使用场景、游戏版本与加载器、已尝试的办法和限制。文档问题请附页面链接。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望看到的结果
+      description: 可以用一条命令、一段 API 调用或一个文档示例说明怎样算解决了问题。
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 兼容性和替代方案
+      description: 是否影响旧用法、需要同步升级两端或增加依赖？有更简单的办法也请说明。

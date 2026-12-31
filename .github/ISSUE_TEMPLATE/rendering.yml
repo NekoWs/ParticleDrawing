@@ -1,0 +1,27 @@
+name: 渲染或性能问题
+description: 粒子缺失、遮挡、光影兼容、卡顿或性能回退。
+title: "[渲染] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先查[渲染兼容性](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/shader-compatibility.md)。请给截图和日志脱敏。疑似漏洞请按[安全报告流程](https://github.com/NekoWs/ParticleDrawing/blob/master/SECURITY.md)私下反馈。
+  - type: textarea
+    id: environment
+    attributes:
+      label: 游戏与图形环境
+      description: Minecraft、加载器、ParticleDrawing 和 Java 版本，单人或联机，操作系统、显卡、驱动、渲染后端、渲染模组和光影包版本。
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: 如何重现这个场景？
+      description: 给出最小命令或调用、粒子数、机位、分辨率和画质设置。说明预期与实际画面或性能。
+    validations:
+      required: true
+  - type: textarea
+    id: comparison
+    attributes:
+      label: 对照结果
+      description: 同一机位关闭光影、移除可选模组或换回旧版后如何？可附截图、帧间隔或诊断记录。测帧率前请执行 /pdperf off。未做的对照请注明。

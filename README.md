@@ -49,7 +49,7 @@ On Forge and NeoForge 1.20–1.20.4, use the main JAR by default. If you already
 
 Download from [Modrinth](https://modrinth.com/mod/particledrawing) or [GitHub Releases](https://github.com/NekoWs/ParticleDrawing/releases).
 
-Both loaders support the Minecraft versions above. See [building by version](doc/multiversion.md) for build commands and file names.
+Loader coverage varies by game version. See [build commands and file names](doc/multiversion.md), [API stability and upgrades](doc/compatibility.md), the [changelog](CHANGELOG.md) and [support](SUPPORT.md).
 
 ## Commands
 

@@ -113,6 +113,7 @@ dependencies {
 [[dependencies.my_mod]]
 modId = "particledrawing"
 type = "required"
+versionRange = "[<version>]"
 ordering = "AFTER"
 side = "BOTH"
 ```
@@ -128,9 +129,13 @@ Forge 各目标以及 NeoForge 1.20.1 至 1.20.4 的依赖声明放在 `META-INF
 
 Fabric 模组使用对应版本的 Fabric JAR，在 Loom 中通过 `modImplementation(files("libs/<Fabric JAR>"))`
 引入 1.20 和 1.21 系列构建。26.x 的 Loom 工程使用 `implementation(files("libs/<Fabric JAR>"))`。
-在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "*"`。构建命令见 [Fabric 构建](multiversion.md#fabric)。
+在 `fabric.mod.json` 的 `depends` 中加入 `"particledrawing": "=<version>"`。构建命令见 [Fabric 构建](multiversion.md#fabric)。
+
+以上元数据里的 `<version>` 都要替换为实际编译并验证过的 PD 版本，保留方括号或等号。预发布期间建议精确匹配，不用 `*`。若支持多个正式版，最低依赖不能早于用到的最新接口；在范围两端分别测试，见[兼容与升级](compatibility.md)。
 
 ### 内嵌与独立安装
+
+例如在上面的 NeoForge Groovy `dependencies` 中另加 `jarJar('work.nekow:particledrawing-neoforge-26.3:<version>') { transitive = false }`，保留相同版本的编译和开发运行依赖。检查打包后的嵌套 JAR 和版本范围；只把宿主放到干净测试服，确认加载器实际选择了内嵌包。不要把 PD 解压合并进宿主类目录。
 
 Forge、NeoForge Jar-in-Jar 和 Fabric Loom `include` 内嵌加载时自动进入库模式。库模式保留粒子 API、联机载荷、运行时事件和渲染。独立加载时启用 `/pdraw`、客户端命令补全、`#particledrawing:block_place` 数据包函数和动画目录自动同步。API 播放动画仍会随播放请求下发所需动画数据。
 

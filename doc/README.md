@@ -18,6 +18,7 @@
 3. 要核对参数、返回值或停止方式，查 [API 参考](api-reference.md#按目标选择入口)。
 4. 绘制面片、方粒和飘带时，查看[客户端程序化场景](procedural-scenes.md)。
 5. 多个效果同时运行时，按模组[限制和查询粒子占用](budgets.md)。
+6. 发布前查[接口稳定性与升级](compatibility.md)和[变更记录](../CHANGELOG.md)。遇到问题请看[支持范围与反馈方式](../SUPPORT.md)。
 
 ## 调试与录制
 
@@ -31,7 +32,7 @@
 
 ## 文档维护
 
-先查[能力范围](particle-gaps.md)、[多版本构建](multiversion.md)、[接口审查](development/api-audit.md)和[维护记录](code-health.md)。变更公开用法时，按[贡献说明](../CONTRIBUTING.md)在同一提交或 PR 更新参考、示例和游戏内帮助。新增页面要从这里能找到，新增示例要在对应入口验证。
+先查[能力范围](particle-gaps.md)、[多版本构建](multiversion.md)、[接口审查](development/api-audit.md)和[维护记录](code-health.md)。变更公开用法时，按[贡献说明](../.github/CONTRIBUTING.md)在同一提交或 PR 更新参考、示例和游戏内帮助。新增页面要从这里能找到，新增示例要在对应入口验证。
 
 修改 `/pdraw` 语法、候选、默认值、公式或执行行为时，同步更新 [ParticleViewer](https://github.com/NekoWs/ParticleViewer)。纯编辑器交互可以只改 ParticleViewer。
 

@@ -1,0 +1,40 @@
+name: 故障报告
+description: 启动、联机、命令、动画或 API 的行为与预期不符。
+title: "[故障] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先查[已知限制](https://github.com/NekoWs/ParticleDrawing/blob/master/doc/known-issues.md)。疑似漏洞请改用[安全报告流程](https://github.com/NekoWs/ParticleDrawing/blob/master/SECURITY.md)，不要公开细节。
+  - type: textarea
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 填写完整版本。联机请分别说明客户端和服务端；内嵌安装请注明宿主模组。
+      value: |
+        Minecraft：
+        加载器及版本：
+        ParticleDrawing 版本或 JAR 文件名：
+        Java 和操作系统：
+        单人 / 联机，独立 / 内嵌 / 仅客户端：
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 最小复现步骤
+      description: 从启动或进入世界写起。附触发问题的最短命令、数据包函数或 Kotlin / Java 代码，说明是否每次都发生。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果
+      description: 若升级后才出现，请注明最后正常的版本。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误 ID、日志或崩溃报告片段
+      description: 标明来自哪一端。请先删去令牌、地址、玩家信息和本机路径，勿上传整个游戏目录。

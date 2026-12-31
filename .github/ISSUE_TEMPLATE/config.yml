@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安装和使用帮助
+    url: https://github.com/NekoWs/ParticleDrawing/blob/master/SUPPORT.md
+    about: 查看支持范围、排查步骤和反馈所需信息。
+  - name: 安全问题请勿公开
+    url: https://github.com/NekoWs/ParticleDrawing/blob/master/SECURITY.md
+    about: 了解如何私下报告，或在没有私密入口时请求联系方式。
