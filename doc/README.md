@@ -32,7 +32,7 @@
 
 ## 文档维护
 
-先查[能力范围](particle-gaps.md)、[多版本构建](multiversion.md)、[接口审查](development/api-audit.md)和[维护记录](code-health.md)。变更公开用法时，按[贡献说明](../.github/CONTRIBUTING.md)在同一提交或 PR 更新参考、示例和游戏内帮助。新增页面要从这里能找到，新增示例要在对应入口验证。
+先查[能力范围](particle-gaps.md)、[多版本构建](multiversion.md)、[接口审查](development/api-audit.md)、[稳定版前的验证记录](development/stability-check.md)和[维护记录](code-health.md)。变更公开用法时，按[贡献说明](../.github/CONTRIBUTING.md)在同一提交或 PR 更新参考、示例和游戏内帮助。新增页面要从这里能找到，新增示例要在对应入口验证。
 
 修改 `/pdraw` 语法、候选、默认值、公式或执行行为时，同步更新 [ParticleViewer](https://github.com/NekoWs/ParticleViewer)。纯编辑器交互可以只改 ParticleViewer。
 
