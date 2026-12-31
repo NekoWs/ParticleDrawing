@@ -249,6 +249,35 @@ internal class RecipeGridMotion private constructor(
         r[Reg.VX] = vx; r[Reg.VY] = vy; r[Reg.VZ] = vz
     }
 
+    /** 行列可以折返，须覆盖块内所有代表值。脱离者按实际坐标扩展原块，位集仍按出生顺序读取。 */
+    fun selectionCandidates(test: GridSelection): BitSet? {
+        val side = 8
+        val result = BitSet(particles.size)
+        for (row in rows.indices step side) {
+            val bottom = minOf(row + side, rows.size)
+            for (col in columns.indices step side) {
+                val right = minOf(col + side, width)
+                test.x.load(x, if (xColumn) col else row, side)
+                test.y.load(y, if (yColumn) col else row, side)
+                test.z.load(z, if (zColumn) col else row, side)
+                if (independentCount != 0) {
+                    for (r in row until bottom) {
+                        for (i in r * width + col until r * width + right) {
+                            if (!independent[i]) continue
+                            val p = particles[i]
+                            test.x.include(p.x)
+                            test.y.include(p.y)
+                            test.z.include(p.z)
+                        }
+                    }
+                }
+                if (!(test.mayHit() ?: return null)) continue
+                for (r in row until bottom) result.set(r * width + col, r * width + right)
+            }
+        }
+        return result
+    }
+
     /** 选择器读取当前状态，不改变选区未提交时的共享关系。 */
     fun current(i: Int): RecipeRuntime.Particle {
         val p = particles[i]

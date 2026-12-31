@@ -1078,7 +1078,11 @@ class RecipeRuntime(
         val filter = if (preferFast && live.size >= 1024) selector.selectionFilter() else null
         val grid = gridMotion
         val range = if (grid != null && filter != null) selector.selectionRange(sampleCount) else live.indices
-        for (i in range) {
+        val candidates = if (grid != null) filter?.gridCandidates(grid) else null
+        var next = candidates?.nextSetBit(range.first) ?: range.first
+        while (next >= 0 && next <= range.last) {
+            val i = next
+            next = candidates?.nextSetBit(i + 1) ?: (i + 1)
             val particle = grid?.current(i) ?: live[i]
             if (!particle.alive) continue
             if (filter != null) {

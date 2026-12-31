@@ -515,12 +515,16 @@ class RecipeExpressions(recipe: ParticleRecipe, preferFast: Boolean = true) {
         if (names.any { it !in Reg.ATTR_SLOTS && it !in SELECTION_INPUTS }) return null
         val program = compileRegisterCode(listOf(WHERE_TEMP to condition),
             slots.map + (WHERE_TEMP to SELECTION_RESULT), SELECTION_RESULT + 1, setOf(WHERE_TEMP)) ?: return null
-        return SelectionFilter(program)
+        val spatial = names.isNotEmpty() && names.all { it == "pos.x" || it == "pos.y" || it == "pos.z" }
+        return SelectionFilter(program, if (spatial) condition else null)
     }
 
-    internal class SelectionFilter(private val code: RegisterCode) {
+    internal class SelectionFilter(private val code: RegisterCode, private val spatial: Node?) {
         private val registers = DoubleArray(SELECTION_RESULT + 1 + code.tempCount)
         private val stack = DoubleArray(maxOf(code.stackSize, 1))
+
+        fun gridCandidates(grid: RecipeGridMotion) =
+            spatial?.let { grid.selectionCandidates(GridSelection(it, code.stackSize)) }
 
         fun accepts(p: RecipeRuntime.Particle, count: Int, timeMs: Double): Boolean {
             p.regs.copyInto(registers, Reg.X, Reg.X, Reg.LIGHT + 1)
