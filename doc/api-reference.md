@@ -124,6 +124,8 @@ Kotlin 调用构造器时省略 `new`。
 | `ParticleLights`、`LightSample` | 在客户端读取光源位置、亮度、形状和 RGB。用 `sampleLevel(pos)` 采样指定坐标，用 `status()` 获取光场版本和地形更新计数 |
 | `ParticleForceFields`、`ParticleForceField` | 在维度内设置、改锚、读取或移除力场。配方通过 `field.acceleration` 读取合成加速度 |
 
+逐颗生成、批量规格和发射器都能用 `fadeOut(4)`、`shrinkTo(0.25f, 3)` 指定寿命末尾的变化。每种简写保留最后一次设置，按淡出、缩放顺序追加到显式曲线，同通道相乘，合计最多 8 条。持续时间应为正且不超过有限寿命。发射器设置时就检查时长和倍率，生成或更新时再核对寿命。逐颗和批量入口保留旧约定，非正时长关闭对应简写。
+
 [光照用法](lighting.md) · [贴图用法](guide-particles.md#贴图登记与下发)
 
 ## 采样与运行时生成

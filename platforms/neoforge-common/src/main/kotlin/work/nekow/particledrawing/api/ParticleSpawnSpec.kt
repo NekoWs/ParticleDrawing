@@ -175,13 +175,9 @@ class ParticleSpawnSpec {
     internal var shrinkEasing: EasingType = EasingType.EASE_IN
 
     /** 展开 [fadeOut] / [shrinkTo] 后的最终曲线（需要寿命已知）。 */
-    internal fun resolvedLifeCurve(): ParticleLifeCurve? {
-        if (fadeOutTicks <= 0 && shrinkTicks <= 0) return lifeCurve
-        var out = lifeCurve ?: ParticleLifeCurve.EMPTY
-        if (fadeOutTicks > 0) out = out.plus(LifeCurveSugar.fadeOut(lifetime, fadeOutTicks, fadeOutEasing))
-        if (shrinkTicks > 0) out = out.plus(LifeCurveSugar.shrinkTo(lifetime, shrinkTarget, shrinkTicks, shrinkEasing))
-        return out
-    }
+    internal fun resolvedLifeCurve(): ParticleLifeCurve? = lifeCurve.withLifeEnd(
+        lifetime, fadeOutTicks, fadeOutEasing, shrinkTarget, shrinkTicks, shrinkEasing,
+    )
 
     /** 复制一份（含曲线引用；曲线不可变，可共享）。 */
     fun copy(): ParticleSpawnSpec {
@@ -215,4 +211,15 @@ class ParticleSpawnSpec {
         @JvmStatic
         fun at(position: Vec3): ParticleSpawnSpec = ParticleSpawnSpec().position(position)
     }
+}
+
+/** 寿命确定后按淡出、缩放顺序追加，同一通道仍与显式曲线相乘。 */
+internal fun ParticleLifeCurve?.withLifeEnd(
+    lifetime: Int, fadeTicks: Int, fadeEasing: EasingType, factor: Float, shrinkTicks: Int, shrinkEasing: EasingType,
+): ParticleLifeCurve? {
+    if (fadeTicks <= 0 && shrinkTicks <= 0) return this
+    var out = this ?: ParticleLifeCurve.EMPTY
+    if (fadeTicks > 0) out = out.plus(LifeCurveSugar.fadeOut(lifetime, fadeTicks, fadeEasing))
+    if (shrinkTicks > 0) out = out.plus(LifeCurveSugar.shrinkTo(lifetime, factor, shrinkTicks, shrinkEasing))
+    return out
 }

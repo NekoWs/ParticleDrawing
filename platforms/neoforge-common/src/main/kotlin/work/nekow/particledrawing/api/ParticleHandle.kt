@@ -649,17 +649,9 @@ class ParticleHandle(
         }
 
         /** 把 [fadeOut] / [shrinkTo] 的糖按当前寿命展开成关键帧。 */
-        private fun resolvedLifeCurve(): ParticleLifeCurve? {
-            if (fadeOutTicks <= 0 && shrinkTicks <= 0) return lifeCurve
-            var out = lifeCurve ?: ParticleLifeCurve.EMPTY
-            if (fadeOutTicks > 0) {
-                out = out.plus(LifeCurveSugar.fadeOut(lifetime, fadeOutTicks, fadeOutEasing))
-            }
-            if (shrinkTicks > 0) {
-                out = out.plus(LifeCurveSugar.shrinkTo(lifetime, shrinkTarget, shrinkTicks, shrinkEasing))
-            }
-            return out
-        }
+        private fun resolvedLifeCurve(): ParticleLifeCurve? = lifeCurve.withLifeEnd(
+            lifetime, fadeOutTicks, fadeOutEasing, shrinkTarget, shrinkTicks, shrinkEasing,
+        )
 
         /**
          * 生成粒子并返回句柄以供后续控制。

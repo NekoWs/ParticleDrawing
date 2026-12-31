@@ -281,15 +281,7 @@ class ParticleEmitter internal constructor(
     }
 
     /** 解析出最终曲线：把 [fadeOut] / [shrinkTo] 的糖按当前寿命换算成关键帧。 */
-    internal fun resolvedLifeCurve(): ParticleLifeCurve? {
-        if (fadeOutTicks <= 0 && shrinkTicks <= 0) return lifeCurve
-        var out = lifeCurve ?: ParticleLifeCurve.EMPTY
-        if (fadeOutTicks > 0) {
-            out = out.plus(LifeCurveSugar.fadeOut(lifetimeTicks, fadeOutTicks, fadeOutEasing))
-        }
-        if (shrinkTicks > 0) {
-            out = out.plus(LifeCurveSugar.shrinkTo(lifetimeTicks, shrinkTarget, shrinkTicks, shrinkEasing))
-        }
-        return out
-    }
+    internal fun resolvedLifeCurve(): ParticleLifeCurve? = lifeCurve.withLifeEnd(
+        lifetimeTicks, fadeOutTicks, fadeOutEasing, shrinkTarget, shrinkTicks, shrinkEasing,
+    )
 }

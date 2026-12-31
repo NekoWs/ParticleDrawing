@@ -160,6 +160,40 @@ class ParticleCurveTest {
     }
 
     @Test
+    fun `末段简写延后到寿命确定才展开，显式通道仍相乘且不被改写`() {
+        val base = ParticleLifeCurve.of(ParticleCurve.alpha(CurveKey.at(0, 0.5)))
+        val spec = ParticleSpawnSpec().lifeCurve(base)
+        assertTrue(spec.resolvedLifeCurve() === base)
+        assertNull(ParticleSpawnSpec().resolvedLifeCurve())
+        spec.fadeOut(6).fadeOut(4, EasingType.LINEAR).shrinkTo(0.25f, 2, EasingType.LINEAR)
+        assertFailsWith<IllegalArgumentException> { spec.resolvedLifeCurve() }
+        assertFailsWith<IllegalArgumentException> { spec.lifetime(3).resolvedLifeCurve() }
+        val life = checkNotNull(spec.lifetime(10).resolvedLifeCurve())
+        assertEquals(listOf(CurveChannel.ALPHA, CurveChannel.ALPHA, CurveChannel.SCALE), life.curves.map { it.channel })
+        assertEquals(0.25f, life.valueAt(CurveChannel.ALPHA, 8f))
+        assertEquals(0.625f, life.valueAt(CurveChannel.SCALE, 9f))
+        assertEquals(1, base.curves.size)
+        assertEquals(0.5f, checkNotNull(spec.lifetime(12).resolvedLifeCurve()).valueAt(CurveChannel.ALPHA, 8f))
+        assertTrue(spec.fadeOut(0).shrinkTo(-1f, -1).resolvedLifeCurve() === base)
+    }
+
+    @Test
+    fun `末段简写共享曲线数量上限与无效区间检查`() {
+        val full = ParticleLifeCurve(List(ParticleLifeCurve.MAX_CURVES) { ParticleCurve.alpha(CurveKey.at(0, 1)) })
+        assertFailsWith<IllegalArgumentException> {
+            ParticleSpawnSpec().lifeCurve(full).lifetime(1).fadeOut(1).resolvedLifeCurve()
+        }
+        for (life in listOf(-1, 0, 9)) {
+            assertFailsWith<IllegalArgumentException> {
+                ParticleSpawnSpec().lifetime(life).shrinkTo(0f, 10).resolvedLifeCurve()
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ParticleSpawnSpec().lifetime(10).shrinkTo(-1f, 10).resolvedLifeCurve()
+        }
+    }
+
+    @Test
     fun `未用到的可选字段只占标记字节，用到才付代价`() {
         val plain = encode(spawnPayload())
         val withCurve = encode(spawnPayload(

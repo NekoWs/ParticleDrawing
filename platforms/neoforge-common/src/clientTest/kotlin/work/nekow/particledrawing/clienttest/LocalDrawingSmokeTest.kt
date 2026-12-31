@@ -92,7 +92,11 @@ internal object LocalDrawingSmokeTest {
                 checkNotNull(batch.create().position(origin).lifetime(3).spawn())
                 emitter.stop()
                 check(!emitter.isActive())
-                manager.emitter(Anchor.Fixed(origin)).life(4).spawn().stop()
+                val stream = manager.emitter(Anchor.Fixed(origin)).life(4)
+                check(runCatching { stream.fadeOut(0) }.exceptionOrNull() is IllegalArgumentException)
+                check(runCatching { stream.shrinkTo(-1f, 1) }.exceptionOrNull() is IllegalArgumentException)
+                check(runCatching { stream.fadeOut(5).spawn() }.exceptionOrNull() is IllegalArgumentException)
+                stream.fadeOut(3).spawn().fadeOut(2).shrinkTo(0.2f, 1).stop()
             }
             18 -> {
                 check(completions == 1 && !engine.containsParticle(member)) { "Group completion/retirement failed" }
@@ -189,7 +193,10 @@ internal object LocalDrawingSmokeTest {
         }.toByteArray()
         texture = checkNotNull(ClientParticles.registerTexture("local_smoke", bytes))
         check(TextureRegistry.byName("local_smoke") == null)
-        moving = checkNotNull(manager.create().position(origin).texture(texture).lifetime(20).spawn())
+        check(runCatching { manager.create().position(origin).fadeOut(1).spawn() }.exceptionOrNull() is IllegalArgumentException)
+        moving = checkNotNull(manager.create().position(origin).texture(texture).lifetime(20)
+            .fadeOut(3).shrinkTo(0.2f, 2).spawn())
+        check(moving.data()?.lifeCurve()?.curves?.size == 2)
         moving.moveInstant(origin).lightLevel(8).lightIntensity(0.75f, 4)
             .recolor(Color.CYAN, Time.ticks(4)).resize(0.8f, Time.ticks(3))
             .setVelocity(0.1, 0, 0).applyForce(0.02, 0, 0, 3)
