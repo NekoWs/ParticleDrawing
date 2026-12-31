@@ -935,8 +935,8 @@ class RecipeRuntime(
         return last
     }
 
-    private fun storeOutputs(p: Particle, outputs: Map<String, Double>) {
-        for ((name, value) in outputs) p.regs[expressions.outputSlot(name) ?: continue] = value
+    private fun storeOutputs(registers: DoubleArray, outputs: Map<String, Double>) {
+        for ((name, value) in outputs) registers[expressions.outputSlot(name) ?: continue] = value
     }
 
     /** 域查询写入复用表，粒子自身属性由配方直接读取寄存器。 */
@@ -997,8 +997,18 @@ class RecipeRuntime(
             group.registers.all { it in Reg.R..Reg.A || it in Reg.SC..Reg.LIGHT }
         }
         val selected = arrayListOf<Pair<Particle, Map<String, Double>>>()
+        val scratch = if (remove) null else DoubleArray(registerCount)
         forSelected(edit) { p ->
-            selected += p to if (remove) emptyMap() else HashMap(edit.evaluate(edit.birth))
+            if (scratch == null) {
+                selected += p to emptyMap()
+            } else {
+                // 整组选区通过后才能移交、拆分或写寄存器。只在临时数组上预检，右值只求一次。
+                val outputs = edit.evaluate(edit.birth)
+                p.regs.copyInto(scratch, Reg.R, Reg.R, Reg.LIGHT + 1)
+                storeOutputs(scratch, outputs)
+                validateRegisters(scratch)
+                selected += p to outputs
+            }
         }
         return {
             // 多来源替换会先准备全部选择。只有实际提交的非空选择才需要移交成员。
@@ -1012,7 +1022,7 @@ class RecipeRuntime(
                     p.alive = false
                 } else {
                     if (!appearanceOnly) gridMotion?.detach(p.index.toInt())
-                    storeOutputs(p, outputs)
+                    storeOutputs(p.regs, outputs)
                     if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
                     validateParticle(p)
                     if (appearanceOnly && outputs.isNotEmpty()) gridMotion?.appearanceChanged(p)

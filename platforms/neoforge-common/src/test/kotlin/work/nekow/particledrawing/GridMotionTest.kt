@@ -89,6 +89,33 @@ class GridMotionTest {
         }
     }
 
+    @Test fun invalidEditsLeaveTheWholeSelectionAndItsMotionUntouched() {
+        val recipe = spec.copy(motion = emptyMap())
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        repeat(2) { run.step(); old.step() }
+        run.checkShared()
+        val changes = mapOf("scale" to "1 - i", "acceleration.x" to "0.5")
+        for (r in listOf(run, old)) {
+            var handedOff = false
+            // 第三颗才得到非法尺寸。前两颗也不能被写入或提前脱离。
+            assertFailsWith<IllegalArgumentException> {
+                r.runtime.prepareEdit("i <= 2", changes, false) { handedOff = true }()
+            }
+            assertFalse(handedOff)
+            assertFailsWith<IllegalArgumentException> {
+                r.runtime.edit("i == 0", mapOf("scale" to "-1"), false)
+            }
+            assertEquals(0, r.runtime.edit("i < 0", changes, false))
+            r.step()
+            assertFalse(r.batch.dirty)
+        }
+        run.checkIndependent(0)
+        run.compare(old)
+        assertEquals(0.28f, run.batch.appearance[3])
+        run.compareParticles(old)
+    }
+
     @Test fun shortAndIdleGridsStaySharedAfterLocalForcesWithoutChangingTheReference() {
         for (motion in listOf(emptyMap(), mapOf("velocity.x" to "velocity.x * 0.95"))) {
             val recipe = spec.copy(motion = motion)
