@@ -44,6 +44,18 @@ class DrawingReportTest(unittest.TestCase):
         self.assertEqual(1, stopped.exception.code)
         self.assertIn("local-spin-x4", output.getvalue())
 
+    def test_long_run_requires_matching_warmup_and_sample_window(self):
+        long = [line.replace("warmup=150", "warmup=3000").replace("frames=600", "frames=12000") for line in self.lines]
+        path = self.log(long)
+        with patch("sys.argv", ["report", str(path), "--long-run"]), redirect_stdout(io.StringIO()) as output:
+            main()
+        self.assertIn("ordinary,1024,12000,", output.getvalue())
+        with self.assertRaises(ValueError):
+            read_run(path)
+        for bad in (self.lines, long[:1] + long[2:], self.lines[:2] + long[2:], long[:2] + self.lines[2:]):
+            with self.assertRaises(ValueError):
+                read_run(self.log(bad), True)
+
     def test_incomplete_failed_and_duplicate_logs(self):
         for lines in (self.lines[:-1], self.lines[1:], self.lines[:-2] + self.lines[-1:], self.lines * 2,
                       self.lines + ["[PD-CLIENT-SELFTEST] FAIL (benchmark)"],

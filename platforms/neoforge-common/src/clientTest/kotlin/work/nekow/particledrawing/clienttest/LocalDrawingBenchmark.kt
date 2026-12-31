@@ -20,8 +20,13 @@ internal object LocalDrawingBenchmark {
     private val regions = System.getenv("PD_REGION_BENCHMARK").orEmpty()
     private val measureInstances = instances == "1"
     private const val POINTS = 1024
-    private const val WARMUP = 150
-    private const val SAMPLES = 600
+    private val longRun = when (val option = System.getenv("PD_DRAWING_LONG")) {
+        null, "", "0" -> false
+        "1" -> true
+        else -> error("Unknown PD_DRAWING_LONG=$option")
+    }
+    private val WARMUP = if (longRun) 3000 else 150
+    private val SAMPLES = if (longRun) 12000 else 600
     private val labels = listOf("empty", "ordinary", "local-static", "local-spin", "local-spin-x4")
     private val groups = mutableListOf<ParticleGroup>()
     private val ordinary = mutableListOf<UUID>()
@@ -40,6 +45,7 @@ internal object LocalDrawingBenchmark {
         require(regions.isEmpty() || measureInstances && (regions == "matrix" || regions == "controls")) {
             "PD_REGION_BENCHMARK=$regions requires matrix or controls and PD_INSTANCE_BENCHMARK=1"
         }
+        require(!longRun || !measureInstances) { "PD_DRAWING_LONG only applies to drawing benchmarks" }
         if (measureInstances) return LocalInstanceBenchmark.tick()
         val client = Minecraft.getInstance()
         val level = client.level ?: return false
