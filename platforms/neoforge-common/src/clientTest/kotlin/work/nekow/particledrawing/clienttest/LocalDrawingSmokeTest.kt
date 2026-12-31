@@ -237,7 +237,7 @@ internal object LocalDrawingSmokeTest {
         }
         for (channels in listOf(ExitChannels.SIZE, ExitChannels.LIGHT)) {
             val targetExit = Draw.dot(manager, origin, visual = ParticleVisual().lightLevel(8))
-            targetExit.exit { fade(channels, 10.ticks).removeWhenComplete().onComplete { error("stale exit") } }
+            targetExit.exit { fade(channels, 10.ticks).removeWhenComplete().onComplete { throw AssertionError("stale exit") } }
             targetExit.exit { fade(channels, 3.ticks).removeWhenComplete().onComplete { completedExits++ } }
         }
         ring = Draw.circle(manager, origin, 1.0, 16)

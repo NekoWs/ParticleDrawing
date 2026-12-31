@@ -419,7 +419,9 @@ class ParticleGroup(
             return this
         }
         completionRegistered = true
-        manager.actions.completions.onComplete(id, manager.dimensionId, fallbackTicks(), action = { action(this) })
+        manager.actions.completions.onComplete(id, manager.dimensionId, fallbackTicks()) {
+            notifyParticleListener(id, "onAnimationComplete") { action(this) }
+        }
         return this
     }
 

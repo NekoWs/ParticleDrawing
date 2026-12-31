@@ -1,7 +1,17 @@
 package work.nekow.particledrawing.api
 
+import org.apache.logging.log4j.LogManager
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+/** 只隔离调用方的通知，不吞掉引擎自身的异常或 JVM 错误。 */
+internal inline fun notifyParticleListener(id: UUID, event: String, action: () -> Unit) {
+    try {
+        action()
+    } catch (error: Exception) {
+        LogManager.getLogger("ParticleDrawing").warn("[ParticleDrawing] $event callback failed for $id", error)
+    }
+}
 
 // 特效播放回调：按播放 ID 注册，服务端线程注册与触发。
 // onFinished 在播放结束（自然播完或 stop）时触发一次，随后清空该 ID 的全部回调；
@@ -26,13 +36,13 @@ object EffectCallbacks {
     fun fireFinished(playbackId: UUID) {
         paramChanged.remove(playbackId)
         val list = finished.remove(playbackId) ?: return
-        for (cb in list) cb(playbackId)
+        for (cb in list) notifyParticleListener(playbackId, "onFinished") { cb(playbackId) }
     }
 
     @JvmStatic
     fun fireParamChanged(playbackId: UUID, name: String, value: String) {
         val list = paramChanged[playbackId] ?: return
-        for (cb in list.toList()) cb(playbackId, name, value)
+        for (cb in list.toList()) notifyParticleListener(playbackId, "onParamChanged") { cb(playbackId, name, value) }
     }
 
     @JvmStatic

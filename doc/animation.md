@@ -45,6 +45,10 @@
 
 直接播放服务器动画目录中的文件可调用 `Animation.loadFile("magic_circle").play(level, origin)`。保留返回的 `Animation` 可单独停止或更新变量。文件名可通过 `Animation.fileNames()` 查询。
 
+`Animation.play(players, origin)` 与 `Effects.play(key, players, anchor)` 要求玩家集合非空且属于同一关卡。显式传入 `level` 时，每位玩家都必须在该关卡内。跨关卡调用会在发送前抛出 `IllegalArgumentException`。向多个维度播放时按关卡分别创建并保存句柄，停止时逐个调用 `stop()`。
+
+服务端的特效结束和参数变更通知按登记顺序执行。某个监听器抛出 `Exception` 时记录事件、ID 和异常，继续通知其余监听器；完成通知只发一次。组动画完成和退场通知也会隔离回调异常。不要依赖抛异常取消播放或阻止回收。
+
 服务端按文件名取得已签名的字节，注册到特效 key 后可在指定锚点播放。以下用 26.x 的
 `Identifier`。在 1.21.1 将导入和类型名改为 `net.minecraft.resources.ResourceLocation`。
 

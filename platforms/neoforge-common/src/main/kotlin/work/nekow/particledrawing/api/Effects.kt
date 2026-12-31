@@ -9,7 +9,15 @@ import work.nekow.particledrawing.animation.ServerEffectManager
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
 import work.nekow.particledrawing.i18n.requireLocalized
+import work.nekow.particledrawing.i18n.requireNotNullLocalized
 import work.nekow.particledrawing.i18n.translation
+
+// 播放、重连补发和停止共用一个关卡。发首包前检查完整受众，不能只取首人维度。
+internal inline fun <P, W : Any> playbackLevel(players: Collection<P>, expected: W?, levelOf: (P) -> W): W {
+    val level = expected ?: levelOf(requireNotNullLocalized(players.firstOrNull()) { translation("error.animation.players") })
+    requireLocalized(players.all { levelOf(it) === level }) { translation("error.animation.player_world") }
+    return level
+}
 
 // 特效播放门面（服务端），外部模组的主要入口。
 object Effects {
@@ -29,14 +37,13 @@ object Effects {
     /**
      * 便捷重载：从首个玩家所在维度推导 [ServerLevel]。
      *
-     * @param players 收特效的玩家；为空抛 [IllegalArgumentException]
+     * @param players 同一关卡内收特效的玩家；为空或跨关卡时在发送前抛 [IllegalArgumentException]
      */
     @JvmStatic
     @JvmOverloads
     fun play(key: Identifier, players: Collection<ServerPlayer>, anchor: Anchor, options: EffectOptions = EffectOptions()): EffectHandle {
-        requireLocalized(players.isNotEmpty()) { translation("error.animation.players") }
-        val level: ServerLevel = PlatformCompat.serverLevelOf(players.first())
-        val id = ServerEffectManager.play(players, key, anchor, options)
+        val level = playbackLevel(players, null) { PlatformCompat.serverLevelOf(it) }
+        val id = ServerEffectManager.play(ParticleUtils.dimensionUUID(level), players, key, anchor, options)
         return EffectHandle(id, level)
     }
 }

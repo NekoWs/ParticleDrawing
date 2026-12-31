@@ -43,11 +43,12 @@ class Animation private constructor(
     /**
      * 把动画下发给指定玩家并开始播放。进度以服务端为准，客户端走与 .pdrawc 相同的渲染链路。
      * @param level 播放所在的服务端世界
-     * @param players 接收播放的玩家
+     * @param players 必须全部位于 [level]，否则在发送前抛出 [IllegalArgumentException]
      * @param origin 播放原点（世界坐标）
      * @return 自身，支持链式调用
      */
     fun play(level: ServerLevel, players: Collection<ServerPlayer>, origin: Vec3): Animation {
+        playbackLevel(players, level) { PlatformCompat.serverLevelOf(it) }
         val dimension = ParticleUtils.dimensionUUID(level)
         playbackId = if (fileData != null) {
             ServerAnimationManager.play(dimension, players, fileData, origin)
@@ -63,7 +64,7 @@ class Animation private constructor(
 
     /**
      * [play] 的便捷重载：从首个玩家所在的维度推导 [ServerLevel]。
-     * @param players 接收播放的玩家
+     * @param players 同一关卡的非空玩家集合
      * @param origin 播放原点（世界坐标）
      */
     fun play(players: Collection<ServerPlayer>, origin: Vec3): Animation {

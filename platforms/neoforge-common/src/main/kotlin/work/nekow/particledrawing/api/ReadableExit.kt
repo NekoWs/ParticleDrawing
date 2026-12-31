@@ -121,7 +121,7 @@ class ExitSpec internal constructor(
                 if (remove) {
                     if (target != null) target.remove() else for (handle in handles) handle.remove()
                 }
-                done?.run()
+                if (done != null) notifyParticleListener(token, "exit.onComplete") { done.run() }
             }
         }
         if (maxTicks <= 0) {

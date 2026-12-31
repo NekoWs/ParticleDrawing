@@ -182,6 +182,7 @@
   "particledrawing.error.animation.limit": "Too many animations playing at once (limit %1$s).",
   "particledrawing.error.animation.play": "Failed to play animation: %1$s.",
   "particledrawing.error.animation.players": "Choose at least one player.",
+  "particledrawing.error.animation.player_world": "All recipients must be in the playback world.",
   "particledrawing.error.animation.position": "Specify position when playing from a command block.",
   "particledrawing.error.animation.signature": "Invalid signature for animation %1$s",
   "particledrawing.error.animation.track_property": "Unknown track property %1$s.",

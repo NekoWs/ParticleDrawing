@@ -8,11 +8,14 @@ import work.nekow.particledrawing.api.EffectCallbacks
 import work.nekow.particledrawing.api.EffectOptions
 import work.nekow.particledrawing.api.EffectVarStore
 import work.nekow.particledrawing.api.Effects
+import work.nekow.particledrawing.api.playbackLevel
 import work.nekow.particledrawing.math.ResourceId
 import work.nekow.particledrawing.platform.toMinecraft
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -20,6 +23,59 @@ import kotlin.test.assertTrue
  * 纯 JVM 契约测试：回调注册/触发/清理语义与变量覆盖记忆。
  */
 class EffectApiContractTest {
+
+    @Test
+    fun recipientsMustShareTheExactPlaybackWorld() {
+        data class World(val key: String)
+        val world = World("overworld")
+        val other = World("nether")
+        assertSame(world, playbackLevel(listOf(world, world), null) { it })
+        assertSame(world, playbackLevel(emptyList<World>(), world) { it })
+        assertFailsWith<IllegalArgumentException> { playbackLevel(emptyList<World>(), null) { it } }
+        assertFailsWith<IllegalArgumentException> { playbackLevel(listOf(world, other), null) { it } }
+        assertFailsWith<IllegalArgumentException> { playbackLevel(listOf(world.copy()), world) { it } }
+    }
+
+    @Test
+    fun failedListenersDoNotInterruptDeliveryOrCleanup() {
+        val id = UUID.randomUUID()
+        val events = mutableListOf<String>()
+        EffectCallbacks.onParamChanged(id) { _, _, _ -> error("bad parameter listener") }
+        EffectCallbacks.onParamChanged(id) { _, name, value -> events += "$name=$value" }
+        EffectCallbacks.onFinished(id) { error("bad finish listener") }
+        EffectCallbacks.onFinished(id) { events += "finished"; EffectCallbacks.fireFinished(it) }
+        EffectCallbacks.fireParamChanged(id, "speed", "2")
+        EffectCallbacks.fireFinished(id)
+        EffectCallbacks.fireParamChanged(id, "speed", "3")
+        EffectCallbacks.fireFinished(id)
+        assertEquals(listOf("speed=2", "finished"), events)
+    }
+
+    @Test
+    fun stopAllFinishesEveryPlaybackEvenWhenAListenerFails() {
+        val key = ResourceId("test", "finish_many").toMinecraft()
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/editor-fixture/effect-additive.pdrawc")).use { it.readBytes() }
+        assertTrue(Effects.register(key, bytes))
+        val world = UUID.randomUUID()
+        val finished = mutableListOf<UUID>()
+        val ids = List(3) {
+            val id = ServerEffectManager.play(world, emptyList(), key, Anchor.Fixed(Vec3.ZERO), EffectOptions().loop(true))
+            EffectCallbacks.onFinished(id) { error("listener failed during world unload") }
+            EffectCallbacks.onFinished(id) { finished += it }
+            id
+        }
+        ServerEffectManager.stopAll(world, emptyList())
+        ServerEffectManager.stopAll(world, emptyList())
+        assertTrue(ids.none(ServerEffectManager::isActive))
+        assertEquals(ids.sorted(), finished.sorted())
+    }
+
+    @Test
+    fun listenerIsolationDoesNotSwallowErrors() {
+        val id = UUID.randomUUID()
+        EffectCallbacks.onFinished(id) { throw AssertionError("test failure") }
+        assertFailsWith<AssertionError> { EffectCallbacks.fireFinished(id) }
+    }
 
     @Test
     fun finishedReleasesParameterListenersEvenWithoutAFinishListener() {

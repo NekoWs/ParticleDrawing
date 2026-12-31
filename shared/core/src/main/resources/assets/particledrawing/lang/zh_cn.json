@@ -182,6 +182,7 @@
   "particledrawing.error.animation.limit": "同时播放的动画超过上限（%1$s）。",
   "particledrawing.error.animation.play": "播放动画失败：%1$s。",
   "particledrawing.error.animation.players": "至少选择一名玩家。",
+  "particledrawing.error.animation.player_world": "所有接收玩家必须在播放所在的同一关卡内。",
   "particledrawing.error.animation.position": "从命令方块播放时请指定坐标。",
   "particledrawing.error.animation.signature": "动画 %1$s 验签失败",
   "particledrawing.error.animation.track_property": "未知轨道属性 %1$s。",
