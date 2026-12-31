@@ -22,6 +22,7 @@ internal object LocalRegionSmoke {
     private lateinit var lift: RegionBinding
     private var ids = setOf<UUID>()
     private var samples = 0
+    private val emptyFirst = ArrayList<ClientSourceHandle>()
     private val kick = RegionKick(
         ParticleRegion.cylinder(Vec3.ZERO, Vec3(8.0,0.0,0.0), 2.0),
         RegionVector.axis(1.0), RegionWeight.smooth(),
@@ -54,9 +55,14 @@ internal object LocalRegionSmoke {
                 gpu.remove()
                 check(mixed.support() == RegionSupport.ENDED)
                 check(runCatching { mixed.once(kick) }.isFailure)
+                startEmptyAttempts(level, recipe)
                 // 远端即使使用本地来源 ID，也不能改写它。
                 ClientParticleSources.region(ParticleRegionPayload.Once(listOf(standard.id, UUID.randomUUID()),
                     RegionSpace.LOCAL, null, kick))
+            }
+            21 -> {
+                // 后续出生的来源都应保持初速度。缺失的锚点现在可用，两个远处来源回到范围内。
+                for (i in 1 until emptyFirst.size) emptyFirst[i].anchor(RecipeAnchor(origin.add(0.0, i + 1.0, 0.0)))
             }
             22 -> {
                 verify(1f, 1.0)
@@ -82,6 +88,7 @@ internal object LocalRegionSmoke {
             }
             25 -> {
                 check(!lift.active && wall.paused)
+                verifyEmptyAttempts()
                 standard.stop()
                 check(wall.active)
                 standard.remove()
@@ -90,9 +97,39 @@ internal object LocalRegionSmoke {
                 check(!wall.active)
                 wall.close()
                 lift.close()
-                LogManager.getLogger("ParticleDrawing").info("[PD-REGION] PASS local targets, queue, sweep, endpoints and release")
+                LogManager.getLogger("ParticleDrawing").info("[PD-REGION] PASS local targets, queue, empty/missing/suspended, sweep, endpoints and release")
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startEmptyAttempts(level: Level, template: ParticleRecipe) {
+        emptyFirst.clear()
+        val marker = template.copy(emitUntilTick = -1, birth = mapOf("scale" to "0.0849609375"))
+        val near = RecipeAnchor(origin.add(0.0, 1.0, 0.0))
+        emptyFirst.add(ClientSources.start(level, marker.copy(emitFromTick = 2), near))
+        emptyFirst.add(ClientSources.start(level, marker, near.copy(entity = UUID.randomUUID())))
+        for (keep in listOf(false, true)) {
+            val far = RecipeAnchor(origin.add(400.0, 0.0, 0.0))
+            emptyFirst.add(ClientSources.start(level, marker.copy(simulationRange = 64.0, preserveSimulation = keep), far))
+        }
+        val legacy = work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse(
+            Vec3.ZERO, Vec3(4.0, 0.0, 0.0), 1.0, 0.0, 2.0, 0.0, 0.0)
+        ClientSources.impulse(level, emptyFirst, legacy)
+        check(ClientSources.select(level, emptyFirst).local().once(kick).hits == 0L)
+    }
+
+    private fun verifyEmptyAttempts() {
+        val seen = hashSetOf<Int>()
+        engine.forEachParticleSample(1f) { p ->
+            if (p.scaleX == 0.0849609375f && abs(p.z - origin.z) < 1e-6) {
+                check(abs(p.x - origin.x) < 1e-6) { "unexpected delayed impulse at ${p.x}" }
+                check(seen.add(kotlin.math.round(p.y - origin.y).toInt()))
+            }
+        }
+        check(seen == setOf(1, 2, 3, 4)) { "missing later births: $seen" }
+        emptyFirst.forEach { it.remove() }
+        emptyFirst.clear()
     }
 
     private fun verify(partial: Float, expected: Double, dy: Double = 0.0) {

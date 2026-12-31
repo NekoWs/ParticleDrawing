@@ -24,6 +24,7 @@ import java.nio.file.StandardOpenOption
 
 /** Optional 100k client fixture. Uses the normal API and target-specific renderer, without a render injection. */
 internal object LocalInstanceBenchmark {
+    private val regions = !System.getenv("PD_REGION_BENCHMARK").isNullOrEmpty()
     private const val COUNT = 100_000
     private const val END = 1170
     private val allocation = ManagementFactory.getThreadMXBean() as ThreadMXBean
@@ -40,6 +41,7 @@ internal object LocalInstanceBenchmark {
     private val engine get() = checkNotNull(ClientParticleEngine.instance())
 
     fun tick(): Boolean {
+        if (regions) return LocalRegionBenchmark.tick()
         val minecraft = Minecraft.getInstance()
         val level = minecraft.level ?: return false
         val player = minecraft.player ?: return false
@@ -133,6 +135,7 @@ internal object LocalInstanceBenchmark {
     }
 
     fun onFrame() {
+        if (regions) return LocalRegionBenchmark.onFrame()
         if (time !in 0 until END) return
         ParticlePerf.drainInstances(instances)
         ParticlePerf.drainDraws()

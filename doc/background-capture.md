@@ -174,6 +174,19 @@ python -B tools/recording/instance_report.py "$env:PD_CAPTURE_DIR" --check
 
 现场排查可先用 [`/pdperf`](particle-commands.md#查看配方绘制状态)。它保留最近 64 条变化，同一来源同一原因在 20 个客户端刻内合并。日志中搜索 `[PD-routes]` 查看来源 UUID、发生刻、操作、原因、字段、影响数量、直写与桥接数量、模拟路数和可用的实例提交数。日志中的 `-` 表示未采集。正式计时关闭此诊断，保留所需的分阶段计时。
 
+### 区域作用与直绘回归
+
+使用上面的独立世界和环境变量，预留二十万颗空位。启动前再设 `$env:PD_REGION_BENCHMARK = 'matrix'`，将超时改成 `-PpdClientSelfTestTimeoutSeconds=1900`。结束时检查日志中的 `[PD-REGION-BENCH] PASS`，用以下命令替换上面的汇总命令。
+
+```powershell
+python -B tools/recording/region_report.py "$env:PD_CAPTURE_DIR" --check
+python -B tools/recording/region_report.py "$env:PD_CAPTURE_DIR" --check --rounds
+```
+
+- `matrix` 比较空场、普通一千颗、单批十万颗和四批各五万颗。静止和动态配方分别测关闭交互、旧冲击、组合冲击、持续加速度、往返硬约束和混合。冲击每 12 刻发一次。只测普通、关闭和旧冲击时用 `controls`。
+- 两段预热后正反交替四轮，每段再预热 20 刻、记录 48 刻。用 `PD_REGION_ROUNDS`、`PD_REGION_WARMUP` 和 `PD_REGION_TICKS` 调整。比较时固定驱动、机位、画质、分辨率和工作线程数。
+- 原始记录为 `regions.names` 和 `regions.bin`。汇总包含帧间隔、模拟、桥接、单次作用耗时的中位数及 P95、P99，单位毫秒。每帧和每刻的主线程分配是两个重叠窗口，不能相加。工作线程单列。混合模式按作用累加命中次数。固定机位下直绘数和实际提交数都应等于目标实例数，普通桥接一千颗不计入实例。
+
 ## 正式客户端后台录制
 
 手动控制正式实例的录制时，把 `platforms/<目标>/build/libs/*.jar` 放进实例的
