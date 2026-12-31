@@ -7,6 +7,7 @@ import work.nekow.particledrawing.api.Acceleration;
 import work.nekow.particledrawing.api.Color;
 import work.nekow.particledrawing.api.Draw;
 import work.nekow.particledrawing.api.Ease;
+import work.nekow.particledrawing.api.ExitChannels;
 import work.nekow.particledrawing.api.ExitSpec;
 import work.nekow.particledrawing.api.Exits;
 import work.nekow.particledrawing.api.ExpressionTextBuilder;
@@ -95,6 +96,11 @@ public final class ReadableApiJavaCompile {
         Exits.apply(exit);
 
         group.fadeOut(Time.ticks(8));
+    }
+
+    static void dim(ParticleGroup group, Runnable callback) {
+        ExitSpec exit = Exits.group(group).fade(ExitChannels.LIGHT, Time.ticks(6), Ease.LINEAR);
+        Exits.apply(exit.removeWhenComplete().onComplete(callback));
     }
 
     static ParticleGroup breathe(ParticleGroup group) {

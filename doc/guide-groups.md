@@ -123,12 +123,30 @@ group.onAnimationComplete { /* 账本走完时回调 */ }
 
 位置、尺寸、颜色和透明度按渲染帧插值。首帧接管和显式瞬移直接应用新的位置与外观。
 
-让绕实体运动的发光粒子逐颗收束时，调用 `group.shrinkAndRemove(6.ticks, Ease.IN_OUT)`。
+### 保持运动并收束外观
+
+绕实体运动的光点要一起缩小、熄灭时，使用双通道退场。旧调用 `group.shrinkAndRemove(6.ticks, Ease.IN_OUT)` 与下面的写法等价。
+
+```kotlin
+group.exit {
+    fade(ExitChannels.SIZE_AND_LIGHT, 6.ticks, Ease.IN_OUT)
+    removeWhenComplete()
+}
+```
+
+只缩小粒子用 `SIZE`，只调暗照明用 `LIGHT`。未选的通道继续播放原动画，整组在所选通道完成后移除。Java 也能指定通道：
+
+```java
+ExitSpec exit = Exits.group(group).fade(ExitChannels.LIGHT, Time.ticks(6), Ease.LINEAR);
+Exits.apply(exit.removeWhenComplete().onComplete(callback));
+```
+
 每个客户端从成员当前显示的宽高和实际对外光强开始退场。实体跟随和环绕继续运行，即使表达式每刻写入
 `scale`，退场仍有自己的进度。一次粒子更新只推进一步，世界时间校正不会跳过中间值，恢复更新后从暂停处继续。
 客户端回报可见成员归零后，服务端移除整组。没有观察者时服务端会兜底回收。
-退场期间可再次调用 `shrinkAndRemove` 从当前值调整剩余时长，或用 `group.remove()` 立即清理。
-同组的 `group.exit { ... }` 与正在进行的 `shrinkAndRemove` 互斥。
+退场期间再次调用 `group.exit { fade(...).removeWhenComplete() }` 可从当前值调整时长。`group.remove()` 立即清理。重定向或主动移除会撤销原来的完成回调。
+
+`fade` 只用于整组，必须明确调用 `removeWhenComplete()`。要保留成员，或对 `ParticleBatch` 操作，用 `particleSize.to` 调整基础尺寸。它按普通尺寸缓动的终点回报，不能与同组正在进行的 `fade` 混用。
 
 ### 持续运动
 

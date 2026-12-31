@@ -41,7 +41,7 @@ val sparks = fx.emitter(Anchor.Fixed(center)).interval(1).life(12).maxAlive(24).
 
 // 效果结束时
 sparks.stop()
-ring.shrinkAndRemove(6.ticks, Ease.IN_OUT)
+ring.exit { fade(ExitChannels.SIZE_AND_LIGHT, 6.ticks, Ease.IN_OUT).removeWhenComplete() }
 ```
 
 Java 可用 `ParticleManager.of(level, "examplemod", new ParticleBudget(1200, 8, 400))`。
@@ -375,7 +375,7 @@ batch.exit {
 
 `fullBright` 与 `light` 分开：`Light.level` 设置向外照明，`Light.none` 只保留全亮；
 `ParticleVisual` 的 `emitsLight` 随生成包同步，旧 API 的 `glowing` 行为不变。
-`exit` 的删除由客户端回报“每个成员的实际尺寸过渡已到端点”后触发；重复 `exit` 会递增版本，
+`particleSize.to` 的删除由客户端回报“每个成员的实际尺寸过渡已到端点”后触发；重复 `exit` 会递增版本，
 旧回报按版本丢弃，离线/无同时追踪全部成员的玩家时按退场时长 + 兜底余量清理。
 
 ### 类型化表达式

@@ -444,16 +444,13 @@ class ParticleGroup(
     /**
      * 每个可见成员从当前显示尺寸和实际对外光强退至零，保留表达式、实体跟随与运动。
      * [over] 按客户端实际粒子更新计刻。全部观察者到达终点后移除整组，失去观察者时由服务端回收。
-     * 再次调用从当时的尺寸和光强接续。收束期间与同组的 [exit] 互斥，[remove] 可立即结束。
+     * 再次调用从当前值接续。收束期间不能改用 [ParticleSizeExit.to]，[remove] 可立即结束。
      */
+    @Deprecated("Use exit { fade(ExitChannels.SIZE_AND_LIGHT, over, easing).removeWhenComplete() }",
+        level = DeprecationLevel.WARNING)
     @JvmOverloads
-    fun shrinkAndRemove(over: Time, easing: Ease = Ease.LINEAR): ParticleGroup {
-        val field = translation("field.exit_time").resolve()
-        val ticks = over.requireWholeTicks(field)
-        requireLocalized(ticks > 0) { translation("error.parameter.positive", field) }
-        val members = manager.store.getGroup(id)?.memberIds().orEmpty()
-        manager.actions.watchExit(id, members, ticks, easing.toEasingType(), ::remove)
-        return this
+    fun shrinkAndRemove(over: Time, easing: Ease = Ease.LINEAR): ParticleGroup = exit {
+        fade(ExitChannels.SIZE_AND_LIGHT, over, easing).removeWhenComplete()
     }
 
     /** 账本变动（追加有限指令、变量缓动重定向、立即赋值取消缓动）后替换兜底任务。 */

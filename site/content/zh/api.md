@@ -75,6 +75,19 @@ fun breathe(group: ParticleGroup) =
     group.oscillate(1.8f, 20, 3, OscillationChannel.SIZE, OscillationWave.SINE)
 ```
 
+## 让运动中的粒子退场
+
+下面的写法与 `group.shrinkAndRemove(6.ticks, Ease.IN_OUT)` 等价。粒子继续运动，尺寸和光强一起退到零。改用 `SIZE` 或 `LIGHT` 可以只收束一个通道，再移除整组。
+
+```kotlin
+import work.nekow.particledrawing.api.*
+
+fun finish(group: ParticleGroup) = group.exit {
+    fade(ExitChannels.SIZE_AND_LIGHT, 6.ticks, Ease.IN_OUT)
+    removeWhenComplete()
+}
+```
+
 ## 在客户端画圆
 
 从客户端主线程的回调传入当前关卡。`ClientParticles.of(level)` 返回同一套 `ParticleManager` API，可配合 `Draw`、粒子组、发射器和点源使用。效果只在本机显示，即使服务器未安装 ParticleDrawing 也能使用。更换关卡后重新取得管理器。

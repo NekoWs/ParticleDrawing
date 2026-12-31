@@ -75,6 +75,19 @@ fun breathe(group: ParticleGroup) =
     group.oscillate(1.8f, 20, 3, OscillationChannel.SIZE, OscillationWave.SINE)
 ```
 
+## End a moving effect
+
+The group keeps moving as its particles shrink and their light fades. This replaces `group.shrinkAndRemove(6.ticks, Ease.IN_OUT)`. Pick `SIZE` or `LIGHT` to fade just one channel before removing the group.
+
+```kotlin
+import work.nekow.particledrawing.api.*
+
+fun finish(group: ParticleGroup) = group.exit {
+    fade(ExitChannels.SIZE_AND_LIGHT, 6.ticks, Ease.IN_OUT)
+    removeWhenComplete()
+}
+```
+
 ## Draw a ring locally
 
 Pass the current level from a callback on the client thread. `ClientParticles.of(level)` exposes the same `ParticleManager` API for `Draw`, particle groups, emitters and point sources. Effects appear only on the local client, even on servers without ParticleDrawing. Get a new manager after changing levels.

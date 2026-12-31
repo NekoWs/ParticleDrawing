@@ -324,7 +324,7 @@ ParticleSources.select(level, sources).local().once(
     ParticleRegion.cylinder(start, end, outer), axis, RegionWeight.smooth(inner));
 ```
 
-聊天和函数文件里的 [`impulse … segment`](particle-commands.md) 原样保留。旧组合仍用 `recipe_impulse`，每包最多 4096 个可见来源。新增 `recipe_region` 每包最多 1024 个，限服务端下发。后加入者只接收当时仍有效的绑定，从当前姿态开始，不重放瞬时作用或旧轨迹。跨端使用时服务端与客户端均需支持协议 70。旧冲击类型和四个旧调用入口保留二进制兼容，编译时提示迁移。
+聊天和函数文件里的 [`impulse … segment`](particle-commands.md) 原样保留。旧组合仍用 `recipe_impulse`，每包最多 4096 个可见来源。新增 `recipe_region` 每包最多 1024 个，限服务端下发。后加入者只接收当时仍有效的绑定，从当前姿态开始，不重放瞬时作用或旧轨迹。跨端使用时服务端与客户端均需支持协议 71。旧冲击类型和四个旧调用入口保留二进制兼容，编译时提示迁移。
 
 
 让整面墙逐刻变色并缩放时，在上面的 `motion` 映射中追加 `"color.r" to "0.5 + 0.4 * cos(time.s * 2)"` 和 `"scale" to "0.28 + 0.07 * sin(time.s * 2)"` 即可。原有两条速度公式继续执行。全亮、不透明等[直写条件](known-issues.md#大批量实例绘制)满足时，GPU 仍按前后两刻插值。若只想让部分粒子变化，可用 `motionWhere`，它会替换所选成员的整套运动公式。清除覆盖后恢复来源的计算规则，不会倒带到选中前的状态。
@@ -377,8 +377,9 @@ ParticleSources.select(level, sources).local().once(
 | `ParameterInfo`、`TypedExpression`、`Phase`、`PhaseParameter` | 表达式参数、固定与可更新运行阶段 |
 | `Getters`、`GetterProps`、`EntityProp`、`WorldProp` | 组公式可读取的实体与世界属性。`Getters` 位于 `animation.script` |
 | `vec3`、`Angles`、`Scalars`、`Expressions`、`ExpressionTextBuilder` | 向量和标量运算，以及 Java 表达式编写入口 |
-| `ExitSpec`、`ParticleSizeExit`、`ExitState`、`Exits` | 保留运动的逐粒子尺寸退场和完成清理 |
-| `group.shrinkAndRemove(over: Time, easing: Ease = Ease.LINEAR)` | 每个成员从当前宽高和有效对外光强缓动到零，继续跟随锚点并运行组动画。时长为正整数个客户端粒子更新步。可见成员完成退场后移除整组 |
+| `ExitSpec`、`ParticleSizeExit`、`ExitState`、`Exits` | 组和批量都能用 `particleSize.to(value, over, easing)` 调整尺寸。默认保留成员，`removeWhenComplete()` 在完成后清理 |
+| `group.exit { fade(ExitChannels.SIZE_AND_LIGHT, over, easing).removeWhenComplete() }` | 兼容旧 `shrinkAndRemove`。从当前宽高和有效对外光强缓动到零，继续跟随锚点并运行组动画。只收束尺寸或光强用 `SIZE` 或 `LIGHT`。正整数个粒子更新步后等最后的插值归零，按可见成员回报移除整组 |
+| `ExitSpec.onComplete(action: Runnable)` | 正常完成或兜底回收时执行一次。要求移除时在移除后执行。重定向、手动移除和关卡卸载取消旧回调。空组可同步完成 |
 
 ## 动画与特效
 

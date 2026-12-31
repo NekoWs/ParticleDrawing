@@ -1,6 +1,7 @@
 package work.nekow.particledrawing.core.network
 
 import net.minecraft.network.FriendlyByteBuf
+import work.nekow.particledrawing.api.ExitChannels
 import work.nekow.particledrawing.core.easing.EasingType
 import java.util.UUID
 import work.nekow.particledrawing.i18n.requireLocalized
@@ -70,4 +71,34 @@ data class ParticleExitWatchPayload(
     }
 
     override fun type(): PayloadType<out CustomPacketPayload> = TYPE
+}
+
+/** 只收束尺寸或光强。双通道和普通 resize 沿用 particle_exit_watch 的编码。 */
+internal data class ParticleExitChannelsPayload(
+    val watch: ParticleExitWatchPayload,
+    val channels: ExitChannels,
+) : CustomPacketPayload {
+    init {
+        requireLocalized(watch.shrinkAndDim != null && channels != ExitChannels.SIZE_AND_LIGHT) {
+            translation("error.exit.channel")
+        }
+    }
+
+    override fun type(): PayloadType<out CustomPacketPayload> = TYPE
+
+    companion object {
+        val TYPE = payloadType<ParticleExitChannelsPayload>("particle_exit_channels")
+        val CODEC = object : StreamCodec<FriendlyByteBuf, ParticleExitChannelsPayload> {
+            override fun encode(buf: FriendlyByteBuf, p: ParticleExitChannelsPayload) {
+                buf.writeByte(p.channels.ordinal)
+                ParticleExitWatchPayload.STREAM_CODEC.encode(buf, p.watch)
+            }
+
+            override fun decode(buf: FriendlyByteBuf): ParticleExitChannelsPayload {
+                val channel = buf.readUnsignedByte().toInt()
+                requireLocalized(channel in 1..2) { translation("error.exit.channel") }
+                return ParticleExitChannelsPayload(ParticleExitWatchPayload.STREAM_CODEC.decode(buf), ExitChannels.entries[channel])
+            }
+        }
+    }
 }

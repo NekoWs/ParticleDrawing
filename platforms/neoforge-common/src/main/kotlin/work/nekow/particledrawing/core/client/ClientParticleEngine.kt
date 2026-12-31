@@ -16,11 +16,13 @@ import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.animation.PlaybackClock
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.config.ParticleDrawingConfig
+import work.nekow.particledrawing.api.ExitChannels
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.server.ParticleData
 import work.nekow.particledrawing.light.LightShape
 import work.nekow.particledrawing.core.network.LightShapePart
 import work.nekow.particledrawing.core.network.ParticleExitCompletePayload
+import work.nekow.particledrawing.core.network.ParticleExitChannelsPayload
 import work.nekow.particledrawing.util.AttachMath
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
@@ -742,13 +744,18 @@ class ClientParticleEngine {
         exitWatches.receive(exitId, version, durationTicks, ids, last, shrinkAndDim, append)
     }
 
-    private fun startExitFade(rp: RenderParticle, durationTicks: Int, easing: EasingType) {
+    internal fun handleExitChannels(payload: ParticleExitChannelsPayload) {
+        val p = payload.watch
+        exitWatches.receive(p.exitId, p.version, p.durationTicks, p.particleIds, p.last, p.shrinkAndDim, p.append, payload.channels)
+    }
+
+    private fun startExitFade(rp: RenderParticle, durationTicks: Int, easing: EasingType, channels: ExitChannels) {
         val partialTick = ClientGpuParticles.partialTick
         val bridge = rp.frameBridge
         rp.visualScaleAt(partialTick, curveScaleBuf, !rp.takeover.hasAppearance)
         // 顶点半宽高含贴图倍率、帧插值和速度拉伸，采样后按同一余量收束。
         rp.startExitFade(curveScaleBuf, bridge?.sampledWidth(partialTick) ?: 0f,
-            bridge?.sampledHeight(partialTick) ?: 0f, partialTick, durationTicks, easing)
+            bridge?.sampledHeight(partialTick) ?: 0f, partialTick, durationTicks, easing, channels)
     }
 
     /**

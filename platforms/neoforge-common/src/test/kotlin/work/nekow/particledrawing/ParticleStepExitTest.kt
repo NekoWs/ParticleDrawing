@@ -14,6 +14,7 @@ import work.nekow.particledrawing.core.client.ParticleRenderEffects
 import work.nekow.particledrawing.core.client.ParticleStepClock
 import work.nekow.particledrawing.core.client.RenderParticle
 import work.nekow.particledrawing.core.client.lightsUp
+import work.nekow.particledrawing.api.ExitChannels
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.util.VisualMath
 import java.util.UUID
@@ -27,8 +28,8 @@ class ParticleStepExitTest {
     private val reports = mutableListOf<Pair<UUID, Int>>()
     private val clock = ParticleStepClock()
     private val exit = UUID.randomUUID()
-    private val watches = ClientExitWatches(members::get, { rp, ticks, ease ->
-        rp.startExitFade(size(rp), 0f, 0f, 1f, ticks, ease)
+    private val watches = ClientExitWatches(members::get, { rp, ticks, ease, channels ->
+        rp.startExitFade(size(rp), 0f, 0f, 1f, ticks, ease, channels)
     }) { token, version -> reports.add(token to version) }
 
     @Test
@@ -199,6 +200,54 @@ class ParticleStepExitTest {
         update(9)
         update(10)
         assertEquals(listOf(exit to 3), reports)
+    }
+
+    @Test
+    fun `只退一个通道时另一个通道继续响应组动画，完成仍等待最后的插值区间`() {
+        val control = member()
+        val sizeOnly = member()
+        val lightOnly = member()
+        val dimId = UUID.randomUUID()
+        val light = lightOnly.lightIntensity(1f)
+        watches.receive(exit, 3, 4, listOf(sizeOnly.id()), true, EasingType.LINEAR, false, ExitChannels.SIZE)
+        watches.receive(dimId, 4, 4, listOf(lightOnly.id()), true, EasingType.LINEAR, false, ExitChannels.LIGHT)
+        for (i in 1..4) {
+            update(i.toLong())
+            for (fraction in listOf(0f, 0.5f, 1f)) {
+                val remaining = 1f - (i - 1 + fraction) / 4f
+                assertEquals(remaining * 2f, size(sizeOnly, fraction)[0])
+                assertEquals(remaining * 0.5f, size(sizeOnly, fraction)[1])
+                assertEquals(control.lightIntensity(fraction), sizeOnly.lightIntensity(fraction))
+                assertEquals(light * remaining, lightOnly.lightIntensity(fraction))
+                assertEquals(size(control, fraction).toList(), size(lightOnly, fraction).toList())
+            }
+            assertEquals(control.x(), sizeOnly.x())
+            assertEquals(control.x(), lightOnly.x())
+            assertTrue(reports.isEmpty())
+        }
+        update(5L)
+        assertEquals(setOf(exit to 3, dimId to 4), reports.toSet())
+        assertEquals(2, reports.size)
+    }
+
+    @Test
+    fun `完成回调可重定向另一组而不触发已撤销回报`() {
+        val first = member()
+        val second = member()
+        val other = UUID.randomUUID()
+        lateinit var local: ClientExitWatches
+        local = ClientExitWatches(members::get, { rp, ticks, easing, channels ->
+            rp.startExitFade(size(rp), 1f, 1f, 1f, ticks, easing, channels)
+        }) { token, version ->
+            reports += token to version
+            if (token == exit) local.receive(other, 3, 1, listOf(second.id()), true, EasingType.LINEAR, false)
+        }
+        local.receive(exit, 1, 1, listOf(first.id()), true, EasingType.LINEAR, false)
+        local.receive(other, 2, 1, listOf(second.id()), true, EasingType.LINEAR, false)
+        repeat(2) { update(it.toLong()); local.tick() }
+        assertEquals(listOf(exit to 1), reports)
+        repeat(2) { update(it + 2L); local.tick() }
+        assertEquals(listOf(exit to 1, other to 3), reports)
     }
 
     @Test

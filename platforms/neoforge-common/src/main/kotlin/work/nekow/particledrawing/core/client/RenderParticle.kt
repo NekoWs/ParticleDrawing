@@ -6,6 +6,7 @@ import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.CurveChannel
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.core.easing.EasingCurve
+import work.nekow.particledrawing.api.ExitChannels
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.LightShapePart
 import work.nekow.particledrawing.light.LightShape
@@ -53,7 +54,7 @@ private class LightEase(
 /** 在粒子实际走过的两个更新端点间插值。驱动尺寸和光强时共用同一份余量。 */
 internal class ParticleExitFade(
     val width: Float, val height: Float, val halfWidth: Float, val halfHeight: Float, val light: Float,
-    private val durationTicks: Int, private val easing: EasingType,
+    private val durationTicks: Int, private val easing: EasingType, val channels: ExitChannels,
 ) {
     private var steps = 0
     private var previous = if (durationTicks == 0) 0f else 1f
@@ -220,9 +221,6 @@ class RenderParticle(
     private var scaleToX: Float = 0f
     private var scaleToY: Float = 0f
 
-    /** 光照包络采样尺寸的复用缓冲，避免每颗每帧分配。 */
-    private var lightScaleBuf: FloatArray? = null
-
     private var posEase: EaseState? = null
     private var colEase: EaseState? = null
     private var scaleEase: EaseState? = null
@@ -317,10 +315,11 @@ class RenderParticle(
         private set
 
     internal fun startExitFade(size: FloatArray, halfWidth: Float, halfHeight: Float,
-                               partialTick: Float, durationTicks: Int, easing: EasingType) {
+                               partialTick: Float, durationTicks: Int, easing: EasingType,
+                               channels: ExitChannels = ExitChannels.SIZE_AND_LIGHT) {
         // 动态光照收集器以 15 为亮度上限；从它实际投出的亮度接手。
-        val light = lightIntensity(partialTick).coerceAtMost(15f)
-        exitFade = ParticleExitFade(size[0], size[1], halfWidth, halfHeight, light, durationTicks, easing)
+        val light = if (channels.light) lightIntensity(partialTick).coerceAtMost(15f) else 0f
+        exitFade = ParticleExitFade(size[0], size[1], halfWidth, halfHeight, light, durationTicks, easing, channels)
     }
 
     // 上一 game tick 的位置（供动态光照按 partialTick 插值）
@@ -513,7 +512,7 @@ class RenderParticle(
      */
     fun lightIntensity(partialTick: Float = 0f): Float {
         if (formulaPositionHidden) return 0f
-        exitFade?.let { return it.light * it.remaining(partialTick) }
+        exitFade?.let { if (it.channels.light) return it.light * it.remaining(partialTick) }
         if ((!emitsLight() && !lightOnly) || lightLevel <= 0) return 0f
         val value = rawLightIntensity(partialTick) + lightTransitionOffset(partialTick)
         return if (value.isFinite()) value.coerceAtLeast(0f) else 0f
@@ -531,9 +530,8 @@ class RenderParticle(
         }
         val alpha = (col.a * if (lifeCurve != null) mulA else 1f).coerceIn(0f, 1f)
         val curveScale = if (lifeCurve != null) mulScale else 1f
-        val sizeBuffer = lightScaleBuf ?: FloatArray(3).also { lightScaleBuf = it }
-        visualScaleAt(partialTick, sizeBuffer, applyCurve = false)
-        val baseSize = max(abs(sizeBuffer[0]), abs(sizeBuffer[1]))
+        // 只收束片元时，光强仍跟随基础动画的尺寸包络。
+        val baseSize = max(abs(baseScaleXAt(partialTick)), abs(baseScaleYAt(partialTick)))
         val size = (baseSize / max(spawnSize, 1e-6f)).coerceIn(0f, 1f)
         val value = lightLevel * baseLightIntensity * curveLight * alpha * size * curveScale.coerceIn(0f, 1f)
         return if (value.isFinite()) value.coerceAtLeast(0f) else 0f
@@ -550,6 +548,7 @@ class RenderParticle(
      */
     fun visualScaleAt(partialTick: Float, out: FloatArray, applyCurve: Boolean = true) {
         exitFade?.let {
+            if (!it.channels.size) return@let
             val remaining = it.remaining(partialTick)
             out[0] = it.width * remaining
             out[1] = it.height * remaining

@@ -9,6 +9,10 @@ import work.nekow.particledrawing.api.ParticleManager
 import work.nekow.particledrawing.api.ParticleSpawnSpec
 import work.nekow.particledrawing.api.SpawnRejection
 import work.nekow.particledrawing.api.ticks
+import work.nekow.particledrawing.api.ExitChannels
+import work.nekow.particledrawing.api.ExitState
+import work.nekow.particledrawing.api.Exits
+import work.nekow.particledrawing.api.exit
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.core.server.AnimationScheduler
 
@@ -53,10 +57,32 @@ internal object ParticleBudgetSelfTest {
             check(delayed.data() == null && group.size() == 2)
             AnimationScheduler.tick()
             check(group.size() == 3 && Draw.pendingCount(group) == 0)
-            group.shrinkAndRemove(6.ticks, Ease.IN_OUT)
+            val empty = a.createGroup(Vec3.ZERO)
+            var completions = 0
+            empty.exit {
+                fade(ExitChannels.LIGHT, 2.ticks).removeWhenComplete().onComplete { completions++ }
+            }
+            check(completions == 1 && a.getGroup(empty.id) == null)
+            check(runCatching { group.exit { fade(ExitChannels.SIZE, 3.ticks) } }.isFailure)
+            val capture = Exits.group(group)
+            check(capture.state == ExitState.NOT_STARTED)
+            capture.fade(ExitChannels.SIZE_AND_LIGHT, 16.ticks, Ease.IN_OUT).removeWhenComplete().onComplete {
+                error("superseded exit completed")
+            }
+            Exits.apply(capture)
+            check(capture.preservesMotion && capture.state == ExitState.RUNNING)
+            check(runCatching { group.exit { particleSize.to(1.0, 5.ticks) } }.exceptionOrNull() is IllegalStateException)
+            val redirected = Exits.group(group)
+                .fade(ExitChannels.SIZE, 6.ticks).removeWhenComplete().onComplete {
+                    check(a.getGroup(group.id) == null)
+                    completions++
+                }
+            Exits.apply(redirected)
+            Exits.apply(redirected)
             check(a.create().spawn() == null)
             repeat(46) { AnimationScheduler.tick() }
             check(a.getGroup(group.id) == null && Draw.availableCapacity(a) == 3)
+            check(completions == 2 && redirected.state == ExitState.COMPLETED)
             check(other.size() == 1 && Draw.availableCapacity(b) == 0)
             checkNotNull(a.create().lifetime(1).spawn())
             a.getEngine().tick(emptyList())

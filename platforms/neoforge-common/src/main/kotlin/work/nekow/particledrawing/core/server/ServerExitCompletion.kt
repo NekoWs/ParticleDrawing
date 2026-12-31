@@ -1,8 +1,11 @@
 package work.nekow.particledrawing.core.server
 
 import net.minecraft.server.level.ServerPlayer
+import work.nekow.particledrawing.api.ExitChannels
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ParticleExitWatchPayload
+import work.nekow.particledrawing.core.network.ParticleExitChannelsPayload
+import work.nekow.particledrawing.core.network.CustomPacketPayload
 import work.nekow.particledrawing.platform.LoaderPlatform
 import work.nekow.particledrawing.util.ParticleUtils
 import java.util.UUID
@@ -18,6 +21,7 @@ object ServerExitCompletion {
         val ids: List<UUID>,
         val durationTicks: Int,
         val shrinkAndDim: EasingType?,
+        val channels: ExitChannels,
         val removeAction: (() -> Unit)?,
     ) {
         val fallbackOwner = UUID.randomUUID()
@@ -45,9 +49,15 @@ object ServerExitCompletion {
         players: Collection<ServerPlayer>,
         shrinkAndDim: EasingType?,
         removeAction: (() -> Unit)?,
+    ) = start(exitId, dimensionId, ids, durationTicks, players, shrinkAndDim, ExitChannels.SIZE_AND_LIGHT, removeAction)
+
+    internal fun start(
+        exitId: UUID, dimensionId: UUID, ids: List<UUID>, durationTicks: Int,
+        players: Collection<ServerPlayer>, shrinkAndDim: EasingType?, channels: ExitChannels,
+        removeAction: (() -> Unit)?,
     ) {
         cancel(exitId)
-        val entry = Entry(dimensionId, ids.toList(), durationTicks, shrinkAndDim, removeAction)
+        val entry = Entry(dimensionId, ids.toList(), durationTicks, shrinkAndDim, channels, removeAction)
         entries[exitId] = entry
         if (ids.isEmpty()) {
             finish(exitId, entry)
@@ -66,7 +76,7 @@ object ServerExitCompletion {
     }
 
     /** 先发送出生与组程序，再给该玩家追加进入视距的成员。 */
-    internal fun onTracked(groupId: UUID, playerId: UUID, ids: List<UUID>, send: (ParticleExitWatchPayload) -> Unit) {
+    internal fun onTracked(groupId: UUID, playerId: UUID, ids: List<UUID>, send: (CustomPacketPayload) -> Unit) {
         val entry = entries[groupId] ?: return
         if (entry.shrinkAndDim != null && ids.isNotEmpty()) {
             deliver(groupId, entry, playerId, ids, append = playerId in entry.pending, send)
@@ -75,16 +85,17 @@ object ServerExitCompletion {
 
     private fun deliver(
         exitId: UUID, entry: Entry, playerId: UUID, ids: List<UUID>, append: Boolean,
-        send: (ParticleExitWatchPayload) -> Unit,
+        send: (CustomPacketPayload) -> Unit,
     ) {
         // 追加时换版本，追加前已在途的回报不能代替新成员的完成信号。
         val version = ++nextVersion
         entry.pending[playerId] = version
         val chunks = ids.chunked(ParticleExitWatchPayload.MAX_BATCH)
         for ((index, chunk) in chunks.withIndex()) {
-            send(ParticleExitWatchPayload(
+            val watch = ParticleExitWatchPayload(
                 exitId, version, entry.durationTicks, chunk, index == chunks.lastIndex, entry.shrinkAndDim, append,
-            ))
+            )
+            send(if (entry.channels == ExitChannels.SIZE_AND_LIGHT) watch else ParticleExitChannelsPayload(watch, entry.channels))
         }
     }
 

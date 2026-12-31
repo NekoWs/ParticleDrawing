@@ -10,6 +10,7 @@ import work.nekow.particledrawing.api.ParticleActions
 import work.nekow.particledrawing.api.ParticleLifeCurve
 import work.nekow.particledrawing.api.ParticleSpawnSpec
 import work.nekow.particledrawing.api.ParticleVisual
+import work.nekow.particledrawing.api.ExitChannels
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.EmitterLimit
 import work.nekow.particledrawing.core.network.EmitterParams
@@ -207,10 +208,12 @@ internal class LocalParticleSession private constructor(
 
     override fun isEmitterActive(id: UUID) = id in emitters
 
-    override fun watchExit(id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, onEnd: (() -> Unit)?) {
+    override fun watchExit(
+        id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, channels: ExitChannels, onEnd: (() -> Unit)?,
+    ) {
         cancelExit(id)
         exits[id] = Exit(shrink != null, onEnd)
-        watches.receive(id, ++version, duration, ids, last = true, shrinkAndDim = shrink, append = false)
+        watches.receive(id, ++version, duration, ids, last = true, shrinkAndDim = shrink, append = false, channels = channels)
     }
 
     override fun isExiting(id: UUID) = id in exits

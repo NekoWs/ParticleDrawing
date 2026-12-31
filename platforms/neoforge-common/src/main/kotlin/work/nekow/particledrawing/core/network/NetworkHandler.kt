@@ -25,7 +25,7 @@ internal interface PayloadRegistry {
 /** 各加载器共用载荷集合、编解码器和运行时处理器。 */
 internal object NetworkHandler {
     // SimpleChannel 的方向内编号按注册顺序生成。变更顺序、载荷或解码边界导致旧端无法读取时提升版本号。
-    const val PROTOCOL = "70"
+    const val PROTOCOL = "71"
 
     fun register(registrar: PayloadRegistry) {
         registrar.playToClient(ParticleKeyframesPayload.TYPE, ParticleKeyframesPayload.CODEC) { payload, context ->
@@ -89,6 +89,12 @@ internal object NetworkHandler {
 
         registrar.playToClient(ParticleRegionPayload.TYPE, ParticleRegionPayload.CODEC) { payload, context ->
             context.enqueueWork { work.nekow.particledrawing.core.client.ClientParticleSources.region(payload) }
+        }
+
+        registrar.playToClient(ParticleExitChannelsPayload.TYPE, ParticleExitChannelsPayload.CODEC) { payload, context ->
+            context.enqueueWork {
+                work.nekow.particledrawing.core.client.ClientParticleEngine.instance()?.handleExitChannels(payload)
+            }
         }
 
         // 动画文件同步（配置阶段）：客户端请求 → 服务器下发文件块 → 完成信号

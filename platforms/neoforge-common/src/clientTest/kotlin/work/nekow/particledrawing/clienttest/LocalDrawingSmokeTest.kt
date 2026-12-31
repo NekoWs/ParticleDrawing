@@ -33,6 +33,7 @@ internal object LocalDrawingSmokeTest {
     private lateinit var member: UUID
     private lateinit var expression: ParticleGroup
     private lateinit var morph: ParticleGroup
+    private var completedExits = 0
     private lateinit var breathing: ParticleGroup
     private lateinit var expanding: ParticleGroup
     private lateinit var delayedBeam: ParticleGroup
@@ -102,7 +103,7 @@ internal object LocalDrawingSmokeTest {
                 checkNear(expression, origin.add(4.0, 0.0, 0.0))
                 checkNear(morph, origin.add(0.0, 2.0, 0.0))
                 morph.remove()
-                check(manager.getGroup(shrinking.id) == null)
+                check(manager.getGroup(shrinking.id) == null && completedExits == 3)
                 check(Draw.availableCapacity(batch) == 257)
                 checkNotNull(batch.create().position(origin).lifetime(3).spawn())
                 emitter.stop()
@@ -230,7 +231,15 @@ internal object LocalDrawingSmokeTest {
         val exitBatch = ParticleBatch(manager)
         exitBatch.add(manager.create().position(origin).spawn())
         exitBatch.exit { particleSize.to(0.0, Time.ticks(4)).removeWhenComplete() }
-        shrinking = Draw.dot(manager, origin).shrinkAndRemove(Time.ticks(4))
+        completedExits = 0
+        shrinking = Draw.dot(manager, origin).exit {
+            fade(ExitChannels.SIZE_AND_LIGHT, 4.ticks).removeWhenComplete().onComplete { completedExits++ }
+        }
+        for (channels in listOf(ExitChannels.SIZE, ExitChannels.LIGHT)) {
+            val targetExit = Draw.dot(manager, origin, visual = ParticleVisual().lightLevel(8))
+            targetExit.exit { fade(channels, 10.ticks).removeWhenComplete().onComplete { error("stale exit") } }
+            targetExit.exit { fade(channels, 3.ticks).removeWhenComplete().onComplete { completedExits++ } }
+        }
         ring = Draw.circle(manager, origin, 1.0, 16)
         member = manager.store.getGroup(ring.id)!!.memberIds().first()
         ring.move(0, 2, 0, 6).onAnimationComplete { completions++ }.retire()

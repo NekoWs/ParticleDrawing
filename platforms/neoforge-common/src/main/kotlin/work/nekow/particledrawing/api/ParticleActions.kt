@@ -51,7 +51,9 @@ internal interface ParticleActions {
     fun updateEmitterParams(id: UUID, params: EmitterParams)
     fun stopEmitter(id: UUID)
     fun isEmitterActive(id: UUID): Boolean
-    fun watchExit(id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, onEnd: (() -> Unit)?)
+    fun watchExit(id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, onEnd: (() -> Unit)?) =
+        watchExit(id, ids, duration, shrink, ExitChannels.SIZE_AND_LIGHT, onEnd)
+    fun watchExit(id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, channels: ExitChannels, onEnd: (() -> Unit)?)
     fun isExiting(id: UUID): Boolean
     fun isShrinking(id: UUID): Boolean
     fun cancelExit(id: UUID)
@@ -106,8 +108,9 @@ internal class ServerParticleActions(private val manager: ParticleManager) : Par
     override fun stopEmitter(id: UUID) = ServerEmitterManager.stop(id, players)
     override fun isEmitterActive(id: UUID) = ServerEmitterManager.isActive(id)
 
-    override fun watchExit(id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, onEnd: (() -> Unit)?) =
-        ServerExitCompletion.start(id, manager.dimensionId, ids, duration, players, shrink, onEnd)
+    override fun watchExit(
+        id: UUID, ids: List<UUID>, duration: Int, shrink: EasingType?, channels: ExitChannels, onEnd: (() -> Unit)?,
+    ) = ServerExitCompletion.start(id, manager.dimensionId, ids, duration, players, shrink, channels, onEnd)
 
     override fun isExiting(id: UUID) = ServerExitCompletion.isPending(id)
     override fun isShrinking(id: UUID) = ServerExitCompletion.isShrinking(id)

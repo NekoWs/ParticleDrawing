@@ -41,6 +41,7 @@ class ParticleGroupData(
     internal val budget get() = handle?.manager?.budget
 
     fun memberIds(): List<UUID> = memberIds
+    internal fun memberSnapshot(): List<UUID> = snapshot()
     fun size(): Int = memberIds.size
     fun pivot(): Vec3 = pivot
 

@@ -1,6 +1,10 @@
 package work.nekow.particledrawing
 
+import io.netty.buffer.Unpooled
+import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.ExitChannels
+import work.nekow.particledrawing.core.network.ParticleExitChannelsPayload
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ParticleExitWatchPayload
 import work.nekow.particledrawing.core.server.AnimationScheduler
@@ -38,8 +42,58 @@ class GroupExitLifecycleTest {
 
     private fun track(player: UUID, vararg visible: UUID): ParticleExitWatchPayload {
         val packets = ArrayList<ParticleExitWatchPayload>()
-        ServerExitCompletion.onTracked(group, player, visible.toList(), packets::add)
+        ServerExitCompletion.onTracked(group, player, visible.toList()) { packets.add(it as ParticleExitWatchPayload) }
         return packets.single()
+    }
+
+    @Test
+    fun `单通道与双通道沿用相同的分包、版本和追加完成规则`() {
+        val ids = List(ParticleExitWatchPayload.MAX_BATCH + 2) { UUID.randomUUID() }
+        val player = UUID.randomUUID()
+        for (channel in listOf(ExitChannels.LIGHT, ExitChannels.SIZE)) {
+            ServerExitCompletion.start(group, dimension, ids, 6, emptyList(), EasingType.LINEAR, channel) { removals++ }
+            val received = mutableListOf<ParticleExitWatchPayload>()
+            fun send(targets: List<UUID>) {
+                ServerExitCompletion.onTracked(group, player, targets) { raw ->
+                    val payload = raw as ParticleExitChannelsPayload
+                    val buf = FriendlyByteBuf(Unpooled.buffer())
+                    try {
+                        ParticleExitChannelsPayload.CODEC.encode(buf, payload)
+                        val decoded = ParticleExitChannelsPayload.CODEC.decode(buf)
+                        assertEquals(channel, decoded.channels)
+                        assertEquals(payload.watch.particleIds, decoded.watch.particleIds)
+                        assertEquals(6, decoded.watch.durationTicks)
+                        assertEquals(0, buf.readableBytes())
+                        received += decoded.watch
+                    } finally {
+                        buf.release()
+                    }
+                }
+            }
+            send(ids.dropLast(1))
+            assertEquals(listOf(false, true), received.map { it.last })
+            assertEquals(1, received.map { it.version }.distinct().size)
+            send(listOf(ids.last()))
+            assertEquals(ids, received.flatMap { it.particleIds })
+            assertTrue(received.last().append)
+            ServerExitCompletion.complete(group, received.first().version, player)
+            assertTrue(ServerExitCompletion.isPending(group))
+            ServerExitCompletion.complete(group, received.last().version, player)
+            assertFalse(ServerExitCompletion.isPending(group))
+        }
+        assertEquals(2, removals)
+        val watch = ParticleExitWatchPayload(group, 7, 1, ids.take(2), true)
+        assertFailsWith<IllegalArgumentException> { ParticleExitChannelsPayload(watch, ExitChannels.LIGHT) }
+        val buf = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            for (invalid in listOf(0, 3, 255)) {
+                buf.clear()
+                buf.writeByte(invalid)
+                assertFailsWith<IllegalArgumentException> { ParticleExitChannelsPayload.CODEC.decode(buf) }
+            }
+        } finally {
+            buf.release()
+        }
     }
 
     @Test

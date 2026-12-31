@@ -89,10 +89,10 @@ internal class AppearanceBlend(
     fun alphaAt(f: Float): Float = lerp(prevA, curA, f)
 
     fun widthAt(f: Float, stretch: Float = 1f, exit: ParticleExitFade? = null): Float =
-        dimension(if (exit == null) lerp(prevW, curW, f) * stretch else exit.halfWidth * exit.remaining(f))
+        dimension(if (exit == null || !exit.channels.size) lerp(prevW, curW, f) * stretch else exit.halfWidth * exit.remaining(f))
 
     fun heightAt(f: Float, stretch: Float = 1f, exit: ParticleExitFade? = null): Float =
-        dimension(if (exit == null) lerp(prevH, curH, f) / stretch else exit.halfHeight * exit.remaining(f))
+        dimension(if (exit == null || !exit.channels.size) lerp(prevH, curH, f) / stretch else exit.halfHeight * exit.remaining(f))
 
     fun hold() {
         prevR = curR; prevG = curG; prevB = curB; prevA = curA
