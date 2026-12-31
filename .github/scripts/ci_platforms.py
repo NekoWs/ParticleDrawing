@@ -95,6 +95,14 @@ def check_tag(tag, mod):
         raise ValueError(f"Tag {tag!r} does not match mod_version {mod['mod_version']!r}")
 
 
+def staging_directory(value):
+    # Gradle's project.uri accepts remote URLs too. Only pass an absolute disk path.
+    path = Path(value)
+    if not value or value.startswith(("//", "\\\\")) or (not path.is_absolute() and ":" in value):
+        raise argparse.ArgumentTypeError("Maven staging needs a local directory")
+    return path.resolve()
+
+
 def shard_targets(found, shard):
     if not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", shard):
         raise ValueError(f"Invalid shard {shard}")
@@ -128,6 +136,14 @@ def build_target(target, mode, mod, artifacts, central, staging_init, shared_tes
         if result:
             print(f"::error::{target.loader} / Minecraft {target.minecraft}: server self-test failed ({result}).")
             return result
+        # Forge needs its development JAR before the runner frees this target's build directory.
+        consumer = Path('tools/loader-consumers') / target.loader
+        if ((target.loader, target.minecraft) in {('forge', '1.20.1'), ('fabric', '26.3')}
+                and (consumer / 'build.gradle').is_file()):
+            result = build([*gradle(consumer, 'consumer'), '--daemon', 'verifyConsumer'])
+            if result:
+                print(f'::error::{target.loader} / Minecraft {target.minecraft}: consumer failed ({result}).')
+                return result
         name = target.artifact(mod)
         for suffix in target.release_suffixes:
             jar = target.output / "libs" / (name + suffix)
@@ -144,15 +160,15 @@ def main():
     parser.add_argument("loader", choices=("neoforge", "fabric", "forge"))
     parser.add_argument("mode", choices=("quick", "full"))
     parser.add_argument("--artifacts", type=Path)
-    parser.add_argument("--central", type=Path)
+    parser.add_argument("--central", type=staging_directory, help="Stage the Maven publication on disk only")
     parser.add_argument("--tag", default="")
     parser.add_argument("--shard", default="1/1")
     parser.add_argument("--shared-tested", action="store_true")
     args = parser.parse_args()
     if args.mode == "full" and args.artifacts is None:
         parser.error("Full builds need an artifact directory")
-    if args.central and (args.mode != "full" or args.loader != "neoforge" or not args.tag):
-        parser.error("Maven staging needs a tagged full NeoForge build")
+    if args.central and (args.mode != "full" or args.loader != "neoforge"):
+        parser.error("Maven staging needs a full NeoForge build")
     mod = properties(Path("gradle.properties"))
     if args.tag:
         check_tag(args.tag, mod)

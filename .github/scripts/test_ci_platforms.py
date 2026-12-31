@@ -1,13 +1,74 @@
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ci_platforms import Target, build_order, build_target, shard_targets, targets
+from ci_platforms import Target, build_order, build_target, main, shard_targets, targets
 
 
 class CiPlatformsTest(unittest.TestCase):
+    def test_full_build_matches_all_48_public_jars(self):
+        # Independent of target discovery: a deleted descriptor must fail this test.
+        # Keep this contract out of targets(), which also reads historical tags.
+        modern = {"1.21", *(f"1.21.{n}" for n in range(1, 12)), "26.2", "26.3", "26.4"}
+        expected = {
+            "fabric": modern | {"1.20", *(f"1.20.{n}" for n in range(1, 7))},
+            "neoforge": modern | {f"1.20.{n}" for n in range(2, 7)},
+            "forge": {"1.20", "1.20.1", "1.20.2", "1.20.3", "1.20.4", "1.20.6"},
+        }
+        self.assertEqual(sum(map(len, expected.values())), 48)
+        for loader, versions in expected.items():
+            with self.subTest(loader=loader):
+                wanted = {(loader, version) for version in versions}
+                self.assertCountEqual(((t.loader, t.minecraft) for t in targets(loader)), wanted)
+                self.assertCountEqual(((t.loader, t.minecraft) for t in build_order(loader, "full")), wanted)
+
+    @patch('ci_platforms.server', return_value=0)
+    @patch('ci_platforms.build', side_effect=[0, 1, 0, 1])
+    def test_packaged_consumer_failure_blocks_staging(self, build, server):
+        for loader, version in [('forge', '1.20.1'), ('fabric', '26.3')]:
+            target = next(t for t in targets(loader) if t.minecraft == version)
+            with redirect_stdout(StringIO()):
+                self.assertEqual(build_target(target, 'full', {}, None, None, None), 1)
+            command = build.call_args.args[0]
+            self.assertIn(str(Path('tools/loader-consumers') / loader), command)
+            self.assertIn('verifyConsumer', command)
+
+    def test_historical_checkout_uses_only_its_own_targets(self):
+        with TemporaryDirectory() as directory, chdir(directory):
+            for project in (Path("platforms/fabric/targets/1.21.1"), Path("platforms/neoforge-1.21.1")):
+                project.mkdir(parents=True)
+                (project / "target.properties").write_text("minecraft_version=1.21.1\n", encoding="utf-8")
+            for loader in ("fabric", "neoforge"):
+                self.assertEqual([t.minecraft for t in build_order(loader, "full")], ["1.21.1"])
+            self.assertEqual(targets("forge"), [])
+
+    @patch("ci_platforms.build", return_value=1)
+    def test_manual_full_build_can_stage_maven_locally_without_a_tag(self, build):
+        with TemporaryDirectory() as directory:
+            args = ["ci_platforms.py", "neoforge", "full", "--tag", "", "--central", "local-repo",
+                    "--artifacts", directory]
+            with patch("sys.argv", args), redirect_stdout(StringIO()):
+                self.assertEqual(main(), 1)  # Stop at the mocked Gradle invocation.
+            command = build.call_args.args[0]
+            self.assertIn(f"-PpdCiMavenRepository={Path('local-repo').resolve()}", command)
+            self.assertIn("publishMavenPublicationToCiStagingRepository", command)
+
+    @patch("ci_platforms.build")
+    def test_staging_rejects_wrong_mode_loader_remote_repository_or_invalid_tag(self, build):
+        for loader, mode, repo in (("neoforge", "quick", "repo"), ("fabric", "full", "repo"),
+                                   ("forge", "full", "repo"), ("neoforge", "full", "https://example.org"),
+                                   ("neoforge", "full", "//files/repo")):
+            args = ["ci_platforms.py", loader, mode, "--central", repo, "--artifacts", "."]
+            with self.subTest(args=args), patch("sys.argv", args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                main()
+        args = ["ci_platforms.py", "neoforge", "full", "--central", "repo", "--artifacts", ".", "--tag", "v0"]
+        with patch("sys.argv", args), self.assertRaisesRegex(ValueError, "does not match"):
+            main()
+        build.assert_not_called()
+
     def test_kff_classifiers_use_the_legacy_fml_release_only(self):
         found = {
             (target.loader, target.minecraft)

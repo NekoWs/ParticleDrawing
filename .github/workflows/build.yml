@@ -6,14 +6,19 @@ on:
   pull_request:
 
 concurrency:
-  group: build-${{ github.event_name }}-${{ github.ref }}
+  group: build-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[full-ci]') && 'full' || 'quick' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  full-check:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[full-ci]')
+    uses: ./.github/workflows/full-check.yml
+
   shared-test:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[full-ci]')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -28,7 +33,11 @@ jobs:
         run: python3 -B .github/scripts/build_scope.py
       - name: Test CI helpers
         if: steps.scope.outputs.build == 'true'
-        run: python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
+        run: |
+          python3 -B -m unittest discover -s .github/scripts
+          python3 -B .github/scripts/check_docs.py
+          python3 -B -m unittest discover -s tools/api-audit
+          python3 -B -m unittest discover -s tools/recording -p 'test_*report.py'
       - uses: ./.github/actions/setup-ci-gradle
         if: steps.scope.outputs.build == 'true'
         with:
@@ -41,7 +50,7 @@ jobs:
     needs: shared-test
     if: needs.shared-test.outputs.build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +62,13 @@ jobs:
           cache-read-only: true
       - name: Compile and test NeoForge baselines
         run: python3 -B .github/scripts/ci_platforms.py neoforge quick
+      - name: Verify staged API and Java/Kotlin examples
+        run: python3 -B .github/scripts/ci_consumers.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-reference
+          path: build/api-gate/reference.html
+          if-no-files-found: error
       - uses: actions/cache/save@v4
         if: github.event_name == 'push' && steps.gradle.outputs.loader-cache-hit != 'true'
         with:

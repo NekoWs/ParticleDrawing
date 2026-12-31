@@ -1,0 +1,149 @@
+name: Verify all targets
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name) || '' }}
+  SOURCE_DIR: ${{ inputs.tag && 'source' || '.' }}
+
+jobs:
+  shared-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      consumers: ${{ steps.scope.outputs.consumers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.tag != ''
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          persist-credentials: false
+      - id: scope
+        run: |
+          # Only historical tag checkouts may predate the independent consumer.
+          if [[ "$SOURCE_DIR" == source && ! -f source/tools/consumer-test/build.gradle ]]; then
+            echo 'consumers=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'consumers=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check CI helpers, documentation and API tools
+        run: |
+          python3 -B -m unittest discover -s .github/scripts
+          python3 -B .github/scripts/check_docs.py
+          python3 -B -m unittest discover -s tools/api-audit
+          python3 -B -m unittest discover -s tools/recording -p 'test_*report.py'
+      - uses: ./.github/actions/setup-ci-gradle
+        with:
+          cache-read-only: false
+      - name: Test the shared core
+        run: |
+          cd "$SOURCE_DIR"
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_gradle.py" build core shared/core
+
+  build-platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {loader: neoforge, index: 1, total: 3}
+          - {loader: neoforge, index: 2, total: 3}
+          - {loader: neoforge, index: 3, total: 3}
+          - {loader: fabric, index: 1, total: 2}
+          - {loader: fabric, index: 2, total: 2}
+          - {loader: forge, index: 1, total: 2}
+          - {loader: forge, index: 2, total: 2}
+    needs: shared-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      STAGE_MAVEN: ${{ matrix.loader == 'neoforge' && needs.shared-test.outputs.consumers == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.tag != ''
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-gradle
+        id: gradle
+        with:
+          loader: ${{ matrix.loader }}
+          cache-read-only: true
+          cache-scope: full-${{ matrix.index }}-of-${{ matrix.total }}
+      - name: Build and test ${{ matrix.loader }} targets
+        if: matrix.loader != 'forge' || inputs.tag == '' || hashFiles('source/platforms/forge/targets/*/target.properties') != ''
+        run: |
+          cd "$SOURCE_DIR"
+          args=()
+          if [[ "$STAGE_MAVEN" == true ]]; then
+            args+=(--central "$RUNNER_TEMP/pdraw-maven")
+          fi
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_platforms.py" ${{ matrix.loader }} full --shard ${{ matrix.index }}/${{ matrix.total }} --shared-tested \
+            --tag "$RELEASE_TAG" --artifacts "$RUNNER_TEMP/pdraw-release" "${args[@]}"
+      - uses: actions/cache/save@v4
+        if: inputs.tag == '' && github.ref_name == github.event.repository.default_branch && steps.gradle.outputs.loader-cache-hit != 'true'
+        with:
+          path: ${{ steps.gradle.outputs.loader-cache-paths }}
+          key: ${{ steps.gradle.outputs.loader-cache-key }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.loader != 'forge' || inputs.tag == '' || hashFiles('source/platforms/forge/targets/*/target.properties') != ''
+        with:
+          name: release-${{ matrix.loader }}-${{ matrix.index }}
+          path: ${{ runner.temp }}/pdraw-release/*.jar
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: env.STAGE_MAVEN == 'true'
+        with:
+          name: maven-staging-${{ matrix.index }}
+          path: ${{ runner.temp }}/pdraw-maven
+          if-no-files-found: error
+          compression-level: 0
+
+  consumers:
+    needs: [shared-test, build-platforms]
+    if: needs.shared-test.outputs.consumers == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.tag != ''
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: source
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-gradle
+        with:
+          loader: neoforge
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: maven-staging-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/pdraw-maven
+      - name: Verify ABI, documentation examples, KFF and consumer servers
+        run: |
+          cd "$SOURCE_DIR"
+          python3 -B "$GITHUB_WORKSPACE/.github/scripts/ci_consumers.py" --full
+      - uses: actions/upload-artifact@v4
+        with:
+          name: api-reference
+          path: ${{ env.SOURCE_DIR }}/build/api-gate/reference.html
+          if-no-files-found: error
