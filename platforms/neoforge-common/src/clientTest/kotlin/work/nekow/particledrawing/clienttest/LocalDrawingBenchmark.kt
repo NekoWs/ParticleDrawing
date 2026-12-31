@@ -16,7 +16,9 @@ import kotlin.math.sin
 
 /** Opt-in measurement. Fixed camera, radius, point density, lifetime, texture and blend. */
 internal object LocalDrawingBenchmark {
-    private val measureInstances = System.getenv("PD_INSTANCE_BENCHMARK") == "1"
+    private val instances = System.getenv("PD_INSTANCE_BENCHMARK").orEmpty()
+    private val regions = System.getenv("PD_REGION_BENCHMARK").orEmpty()
+    private val measureInstances = instances == "1"
     private const val POINTS = 1024
     private const val WARMUP = 150
     private const val SAMPLES = 600
@@ -34,6 +36,10 @@ internal object LocalDrawingBenchmark {
     private val engine get() = checkNotNull(ClientParticleEngine.instance())
 
     fun tick(): Boolean {
+        require(instances.isEmpty() || instances == "0" || measureInstances) { "Unknown PD_INSTANCE_BENCHMARK=$instances" }
+        require(regions.isEmpty() || measureInstances && (regions == "matrix" || regions == "controls")) {
+            "PD_REGION_BENCHMARK=$regions requires matrix or controls and PD_INSTANCE_BENCHMARK=1"
+        }
         if (measureInstances) return LocalInstanceBenchmark.tick()
         val client = Minecraft.getInstance()
         val level = client.level ?: return false
@@ -45,7 +51,12 @@ internal object LocalDrawingBenchmark {
             center = player.position().add(0.0, 2.0, 7.0)
             player.yRot = 0f
             player.xRot = 0f
+            LogManager.getLogger("ParticleDrawing").info("[PD-CLIENT-BENCH] center={} warmup={}", center, WARMUP)
         } else {
+            check(kotlin.math.abs(player.x - center.x) < 1e-5 &&
+                kotlin.math.abs(player.y + 2.0 - center.y) < 1e-5 &&
+                kotlin.math.abs(player.z + 7.0 - center.z) < 1e-5 &&
+                player.xRot == 0f && player.yRot == 0f) { "benchmark camera moved" }
             if (frame < SAMPLES) return false
             val count = if (phase == 0) 0 else if (phase == 4) POINTS * 4 else POINTS
             check(engine.activeCount() == count) { "Unexpected particle count in ${labels[phase]}" }
@@ -53,6 +64,7 @@ internal object LocalDrawingBenchmark {
             engine.forEachBridgeParticle { bridges++ }
             check(bridges == count) { "Expected $count bridges, got $bridges" }
             timings.sort()
+            check(timings.first() > 0 && allocations.all { it >= 0L } && lastAllocation >= 0L)
             LogManager.getLogger("ParticleDrawing").info(
                 "[PD-CLIENT-BENCH] {} particles={} frames={} medianMs={} p95Ms={} bytesPerFrame={}",
                 labels[phase], count, SAMPLES, timings[SAMPLES / 2] / 1e6, timings[SAMPLES * 95 / 100 - 1] / 1e6,

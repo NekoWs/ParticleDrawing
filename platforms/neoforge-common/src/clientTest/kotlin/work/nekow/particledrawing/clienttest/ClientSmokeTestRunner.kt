@@ -7,14 +7,15 @@ import java.io.File
 
 internal object ClientSmokeTestRunner {
     private val logger = LogManager.getLogger("ParticleDrawing")
-    private val mode = System.getProperty("pd.clientSelfTest").orEmpty()
+    private val mode = System.getProperty("pd.clientSelfTest")
     private val timeoutNanos = System.getProperty("pd.clientSelfTestTimeoutSeconds", "120")
         .toLong() * 1_000_000_000L
     private var startedAt = 0L
     private var finished = false
 
-    fun tick(test: () -> Boolean = LocalDrawingSmokeTest::tick) {
-        if (mode.isEmpty() || finished) return
+    // 只有接入渲染帧事件的平台才传入 benchmark。
+    fun tick(benchmark: (() -> Boolean)? = null) {
+        if (mode == null || finished) return
         val now = System.nanoTime()
         if (startedAt == 0L) {
             startedAt = now
@@ -26,7 +27,13 @@ internal object ClientSmokeTestRunner {
             check(now - startedAt < timeoutNanos) {
                 "Timed out waiting for smoke test completion"
             }
-            if (test()) {
+            val passed = when (mode) {
+                "local", "server", "dedicated", "transition" -> LocalDrawingSmokeTest.tick()
+                "soak" -> LocalDrawingSoak.tick()
+                "benchmark" -> checkNotNull(benchmark) { "This client has no benchmark frame callback" }.invoke()
+                else -> error("Unknown pd.clientSelfTest mode: $mode")
+            }
+            if (passed) {
                 finished = true
                 File(System.getProperty("pd.clientSelfTestResult")).writeText("PASS")
                 logger.info("[PD-CLIENT-SELFTEST] PASS ({})", mode)

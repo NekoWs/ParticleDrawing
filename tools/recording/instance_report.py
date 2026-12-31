@@ -9,6 +9,8 @@ import statistics
 import struct
 import sys
 
+from upload_report import add_upload_options, uploads
+
 
 # Use stable windows in LocalInstanceBenchmark. Keep birth, release and camera changes separate.
 COMMON = {
@@ -81,7 +83,8 @@ def extent(values):
     return str(low) if low == high else f"{low}-{high}"
 
 
-def summarize(rows, check):
+def summarize(rows, check, check_uploads=False, backend=None):
+    check = check or check_uploads or backend is not None
     rows = iter(rows)
     first = next(rows, None)
     if first is None:
@@ -133,6 +136,7 @@ def summarize(rows, check):
             "direct": extent([r.direct for r in frames]),
             "submitted": extent([r.instance_count for r in frames]),
             "draws": extent([r.instance_draws for r in frames]),
+            **uploads(frames, name, check_uploads, backend, moving=name == "motion", static=name == "static"),
         }
 
 
@@ -140,9 +144,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--check", action="store_true", help="require full counts and default visibility settings")
+    add_upload_options(parser)
     args = parser.parse_args()
     try:
-        result = list(summarize(read_rows(args.directory), args.check))
+        result = list(summarize(read_rows(args.directory), args.check, args.check_uploads, args.backend))
     except (OSError, ValueError, ZeroDivisionError) as exc:
         parser.error(str(exc))
     writer = csv.DictWriter(sys.stdout, fieldnames=list(result[0]), lineterminator="\n")

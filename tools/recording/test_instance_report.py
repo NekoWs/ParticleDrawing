@@ -14,12 +14,13 @@ class InstanceReportTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
         self.data = self.folder / "instances.bin"
-        (self.folder / "instances.names").write_text(COLUMNS + " spare", encoding="utf-8")
 
-    def capture(self, missing_tick=None, lost=False, version=1, wrong_route=False, duplicate=False):
+    def capture(self, missing_tick=None, lost=False, version=1, wrong_route=False, duplicate=False, backend=None):
         if version != 1:
             (self.folder / "instances.version").write_text(str(version), encoding="utf-8")
-        record = struct.Struct(">12q")
+        extra = " instance_texel_draws instance_texel_bytes" if backend else " spare"
+        (self.folder / "instances.names").write_text(COLUMNS + extra, encoding="utf-8")
+        record = struct.Struct(">13q" if backend else ">12q")
         with self.data.open("wb") as output:
             for tick in range(1, {1: 790, 2: 910, 3: 1170}[version]):
                 active = 0 if tick < 100 else 100_000
@@ -36,8 +37,13 @@ class InstanceReportTest(unittest.TestCase):
                 if lost and tick == 756:
                     submitted = 16_384
                 if tick != missing_tick:
-                    output.write(record.pack(tick, -1, 40_000_000, 4, active, direct, 0, 0, 1_000_000, 100, 0, 0))
-                output.write(record.pack(tick, tick - 1, 50_000_000, 6, active, direct, submitted, 1, 0, 0, 2_000_000, 0))
+                    output.write(record.pack(tick, -1, 40_000_000, 4, active, direct, 0, 0, 1_000_000, 100, 0,
+                                             *([0, 0] if backend else [0])))
+                texel = int(backend == "texel" and submitted > 0)
+                draws = int(submitted > 0) + int(0 < direct < submitted)
+                size = (direct * 64 if direct else submitted * 128) if texel and tick > 245 else 0
+                output.write(record.pack(tick, tick - 1, 50_000_000, 6, active, direct, submitted, draws, 0, 0,
+                                         2_000_000, *([texel, size] if backend else [0])))
 
     def test_counts_and_timing_use_distinct_rows(self):
         self.capture()
@@ -54,6 +60,45 @@ class InstanceReportTest(unittest.TestCase):
         self.assertEqual(6, result["motion"]["bytes_per_frame"])
         self.assertEqual(1, result["motion"]["core_ms_per_tick"])
         self.assertEqual(2, result["motion"]["pack_ms_per_frame"])
+        self.assertEqual("unknown", result["motion"]["instance_backend"])
+        self.assertIsNone(result["motion"]["texel_bytes_total"])
+        with self.assertRaisesRegex(ValueError, "instance_texel_bytes"):
+            list(summarize(read_rows(self.folder), True, check_uploads=True))
+
+    def test_uploads_exclude_culled_frames_and_distinguish_mixed_and_reused_pages(self):
+        self.capture(version=3, backend="texel")
+        rows = list(read_rows(self.folder))
+        phases = {r["phase"]: r for r in summarize(rows, False, backend="texel")}
+        self.assertEqual("mixed", phases["mixed"]["instance_backend"])
+        self.assertEqual("none", phases["behind"]["instance_backend"])
+        self.assertEqual(0, phases["behind"]["texel_reuse_frames"])
+        self.assertEqual(75, phases["static"]["texel_reuse_frames"])
+        self.assertEqual(45 * 6_400_000, phases["motion"]["texel_bytes_total"])
+        self.assertEqual(12_800_000, phases["bridged"]["texel_bytes_peak"])
+        for tick, change in ((172, dict(instance_texel_bytes=6_400_000)), (315, dict(instance_texel_bytes=64)),
+                             (321, dict(instance_texel_draws=2)), (463, dict(instance_texel_bytes=64))):
+            bad = [r._replace(**change) if r.tick == tick and r.frame >= 0 else r for r in rows]
+            with self.assertRaisesRegex(ValueError, f"frame {tick - 1}"):
+                list(summarize(bad, False, check_uploads=True))
+
+    def test_ubo_is_not_texel_reuse(self):
+        self.capture(backend="ubo")
+        rows = list(read_rows(self.folder))
+        phase = list(summarize(rows, True, backend="ubo"))[1]
+        self.assertEqual("ubo", phase["instance_backend"])
+        self.assertEqual(0, phase["texel_reuse_frames"])
+        with self.assertRaisesRegex(ValueError, "expected texel"):
+            list(summarize(rows, True, backend="texel"))
+
+    def test_old_texel_draws_do_not_imply_zero_traffic(self):
+        self.capture(backend="texel")
+        (self.folder / "instances.names").write_text(COLUMNS + " instance_texel_draws spare", encoding="utf-8")
+        rows = list(read_rows(self.folder))
+        phase = list(summarize(rows, True))[1]
+        self.assertEqual("texel", phase["instance_backend"])
+        self.assertIsNone(phase["texel_reuse_frames"])
+        with self.assertRaisesRegex(ValueError, "instance_texel_bytes"):
+            list(summarize(rows, True, check_uploads=True))
 
     def test_partial_submission_after_handoff_is_detected(self):
         self.capture(lost=True)

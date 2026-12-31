@@ -6,6 +6,7 @@
 | 固定机位比较画面 | [单帧截图](#单帧截图) · [胶片条](#胶片条) · [和光影一起验收](#用其他模组和-iris-验收) |
 | 自己控制开始和停止 | [连续截帧与录像](#连续截帧与录像) · [正式客户端](#正式客户端后台录制) |
 | 查粒子数和耗时 | [计数与计时](#实例计数和分段计时) · [十万实例回归](#十万实例回归) |
+| 检查回收和性能变化 | [循环回收与长跑](#循环回收与长跑) · [对比绘制性能](#对比绘制性能) |
 
 可以将已有数据包的启动入口写成单行 `function <命名空间>:<路径>` 作为录制场景。包和依赖的准备方法见[编写数据包](datapacks.md)，取景命令见[自由镜头](particle-commands.md#自由镜头-pdraw-camera)。
 
@@ -142,13 +143,40 @@ for ($i = 0; $i -lt 500; $i++) {
 - `core_tick`、`bridge_sync` 分别记录配方模拟和客户端表现同步的 CPU 侧耗时。一帧可能推进多个游戏刻，按相邻行的 `game_tick` 差值判断是否发生追赶。
 - `instance_pack`、`staging_copy`、`buffer_upload`、`draw_submit` 分别计装页、临时复制、上传和提交的 CPU 侧耗时。后端没有相应阶段或复用缓存时可为零。GPU 执行时间需另测。
 
+### 循环回收与长跑
+
+以下自检只用于开发客户端，打包时移除 `-PpdClientSelfTest`。在独立测试目录准备同版本的 `saves/PDTest`，选空旷、无人推挤的位置，关闭失焦暂停和距离 LOD。自检会转动视角，重置原版粒子队列，结束时保存世界。请用存档副本，不要同时运行其他效果。
+
+```powershell
+$profileDir = (Resolve-Path 'run/neoforge-26.3/instance-test').Path
+python -B tools/recording/gradle_job.py -- -p platforms/neoforge-26.3 runClient `
+  -PpdClientSelfTest=soak "-PpdRecordProfile=$profileDir" -PpdQuickPlay=PDTest `
+  -PpdClientSelfTestTimeoutSeconds=360
+```
+
+`soak` 在同一世界跑 10 轮，每轮 40 个引擎刻。先创建 20,003 颗实例，检查单颗移交、队列恢复和整批移除；再删除旋转组，等 GPU 粒子自然到期。每轮检查实例表、存活数、可用容量、组和待办任务。看 `[PD-SOAK]` 的轮次和空位，最后应有 `[PD-CLIENT-SELFTEST] PASS (soak)`。`heapUsedBytes` 是当时的 JVM 堆占用，受垃圾回收影响，不能据此判断显存是否释放。
+
+长跑时先设 `$env:PD_SOAK_CYCLES = '60'`、`$env:PD_SOAK_HOLD_TICKS = '560'`，让每轮多保留实例 560 刻。按每秒 20 刻约半小时。把启动器的 `--` 换成 `--timeout 2700 --`，客户端超时改为 `-PpdClientSelfTestTimeoutSeconds=2400`。
+
+### 对比绘制性能
+
+NeoForge、Forge 和 Fabric 1.20 系列支持 `benchmark`。Fabric 1.21 和 26.x 没有自检帧回调，指定 `benchmark` 会失败。其他[客户端自检](multiversion.md#客户端自检)和 `soak` 不需要该回调。未知模式不会退回 `local`。
+
+在新 PowerShell 会话中用上面的命令，把 `soak` 换成 `benchmark`，不设置 `PD_INSTANCE_BENCHMARK` 和 `PD_REGION_BENCHMARK`。用相同存档、机位、分辨率、限帧、画质、驱动和 JVM 参数各跑一次基准版和待测版，分别保留启动器打印的 `Gradle log`。用各自的游戏日志也可以，每份只保留一次完整运行。
+
+```powershell
+python -B tools/recording/drawing_report.py path/to/current.log --baseline path/to/base.log
+```
+
+依次测空场、普通 1,024 颗、静态一组、旋转一组和旋转四组，每组 1,024 颗。各预热 150 帧，记录 600 帧。对照日志里的 `center` 和 CSV 的 `p50_ms`、`p95_ms`、`bytes_frame`（渲染线程每帧平均分配字节）。`delta_*_pct` 为相对基准的变化，正数表示增加，基准为零时留空。可加 `--max-regression-pct 10`，任一项增加超过 10% 时打印结果并返回 1。先复测异常项，降低画质或开启 LOD 的数据单列。
+
 ### 十万实例回归
 
 使用启用了命令的测试世界，关闭距离 LOD，保留至少十万颗客户端空位。示例以 Windows、NeoForge 26.3 和 JDK 25 为例，`JAVA_HOME` 指向该 JDK。在仓库根目录执行，`$profileDir` 指向专用的开发目录，里面已有 `saves/PDTest`。基准会修改测试角色的朝向，退出时游戏会保存这个世界。使用独立存档副本。
 
 ```powershell
 $profileDir = (Resolve-Path 'run/neoforge-26.3/instance-test').Path
-$env:PD_CAPTURE_DIR = (New-Item -ItemType Directory -Path ("build/instances-" + [guid]::NewGuid())).FullName
+$env:PD_CAPTURE_DIR = (New-Item -ItemType Directory -Force -Path ("local-examples/recordings/instances-" + [guid]::NewGuid())).FullName
 $env:PD_CAPTURE_TIMING = '1'
 $env:PD_CAPTURE_STAGES = '1'
 $env:PD_INSTANCE_BENCHMARK = '1'
@@ -165,6 +193,11 @@ python -B tools/recording/instance_report.py "$env:PD_CAPTURE_DIR" --check
 
 `--check` 核对稳定区间的活跃、批量直写和提交数量。保留同目录的 `instances.version`。启用旧管线或更改预算时，去掉 `--check` 查看实际数量和耗时。
 
+实例与区域报告都支持以下选项：
+
+- `instance_backend` 按实际绘制调用区分 `texel`、`ubo`、`mixed` 和 `none`（无实例提交），不代表 OpenGL 或 Vulkan。`texel_bytes_total`、`texel_bytes_frame`、`texel_bytes_peak` 分别是窗口总量、每帧均值和单帧峰值。`texel_upload_frames` 计有上传的帧，`texel_reuse_frames` 只计有纹素绘制且没有新上传的帧。旧记录缺少对应计数时留空，无法判断的后端标为 `unknown`。
+- `--check-uploads` 包含 `--check`，另查上传字节、同刻复用、静止页和运动页。全直绘纹素页更新时每颗 64 字节，复用时为零；通用页按每颗最多 128 字节检查。缺少纹素计数时改用 `--check`。要防止意外回退，用 `--backend texel`（26.3、26.4）或 `--backend ubo`（26.2 等）代替 `--check-uploads`。半透明排序仍可使用 UBO。
+
 | 版本 3 的区间 | 应看到的结果 |
 | --- | --- |
 | `mixed`，前 100 颗改为半透明 | 直写 99,900 颗，提交 100,000 颗 |
@@ -177,7 +210,7 @@ python -B tools/recording/instance_report.py "$env:PD_CAPTURE_DIR" --check
 
 ### 区域作用与直绘回归
 
-使用上面的独立世界和环境变量，预留二十万颗空位。启动前再设 `$env:PD_REGION_BENCHMARK = 'matrix'`，将超时改成 `-PpdClientSelfTestTimeoutSeconds=1900`。结束时检查日志中的 `[PD-REGION-BENCH] PASS`，用以下命令替换上面的汇总命令。
+使用上面的独立世界和环境变量，预留二十万颗空位。启动前再设 `$env:PD_REGION_BENCHMARK = 'matrix'`，将超时改成 `-PpdClientSelfTestTimeoutSeconds=1900`，启动器用 `--timeout 2200 --`。结束时检查日志中的 `[PD-REGION-BENCH] PASS`，用以下命令替换上面的汇总命令。
 
 ```powershell
 python -B tools/recording/region_report.py "$env:PD_CAPTURE_DIR" --check

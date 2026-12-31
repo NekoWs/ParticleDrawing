@@ -8,6 +8,8 @@ from statistics import mean, quantiles
 from struct import Struct
 import sys
 
+from upload_report import add_upload_options, uploads
+
 
 MODES = "off legacy once field solid mixed standard".split()
 
@@ -57,7 +59,8 @@ def times(values, prefix):
     return {f"{prefix}_p{k}_ms": round(percentiles[k - 1], 5) for k in (50, 95, 99)}
 
 
-def summarize(rows, check=False, separate=False):
+def summarize(rows, check=False, separate=False, check_uploads=False, backend=None):
+    check = check or check_uploads or backend is not None
     cases = defaultdict(list)
     trials = defaultdict(int)
     observed = {}
@@ -131,6 +134,8 @@ def summarize(rows, check=False, separate=False):
             "direct": extent([r.direct for r in frames]),
             "submitted": extent([r.instance_count for r in frames]),
             "draws": extent([r.instance_draws for r in frames]),
+            **uploads(frames, (count, moving, mode, run), check_uploads, backend,
+                      moving=bool(moving), static=not moving and mode == "off"),
         }
 
 
@@ -139,9 +144,10 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--check", action="store_true", help="require full counts, hits and resolved constraints")
     parser.add_argument("--rounds", action="store_true", help="separate repetitions")
+    add_upload_options(parser)
     args = parser.parse_args()
     try:
-        result = list(summarize(read_rows(args.directory), args.check, args.rounds))
+        result = list(summarize(read_rows(args.directory), args.check, args.rounds, args.check_uploads, args.backend))
     except (OSError, ValueError, IndexError) as exc:
         parser.error(str(exc))
     writer = csv.DictWriter(sys.stdout, fieldnames=list(result[0]), lineterminator="\n")

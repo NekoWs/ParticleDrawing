@@ -19,7 +19,7 @@ import kotlin.math.abs
 
 /** 跨越多个小页，观察客户端实际采用的实例路径和移交后的同一批粒子。 */
 internal object LocalInstanceSmoke {
-    private const val SIZE = 20_003
+    const val SIZE = 20_003
     private lateinit var source: ClientSourceHandle
     private lateinit var origin: Vec3
     private lateinit var ids: List<UUID>
@@ -117,6 +117,7 @@ internal object LocalInstanceSmoke {
                 LogManager.getLogger("ParticleDrawing").info("[PD-INSTANCE] restored={} required={}", after, SIZE - 1)
                 val remaining = engine.availableCapacity()
                 source.remove()
+                check(!source.isActive())
                 check(engine.availableCapacity() - remaining == SIZE - 1 && ids.none(engine::containsParticle))
                 ids = emptyList()
             }
