@@ -1,0 +1,5 @@
+license="Apache-2.0"
+[[mods]]
+modId="pdpeer"
+version="1.0.0"
+displayName="ParticleDrawing second embedded consumer"

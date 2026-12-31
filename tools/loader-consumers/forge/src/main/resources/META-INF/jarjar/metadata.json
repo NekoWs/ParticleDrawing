@@ -1,0 +1,10 @@
+{
+  "jars": [
+    {
+      "identifier": {"group": "${pdGroup}", "artifact": "${pdArtifact}"},
+      "version": {"range": "[${pdVersion}]", "artifactVersion": "${pdVersion}"},
+      "path": "META-INF/jarjar/${pdFile}",
+      "isObfuscated": true
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.7'
+}
+
+ext.loader = 'fabric'
+ext.mc = '26.3'
+apply from: '../consumer.gradle'
+
+// Recompressing the nested JAR would invalidate the byte-for-byte release check.
+loom.uncompressNestedJars.set(false)
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.fabricmc.net/' }
+    // Give Loom include a module identity without publishing or resolving PD online.
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = pdLibs.toURI()
+                patternLayout { artifact '[artifact]-[revision].[ext]' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule pd.mod_group_id, pdArtifact }
+    }
+}
+dependencies {
+    minecraft "com.mojang:minecraft:$mc"
+    implementation "net.fabricmc:fabric-loader:${pdTarget.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${pdTarget.fabric_api_version}"
+    include implementation("${pd.mod_group_id}:$pdArtifact:${pd.mod_version}")
+}
+
+ext.consumerJar = tasks.named('jar', Jar).flatMap { it.archiveFile }.map { it.asFile }
+apply from: '../verify.gradle'

@@ -155,8 +155,10 @@ private fun signatures(bytes: ByteArray): List<String> {
 
 fun main(args: Array<String>) {
     val out = File(args[0])
-    out.resolve("source.tsv").bufferedWriter().use { stream ->
-        inventory(out.resolve("sources").readLines().map(::File)) { stream.appendLine(it.joinToString("\t")) }
+    if ("--jvm-only" !in args) {
+        out.resolve("source.tsv").bufferedWriter().use { stream ->
+            inventory(out.resolve("sources").readLines().map(::File)) { stream.appendLine(it.joinToString("\t")) }
+        }
     }
     val cache = HashMap<String, List<String>>()
     out.resolve("jvm.tsv").bufferedWriter().use { stream ->

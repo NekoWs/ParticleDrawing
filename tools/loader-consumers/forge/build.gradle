@@ -1,0 +1,35 @@
+plugins {
+    id 'java'
+    id 'net.minecraftforge.gradle' version '7.0.42'
+    id 'net.minecraftforge.renamer' version '1.1.8'
+}
+
+ext.loader = 'forge'
+ext.mc = '1.20.1'
+apply from: '../consumer.gradle'
+
+minecraft {
+    mappings channel: 'official', version: mc
+}
+repositories {
+    minecraft.mavenizer(it)
+    mavenCentral()
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+}
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:$mc-${pdTarget.forge_version}")
+    compileOnly files(pdCompile)
+}
+
+// PD is already SRG. Keep it as an opaque JarJar resource; rename only host classes.
+tasks.named('jar', Jar) {
+    archiveClassifier = 'unobfuscated'
+    from(pdRelease) { into 'META-INF/jarjar' }
+}
+renamer.mappings.from minecraft.dependency.toSrgFile
+renamer.classes(tasks.named('jar', Jar)) { archiveClassifier = '' }
+tasks.named('assemble') { dependsOn 'renameJar' }
+
+ext.consumerJar = tasks.named('renameJar').map { it.file }
+apply from: '../verify.gradle'

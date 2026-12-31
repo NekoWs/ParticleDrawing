@@ -1,0 +1,42 @@
+// Two independent Gradle roots. Only read target properties and finished binaries from PD.
+def loadProps = { File source ->
+    def props = new Properties()
+    source.withInputStream { props.load(it) }
+    props
+}
+def platform = file("../../../platforms/$loader")
+ext.pd = loadProps(file('../../../gradle.properties'))
+ext.pdTarget = loadProps(new File(platform, "targets/$mc/target.properties"))
+ext.pdLibs = file(providers.gradleProperty('pdLibs').getOrElse("$platform/build/$mc/libs"))
+ext.pdArtifact = "${pd.mod_id}-$mc-$loader".toString()
+def stem = "$pdArtifact-${pd.mod_version}"
+ext.pdRelease = new File(pdLibs, "${stem}.jar")
+ext.pdCompile = loader == 'forge' ? new File(pdLibs, "${stem}-unobfuscated.jar") : pdRelease
+[pdRelease, pdCompile].unique().each { binary ->
+    if (!binary.isFile()) throw new GradleException("Missing $binary. Build the $loader $mc target first, or set -PpdLibs.")
+}
+
+ext.hostId = providers.gradleProperty('pdPeer').isPresent() ? 'pdpeer' : 'pdconsumer'
+version = '1.0.0'
+group = 'example'
+base.archivesName = "$hostId-$loader-$mc"
+layout.buildDirectory.set(layout.projectDirectory.dir("build/$hostId"))
+java.toolchain.languageVersion = JavaLanguageVersion.of(pdTarget.java_version as int)
+
+// A second mod must have a different package too (Forge module layer).
+def sources = tasks.register('prepareConsumer', Sync) {
+    inputs.property('hostId', hostId)
+    from 'src/main/java', '../common'
+    into layout.buildDirectory.dir('generated/java')
+    filteringCharset = 'UTF-8'
+    filter { line -> line.replace('pdconsumer', hostId) }
+}
+sourceSets.main.java.setSrcDirs([sources])
+tasks.named('compileJava') { options.encoding = 'UTF-8' }
+tasks.named('processResources') {
+    def values = [hostId: hostId, mc: mc, pdVersion: pd.mod_version, pdGroup: pd.mod_group_id,
+                  pdArtifact: pdArtifact, pdFile: pdRelease.name]
+    if (loader == 'forge') values.forgeMajor = pdTarget.forge_version.tokenize('.').first()
+    inputs.properties(values)
+    filesMatching(['fabric.mod.json', 'META-INF/mods.toml', 'META-INF/jarjar/metadata.json']) { expand values }
+}

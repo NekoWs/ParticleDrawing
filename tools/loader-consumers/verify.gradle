@@ -1,0 +1,98 @@
+import groovy.json.JsonSlurper
+import java.lang.classfile.ClassFile
+import java.lang.classfile.Opcode
+import java.lang.classfile.instruction.FieldInstruction
+import java.lang.classfile.instruction.InvokeInstruction
+import java.lang.reflect.AccessFlag
+import java.nio.file.Files
+import java.util.zip.ZipFile
+
+def readEntry = { ZipFile zip, String path ->
+    def entry = zip.getEntry(path)
+    assert entry != null : "Missing $path in ${zip.name}"
+    zip.getInputStream(entry).withCloseable { it.bytes }
+}
+def readClass = { ZipFile zip, String owner -> ClassFile.of().parse(readEntry(zip, owner + '.class')) }
+def refs = { model ->
+    model.methods().collectMany { method ->
+        method.code().isPresent() ? method.code().get().elementList().findAll {
+            it instanceof InvokeInstruction || it instanceof FieldInstruction
+        } : []
+    }
+}
+def signature = { ref -> ref.owner().asInternalName() + '.' + ref.name().stringValue() + ':' + ref.type().stringValue() }
+
+def verifyLinks = { probe ->
+    def api = 'work/nekow/particledrawing/api/'
+    def instructions = refs(probe)
+    def calls = instructions.findAll { it instanceof InvokeInstruction && it.owner().asInternalName().startsWith(api) }
+    assert calls.any { it.owner().asInternalName() == api + 'ParticleManager' && it.name().stringValue() == 'of' }
+    assert calls.any { it.owner().asInternalName() == api + 'Draw' && it.name().stringValue() == 'circle' }
+    new ZipFile(pdRelease).withCloseable { release ->
+        // Resolve the final caller's actual JVM descriptors, not just its source names.
+        def classes = calls.collect { it.owner().asInternalName() }.unique().collectEntries { [(it): readClass(release, it)] }
+        calls.each { call ->
+            def owner = classes[call.owner().asInternalName()]
+            assert owner.flags().has(AccessFlag.PUBLIC)
+            assert owner.methods().any { method ->
+                method.methodName().stringValue() == call.name().stringValue() &&
+                    method.methodType().stringValue() == call.type().stringValue() &&
+                    method.flags().has(AccessFlag.PUBLIC) &&
+                    method.flags().has(AccessFlag.STATIC) == (call.opcode() == Opcode.INVOKESTATIC)
+            } : "Unresolved ${signature(call)} in ${release.name}"
+        }
+        if (loader == 'forge') {
+            // 1.20.1: reject a named host, an accidentally embedded dev JAR, or switched inputs.
+            def minecraft = instructions.findAll { it.owner().asInternalName().startsWith('net/minecraft/') }
+            assert minecraft.collect(signature).toSet() == [
+                'net/minecraft/server/MinecraftServer.m_129783_:()Lnet/minecraft/server/level/ServerLevel;',
+                'net/minecraft/server/MinecraftServer.m_129892_:()Lnet/minecraft/commands/Commands;',
+                'net/minecraft/commands/Commands.m_82094_:()Lcom/mojang/brigadier/CommandDispatcher;',
+                'net/minecraft/world/phys/Vec3.f_82478_:Lnet/minecraft/world/phys/Vec3;'
+            ].toSet() : "Unexpected Forge links: ${minecraft.collect(signature)}"
+            def players = 'net/minecraft/server/level/ServerLevel.m_6907_:()Ljava/util/List;'
+            assert players in refs(classes[api + 'ParticleManager']).collect(signature)
+            new ZipFile(pdCompile).withCloseable { dev ->
+                assert players.replace('m_6907_', 'players') in refs(readClass(dev, api + 'ParticleManager')).collect(signature)
+            }
+        }
+    }
+}
+
+def verify = tasks.register('verifyConsumer') {
+    inputs.file(consumerJar)
+    inputs.files(pdCompile, pdRelease)
+    doLast {
+        def compiled = configurations.compileClasspath.files.findAll { it.name.startsWith(pd.mod_id + '-') }
+        assert compiled.size() == 1 && Files.mismatch(compiled.first().toPath(), pdCompile.toPath()) == -1 : "Wrong PD dependency: $compiled"
+
+        new ZipFile(consumerJar.get()).withCloseable { zip ->
+            def entries = zip.entries().collect { it.name }
+            assert !entries.any { it.startsWith('work/nekow/particledrawing/') || it.startsWith('kotlin/') }
+            def host = "example/$hostId/Host"
+            assert zip.getEntry(host + '.class') != null
+            def fabric = loader == 'fabric'
+            def metadata = fabric ? 'fabric.mod.json' : 'META-INF/jarjar/metadata.json'
+            def json = new JsonSlurper().parse(readEntry(zip, metadata))
+            assert json.jars?.size() == 1
+            def embedded = json.jars.first()
+            if (fabric) {
+                assert json.id == hostId && json.entrypoints.main == [host.replace('/', '.')]
+                assert json.depends.particledrawing == '=' + pd.mod_version
+            } else {
+                def toml = new String(readEntry(zip, 'META-INF/mods.toml'), 'UTF-8')
+                assert toml.contains("modId=\"$hostId\"") && toml.contains('modId="particledrawing"')
+                assert embedded.identifier == [group: pd.mod_group_id, artifact: pdArtifact]
+                assert embedded.version.artifactVersion == pd.mod_version && embedded.version.range == "[${pd.mod_version}]"
+                assert embedded.isObfuscated == true
+            }
+            def path = fabric ? embedded.file : embedded.path
+            assert path.startsWith(fabric ? 'META-INF/jars/' : 'META-INF/jarjar/')
+            assert entries.findAll { it.endsWith('.jar') } == [path]
+            assert Arrays.equals(readEntry(zip, path), pdRelease.bytes) : "Wrong embedded binary in ${zip.name}"
+            verifyLinks(readClass(zip, "example/$hostId/Probe"))
+            logger.lifecycle("[PD-CONSUMER] Verified ${zip.name} -> $path")
+        }
+    }
+}
+tasks.named('check') { dependsOn verify }

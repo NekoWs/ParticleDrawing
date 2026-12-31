@@ -1,0 +1,230 @@
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.time.Duration
+import java.util.zip.ZipFile
+
+plugins {
+    id 'java-library'
+    id 'net.neoforged.gradle.userdev' version '7.1.39'
+    id 'org.jetbrains.kotlin.jvm' version '2.4.10'
+}
+
+def loadProperties = { File source ->
+    def props = new Properties()
+    source.withInputStream { props.load(it) }
+    props
+}
+def mod = loadProperties(file('../../gradle.properties'))
+def target = loadProperties(file('../../platforms/neoforge-26.3/target.properties'))
+def staging = file(providers.gradleProperty('pdCiMavenRepository').get())
+def artifact = "${mod.mod_id}-neoforge-${target.minecraft_version}"
+def pd = "${mod.mod_group_id}:$artifact:${mod.mod_version}"
+def kffArtifact = "${mod.mod_id}-neoforge-1.20.4"
+def stagedJar = { name, suffix ->
+    new File(staging, "${mod.mod_group_id.replace('.', '/')}/$name/${mod.mod_version}/$name-${mod.mod_version}${suffix}.jar")
+}
+
+repositories {
+    // 缺包时必须失败，不能从 Central 取同版本的旧制品。
+    exclusiveContent {
+        forRepository { maven { url = staging.toURI() } }
+        filter { includeGroup mod.mod_group_id }
+    }
+    mavenCentral()
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.neoforged.net/releases' } }
+        filter {
+            includeModule 'net.neoforged', 'neoforge'
+            includeModule 'net.neoforged', 'neoform'
+        }
+    }
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(target.java_version as int)
+kotlin.jvmToolchain(target.java_version as int)
+version = '1.0.0'
+
+// 只将空启动器交给开发运行。宿主和 PD 必须从测试服的 mods 目录发现。
+def launcher = sourceSets.create('launcher')
+def peer = sourceSets.create('peer')
+configurations {
+    launcherImplementation.extendsFrom implementation
+    peerImplementation.extendsFrom implementation
+    peerCompileOnly.extendsFrom compileOnly
+    runtimeClasspath.extendsFrom localRuntime
+    kff {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+dependencies {
+    implementation "net.neoforged:neoforge:${target.neo_version}"
+    compileOnly pd
+    localRuntime pd
+    jarJar(pd) { transitive = false }
+    kff "${mod.mod_group_id}:$kffArtifact:${mod.mod_version}:kff"
+}
+launcher.extensions.getByName('runtimeDefinition').set(sourceSets.main.extensions.getByName('runtimeDefinition'))
+peer.extensions.getByName('runtimeDefinition').set(sourceSets.main.extensions.getByName('runtimeDefinition'))
+
+// 以声明而不是行号定位完整示例。丢失、重复或编译失败都阻止构建。
+def snippets = [
+    'getting-started': ['LocalEffect.java': 'class LocalEffect ', 'RingEffect.java': 'class RingEffect ',
+                         'Local.kt': 'fun localRing(', 'Shared.kt': 'fun drawRing('],
+    'guide': ['RecipeRing.java': 'class RecipeRing ', 'Drawing.kt': 'fun dance('],
+    'guide-particles': ['Burst.kt': 'fun burstRing('],
+    'api-reference': ['Rain.kt': 'fun rainContacts(', 'Wall.kt': 'fun startWall('],
+    'animation': ['Playback.kt': 'fun playCircle('],
+]
+def docs = snippets.keySet().collectEntries { [(it): file("../../doc/${it}.md")] }
+def generated = layout.buildDirectory.dir('generated/examples')
+def extract = tasks.register('extractExamples') {
+    inputs.files(docs.values())
+    inputs.property('snippets', snippets)
+    outputs.dir(generated)
+    doLast {
+        snippets.each { page, names ->
+            def text = docs[page].getText('UTF-8').replace('\r\n', '\n')
+            def blocks = (text =~ /(?ms)^```(java|kotlin)\n(.*?)^```[ \t]*$/).collect { it }
+            names.each { name, needle ->
+                def lang = name.endsWith('.java') ? 'java' : 'kotlin'
+                def found = blocks.findAll { it[1] == lang && it[2].contains(needle) }
+                if (found.size() != 1) throw new GradleException("$page: expected one $lang example with '$needle'")
+                def dest = generated.get().file("$lang/$name").asFile
+                dest.parentFile.mkdirs()
+                dest.setText("package work.nekow.pdconsumer${lang == 'java' ? ';' : ''}\n" + found[0][2], 'UTF-8')
+            }
+        }
+    }
+}
+sourceSets.main.java.srcDir(generated.map { it.dir('java') })
+sourceSets.main.kotlin.srcDir(generated.map { it.dir('kotlin') })
+tasks.named('compileKotlin') { dependsOn extract }
+tasks.named('compileJava') {
+    dependsOn extract
+    options.encoding = 'UTF-8'
+}
+tasks.named('processResources') {
+    inputs.property('pdVersion', mod.mod_version)
+    filesMatching('META-INF/neoforge.mods.toml') { expand pdVersion: mod.mod_version }
+}
+
+def plain = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def embedded = tasks.named('jarJar', Jar).flatMap { it.archiveFile }
+// 两个不同 modId 各自携带同一份嵌套制品，不能借用对方的宿主类。
+def peerJar = tasks.register('peerJar', Jar) {
+    archiveClassifier = 'peer'
+    from peer.output
+    from(embedded.map { zipTree(it) }) { include 'META-INF/jarjar/**' }
+}
+def verifyHost = tasks.register('verifyConsumer') {
+    dependsOn 'jar', 'jarJar'
+    doLast {
+        def expected = stagedJar(artifact, '')
+        [configurations.compileClasspath, configurations.runtimeClasspath].each { path ->
+            def pdFiles = path.files.findAll { it.name.startsWith("${mod.mod_id}-") }
+            if (pdFiles.size() != 1 || Files.mismatch(pdFiles.first().toPath(), expected.toPath()) != -1) {
+                throw new GradleException("${path.name} does not contain the staged $pd: $pdFiles")
+            }
+        }
+        [plain, embedded].each { provider ->
+            new ZipFile(provider.get().asFile).withCloseable { zip ->
+                if (!zip.getEntry('work/nekow/pdconsumer/Host.class') ||
+                        zip.entries().any { it.name.startsWith('work/nekow/particledrawing/') }) {
+                    throw new GradleException("Unexpected host contents: ${zip.name}")
+                }
+                def metadata = zip.getEntry('META-INF/jarjar/metadata.json')
+                if (provider == plain) {
+                    if (metadata) throw new GradleException('Standalone host should not embed PD')
+                } else {
+                    def jars = zip.getInputStream(metadata).withCloseable { new JsonSlurper().parse(it).jars }
+                    if (jars.size() != 1 || jars[0].identifier.group != mod.mod_group_id ||
+                            jars[0].identifier.artifact != artifact || jars[0].version.artifactVersion != mod.mod_version ||
+                            !zip.getInputStream(zip.getEntry(jars[0].path)).withCloseable { Arrays.equals(it.bytes, expected.bytes) }) {
+                        throw new GradleException("Expected exactly the staged $pd inside ${zip.name}")
+                    }
+                }
+            }
+        }
+    }
+}
+tasks.named('check') { dependsOn verifyHost }
+
+// 审查工具的编译器和元数据解析器不进入宿主或游戏类路径。
+def auditTools = configurations.create('auditTools') { canBeConsumed = false }
+dependencies {
+    add(auditTools.name, 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.10')
+    add(auditTools.name, 'org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.10')
+    add(auditTools.name, 'org.jetbrains:annotations:26.0.2')
+}
+tasks.register('exportConsumerPaths') {
+    dependsOn verifyHost
+    doLast {
+        def out = layout.buildDirectory.dir('audit').get().asFile
+        out.mkdirs()
+        new File(out, 'tools.cp').setText(auditTools.asPath, 'UTF-8')
+        def current = stagedJar(artifact, '')
+        new File(out, 'current.cp').setText(current.absolutePath, 'UTF-8')
+        def host = configurations.compileClasspath.filter { !it.name.startsWith("${mod.mod_id}-") }
+        new File(out, 'host.cp').setText(host.asPath, 'UTF-8')
+    }
+}
+
+tasks.register('verifyKff') {
+    doLast {
+        def resolved = configurations.kff.singleFile
+        if (Files.mismatch(resolved.toPath(), stagedJar(kffArtifact, '-kff').toPath()) != -1) {
+            throw new GradleException("Unexpected :kff artifact: $resolved")
+        }
+        new ZipFile(resolved).withCloseable { zip ->
+            def toml = zip.getInputStream(zip.getEntry('META-INF/mods.toml')).withCloseable { it.getText('UTF-8') }
+            if (zip.entries().any { it.name.startsWith('kotlin/') } || !toml.contains('modId="kotlinforforge"')) {
+                throw new GradleException("Invalid Kotlin for Forge variant: $resolved")
+            }
+        }
+    }
+}
+
+def mode = providers.gradleProperty('pdConsumerMode').getOrElse('embedded')
+if (!(mode in ['standalone', 'embedded', 'pair'])) throw new GradleException("Unknown pdConsumerMode: $mode")
+def profile = layout.buildDirectory.dir("server/$mode")
+def result = profile.get().file('result.txt').asFile
+def install = tasks.register('installConsumer', Sync) {
+    dependsOn verifyHost
+    into profile.map { it.dir('mods') }
+    if (mode == 'standalone') {
+        from plain
+        from stagedJar(artifact, '')
+    } else {
+        from embedded
+        if (mode == 'pair') from peerJar
+    }
+}
+runs {
+    configureEach {
+        modSources { add('pdlauncher', launcher) }
+    }
+    server {
+        workingDirectory profile
+        argument '--nogui'
+        systemProperty 'pd.consumer.mode', mode
+        systemProperty 'pd.consumer.result', result.absolutePath
+    }
+}
+tasks.matching { it.name == 'runServer' }.configureEach {
+    dependsOn install
+    timeout.set(Duration.ofMinutes(8))
+    doFirst {
+        def eula = file(providers.gradleProperty('pdConsumerEula').get())
+        if (!'true'.equalsIgnoreCase(loadProperties(eula).getProperty('eula'))) {
+            throw new GradleException('Expected an accepted test server EULA')
+        }
+        profile.get().file('eula.txt').asFile.bytes = eula.bytes
+        profile.get().file('server.properties').asFile.text = 'server-ip=127.0.0.1\nserver-port=0\nlevel-type=minecraft:flat\n'
+        result.text = 'START'
+    }
+    doLast {
+        if (result.text != "PASS $mode") throw new GradleException("Missing consumer result: $mode")
+        logger.lifecycle("[PD-CONSUMER] PASS $mode")
+    }
+}

@@ -63,6 +63,8 @@ def family(source, package):
 
 
 def compiler_classpath():
+    if os.environ.get("PD_AUDIT_TOOLS"):
+        return Path(os.environ["PD_AUDIT_TOOLS"]).read_text(encoding="utf8").strip()
     cache = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1"
     def library(group, artifact, version):
         base = cache / group / artifact / version
@@ -76,13 +78,14 @@ def compiler_classpath():
     return os.pathsep.join(map(str, libs))
 
 
-def scan(out, jars):
+def scan(out, jars, *, jvm_only=False):
     cp = compiler_classpath()
     run = [str(Path(os.environ["JAVA_HOME"]) / "bin/java"), "-Xmx3g"]
-    sources = subprocess.check_output(["git", "-c", "core.quotepath=false", "ls-files", "*.java", "*.kt"],
-                                      encoding="utf8").splitlines()
     out.mkdir(parents=True, exist_ok=True)
-    (out / "sources").write_text("\n".join(sources), encoding="utf8")
+    if not jvm_only:
+        sources = subprocess.check_output(["git", "-c", "core.quotepath=false", "ls-files", "*.java", "*.kt"],
+                                          encoding="utf8").splitlines()
+        (out / "sources").write_text("\n".join(sources), encoding="utf8")
     ordered = sorted(jars, key=lambda file: file.name)
     if not ordered or len({file.name for file in ordered}) != len(ordered):
         raise ValueError("Expected nonempty JARs with distinct names")
@@ -90,7 +93,8 @@ def scan(out, jars):
     tool = str(out / "scanner.jar")
     subprocess.run([*run, "-cp", cp, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
                     "-cp", cp, "-d", tool, HERE / "Inventory.kt"], check=True)
-    subprocess.run([*run, "-cp", cp + os.pathsep + tool, "InventoryKt", out], check=True)
+    flags = ["--jvm-only"] if jvm_only else []
+    subprocess.run([*run, "-cp", cp + os.pathsep + tool, "InventoryKt", out, *flags], check=True)
 
 
 def rows(path):

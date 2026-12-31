@@ -135,7 +135,7 @@ Fabric 模组使用对应版本的 Fabric JAR，在 Loom 中通过 `modImplement
 
 ### 内嵌与独立安装
 
-例如在上面的 NeoForge Groovy `dependencies` 中另加 `jarJar('work.nekow:particledrawing-neoforge-26.3:<version>') { transitive = false }`，保留相同版本的编译和开发运行依赖。检查打包后的嵌套 JAR 和版本范围；只把宿主放到干净测试服，确认加载器实际选择了内嵌包。不要把 PD 解压合并进宿主类目录。
+例如在上面的 NeoForge Groovy `dependencies` 中另加 `jarJar('work.nekow:particledrawing-neoforge-26.3:<version>') { transitive = false }`，保留相同版本的编译和开发运行依赖。检查打包后的嵌套 JAR 和版本范围；只把宿主放到干净测试服，确认加载器实际选择了内嵌包。不要把 PD 解压合并进宿主类目录。完整工程：[NeoForge](../tools/consumer-test/README.md) · [Fabric 和 Forge](../tools/loader-consumers/README.md)。
 
 Forge、NeoForge Jar-in-Jar 和 Fabric Loom `include` 内嵌加载时自动进入库模式。库模式保留粒子 API、联机载荷、运行时事件和渲染。独立加载时启用 `/pdraw`、客户端命令补全、`#particledrawing:block_place` 数据包函数和动画目录自动同步。API 播放动画仍会随播放请求下发所需动画数据。
 

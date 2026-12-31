@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "${hostId}",
+  "version": "1.0.0",
+  "entrypoints": {"main": ["example.${hostId}.Host"]},
+  "depends": {
+    "fabricloader": "*",
+    "fabric-api": "*",
+    "minecraft": "=${mc}",
+    "particledrawing": "=${pdVersion}"
+  }
+}

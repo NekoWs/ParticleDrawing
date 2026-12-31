@@ -1,0 +1,12 @@
+license="Apache-2.0"
+[[mods]]
+modId="pdconsumer"
+version="1.0.0"
+displayName="ParticleDrawing API consumer test"
+
+[[dependencies.pdconsumer]]
+modId="particledrawing"
+type="required"
+versionRange="[${pdVersion}]"
+ordering="AFTER"
+side="BOTH"

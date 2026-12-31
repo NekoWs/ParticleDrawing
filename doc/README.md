@@ -15,7 +15,7 @@
 
 1. [配置依赖，画第一个圆](getting-started.md#在模组中调用-api)。仅自己可见的特效用[客户端入口](getting-started.md#仅在本机绘制)。
 2. 选一组 Kotlin 或 Java 示例，学会[绘制形状](guide.md)、[编排粒子组动画](guide-groups.md)或[控制单粒子与发射器](guide-particles.md)。
-3. 要核对参数、返回值或停止方式，查 [API 参考](api-reference.md#按目标选择入口)。
+3. 要核对参数、返回值或停止方式，查 [API 参考](api-reference.md#按目标选择入口)。查 JVM 重载可[生成或下载离线索引](development/api-audit.md#稳定接口门禁)。
 4. 绘制面片、方粒和飘带时，查看[客户端程序化场景](procedural-scenes.md)。
 5. 多个效果同时运行时，按模组[限制和查询粒子占用](budgets.md)。
 6. 发布前查[接口稳定性与升级](compatibility.md)和[变更记录](../CHANGELOG.md)。遇到问题请看[支持范围与反馈方式](../SUPPORT.md)。

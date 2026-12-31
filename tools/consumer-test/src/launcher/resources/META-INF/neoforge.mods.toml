@@ -1,0 +1,12 @@
+license="Apache-2.0"
+[[mods]]
+modId="pdlauncher"
+version="1.0.0"
+displayName="Consumer server launcher"
+
+[[dependencies.pdlauncher]]
+modId="pdconsumer"
+type="required"
+versionRange="[1.0.0]"
+ordering="AFTER"
+side="BOTH"

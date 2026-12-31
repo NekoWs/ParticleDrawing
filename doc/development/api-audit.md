@@ -1,8 +1,27 @@
 # 接口边界与迁移审查
 
-基线 `d03edae0b0e23188d8cc6cb4c9f5ce8cd3c72fe2`，联机协议 67。查用法请先看 [API 参考](../api-reference.md)。这里记录哪些调用必须保留语义，便于复查改动。
+当前边界见[兼容与升级](../compatibility.md)。查用法请先看 [API 参考](../api-reference.md)。本文后半部分保留历史审查记录，计数和协议号仅代表当时的快照。
+
+## 稳定接口门禁
+
+在 JDK 25 和 Python 3.11 以上的环境中，先按[独立消费者](../../tools/consumer-test/README.md)暂存 NeoForge 26.3 主包。在仓库根目录执行：
+
+```powershell
+python -B tools/recording/gradle_job.py -- -p tools/consumer-test "-PpdCiMavenRepository=$repo" check exportConsumerPaths
+python -B tools/api-audit/gate.py
+python -B tools/api-audit/reference.py build/api-gate/stable.tsv build/api-gate/reference.html
+```
+
+`gate.py` 从 Maven Central 读取固定版本，先校验与已发布主包一致的 SHA-256；离线可传 `--previous <旧主包路径>`，同样校验。旧包只作测试依赖，不入仓。旧调用方只编译一次，在旧包和暂存包上分别执行，日志中的调用方摘要应一致。历史包和新增签名一起组成基线。首个稳定版发布后，在单独的审查中把基线换成该正式包，核对两份独立来源的摘要，并只移除已进入新基线的增量。
+
+- [范围和筛选](../../tools/api-audit/gate.py)保留公开类、字段、方法、构造器、Kotlin 默认参数桥和数据类派生方法。移除、收窄、改动静态位、封闭可继承成员和新增必须实现的抽象方法都会失败。新增稳定入口也要审查：用 `--update-baseline` 生成[增量](../../tools/api-audit/additions.tsv)，检查差异并和源码一起提交。不要通过删行或缩小范围掩盖破坏性改动。
+- 签名不表示全部契约。还要人工复核继承关系、参数名、可空性、泛型、常量与内联函数、默认值、枚举序号及线程、生命周期和异常语义。完整示例按文档原文编译，专服验证部分入口，不能证明所有组合可用。
+- 在 Actions 运行的 `api-reference` 制品中下载 HTML，可离线按类名和成员搜索 JVM 重载、对照核心与游戏向量类型。文档只展示一个目标的擦除签名，源码链接定位到构建提交；不替代 Kotlin 教程。
+- [其他加载器消费者](../../tools/loader-consumers/README.md)另用 Fabric 26.3 和 Forge 1.20.1 成品检查内嵌及最终链接，不把 NeoForge 基线套在不同映射的包上。
 
 ## 范围和计数
+
+历史审查基线 `d03edae0b0e23188d8cc6cb4c9f5ce8cd3c72fe2`，联机协议 67。
 
 对基线 Git 跟踪的 809 个 Kotlin 和 96 个 Java 文件做语法树扫描。运行部分含 559 个 main 文件中的正式来源和各代源码覆盖层，共 666 个。另 239 个为 224 个测试及夹具、7 个服务端自检、3 个录制入口、5 个工具，按调用者查，不纳入发布 API。没有从文件名推断有无用户。
 
