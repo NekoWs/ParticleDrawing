@@ -33,6 +33,8 @@ internal object LocalDrawingSmokeTest {
     private lateinit var member: UUID
     private lateinit var expression: ParticleGroup
     private lateinit var morph: ParticleGroup
+    private lateinit var breathing: ParticleGroup
+    private lateinit var expanding: ParticleGroup
     private lateinit var delayedBeam: ParticleGroup
     private lateinit var delayedStar: ParticleGroup
     private lateinit var delayed: ParticleGroup
@@ -68,6 +70,14 @@ internal object LocalDrawingSmokeTest {
         LocalIsolationSmoke.tick(level, age, origin)
         when (age) {
             3 -> {
+                fun first(g: ParticleGroup) =
+                    checkNotNull(engine.snapshot(checkNotNull(g.manager.store.getGroup(g.id)).memberIds().first()))
+                val sized = first(breathing)
+                val spaced = first(expanding)
+                check(sized.scale > 1f && kotlin.math.abs(sized.position.distanceTo(origin) - 2.0) < 1e-5) { sized }
+                check(spaced.scale == 1f && spaced.position.distanceTo(origin) > 2.0) { spaced }
+                breathing.remove()
+                expanding.remove()
                 check(engine.containsParticle(member) && ring.size() == 16)
                 check(checkNotNull(engine.positionOf(member)).y > origin.y) {
                     "Ring did not move: ${engine.positionOf(member)}, origin=$origin, playerTick=${player.tickCount}"
@@ -129,7 +139,7 @@ internal object LocalDrawingSmokeTest {
                 check(manager.store.groups.isEmpty())
                 check(manager.tasks.pendingCount() == 0)
                 if (!changeLevel) return true
-                val stale = Draw.dot(manager, origin).pulse(1.2f, 5)
+                val stale = Draw.dot(manager, origin).oscillate(1.2f, 5)
                 member = manager.store.getGroup(stale.id)!!.memberIds().single()
                 checkNotNull(manager.create().position(origin).delay(200).spawn())
                 emitter = manager.emitter(Anchor.Fixed(origin)).life(5).spawn()
@@ -264,6 +274,11 @@ internal object LocalDrawingSmokeTest {
         old.remove()
         delayedBeam = Draw.polyline(m, pts, look, taper = false, stagger = 2)
         check(delayedBeam.size() == 1 && delayedBeam.ticksUntilDrawReady() == 3L)
+
+        breathing = Draw.circle(m, origin, 2.0, 3, scale = 1f)
+            .oscillate(2f, 8, channel = OscillationChannel.SIZE, wave = OscillationWave.SINE)
+        expanding = Draw.circle(m, origin, 2.0, 3, scale = 1f)
+            .oscillate(2f, 8, channel = OscillationChannel.DISTANCE)
 
         val red = ColorSource.of(Color.RED)
         val cyan = ColorSource.of(Color.CYAN)

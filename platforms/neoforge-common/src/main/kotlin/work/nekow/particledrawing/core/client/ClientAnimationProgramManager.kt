@@ -27,6 +27,9 @@ import work.nekow.particledrawing.animation.program.InstructionTime
 import work.nekow.particledrawing.animation.program.EntityBinding
 import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.animation.program.finiteDurationMs
+import work.nekow.particledrawing.animation.program.PeriodicScale
+import work.nekow.particledrawing.animation.program.ratioAt
+import work.nekow.particledrawing.api.OscillationChannel
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.ProgramCompletePayload
 import work.nekow.particledrawing.core.network.AnimationProgramCodecs
@@ -90,6 +93,7 @@ internal object ClientAnimationProgramManager {
         var snapPathOffset: Vec3 = Vec3.ZERO          // 平移类：应用前组位移
         val rotation = RotationSlot()                 // 旋转类：角度累加账本
         var stopMs = Long.MAX_VALUE
+        var channels = (ins as? PeriodicScale)?.channel?.mask ?: 0
         val scale = ScaleLedger()                     // 缩放类：执行起点倍率账本
         var driftScale = 0f                           // MoveEach：本帧的「沿各自偏移方向」倍率
     }
@@ -134,6 +138,7 @@ internal object ClientAnimationProgramManager {
         // 组级动画状态
         var pathOffset: Vec3 = Vec3.ZERO
         var pulseMul = 1f
+        var pulseDistance = 1f
         var scaleMul = 1f                              // ScaleBy 当前倍率
         var recolor: Recolor? = null
         var fadeInStart = -1L; var fadeInDur = 0; var fadeInEase = EasingType.EASE_OUT
@@ -855,7 +860,7 @@ internal object ClientAnimationProgramManager {
                 pitch = sample.pitch.takeUnless { it.isNaN() }
             }
             val scale = st.morphSize ?: (st.baseScale * p.scaleMul * p.pulseMul).coerceAtLeast(0f)
-            val local = radialRel(st.rel, p.scaleMul, p.pulseMul)
+            val local = radialRel(st.rel, p.scaleMul, p.pulseDistance)
             // 沿各自偏移方向外移：方向用当前的 rel（跟着旋转一起转），幅度 = 倍率 × 偏移长度
             val shifted = if (driftScale == 0f) local else local.add(st.rel.scale(driftScale.toDouble()))
             engine.applyProgramFrame(
@@ -895,22 +900,26 @@ internal object ClientAnimationProgramManager {
         var stop = Long.MAX_VALUE
         var path = -1
         var scale = -1
-        var pulse = -1
+        var claimed = 0
         var fadeIn = -1
         var fadeOut = -1
         var pivot = -1
         var color = -1
         for (i in slots.indices.reversed()) {
             val slot = slots[i]
-            if (slot.ins is AnimInstruction.Spin || slot.ins is AnimInstruction.Pulse) {
+            if (slot.ins is AnimInstruction.Spin || slot.ins is PeriodicScale) {
                 slot.stopMs = minOf(slot.stopMs, stop)
+                if (slot.channels != 0 && slot.startMs <= slot.stopMs) {
+                    // 后写的通道到期后，先前动作也不能重新接管该通道。
+                    slot.channels = slot.channels and claimed.inv()
+                    if (slot.startMs <= now) claimed = claimed or slot.channels
+                }
             }
             if (slot.startMs > now) continue
             when (slot.ins) {
                 is AnimInstruction.StopContinuous -> stop = minOf(stop, slot.startMs)
                 is AnimInstruction.Translate, is AnimInstruction.MovePath -> if (path < 0) path = i
                 is AnimInstruction.ScaleBy, is AnimInstruction.ScaleTo -> if (scale < 0) scale = i
-                is AnimInstruction.Pulse -> if (pulse < 0 && slot.startMs <= slot.stopMs) pulse = i
                 is AnimInstruction.FadeIn -> if (fadeIn < 0) fadeIn = i
                 is AnimInstruction.FadeOut -> if (fadeOut < 0) fadeOut = i
                 is AnimInstruction.BindPivot -> if (pivot < 0) pivot = i
@@ -938,7 +947,7 @@ internal object ClientAnimationProgramManager {
                 is AnimInstruction.Translate, is AnimInstruction.MovePath -> i >= path && (future || running)
                 is AnimInstruction.ScaleBy, is AnimInstruction.ScaleTo -> i >= scale && (future || running)
                 is AnimInstruction.RotateOnce -> future || running
-                is AnimInstruction.Pulse -> i >= pulse && (future || running && now < slot.stopMs)
+                is PeriodicScale -> slot.channels != 0 && (future || running && now < slot.stopMs)
                 is AnimInstruction.Spin -> now < slot.stopMs && ins.radiansPerMs != 0.0
                 is AnimInstruction.MoveEach -> {
                     if (running) activeDrift += slot.driftScale
@@ -1053,16 +1062,10 @@ internal object ClientAnimationProgramManager {
                 applyRotation(p, slot, ins.axis, ins.radiansPerMs * effective.toDouble())
             }
 
-            is AnimInstruction.Pulse -> {
-                val half = ins.halfPeriodMs.coerceAtLeast(1)
-                val elapsed = minOf(now, slot.stopMs) - start
-                if (ins.cycles >= 0 && elapsed / (half * 2L) >= ins.cycles) {
-                    p.pulseMul = 1f
-                    return
-                }
-                val phase = (elapsed % (half * 2L)).toFloat() / half
-                val tri = if (phase <= 1f) phase else 2f - phase
-                p.pulseMul = 1f + (ins.peakRatio - 1f) * tri
+            is PeriodicScale -> if (slot.channels != 0) {
+                val ratio = ins.ratioAt(minOf(now, slot.stopMs) - start)
+                if (slot.channels and OscillationChannel.SIZE.mask != 0) p.pulseMul = ratio
+                if (slot.channels and OscillationChannel.DISTANCE.mask != 0) p.pulseDistance = ratio
             }
 
             is AnimInstruction.MovePath -> {

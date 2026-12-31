@@ -123,7 +123,7 @@ internal object GroupActions {
             is Action.FadeIn -> group.fadeIn(action.ticks, action.easing)
             is Action.FadeOut -> group.fadeOut(action.ticks, removeAfter = !action.keep, easing = action.easing)
             is Action.Spin -> group.spin(action.axis, Math.toRadians(action.degreesPerTick))
-            is Action.Pulse -> group.pulse(action.peak, action.halfPeriod, action.cycles)
+            is Action.Pulse -> group.oscillate(action.peak, action.halfPeriod, action.cycles)
             is Action.Pivot -> group.setPivot(action.position)
             is Action.Follow -> group.followEntity(action.entity, action.offset, action.local)
             is Action.AnchorEntity -> group.followEntity(action.entity, action.offset, action.local)

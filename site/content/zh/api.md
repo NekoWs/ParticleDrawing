@@ -64,6 +64,17 @@ public final class RingEffect {
 }
 ```
 
+## 让圆环上的粒子变大变小
+
+把 `Draw.circle` 返回的组传给下面的函数。用 `SIZE` 保持环半径不变，换成 `DISTANCE` 只改变半径。旧 `pulse` 可直接改成三参数 `oscillate`，仍用三角波同时缩放两者。
+
+```kotlin
+import work.nekow.particledrawing.api.*
+
+fun breathe(group: ParticleGroup) =
+    group.oscillate(1.8f, 20, 3, OscillationChannel.SIZE, OscillationWave.SINE)
+```
+
 ## 在客户端画圆
 
 从客户端主线程的回调传入当前关卡。`ClientParticles.of(level)` 返回同一套 `ParticleManager` API，可配合 `Draw`、粒子组、发射器和点源使用。效果只在本机显示，即使服务器未安装 ParticleDrawing 也能使用。更换关卡后重新取得管理器。

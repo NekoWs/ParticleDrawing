@@ -18,6 +18,8 @@ import work.nekow.particledrawing.api.Light;
 import work.nekow.particledrawing.api.ParticleAppearance;
 import work.nekow.particledrawing.api.ParticleBatch;
 import work.nekow.particledrawing.api.ParticleGroup;
+import work.nekow.particledrawing.api.OscillationChannel;
+import work.nekow.particledrawing.api.OscillationWave;
 import work.nekow.particledrawing.api.ParticleLifeCurve;
 import work.nekow.particledrawing.api.ParticleManager;
 import work.nekow.particledrawing.api.ParticleSpawnSpec;
@@ -93,6 +95,10 @@ public final class ReadableApiJavaCompile {
         Exits.apply(exit);
 
         group.fadeOut(Time.ticks(8));
+    }
+
+    static ParticleGroup breathe(ParticleGroup group) {
+        return group.oscillate(1.8f, 20, 3, OscillationChannel.SIZE, OscillationWave.SINE);
     }
 
     static ParticleGroup lettering(ParticleManager manager, Vec3 center, ParticleVisual look) {

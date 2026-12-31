@@ -96,6 +96,7 @@ Kotlin 调用构造器时省略 `new`。
 | `Draw.textPoints(text, center, right, count, height)` | 生成可传给 `Draw.points` 或 `group.morph` 的世界坐标。`right` 是读者右方的非零水平向量，按单位长度使用。省略方向的重载默认 `+X`，两个重载都支持指定 `Font` |
 | `Draw.formulaPoints`、`Draw.arcPoints`、`Draw.sourcePoints` | 采用绘图命令使用的公式变量、弧线和点源采样规则，返回世界坐标 |
 | `Draw.Placement`、`Draw.stylePlacements`、`Draw.validate`、`Draw.place` | 声明位置、外观、寿命、延迟和初始运动。可设置逐点错峰、分段延迟和颜色公式。用 `Draw.place(group, placements, actions)` 在成员就绪后开始编排 |
+| `group.oscillate(peakRatio, halfPeriodTicks, cycles, channel, wave)` | [周期缩放](guide-groups.md#分开调整大小和间距)。峰值为倍率，半周期以刻计。省略循环次数或传负数时无限重复。Java 可用二至五参重载。旧 `pulse` 等价于 `BOTH` 和 `TRIANGLE`，仍用 `PULSE` 标签，其他组合走新增的 `OSCILLATE` |
 | `group.program(replace, actions)` / `group.ticksUntilDrawReady()` | 等待延迟绘制成员后执行录制。替换要求已有程序尚未下发。用 `GroupProgramCondition` 求值分支公式 |
 | `group.move(delta: Vec3, durationTicks: Int, easing: Ease)` | 按相对偏移移动整组。整刻时长的 `move`、`moveAlongOffset`、`movePath`、`rotate`、`recolor`、`scale`、`scaleBy`、`scaleTo` 都可直接传 `Ease` |
 | `group.fadeIn(durationTicks: Int, easing: Ease)` / `group.fadeOut(durationTicks: Int, easing: Ease)` | 淡入或淡出。淡出后默认移除成员，可用 `group.fadeOut(ticks, false, Ease.IN)` 保留成员。`group.delay(ticks)` 推进组编排游标 |
@@ -323,7 +324,7 @@ ParticleSources.select(level, sources).local().once(
     ParticleRegion.cylinder(start, end, outer), axis, RegionWeight.smooth(inner));
 ```
 
-聊天和函数文件里的 [`impulse … segment`](particle-commands.md) 原样保留。旧组合仍用 `recipe_impulse`，每包最多 4096 个可见来源。新增 `recipe_region` 每包最多 1024 个，限服务端下发。后加入者只接收当时仍有效的绑定，从当前姿态开始，不重放瞬时作用或旧轨迹。跨端使用时服务端与客户端均需支持协议 69。旧冲击类型和四个旧调用入口保留二进制兼容，编译时提示迁移。
+聊天和函数文件里的 [`impulse … segment`](particle-commands.md) 原样保留。旧组合仍用 `recipe_impulse`，每包最多 4096 个可见来源。新增 `recipe_region` 每包最多 1024 个，限服务端下发。后加入者只接收当时仍有效的绑定，从当前姿态开始，不重放瞬时作用或旧轨迹。跨端使用时服务端与客户端均需支持协议 70。旧冲击类型和四个旧调用入口保留二进制兼容，编译时提示迁移。
 
 
 让整面墙逐刻变色并缩放时，在上面的 `motion` 映射中追加 `"color.r" to "0.5 + 0.4 * cos(time.s * 2)"` 和 `"scale" to "0.28 + 0.07 * sin(time.s * 2)"` 即可。原有两条速度公式继续执行。全亮、不透明等[直写条件](known-issues.md#大批量实例绘制)满足时，GPU 仍按前后两刻插值。若只想让部分粒子变化，可用 `motionWhere`，它会替换所选成员的整套运动公式。清除覆盖后恢复来源的计算规则，不会倒带到选中前的状态。

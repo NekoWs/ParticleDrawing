@@ -650,6 +650,8 @@
   "particledrawing.log.region.failure": "已停止异常的区域作用 %1$s。",
   "particledrawing.command.help.cmd.emitter.impulse": "impulse <名称> segment <起点> <终点> radius <外半径> inner <内半径> speed <轴速> <随机量> radial <离轴系数> 一次改变速度。坐标相对各来源，含起点面，不含终点面。也可用 group <名称>。",
   "particledrawing.error.recipe.local_synced": "服务端模拟请用 ParticleSources.launch，不支持本机源。",
+  "particledrawing.error.program.oscillation": "周期缩放需要非负有限倍率、正半周期和有效的时长。",
+  "particledrawing.error.program.oscillation_enum": "周期缩放的目标通道或波形无效。",
   "particledrawing.error.recipe.impulse_range": "线段冲量参数超出范围。",
   "particledrawing.error.recipe.impulse_mode": "线段冲量需要由客户端模拟的发射器。",
   "particledrawing.error.recipe.source_level": "所有粒子来源都必须属于同一个关卡。",

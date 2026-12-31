@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package work.nekow.particledrawing
 
 import io.netty.buffer.Unpooled
@@ -11,6 +13,8 @@ import work.nekow.particledrawing.animation.program.AnimInstruction
 import work.nekow.particledrawing.animation.program.InstructionTime
 import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.animation.program.finiteDurationMs
+import work.nekow.particledrawing.api.OscillationChannel
+import work.nekow.particledrawing.api.OscillationWave
 import work.nekow.particledrawing.api.Orient
 import work.nekow.particledrawing.core.easing.EasingType
 import work.nekow.particledrawing.core.network.AnimationProgramAppendPayload
@@ -43,6 +47,7 @@ class AnimationProgramInstructionTest {
         AnimInstruction.MovePath(0, listOf(Vec3.ZERO, Vec3(1.0, 0.0, 0.0)), 10, EasingType.LINEAR),
         AnimInstruction.Spin(100, Vec3(0.0, 1.0, 0.0), 0.02),
         AnimInstruction.Pulse(0, 1.5f, 10, -1),
+        AnimInstruction.Oscillate(20, 0.75f, 50, 7, OscillationChannel.DISTANCE, OscillationWave.SINE),
         AnimInstruction.StopContinuous(200),
         AnimInstruction.BindPivot(0, PivotRef.Fixed(Vec3(4.0, 5.0, 6.0))),
         AnimInstruction.BindPivot(0, PivotRef.FollowEntity(UUID.randomUUID(), Vec3(0.0, 1.0, 0.0), local = true)),
@@ -57,6 +62,45 @@ class AnimationProgramInstructionTest {
             slots = listOf(ParticleMorphSlot(Vec3(0.5, 64.25, -2.125)), ParticleMorphSlot(Vec3(10000.01, 65.0, 0.0))),
         ),
     )
+
+    @Test
+    fun `旧脉冲仍为第八号标签，新周期指令只追加在形变之后`() {
+        val buf = FriendlyByteBuf(Unpooled.buffer())
+        try {
+            AnimInstruction.Pulse(5, 1.75f, 500, -1).write(buf)
+            assertEquals(8, buf.readVarInt())
+            assertEquals(5, buf.readVarInt())
+            assertEquals(1.75f, buf.readFloat())
+            assertEquals(500, buf.readVarInt())
+            assertEquals(-1, buf.readVarInt())
+            assertEquals(0, buf.readableBytes())
+            for (channel in OscillationChannel.entries) for (wave in OscillationWave.entries) {
+                val ins = AnimInstruction.Oscillate(25, 2f, 100, 3, channel, wave)
+                assertEquals(15, ins.type.ordinal)
+                ins.write(buf)
+                assertEquals(ins, AnimInstruction.read(buf))
+                assertEquals(600, ins.finiteDurationMs())
+                assertNull(ins.copy(cycles = -1).finiteDurationMs())
+            }
+            for ((channel, wave) in listOf(-1 to 0, 3 to 0, 0 to -1, 0 to 3)) {
+                buf.clear()
+                buf.writeVarInt(15)
+                buf.writeVarInt(0)
+                buf.writeFloat(1.5f)
+                buf.writeVarInt(50)
+                buf.writeVarInt(1)
+                buf.writeVarInt(channel)
+                buf.writeVarInt(wave)
+                assertFailsWith<IllegalArgumentException> { AnimInstruction.read(buf) }
+            }
+            val base = AnimInstruction.Oscillate(0, 1f, 100, 1, OscillationChannel.SIZE, OscillationWave.SINE)
+            assertFailsWith<IllegalArgumentException> { base.copy(peakRatio = Float.NaN) }
+            assertFailsWith<IllegalArgumentException> { base.copy(halfPeriodMs = 0) }
+            assertFailsWith<IllegalArgumentException> { base.copy(cycles = Int.MAX_VALUE) }
+        } finally {
+            buf.release()
+        }
+    }
 
     @Test
     fun `指令流逐条编解码对称，顺序不变`() {

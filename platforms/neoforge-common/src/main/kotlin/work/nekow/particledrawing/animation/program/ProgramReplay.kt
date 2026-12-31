@@ -2,6 +2,7 @@ package work.nekow.particledrawing.animation.program
 
 import net.minecraft.world.phys.Vec3
 import org.joml.Quaterniond
+import work.nekow.particledrawing.api.OscillationChannel
 import work.nekow.particledrawing.core.easing.EasingType
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -67,6 +68,7 @@ private class ReplayReduction(private val now: Long) {
     private class Step(val ins: AnimInstruction, val start: Long) {
         val end = ins.finiteDurationMs()?.let { start + it } ?: -1L
         var stop = Long.MAX_VALUE
+        var channels = 0
     }
 
     var nextChange = Long.MAX_VALUE
@@ -92,7 +94,7 @@ private class ReplayReduction(private val now: Long) {
         var morph: Step? = null
         var lastColor = -1
         var finishedColor = -1
-        var pulse = -1
+        var claimed = 0
         var path = -1
         var scaleIndex = -1
         for (ins in input) {
@@ -125,7 +127,10 @@ private class ReplayReduction(private val now: Long) {
             val step = steps[i]
             if (step.ins is AnimInstruction.StopContinuous && step.start <= now) stop = minOf(stop, step.start)
             step.stop = stop
-            if (pulse < 0 && step.ins is AnimInstruction.Pulse && step.start <= minOf(now, stop)) pulse = i
+            if (step.ins is PeriodicScale && step.start <= stop) {
+                step.channels = step.ins.channel.mask and claimed.inv()
+                if (step.start <= now) claimed = claimed or step.channels
+            }
         }
         for ((index, step) in steps.withIndex()) {
             val ins = step.ins
@@ -140,9 +145,15 @@ private class ReplayReduction(private val now: Long) {
                     is AnimInstruction.Morph -> if (future || step === morph) write(ins, start)
                     // 后一段需要前段当前的合成色，直到有一段完全结束才能抛弃更早的链。
                     is AnimInstruction.Recolor -> if (if (future) index > lastColor else index >= finishedColor) write(ins, start)
-                    is AnimInstruction.Pulse -> if (index >= pulse) {
-                        if (start <= step.stop && (step.end < 0 || step.end > minOf(now, step.stop))) {
-                            write(ins, start)
+                    is PeriodicScale -> if (step.channels != 0) {
+                        if (step.end < 0 || step.end > minOf(now, step.stop)) {
+                            // 已被覆盖的通道可能已经结束。晚入时只重放仍在控制的那一条。
+                            if (step.channels == ins.channel.mask) write(ins, start)
+                            else {
+                                val channel = if (step.channels == OscillationChannel.SIZE.mask)
+                                    OscillationChannel.SIZE else OscillationChannel.DISTANCE
+                                write(AnimInstruction.Oscillate(0, ins.peakRatio, ins.halfPeriodMs, ins.cycles, channel, ins.wave), start)
+                            }
                             if (step.stop <= now) write(AnimInstruction.StopContinuous(0), step.stop)
                         }
                     }

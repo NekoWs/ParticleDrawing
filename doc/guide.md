@@ -315,7 +315,7 @@ fun dance(m: ParticleManager, c: Vec3) {
 
     inner.fadeIn(10).spin(Vec3(0, 1, 0), Math.PI / 30)
     outer.fadeIn(30).spin(Vec3(0, 1, 0), -Math.PI / 90)
-         .pulse(1.15f, halfPeriodTicks = 15)
+         .oscillate(1.15f, halfPeriodTicks = 15)
 }
 
 // 扩散涟漪

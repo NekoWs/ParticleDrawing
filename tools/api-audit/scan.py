@@ -13,7 +13,7 @@ PREFIX = "work/nekow/particledrawing/"
 API = {
     "owner": "ClientParticles ParticleManager ParticleActions ParticleBudget LocalParticleWorld",
     "particle": "ParticleHandle ParticleSpawnSpec SpawnResults ParticleBatch ParticleEmitter EmitterHandle",
-    "group": "ParticleGroup GroupClock GroupProgramCondition ProgramUpdates ParticleMorphSlot ReadableExit ReadableExpression",
+    "group": "ParticleGroup Oscillation GroupClock GroupProgramCondition ProgramUpdates ParticleMorphSlot ReadableExit ReadableExpression",
     "geometry": "Draw ReadableShapes AdaptiveCurveParameters CurveSampling",
     "sampling": "ClientPointSets PointSets PointSource SampleAsset ParticleSampling ParticleImageSampler ParticleMeshSampler ParticleTextSampler ParticleTerrainSnapshot ClientParticleTerrain",
     "source": "ClientSources ParticleSources SourceLaunch ParticleRecipe ParticleRecipeMode RecipeEmission ClientEntityParticleEffects EntityParticleEffects",

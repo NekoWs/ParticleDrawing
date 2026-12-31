@@ -2,6 +2,8 @@ package work.nekow.particledrawing.animation.program
 
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.OscillationChannel
+import work.nekow.particledrawing.api.OscillationWave
 import work.nekow.particledrawing.api.Orient
 import work.nekow.particledrawing.api.ParticleMorphSlot
 import work.nekow.particledrawing.animation.morph.MorphSpec
@@ -22,7 +24,7 @@ import work.nekow.particledrawing.i18n.translation
 enum class InstructionType {
     FADE_IN, FADE_OUT, RECOLOR, SCALE_BY, TRANSLATE,
     ROTATE_ONCE, MOVE_PATH, SPIN, PULSE, STOP_CONTINUOUS, BIND_PIVOT, EXPRESSION,
-    MOVE_EACH, SCALE_TO, MORPH;
+    MOVE_EACH, SCALE_TO, MORPH, OSCILLATE;
 
     companion object {
         private val BY_ORDINAL = entries.toTypedArray()
@@ -42,7 +44,7 @@ internal fun AnimInstruction.finiteDurationMs(): Int? = when (this) {
     is AnimInstruction.Spin -> null
     is AnimInstruction.Morph -> spec.ticks * 50
     is AnimInstruction.Expression -> if (durationMs <= 0) null else durationMs
-    is AnimInstruction.Pulse -> if (cycles < 0) null else halfPeriodMs * 2 * cycles
+    is PeriodicScale -> if (cycles < 0) null else halfPeriodMs * 2 * cycles
     is AnimInstruction.FadeIn -> durationMs
     is AnimInstruction.FadeOut -> durationMs
     is AnimInstruction.Recolor -> durationMs
@@ -169,6 +171,7 @@ sealed class AnimInstruction {
     /**
      * 平移时间线时刻，供服务端按「从现在起」改写增量追加指令的 [startMs]；[delta] 为 0 时原样返回。
      */
+    @Suppress("DEPRECATION")
     fun shiftStartMs(delta: Int): AnimInstruction {
         if (delta == 0) return this
         return when (this) {
@@ -181,6 +184,7 @@ sealed class AnimInstruction {
             is MovePath -> copy(startMs = startMs + delta)
             is Spin -> copy(startMs = startMs + delta)
             is Pulse -> copy(startMs = startMs + delta)
+            is Oscillate -> copy(startMs = startMs + delta)
             is StopContinuous -> copy(startMs = startMs + delta)
             is BindPivot -> copy(startMs = startMs + delta)
             is Expression -> copy(startMs = startMs + delta)
@@ -191,6 +195,7 @@ sealed class AnimInstruction {
     }
 
     companion object {
+        @Suppress("DEPRECATION")
         fun read(buf: FriendlyByteBuf): AnimInstruction {
             val type = InstructionType.fromOrdinal(buf.readVarInt())
             val startMs = buf.readVarInt()
@@ -214,6 +219,11 @@ sealed class AnimInstruction {
                 InstructionType.MOVE_EACH -> MoveEach(startMs, buf.readFloat(), buf.readVarInt(), readEasing(buf))
                 InstructionType.SCALE_TO -> ScaleTo(startMs, buf.readFloat(), buf.readVarInt(), readEasing(buf))
                 InstructionType.MORPH -> readMorph(startMs, buf)
+                InstructionType.OSCILLATE -> Oscillate(
+                    startMs, buf.readFloat(), buf.readVarInt(), buf.readVarInt(),
+                    OscillationChannel.entries.getOrNull(buf.readVarInt()) ?: invalidOscillation(),
+                    OscillationWave.entries.getOrNull(buf.readVarInt()) ?: invalidOscillation(),
+                )
             }
         }
     }
@@ -353,15 +363,44 @@ sealed class AnimInstruction {
     }
 
     /** 呼吸脉冲：1× ↔ [peakRatio]× 往复；[cycles] 负数无限。 */
+    @Deprecated("Use ParticleGroup.oscillate or AnimInstruction.Oscillate with BOTH and TRIANGLE",
+        level = DeprecationLevel.WARNING)
     data class Pulse(
         override val startMs: Int,
-        val peakRatio: Float,
-        val halfPeriodMs: Int,
-        val cycles: Int,
-    ) : AnimInstruction() {
+        override val peakRatio: Float,
+        override val halfPeriodMs: Int,
+        override val cycles: Int,
+    ) : AnimInstruction(), PeriodicScale {
+        override val channel get() = OscillationChannel.BOTH
+        override val wave get() = OscillationWave.TRIANGLE
         override val type get() = InstructionType.PULSE
         override fun writeBody(buf: FriendlyByteBuf) {
             buf.writeFloat(peakRatio); buf.writeVarInt(halfPeriodMs); buf.writeVarInt(cycles)
+        }
+    }
+
+    data class Oscillate(
+        override val startMs: Int,
+        override val peakRatio: Float,
+        override val halfPeriodMs: Int,
+        override val cycles: Int,
+        override val channel: OscillationChannel,
+        override val wave: OscillationWave,
+    ) : AnimInstruction(), PeriodicScale {
+        init {
+            requireLocalized(peakRatio.isFinite() && peakRatio >= 0f && halfPeriodMs > 0 &&
+                (cycles < 0 || 2L * halfPeriodMs * cycles <= Int.MAX_VALUE)) {
+                translation("error.program.oscillation")
+            }
+        }
+
+        override val type get() = InstructionType.OSCILLATE
+        override fun writeBody(buf: FriendlyByteBuf) {
+            buf.writeFloat(peakRatio)
+            buf.writeVarInt(halfPeriodMs)
+            buf.writeVarInt(cycles)
+            buf.writeVarInt(channel.ordinal)
+            buf.writeVarInt(wave.ordinal)
         }
     }
 
@@ -545,4 +584,29 @@ private fun readMorph(startMs: Int, buf: FriendlyByteBuf): AnimInstruction.Morph
         space = buf.readVarInt(),
     )
     return AnimInstruction.Morph(startMs, count, position, yaw, pitch, size, control1, control2, spec, slots)
+}
+
+private fun invalidOscillation(): Nothing =
+    throw LocalizedArgumentException(translation("error.program.oscillation_enum"))
+
+/** 旧 PULSE 和可选通道的 OSCILLATE 共用时钟、采样与重放规则。 */
+internal interface PeriodicScale {
+    val peakRatio: Float
+    val halfPeriodMs: Int
+    val cycles: Int
+    val channel: OscillationChannel
+    val wave: OscillationWave
+}
+
+internal fun PeriodicScale.ratioAt(elapsedMs: Long): Float {
+    val half = halfPeriodMs.coerceAtLeast(1)
+    if (cycles >= 0 && elapsedMs / (half * 2L) >= cycles) return 1f
+    val phase = (elapsedMs % (half * 2L)).toFloat() / half
+    val t = if (phase <= 1f) phase else 2f - phase
+    val k = when (wave) {
+        OscillationWave.TRIANGLE -> t
+        OscillationWave.SINE -> ((1.0 - kotlin.math.cos(kotlin.math.PI * t)) * 0.5).toFloat()
+        OscillationWave.SMOOTH -> t * t * (3f - 2f * t)
+    }
+    return 1f + (peakRatio - 1f) * k
 }

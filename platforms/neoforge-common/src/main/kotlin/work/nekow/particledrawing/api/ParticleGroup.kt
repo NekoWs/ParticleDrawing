@@ -38,7 +38,7 @@ import work.nekow.particledrawing.pointset.PointSet
  * 指令流一次下发，客户端本地求值；成员逐 tick 增删、每颗粒子各自受力或按位置回收的粒子流用 [ParticleBatch]。
  *
  * 轴心是程序级状态，由 [setPivot] / [followEntity] 绑定，绑定一次对其后的 [rotate] / [spin] / [scale] /
- * [pulse] 生效；旋转与缩放类指令只认当前轴心，调用顺序即语义。轴心同时是 arm 基准，客户端按
+ * [oscillate] 生效；旋转与缩放类指令只认当前轴心，调用顺序即语义。轴心同时是 arm 基准，客户端按
  * 「成员生成位置 − 轴心」反算相对偏移，[move] / [movePath] 不改它。
  *
  * delay 推进时间线游标（累积、不清零），程序下发之后录制的指令按「从现在起」读（见 [delay]）；
@@ -253,7 +253,7 @@ class ParticleGroup(
 
     /**
      * 设置变换轴心（固定坐标），同时作为 arm 基准（客户端按「成员生成位置 − 轴心」反算相对偏移）。
-     * 一直生效到下一次 [setPivot] / [followEntity]，其后的 [rotate] / [spin] / [scale] / [pulse] 都绕它算。
+     * 一直生效到下一次 [setPivot] / [followEntity]，其后的 [rotate] / [spin] / [scale] / [oscillate] 都绕它算。
      */
     fun setPivot(pivot: Vec3): ParticleGroup {
         this.pivot = pivot
@@ -269,7 +269,7 @@ class ParticleGroup(
     /**
      * 轴心切换为跟随实体：组随实体位置移动（+偏移），由客户端本地解析。
      *
-     * 绑定后对其后的 [rotate] / [spin] / [scale] / [pulse] 生效；绑定即改 arm 基准，
+     * 绑定后对其后的 [rotate] / [spin] / [scale] / [oscillate] 生效；绑定即改 arm 基准，
      * 铺成员与绑定的先后决定相对偏移的基准，先绑定再铺成员最直观。
      *
      * @param uuid 目标实体 UUID
@@ -409,7 +409,7 @@ class ParticleGroup(
      * 这段编排的账本走完时回调（服务端主线程，误差一两个 tick）。
      *
      * 账本 = 有限时长指令的终点 ∪ 变量缓动的终点（[setVariableInterpolated]）∪ 表达式自己的有限时长。
-     * `spin`、无限 `pulse`、无限时长的表达式、`setVariableLive` 立即赋值都没有终点，不参与；
+     * `spin`、无限 `oscillate`、无限时长的表达式、`setVariableLive` 立即赋值都没有终点，不参与；
      * 重定向替换同名旧终点，每 tick 重设新目标期间不会提前触发旧回调。
      * 账本上没有终点时不触发，只在控制台告警。
      */
@@ -740,7 +740,7 @@ class ParticleGroup(
     fun destroyAfter(time: Time): ParticleGroup = destroyAfter(time.requireWholeTicks(translation("field.destroy_delay").resolve()))
 
     /**
-     * 停止本组全部持续型动画（无限模式的 spin / pulse）。
+     * 停止本组全部持续型动画（无限模式的 spin / oscillate）。
      * 受 delay 游标控制：`.spin(...).delay(100).stopContinuous()` 表示转 100 tick 后停。
      */
     fun stopContinuous(): ParticleGroup {
@@ -1009,8 +1009,26 @@ class ParticleGroup(
     /**
      * 呼吸脉冲：1× ↔ [peakRatio]× 往复（同样作用于粒子到轴心的距离与视觉大小）；[cycles] 负数无限。
      */
-    fun pulse(peakRatio: Float, halfPeriodTicks: Int, cycles: Int = -1): ParticleGroup {
-        emit(AnimInstruction.Pulse(cursorNow(), peakRatio, halfPeriodTicks * 50, cycles))
+    @Deprecated(
+        "Use oscillate(peakRatio, halfPeriodTicks, cycles) for the same triangular wave on both channels",
+        ReplaceWith("oscillate(peakRatio, halfPeriodTicks, cycles)"), level = DeprecationLevel.WARNING,
+    )
+    fun pulse(peakRatio: Float, halfPeriodTicks: Int, cycles: Int = -1): ParticleGroup =
+        oscillate(peakRatio, halfPeriodTicks, cycles)
+
+    /** 在 1 与 [peakRatio] 间往返。负循环数表示无限循环；停止时冻结当前倍率。 */
+    @Suppress("DEPRECATION")
+    @JvmOverloads
+    fun oscillate(
+        peakRatio: Float, halfPeriodTicks: Int, cycles: Int = -1,
+        channel: OscillationChannel = OscillationChannel.BOTH, wave: OscillationWave = OscillationWave.TRIANGLE,
+    ): ParticleGroup {
+        if (channel == OscillationChannel.BOTH && wave == OscillationWave.TRIANGLE) {
+            emit(AnimInstruction.Pulse(cursorNow(), peakRatio, halfPeriodTicks * 50, cycles))
+        } else {
+            requireLocalized(halfPeriodTicks in 1..Int.MAX_VALUE / 50) { translation("error.program.oscillation") }
+            emit(AnimInstruction.Oscillate(cursorNow(), peakRatio, halfPeriodTicks * 50, cycles, channel, wave))
+        }
         return this
     }
 

@@ -10,7 +10,7 @@
 
 ### 轴心
 
-先用 `setPivot(...)` 设固定轴心，或用 `followEntity(...)` 跟随实体。之后的 `rotate`、`spin`、`scale` 和 `pulse` 都沿用这个轴心，直到下一次绑定。
+先用 `setPivot(...)` 设固定轴心，或用 `followEntity(...)` 跟随实体。之后的 `rotate`、`spin`、`scale` 和 `oscillate` 都沿用这个轴心，直到下一次绑定。
 
 ```kotlin
 group.setPivot(center)                                        // 轴心 = 固定坐标
@@ -115,7 +115,7 @@ group.onAnimationComplete { /* 账本走完时回调 */ }
 - `setVariableInterpolated` 是一笔「N tick 后到点」的账，最后一次有效缓动跑完即算完成；
 - 重定向替换同名旧终点，所以「每 tick 重设新目标」期间不会提前触发上一次的回调；
 - 表达式接管位置等几何变换，锚点和透明度指令仍执行。可用表达式的时长或变量缓动登记终点。
-- 没有终点的东西不参与：`spin`、无限 `pulse`、`setVariableLive`；
+- 没有终点的东西不参与：`spin`、无限 `oscillate`、`setVariableLive`；
 - 账本为空时 `onAnimationComplete` 与 `retire` 都不触发。
 
 缓动到点与上报之间留一刻给渲染插值。服务端只接受当前维度内已收到组程序的玩家在账本到点后的回报。
@@ -144,8 +144,19 @@ group.movePath(
 )
 
 // 呼吸脉冲：1 倍与目标倍率之间往复，cycles = -1 为无限
-group.pulse(peakRatio = 1.8f, halfPeriodTicks = 20, cycles = 3)
+group.oscillate(peakRatio = 1.8f, halfPeriodTicks = 20, cycles = 3)
 ```
+
+### 分开调整大小和间距
+
+`oscillate` 默认用三角波同时缩放片元和到轴心的距离，与旧 `pulse` 相同。每半周期从 1 变到峰值或从峰值回到 1。下面先让粒子本身缓慢变大变小，再让它们以不同频率向轴心靠拢。
+
+```kotlin
+group.oscillate(1.8f, 20, 3, OscillationChannel.SIZE, OscillationWave.SINE)
+     .oscillate(0.7f, 12, channel = OscillationChannel.DISTANCE)
+```
+
+每个通道由最后一条已开始的指令控制。有限循环结束后倍率回到 1，`stopContinuous()` 冻结当前倍率。波形可选 `TRIANGLE`、`SINE`、`SMOOTH`。命令中的 `pulse 1.8 20 cycles 3` 仍同时控制两个通道。
 
 ### 实体通道与公式
 
@@ -284,7 +295,7 @@ circle.fadeIn(20)
     .spin(Vec3(0, 1, 0), Math.PI / 60)
     .delay(60)
     .move(Vec3(0.0, 4.0, 0.0), 40, Ease.IN_OUT)
-    .pulse(1.3f, halfPeriodTicks = 12, cycles = 2)
+    .oscillate(1.3f, halfPeriodTicks = 12, cycles = 2)
     .delay(30)
     .stopContinuous()
     .fadeOut(25)

@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package work.nekow.particledrawing
 
 import net.minecraft.world.phys.Vec3
@@ -5,6 +7,9 @@ import work.nekow.particledrawing.animation.program.AnimInstruction as Ins
 import work.nekow.particledrawing.animation.program.InstructionTime
 import work.nekow.particledrawing.animation.program.PivotRef
 import work.nekow.particledrawing.animation.program.ProgramReplay
+import work.nekow.particledrawing.api.OscillationChannel
+import work.nekow.particledrawing.api.OscillationWave
+import work.nekow.particledrawing.animation.program.ratioAt
 import work.nekow.particledrawing.core.client.ClientAnimationProgramManager
 import work.nekow.particledrawing.core.easing.EasingType
 import java.util.UUID
@@ -38,6 +43,105 @@ class ProgramReplayTest {
     private fun replay(raw: List<Ins>, now: Long) = ProgramReplay().apply {
         append(raw + List(8) { Ins.FadeIn(0, 0, linear) }, now)
     }.snapshot(now)
+
+    @Test
+    fun `旧三角波保留浮点顺序，新波形在前后半周期镜像且有限周期恢复原值`() {
+        val half = 237
+        val rng = java.util.Random(8257)
+        for (cycles in listOf(-7, -1, 0, 1, 12)) {
+            val old = Ins.Pulse(0, 1.675f, half, cycles)
+            val combined = Ins.Oscillate(0, 1.675f, half, cycles, OscillationChannel.BOTH, OscillationWave.TRIANGLE)
+            repeat(2048) {
+                val at = if (it < 1024) it.toLong() else rng.nextLong().ushr(1)
+                val phase = (at % (half * 2L)).toFloat() / half
+                val tri = if (phase <= 1f) phase else 2f - phase
+                val expected = if (cycles >= 0 && at / (half * 2L) >= cycles) 1f else 1f + (1.675f - 1f) * tri
+                assertEquals(expected.toRawBits(), old.ratioAt(at).toRawBits())
+                assertEquals(expected.toRawBits(), combined.ratioAt(at).toRawBits())
+            }
+        }
+        for (w in OscillationWave.entries) {
+            val ins = Ins.Oscillate(0, 2f, 100, 2, OscillationChannel.SIZE, w)
+            assertEquals(1f, ins.ratioAt(0))
+            assertEquals(2f, ins.ratioAt(100))
+            assertEquals(1f, ins.ratioAt(200))
+            assertEquals(1f, ins.ratioAt(425))
+            assertEquals(ins.ratioAt(25), ins.ratioAt(175))
+            val quarter = when (w) {
+                OscillationWave.TRIANGLE -> 1.25f
+                OscillationWave.SINE -> 1.1464466f
+                OscillationWave.SMOOTH -> 1.15625f
+            }
+            assertEquals(quarter, ins.ratioAt(25), 1e-6f)
+        }
+    }
+
+    @Test
+    fun `单通道覆盖另一通道继续，停止或补挂不会复活旧周期`() {
+        val old = Ins.Pulse(0, 2f, 1000, -1)
+        val size = Ins.Oscillate(250, 3f, 100, 1, OscillationChannel.SIZE, OscillationWave.SINE)
+        val distance = Ins.Oscillate(900, 0.5f, 100, -1, OscillationChannel.DISTANCE, OscillationWave.SMOOTH)
+        val raw = listOf(old, size, distance, Ins.StopContinuous(950))
+        val live = Client().apply { add(raw) }
+        for (t in listOf(0L, 100, 249, 250, 350, 449, 450, 680, 899, 900, 929, 950, 1000, 2100)) {
+            live.at(t)
+            val late = Client().apply { add(replay(raw, t)); at(t) }
+            val jump = Client().apply { add(raw); at(t) }
+            for (c in listOf(live, late, jump)) {
+                assertEquals(if (t < 250) old.ratioAt(t) else size.ratioAt(t - 250), c.field("pulseMul"), "size at $t")
+                assertEquals(if (t < 900) old.ratioAt(t) else distance.ratioAt(minOf(950L, t) - 900),
+                    c.field("pulseDistance"), "distance at $t")
+                assertEquals(950L, c.field("instructionEndMs"), "停止指令也有时间点")
+                if (t >= 950) assertEquals(0, c.size)
+            }
+        }
+    }
+
+    @Test
+    fun `后写通道覆盖较早排队的预约，完成后不恢复预约`() {
+        val raw = listOf(
+            Ins.Pulse(1000, 3f, 100, -1),
+            Ins.Oscillate(0, 0.5f, 200, 1, OscillationChannel.DISTANCE, OscillationWave.TRIANGLE),
+        )
+        for (history in listOf(raw, replay(raw, 500), replay(raw, 1100))) {
+            val client = Client().apply { add(history); at(500); at(1100) }
+            assertEquals(3f, client.field("pulseMul"))
+            assertEquals(1f, client.field("pulseDistance"))
+            assertEquals(400L, client.field("instructionEndMs"))
+        }
+    }
+
+    @Test
+    fun `固定种子交错覆盖、停播与持续追加的实时通道和晚入一致`() {
+        val rng = java.util.Random(102387)
+        val replay = ProgramReplay()
+        val live = Client()
+        val raw = mutableListOf<Ins>()
+        repeat(240) { step ->
+            val now = step * 50
+            val start = now + rng.nextInt(4) * 50
+            val next = when (rng.nextInt(7)) {
+                0 -> Ins.Pulse(start, 1.5f, 200, -1)
+                1 -> Ins.StopContinuous(start)
+                else -> Ins.Oscillate(start, rng.nextFloat() * 2, 50 + rng.nextInt(20) * 25, rng.nextInt(4) - 1,
+                    OscillationChannel.entries[rng.nextInt(3)], OscillationWave.entries[rng.nextInt(3)])
+            }
+            raw += next
+            val add = listOf(next)
+            replay.append(add, now.toLong())
+            live.add(add)
+            for (t in listOf(now.toLong(), now + 29L)) {
+                live.at(t)
+                val late = Client().apply { add(replay.snapshot(t)); at(t) }
+                val direct = Client().apply { add(raw); at(t) }
+                for (name in listOf("pulseMul", "pulseDistance", "instructionEndMs")) {
+                    assertEquals(direct.field(name), live.field(name), "live $name at $t")
+                    assertEquals(direct.field(name), late.field(name), "late $name at $t")
+                }
+            }
+        }
+        assertTrue(replay.snapshot(13000).size < 16)
+    }
 
     @Test
     fun `十万次持续追加不会保留已完成动作或重复旋转`() {

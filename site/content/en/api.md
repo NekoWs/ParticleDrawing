@@ -64,6 +64,17 @@ public final class RingEffect {
 }
 ```
 
+## Change particle size without moving the ring
+
+Pass the group returned by `Draw.circle`. Use `DISTANCE` to change the radius instead. The three-argument `oscillate` call keeps the triangular wave and both channels of the old `pulse` call.
+
+```kotlin
+import work.nekow.particledrawing.api.*
+
+fun breathe(group: ParticleGroup) =
+    group.oscillate(1.8f, 20, 3, OscillationChannel.SIZE, OscillationWave.SINE)
+```
+
 ## Draw a ring locally
 
 Pass the current level from a callback on the client thread. `ClientParticles.of(level)` exposes the same `ParticleManager` API for `Draw`, particle groups, emitters and point sources. Effects appear only on the local client, even on servers without ParticleDrawing. Get a new manager after changing levels.
