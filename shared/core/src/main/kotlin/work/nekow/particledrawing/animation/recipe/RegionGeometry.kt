@@ -114,6 +114,7 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
         return !(delta - maxOf(0.0, span) > edge || delta - minOf(0.0, span) < -edge)
     }
 
+    val empty get() = cylinder && length == 0.0
     val unscaledSegment get() = segment && identity
 
     /** 公用的有限轴投影。仅在精确命中后才读粒子或拆分网格成员。 */
@@ -149,8 +150,14 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
             if (!(p.distance < 1.0)) return false
         } else {
             val distance2 = dx * dx + dy * dy + dz * dz
-            if (!(distance2 < square)) return false
-            p.distance = sqrt(distance2)
+            if (distance2 < java.lang.Double.MIN_NORMAL && (square == 0.0 || dx != 0.0 || dy != 0.0 || dz != 0.0)) {
+                // 极小半径或接近中心的偏移可能在平方时下溢。
+                p.distance = hypot(hypot(dx, dy), dz)
+                if (!(p.distance < edge)) return false
+            } else {
+                if (!(distance2 < square)) return false
+                p.distance = sqrt(distance2)
+            }
         }
         writeOffsets(dx, dy, dz, p)
         return true
@@ -186,7 +193,15 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
             else if (abs(b) == p.distance) { a = 0.0; c = 0.0 }
             else { a = 0.0; b = 0.0 }
         }
-        a /= scale.x; b /= scale.y; c /= scale.z
+        if (box) {
+            // 盒面法线与当地坐标轴平行，方向不随面宽变化。
+            a = sign(a); b = sign(b); c = sign(c)
+        } else {
+            if (p.distance > 0.0 && p.distance < sqrt(java.lang.Double.MIN_NORMAL) * maxOf(scale.x,scale.y,scale.z)) {
+                a /= p.distance; b /= p.distance; c /= p.distance
+            }
+            a /= scale.x; b /= scale.y; c /= scale.z
+        }
         val n = 1.0 / sqrt(a * a + b * b + c * c)
         p.nx = axes.worldX(a, b, c) * n
         p.ny = axes.worldY(a, b, c) * n

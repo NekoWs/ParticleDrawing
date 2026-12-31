@@ -145,11 +145,11 @@ class RecipeRuntime(
 
     @Suppress("DEPRECATION")
     internal fun applyImpulse(impulse: RecipeSegmentImpulse) {
-        if (impulse.empty) return
-        applyRegion(RegionVelocity(impulse.asKick()), false, null)
+        applyRegion(impulse.asKick().velocity(), false, null)
     }
 
     internal fun applyRegion(velocity: RegionVelocity, worldSpace: Boolean, selected: LongArray?): Int {
+        if (velocity.geometry.empty || selected?.isEmpty() == true) return 0
         val grid = gridMotion
         if (grid == null) return velocity.apply(particles, if (worldSpace) this else null, selected)
         val hits = grid.apply(velocity, worldSpace, selected)

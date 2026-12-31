@@ -23,16 +23,18 @@ data class RecipeSegmentImpulse(
         }
     }
 
-    fun asKick() = RegionKick(
+    @Transient @Volatile private var cached: RegionKick? = null
+
+    fun asKick(): RegionKick = cached ?: RegionKick(
         ParticleRegion.Cylinder(start, end, outer),
         RegionVector.axis(speed, jitter) + RegionVector.perpendicularOffset(radial),
         RegionWeight.smooth(inner),
-    )
+    ).also { cached = it }
 
-    internal val empty get() = start.subtract(end).length() == 0.0
+    internal val empty get() = asKick().velocity().geometry.empty
 
     internal fun apply(particles: List<RecipeRuntime.Particle>) {
-        RegionVelocity(asKick()).apply(particles)
+        asKick().velocity().apply(particles)
     }
 }
 

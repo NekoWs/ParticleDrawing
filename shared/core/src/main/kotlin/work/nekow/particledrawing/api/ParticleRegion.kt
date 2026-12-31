@@ -2,6 +2,7 @@ package work.nekow.particledrawing.api
 
 import work.nekow.particledrawing.animation.recipe.RegionGeometry
 import work.nekow.particledrawing.animation.recipe.RegionProbe
+import work.nekow.particledrawing.animation.recipe.RegionVelocity
 import work.nekow.particledrawing.i18n.requireLocalized
 import work.nekow.particledrawing.i18n.translation
 import work.nekow.particledrawing.math.Vec3
@@ -180,4 +181,8 @@ data class RegionKick @JvmOverloads constructor(
         regionRange(weight.inner < region.edge)
         vector.validate(region, history = false)
     }
+
+    // 多次使用同一声明时复用几何和向量项。随机状态与采样临时量仍由调用方独占。
+    @Transient @Volatile private var prepared: RegionVelocity? = null
+    internal fun velocity(): RegionVelocity = prepared ?: RegionVelocity(this).also { prepared = it }
 }

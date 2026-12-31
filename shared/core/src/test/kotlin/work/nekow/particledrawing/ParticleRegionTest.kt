@@ -26,6 +26,35 @@ class ParticleRegionTest {
         assertEquals(listOf(0,1,2,3), points.indicesIn(ParticleRegion.ellipsoid(o,Vec3(2.0,0.5,1.0))))
     }
 
+    @Suppress("DEPRECATION")
+    @Test fun reusableKicksCompileOnceAndEmptySegmentsNeverReadMembers() {
+        val legacy = RecipeSegmentImpulse(o, o, 2.0, 0.1, 0.2, 0.05, 0.1)
+        val kick = legacy.asKick()
+        assertSame(kick, legacy.asKick())
+        assertSame(kick.velocity(), kick.velocity())
+        val never = object : AbstractList<RecipeRuntime.Particle>() {
+            override val size get() = error("unexpected traversal")
+            override fun get(index: Int) = error("unexpected access")
+        }
+        legacy.apply(never)
+        val next = legacy.copy(end = end).asKick()
+        assertNotSame(kick.velocity(), next.velocity())
+        assertFalse(next.velocity().geometry.empty)
+        assertEquals(0, next.velocity().apply(never, selected = LongArray(0)))
+        assertEquals(next, next.copy())
+        assertNotSame(next.velocity(), next.copy().velocity())
+    }
+
+    @Test fun normalsRemainFiniteNearTheCenterWhenSquaringWouldUnderflow() {
+        val box = ParticleRegion.box(Vec3(-1.0, -2.0, -3.0), Vec3(1.0, 2.0, 3.0))
+        val tiny = ParticleRegion.sphere(o, 1e-180)
+        val inner = Vec3(1e-200, 0.0, 0.0)
+        assertEquals(end, assertNotNull(box.sample(inner)).normal)
+        assertEquals(end, assertNotNull(tiny.sample(inner)).normal)
+        assertNotNull(tiny.sample(o))
+        assertNull(tiny.sample(Vec3(1e-180, 0.0, 0.0)))
+    }
+
     @Test fun scaledNormalIsInverseTransposeAndVelocityIsNotScaled() {
         val shape = ParticleRegion.sphere(o,1.0)
         val pose = RegionPose(Vec3(7.0,2.0,3.0),Vec3(2.0,1.0,1.0),roll=90.0)

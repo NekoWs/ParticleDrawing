@@ -5,12 +5,14 @@ import work.nekow.particledrawing.api.RegionKick
 import work.nekow.particledrawing.api.RegionVector
 
 /** 描述和几何供多个来源复用。世界速度只受正交基影响，不带锚点的平移量。 */
-internal class RegionVelocity(val kick: RegionKick) {
+internal class RegionVelocity(kick: RegionKick) {
+    private val vector = kick.vector
+    private val weight = kick.weight
     val geometry = RegionGeometry(kick.region, kick.pose)
 
     // 只需轴向和离轴分量时，将向量项提前解析，避免每次命中再读列表、求法线或转换坐标。
-    private val axial = kick.vector.terms.takeIf {
-        geometry.unscaledSegment && kick.weight.jitter == 0.0 && it.size == 2 &&
+    private val axial = vector.terms.takeIf {
+        geometry.unscaledSegment && weight.jitter == 0.0 && it.size == 2 &&
             it[0].kind == RegionVector.Kind.AXIS && it[1].kind == RegionVector.Kind.OFFSET &&
             it[1].jitter == 0.0
     }?.let { Axial(it[0], it[1].amount) }
@@ -20,6 +22,7 @@ internal class RegionVelocity(val kick: RegionKick) {
     fun apply(
         particles: List<RecipeRuntime.Particle>, world: RecipeRuntime? = null, selected: LongArray? = null,
     ): Int {
+        if (geometry.empty || selected?.isEmpty() == true) return 0
         val probe = RegionProbe()
         var hits = 0
         for (i in particles.indices) {
@@ -40,9 +43,9 @@ internal class RegionVelocity(val kick: RegionKick) {
         if (pair != null && frame == null && selected == null) {
             val center = geometry.center
             return geometry.segmentAt(x - center.x, y - center.y, z - center.z) { qx, qy, qz, distance ->
-                val weight = kick.weight.at(distance, geometry.edge)
-                val along = pair.axis.vary(pair.axis.amount, index, probe.random) * weight
-                val out = pair.factor * weight
+                val gain = weight.at(distance, geometry.edge)
+                val along = pair.axis.vary(pair.axis.amount, index, probe.random) * gain
+                val out = pair.factor * gain
                 val dir = geometry.direction
                 probe.dx = dir.x * along + qx * out
                 probe.dy = dir.y * along + qy * out
@@ -52,7 +55,7 @@ internal class RegionVelocity(val kick: RegionKick) {
         if (!geometry.sample(frame?.worldX(x, y, z) ?: x, frame?.worldY(x, y, z) ?: y,
                 frame?.worldZ(x, y, z) ?: z, probe)) return false
         if (selected != null && selected.binarySearch(index) < 0) return false
-        geometry.evaluate(kick.vector, probe, index, geometry.weight(kick.weight, probe, index))
+        geometry.evaluate(vector, probe, index, geometry.weight(weight, probe, index))
         return true
     }
 

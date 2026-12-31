@@ -4,7 +4,7 @@ import work.nekow.particledrawing.api.*
 
 /** 所有来源共享编译后的几何。首刻前的作用只在第一次尝试成功时执行。 */
 internal class RegionPulse(private val space: RegionSpace, val predicate: String?, kick: RegionKick) {
-    private val velocity = RegionVelocity(kick)
+    private val velocity = kick.velocity()
 
     fun apply(runtime: RecipeRuntime, selected: LongArray? = predicate?.let(runtime::regionIndices)): Int =
         runtime.applyRegion(velocity, space == RegionSpace.WORLD, selected)
