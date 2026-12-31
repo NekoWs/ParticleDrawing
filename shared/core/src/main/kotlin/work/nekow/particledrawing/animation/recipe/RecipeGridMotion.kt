@@ -38,7 +38,10 @@ internal class RecipeGridMotion private constructor(
     private val y = DoubleArray(if (yColumn) columns.size else rows.size)
     private val z = DoubleArray(if (zColumn) columns.size else rows.size)
     private val independent = BitSet()
+    private val independentByBlock = IntArray((particles.size - 1) / BLOCK + 1)
     private val appearanceEdits = BitSet()
+    // 仅在实例批已经接收完整静止端点时有效。跨过一次发布也不能丢失中间的坐标变化。
+    private var published: RecipeMotionWorkers.Output? = null
     private val rowCounts = if (divisorAxes and ROW != 0) IntArray(rows.size) else null
     private val columnCounts = if (divisorAxes and COLUMN != 0) IntArray(width) else null
     private val motionDivisor = divisorAxes and MOTION != 0
@@ -59,9 +62,38 @@ internal class RecipeGridMotion private constructor(
     }
 
     private fun updateCoordinates() {
-        for (i in x.indices) x[i] = (if (xColumn) columns else rows)[i].x
-        for (i in y.indices) y[i] = (if (yColumn) columns else rows)[i].y
-        for (i in z.indices) z[i] = (if (zColumn) columns else rows)[i].z
+        updateAxis(x, if (xColumn) columns else rows, Reg.X)
+        updateAxis(y, if (yColumn) columns else rows, Reg.Y)
+        updateAxis(z, if (zColumn) columns else rows, Reg.Z)
+    }
+
+    private fun updateAxis(axis: DoubleArray, source: Array<RecipeRuntime.Particle>, slot: Int) {
+        for (i in axis.indices) {
+            val v = source[i].regs[slot]
+            if (published != null && axis[i].toRawBits() != v.toRawBits()) published = null
+            axis[i] = v
+        }
+    }
+
+    fun canReuseEndpoints(output: RecipeMotionWorkers.Output?) =
+        published != null && published === output && independentCount == 0 && appearanceEdits.isEmpty
+
+    /** 每个槽位都要写端点，独立成员还要积分。按块估算前缀工作量，仍让每条线程处理连续的出生序号。 */
+    fun boundary(lane: Int, lanes: Int): Int {
+        val size = particles.size
+        if (lane == lanes) return size
+        if (independentCount == 0 || independentCount == size) return (size.toLong() * lane / lanes).toInt()
+        val target = (size + independentCount.toLong() * EXTRA_WORK) * lane / lanes
+        var cumulative = 0L
+        for (i in independentByBlock.indices) {
+            val length = minOf(BLOCK, size - i * BLOCK)
+            val cost = length + independentByBlock[i] * EXTRA_WORK
+            if (cumulative + cost >= target) {
+                return i * BLOCK + ((target - cumulative) * length / cost).toInt()
+            }
+            cumulative += cost
+        }
+        return size
     }
 
     inline fun forIndependent(begin: Int, end: Int, step: (RecipeRuntime.Particle) -> Unit) {
@@ -77,17 +109,18 @@ internal class RecipeGridMotion private constructor(
     }
 
     inline fun positions(begin: Int, end: Int, write: (Int, Double, Double, Double, RecipeRuntime.Particle?) -> Unit) {
+        var edit = appearanceEdits.nextSetBit(begin)
         if (independentCount == particles.size) {
             for (i in begin until end) {
                 val p = particles[i]
-                write(i, p.x, p.y, p.z, p)
+                write(i, p.x, p.y, p.z, if (i == edit) p else null)
+                if (i == edit) edit = appearanceEdits.nextSetBit(i + 1)
             }
             return
         }
         var row = begin / width
         var col = begin % width
         var next = independent.nextSetBit(begin)
-        var edit = appearanceEdits.nextSetBit(begin)
         for (i in begin until end) {
             // 编辑后又被冲击的成员同时在两个集合中，只发布一次。
             val edited = if (i == edit) {
@@ -96,7 +129,7 @@ internal class RecipeGridMotion private constructor(
             } else null
             if (i == next) {
                 val p = particles[i]
-                write(i, p.x, p.y, p.z, p)
+                write(i, p.x, p.y, p.z, edited)
                 next = independent.nextSetBit(i + 1)
             } else {
                 write(i, x[if (xColumn) col else row], y[if (yColumn) col else row], z[if (zColumn) col else row], edited)
@@ -171,14 +204,18 @@ internal class RecipeGridMotion private constructor(
     private var maxRadius = -1.0
     private fun radius(scale: Double) = scale.toFloat() * VisualMath.EDITOR_TO_MC_SCALE * kotlin.math.sqrt(2.0)
 
-    fun appearanceChanged(p: RecipeRuntime.Particle) {
-        if (independent[p.index.toInt()]) return
+    fun edited(p: RecipeRuntime.Particle) {
+        // 脱离只改变运动，外观仍由显式编辑写入。混合编辑、透明移交也要等整批发布后再清位。
         appearanceEdits.set(p.index.toInt())
+        if (independent[p.index.toInt()]) return
         // 下一刻可能在发布外观前先做区域避让，放大后立即扩展裁剪范围。
         if (maxRadius >= 0.0) maxRadius = maxOf(maxRadius, radius(p.regs[Reg.SC]))
     }
 
-    fun appearancePublished() = appearanceEdits.clear()
+    fun framePublished(settled: RecipeMotionWorkers.Output?) {
+        appearanceEdits.clear()
+        published = if (independentCount == 0) settled else null
+    }
 
     fun saveStart() {
         val old = start
@@ -301,6 +338,7 @@ internal class RecipeGridMotion private constructor(
             if (col == 0) rows[row] = shared
         }
         independent.set(i)
+        independentByBlock[i / BLOCK]++
         independentCount++
         // 除数对应的行、列或整墙失去最后一个共享成员时，旧轨迹可能独自触发除零。
         if (rowCounts != null && ++rowCounts[row] == width ||
@@ -331,6 +369,7 @@ internal class RecipeGridMotion private constructor(
                 // 独立期间可能放大过，后续区域避让仍须覆盖该成员的可见范围。
                 if (maxRadius >= 0.0) maxRadius = maxOf(maxRadius, radius(p.regs[Reg.SC]))
                 independent.clear(i)
+                independentByBlock[i / BLOCK]--
                 independentCount--
                 if (rowCounts != null) rowCounts[row]--
                 if (columnCounts != null) columnCounts[col]--
@@ -373,6 +412,9 @@ internal class RecipeGridMotion private constructor(
     }
 
     companion object {
+        // 固定大小的块仅用于估算分界。每个独立成员在写端点外，还要读取寄存器、执行公式和积分。
+        private const val BLOCK = 256
+        private const val EXTRA_WORK = 6
         private const val COLUMN = 1
         private const val ROW = 2
         private const val BOTH = COLUMN or ROW

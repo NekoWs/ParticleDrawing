@@ -222,6 +222,13 @@ internal class RecipeInstances private constructor(
 
     fun advance(runtime: RecipeRuntime, tick: Boolean = true, sequence: Long = runtime.ticks): Boolean {
         if (runtime.particleCount != size) return false
+        // 推进与发布之间仍可能有编辑、冲击或成员移交，提交时再次确认。
+        if (tick && supportsGridMotion && runtime.regions == null && runtime.gridMotion?.canReuseEndpoints(this) == true) {
+            slices[0].tick = Long.MIN_VALUE
+            transferLanes = 0
+            dirty = false
+            return true
+        }
         return readFrame(runtime, birth = false, tick = tick, sequence = sequence)
     }
 
@@ -400,7 +407,9 @@ internal class RecipeInstances private constructor(
         }
         // 仅在本刻所有独立成员的外观已提交、没有待移交成员时，才可省略后续的逐颗读取。
         if (supportsGridMotion) runtime.gridMotion?.let { grid ->
-            grid.appearancePublished()
+            // 插值仍需在下一个引擎刻收尾，不能把尚未合拢的端点当作静止帧。
+            val settled = positionTick == Long.MIN_VALUE && appearanceTick == Long.MIN_VALUE
+            grid.framePublished(if (settled) this else null)
             if (parallel) grid.rejoinSettled()
         }
         return true

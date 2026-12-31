@@ -331,7 +331,9 @@ class RecipeRuntime(
             if (input != null) grid.applyFields(input, this, checkNotNull(fast))
         }
         val hasDead = when {
-            parallel != null && live.size >= RecipeMotionWorkers.MIN_SIZE -> parallel.run(live.size)
+            // 代表照常推进。只有同一个输出已持有完整静止端点，且本刻没有区域修正时才免去展开。
+            grid != null && regions == null && grid.canReuseEndpoints(motionOutput) -> false
+            parallel != null && live.size >= RecipeMotionWorkers.MIN_SIZE -> parallel.run(live.size, grid)
             fast != null -> advanceFast(fast)
             else -> advanceSlow()
         }
@@ -676,7 +678,8 @@ class RecipeRuntime(
         if (r[fast.base] != 0.0) p.alive = false
         else {
             integrate(region, p, x, y, z, fast.writesX, fast.writesY, fast.writesZ)
-            validateParticle(p)
+            // 网格绑定已拒绝逐刻写外观，出生和每次外部编辑都单独校验。脱离者仍用同一配方。
+            if (gridMotion == null) validateParticle(p)
         }
     }
 
@@ -1025,7 +1028,7 @@ class RecipeRuntime(
                     storeOutputs(p.regs, outputs)
                     if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
                     validateParticle(p)
-                    if (appearanceOnly && outputs.isNotEmpty()) gridMotion?.appearanceChanged(p)
+                    if (outputs.isNotEmpty()) gridMotion?.edited(p)
                 }
             }
             if (gridMotion?.needsExpansion == true) requireIndividualMotion()

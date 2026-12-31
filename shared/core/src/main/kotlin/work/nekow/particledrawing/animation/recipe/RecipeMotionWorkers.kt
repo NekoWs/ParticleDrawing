@@ -54,13 +54,15 @@ internal class RecipeMotionWorkers(
     private val ranges = Array(count) { Range(it) }
     private lateinit var completed: CountDownLatch
 
-    fun run(size: Int): Boolean {
+    fun run(size: Int, grid: RecipeGridMotion? = null): Boolean {
         completed = CountDownLatch(count - 1)
+        var from = 0
         for (i in ranges.indices) {
             val task = ranges[i]
             task.failure = null
-            task.from = size * i / count
-            task.until = size * (i + 1) / count
+            task.from = from
+            task.until = grid?.boundary(i + 1, count) ?: (size * (i + 1) / count)
+            from = task.until
             if (i == 0) continue
             try {
                 executor.execute(task)

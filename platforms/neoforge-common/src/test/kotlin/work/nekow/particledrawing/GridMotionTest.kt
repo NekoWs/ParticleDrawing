@@ -89,6 +89,59 @@ class GridMotionTest {
         }
     }
 
+    @Test fun idleGridReusesOnlySettledFramesAndRetainsSignedZeroChanges() {
+        if (RecipeMotionWorkers.lanes == 1) return
+        val recipe = spec.copy(motion = mapOf("pos.z" to "east"))
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        val grid = assertNotNull(run.runtime.gridMotion)
+        fun step() {
+            run.step()
+            old.step()
+            run.compare(old)
+        }
+        fun change(z: Double) {
+            for (r in listOf(run, old)) assertTrue(r.runtime.rebindVariables(mapOf("east" to z)))
+        }
+        repeat(3) { step() }
+        assertTrue(grid.canReuseEndpoints(run.batch))
+        assertFalse(grid.canReuseEndpoints(old.batch))
+        change(-0.0)
+        run.runtime.tick()
+        old.runtime.tick()
+        assertFalse(grid.canReuseEndpoints(run.batch))
+        assertEquals((-0.0).toRawBits(), grid.current(150).z.toRawBits())
+        run.sync()
+        old.sync()
+        run.compare(old)
+        change(2.0)
+        step()
+        assertTrue(run.batch.dirty)
+        assertFalse(grid.canReuseEndpoints(run.batch))
+        step()
+        assertContentEquals(run.batch.from, run.batch.to)
+        assertTrue(grid.canReuseEndpoints(run.batch))
+        step()
+        assertFalse(run.batch.dirty)
+        // 两次推进只发布一次。第二次坐标与第一次相同，也不能沿用变更前的帧。
+        change(3.0)
+        run.runtime.tick()
+        old.runtime.tick()
+        step()
+        assertTrue(run.batch.dirty)
+        step()
+        change(1e100)
+        repeat(2) {
+            for (r in listOf(run, old)) {
+                r.runtime.tick()
+                assertFalse(r.batch.advance(r.runtime))
+            }
+        }
+        change(0.0)
+        step()
+        run.compareParticles(old)
+    }
+
     @Test fun invalidEditsLeaveTheWholeSelectionAndItsMotionUntouched() {
         val recipe = spec.copy(motion = emptyMap())
         val run = Run(recipe)
@@ -113,6 +166,77 @@ class GridMotionTest {
         run.checkIndependent(0)
         run.compare(old)
         assertEquals(0.28f, run.batch.appearance[3])
+        run.compareParticles(old)
+    }
+
+    @Test fun editsAndImpulsesAfterAnIdleTickCannotReuseOldOutput() {
+        val recipe = spec.copy(motion = emptyMap())
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        for (r in listOf(run, old)) {
+            repeat(3) { r.step() }
+            r.runtime.tick()
+            assertEquals(2, r.runtime.edit("i == 0 || i == 150", mapOf("scale" to "2"), false))
+            r.sync()
+            assertTrue(r.batch.dirty)
+        }
+        run.compare(old)
+        for (r in listOf(run, old)) {
+            repeat(2) { r.step() }
+            r.runtime.tick()
+            r.runtime.applyImpulse(RecipeSegmentImpulse(Vec3.ZERO, Vec3(8.0, 0.0, 0.0), 1.0, 0.1, 0.5, 0.1, 0.02))
+            assertEquals(1, r.runtime.edit("i == 0", mapOf("color.g" to "0.125", "velocity.y" to "0.25"), false))
+            r.sync()
+            assertEquals(0.125f, r.batch.appearance[1])
+        }
+        run.compare(old)
+        for (r in listOf(run, old)) {
+            r.step()
+            assertEquals(1, r.runtime.edit("i == 0", mapOf("color.a" to "0.3"), false))
+            repeat(2) {
+                r.step()
+                assertEquals(1, r.batch.transferCount)
+            }
+        }
+        run.compare(old)
+        run.compareParticles(old)
+    }
+
+    @Test fun concentratedMotionKeepsAllSlicesContiguousAndRebalancesAfterRejoining() {
+        if (RecipeMotionWorkers.lanes == 1) return
+        val recipe = spec.copy(motion = emptyMap())
+        val run = Run(recipe)
+        val old = Run(recipe, expose = true)
+        val grid = assertNotNull(run.runtime.gridMotion)
+        for (r in listOf(run, old)) {
+            r.step()
+            assertEquals(4096, r.runtime.edit("i >= 8192 && i < 12288", mapOf("velocity.z" to "0.125"), false))
+        }
+        for (lanes in 2..4) {
+            val cuts = (1..lanes).map { grid.boundary(it, lanes) }
+            assertEquals(seeds.size, cuts.last())
+            assertTrue(cuts.first() > seeds.size / lanes)
+            assertTrue(cuts.zipWithNext().all { (a, b) -> a < b })
+        }
+        val edge = grid.boundary(1, RecipeMotionWorkers.lanes)
+        for (r in listOf(run, old)) {
+            assertEquals(2, r.runtime.edit("i >= ${edge - 1} && i <= $edge", mapOf("scale" to "1.5"), false))
+            r.step()
+        }
+        run.compare(old)
+        for (r in listOf(run, old)) {
+            assertEquals(4096, r.runtime.edit("i >= 8192 && i < 12288", mapOf("velocity.z" to "0", "pos.z" to "0"), false))
+            repeat(34) { r.step() }
+        }
+        run.checkIndependent(0)
+        run.compare(old)
+        for (r in listOf(run, old)) {
+            assertEquals(1, r.runtime.edit("i == n - 1", mapOf("velocity.z" to "0.25"), false))
+            r.step()
+        }
+        run.checkIndependent(1)
+        assertEquals((seeds.size + 6) / 4, grid.boundary(1, 4))
+        run.compare(old)
         run.compareParticles(old)
     }
 
