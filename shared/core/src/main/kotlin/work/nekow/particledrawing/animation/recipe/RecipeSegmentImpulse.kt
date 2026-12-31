@@ -24,6 +24,8 @@ data class RecipeSegmentImpulse(
         RegionWeight.smooth(inner),
     )
 
+    internal val empty get() = start.subtract(end).length() == 0.0
+
     internal fun apply(particles: List<RecipeRuntime.Particle>) {
         RegionVelocity(asKick()).apply(particles)
     }

@@ -4,6 +4,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.world.entity.Entity
 import net.minecraft.world.level.LightLayer
 import net.minecraft.world.level.BlockGetter
 import net.minecraft.world.level.material.Fluid
@@ -36,6 +37,29 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
     protected open fun checkSweep(from: Vec3, to: Vec3) = Unit
     protected open fun countQuery() = Unit
 
+    private class Batch(val level: Level) {
+        var entities: EntitySearchBatch<Entity>? = null
+        val solids = SolidSweepBatch { pos ->
+            if (!level.chunkSource.hasChunk(pos.x shr 4, pos.z shr 4)) return@SolidSweepBatch null
+            val state = level.getBlockState(pos)
+            if (state.block.hasDynamicShape()) null else state.getCollisionShape(level, pos)
+        }
+    }
+
+    private var activeBatch: Batch? = null
+
+    /** 仅在客户端主线程推进一条配方时使用，不跨世界、配方或游戏刻保留。 */
+    internal fun withWorldQueries(advance: () -> Unit) {
+        val level = level() ?: return advance()
+        val previous = activeBatch
+        activeBatch = Batch(level)
+        try {
+            advance()
+        } finally {
+            activeBatch = previous
+        }
+    }
+
     override fun cast(mode: RecipeCollision, from: Vec3, to: Vec3): SurfaceHit? =
         cast(ParticleSweep(mode), from, to)
 
@@ -53,8 +77,14 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
                     else -> level.getFluidState(pos).getShape(level, pos)
                 }
             }
-            val result = if (sweep.halfSize > 0.0) traceExpanded(from, to, sweep.halfSize, shapeAt)
-            else traceShape(from, to, shapeAt)?.let { it.blockPos to surface(it, null) }
+            val batch = activeBatch
+            val result = when {
+                sweep.halfSize == 0.0 -> traceShape(from, to, shapeAt)?.let { it.blockPos to surface(it, null) }
+                solid && batch != null && batch.level === level -> batch.solids.trace(from, to, sweep.halfSize) {
+                    traceExpanded(from, to, sweep.halfSize, shapeAt)
+                }
+                else -> traceExpanded(from, to, sweep.halfSize, shapeAt)
+            }
             val (pos, rawHit) = result ?: return null
             val hit = if (solid) rawHit else rawHit.copy(kind = RecipeCollision.LIQUID,
                 position = liquidContact(rawHit.position, rawHit.normal, pos))
@@ -180,7 +210,7 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
         val solid = if (SOLID in fields) level.getBlockState(pos).getCollisionShape(level, pos).toAabbs().any { box ->
             box.contains(point.x - pos.x, point.y - pos.y, point.z - pos.z)
         } else false
-        val nearest = if (NEAREST_ENTITY in fields && query.radius > 0.0) nearestEntity(level, point, query) else null
+        val nearest = if (NEAREST_ENTITY in fields && query.radius > 0.0) nearestEntity(level, point, pos, query) else null
         return ParticleWorldSample(
             loaded = true,
             blockLight = if (BLOCK_LIGHT in fields) level.getBrightness(LightLayer.BLOCK, pos) else 0,
@@ -194,26 +224,25 @@ internal abstract class MinecraftParticleWorld : ParticleWorld {
         )
     }
 
-    private fun nearestEntity(level: Level, point: net.minecraft.world.phys.Vec3, query: ParticleEntityQuery): Vec3? {
+    private fun nearestEntity(level: Level, point: net.minecraft.world.phys.Vec3, cell: BlockPos, query: ParticleEntityQuery): Vec3? {
         val diameter = query.radius * 2.0
         val box = AABB.ofSize(point, diameter, diameter, diameter)
         val type = query.type
-        var nearest: net.minecraft.world.phys.Vec3? = null
-        var closest = query.radius * query.radius
-        var id = Int.MAX_VALUE
-        for (entity in level.getEntities(null, box) { it.isAlive && !it.isSpectator }) {
-            if (type != null) {
+        fun find(bounds: AABB) = level.getEntities(null, bounds) { entity ->
+            if (!entity.isAlive || entity.isSpectator) false
+            else if (type == null) true
+            else {
                 val key = BuiltInRegistries.ENTITY_TYPE.getKey(entity.type)
-                if (type.namespace != key.namespace || type.path != key.path) continue
+                type.namespace == key.namespace && type.path == key.path
             }
-            val location = entity.position()
-            val distance = location.distanceToSqr(point)
-            if (distance > closest || (distance == closest && entity.id >= id)) continue
-            nearest = location
-            closest = distance
-            id = entity.id
         }
-        return nearest?.subtract(point)?.toCore()
+        val batch = activeBatch
+        val candidates = if (batch != null && batch.level === level && query.radius >= 1.0) {
+            val search = batch.entities?.takeIf { it.query == query }
+                ?: EntitySearchBatch(query, ::find).also { batch.entities = it }
+            search.candidates(cell, box)
+        } else find(box)
+        return nearestEntityOffset(point, query.radius, box, candidates, { it.boundingBox }, { it.position() }, { it.id })?.toCore()
     }
 
     internal fun trace(from: Vec3, to: Vec3, shapeAt: (BlockPos) -> VoxelShape): SurfaceHit? =

@@ -101,6 +101,19 @@ internal class RegionGeometry(val shape: ParticleRegion, val pose: RegionPose) {
         )
     }
 
+    // 局部平头柱的初筛必须保持轴向投影的减法次序，直接和 start ± radius 比较会丢掉极端边界。
+    fun mayHitX(x: Double) = if (cylinder && identity) mayHit(x - center.x, axis.x)
+        else x >= bounds.min.x && x <= bounds.max.x
+    fun mayHitY(y: Double) = if (cylinder && identity) mayHit(y - center.y, axis.y)
+        else y >= bounds.min.y && y <= bounds.max.y
+    fun mayHitZ(z: Double) = if (cylinder && identity) mayHit(z - center.z, axis.z)
+        else z >= bounds.min.z && z <= bounds.max.z
+
+    private fun mayHit(delta: Double, direction: Double): Boolean {
+        val span = direction * length
+        return !(delta - maxOf(0.0, span) > edge || delta - minOf(0.0, span) < -edge)
+    }
+
     fun sample(x: Double, y: Double, z: Double, p: RegionProbe): Boolean {
         val a = x - center.x
         val b = y - center.y

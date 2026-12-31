@@ -50,7 +50,7 @@ internal class RegionStore(
             }
             if (check != null) {
                 if (field != null && replacing == null && owner != RegionOwner.SERVER) {
-                    count += runtime(id)?.particles?.size ?: 0
+                    count += runtime(id)?.particleCount ?: 0
                     if (count > MAX_SELECTED) return RegionSupport.BUDGET
                 }
                 try {

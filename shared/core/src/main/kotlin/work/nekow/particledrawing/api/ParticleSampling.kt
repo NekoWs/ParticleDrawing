@@ -210,9 +210,9 @@ internal sealed class ProceduralSamples : AbstractList<ParticleSeed>(), RandomAc
 
     class Grid(val min: Vec3, val max: Vec3, val step: Double) : ProceduralSamples() {
         init { requireLocalized(step.isFinite() && step > 0.0) { translation("error.sampling.grid_step") } }
-        private val nx = axisSize(min.x, max.x, step, "error.sampling.grid_bounds")
-        private val ny = axisSize(min.y, max.y, step, "error.sampling.grid_bounds")
-        private val nz = axisSize(min.z, max.z, step, "error.sampling.grid_bounds")
+        internal val nx = axisSize(min.x, max.x, step, "error.sampling.grid_bounds")
+        internal val ny = axisSize(min.y, max.y, step, "error.sampling.grid_bounds")
+        internal val nz = axisSize(min.z, max.z, step, "error.sampling.grid_bounds")
         private val plane = nx.toLong() * ny
         override val size: Int
         override val descriptor = listOf(min, max, step)

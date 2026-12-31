@@ -7,7 +7,7 @@ internal class RegionPulse(private val space: RegionSpace, val predicate: String
     private val velocity = RegionVelocity(kick)
 
     fun apply(runtime: RecipeRuntime, selected: LongArray? = predicate?.let(runtime::regionIndices)): Int =
-        velocity.apply(runtime.particles, if (space == RegionSpace.WORLD) runtime else null, selected)
+        runtime.applyRegion(velocity, space == RegionSpace.WORLD, selected)
 }
 
 /** 旧协议可以无损表示的局部组合继续使用原来的载荷与字段顺序。 */

@@ -54,12 +54,14 @@ internal object ClientLightOccluders {
 
     @JvmStatic
     fun blockChanged(level: ClientLevel, pos: BlockPos) {
+        SpotlightBeams.invalidate(pos.x, pos.y, pos.z)
         if (cachedLevel !== level) return
         for (entry in cache.values) entry.geometry.blockChanged(pos.x, pos.y, pos.z)
     }
 
     @JvmStatic
     fun chunkChanged(level: ClientLevel, pos: ChunkPos) {
+        SpotlightBeams.invalidate(pos.minBlockX + 8, null, pos.minBlockZ + 8)
         if (cachedLevel !== level) return
         for (entry in cache.values) entry.geometry.chunkChanged(pos.minBlockX, pos.maxBlockX, pos.minBlockZ, pos.maxBlockZ)
     }

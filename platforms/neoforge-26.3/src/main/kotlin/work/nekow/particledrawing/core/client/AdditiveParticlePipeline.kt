@@ -8,7 +8,10 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology
 import com.mojang.renderpearl.api.pipeline.RenderPipeline
 import com.mojang.renderpearl.api.pipeline.CompareOp
 import net.minecraft.client.renderer.BindGroupLayouts
+import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.client.renderer.oit.OitPipelineSet
+import net.minecraft.client.renderer.rendertype.RenderSetup
+import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.resources.Identifier
 
 // 加法混合粒子管线：编辑器效果层 blend=additive（容器 flags bit7）走这条管线。
@@ -51,4 +54,25 @@ fun particleLayer(texture: Identifier, translucent: Boolean, additive: Boolean):
     val pipeline = if (additive) ADDITIVE_PARTICLE else if (translucent) net.minecraft.client.renderer.RenderPipelines.TRANSLUCENT_PARTICLE else net.minecraft.client.renderer.RenderPipelines.OPAQUE_PARTICLE
     val oit = if (additive) ADDITIVE_OIT_PARTICLE else if (translucent) net.minecraft.client.renderer.RenderPipelines.OIT_PARTICLE else null
     return net.minecraft.client.particle.SingleQuadParticle.Layer(translucent || additive, texture, pipeline, oit)
+}
+
+// 加色叠加仍测试地形深度。光束不写深度，避免透明切片遮住灯下的受光面。
+private fun spotlightPipeline(name: String, slopeBias: Float) =
+    RenderPipeline.builder(RenderPipelines.LIGHTNING_SNIPPET)
+        .withLocation(Identifier.fromNamespaceAndPath("particledrawing", name))
+        .withDepthStencilState(DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, false, slopeBias, 0f))
+        .withColorTargetState(ColorTargetState(BlendFunction.LIGHTNING))
+        .build()
+
+private val spotlightAir by lazy { spotlightPipeline("spotlight", 0f) }
+
+internal val spotlightScenePipelines by lazy {
+    // Iris 的地形深度带有 TAA 亚像素抖动。反向 Z 下只把贴面光斑拉近一个像素的深度斜率，
+    // 覆盖两轴各半个像素的偏移。空气切片保留原始深度，避免穿过前景。
+    SpotlightPipelines(spotlightAir, spotlightPipeline("spotlight_surface", 1f))
+}
+
+internal val spotlightRenderType by lazy {
+    RenderType.create("particledrawing_spotlight", RenderSetup.builder(spotlightAir)
+        .setOitPipelines(RenderPipelines.OIT_LIGHTNING).createRenderSetup())
 }

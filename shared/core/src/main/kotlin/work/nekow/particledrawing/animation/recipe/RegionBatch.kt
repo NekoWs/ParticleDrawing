@@ -27,7 +27,8 @@ internal fun ParticleRecipe.regionSupport(field: RegionField): RegionSupport {
 
 /** 只在有持续作用的来源上存在。更新、计数汇总及插值起点发布均在工作线程栅栏外。 */
 internal class RegionBatch {
-    val lanes = Array(RecipeMotionWorkers.lanes) { RegionLane(this) }
+    // 最后一份只供主线程处理网格的共享行列。工作分片各自按发射序号追加修正。
+    val lanes = Array(RecipeMotionWorkers.lanes + 1) { RegionLane(this) }
     var uses: List<RegionUse> = emptyList()
         private set
     var previousFrame: RecipeFrame? = null
@@ -82,7 +83,7 @@ internal class RegionBatch {
         for (lane in lanes) {
             if (lane.count == 0 || index < lane.indices[0] || index > lane.indices[lane.count - 1]) continue
             val found = lane.indices.binarySearch(index, toIndex = lane.count)
-            if (found < 0) return
+            if (found < 0) continue
             val offset = 3 * found
             val p = lane.positions
             write(p[offset], p[offset + 1], p[offset + 2])
@@ -97,6 +98,11 @@ internal class RegionBatch {
                 write(lane.indices[i], from[i * 3], from[i * 3 + 1], from[i * 3 + 2])
             }
         }
+    }
+
+    fun inFrame(frame: RecipeFrame): RegionBounds {
+        val bounds = world ?: return checkNotNull(local)
+        return local.union(bounds.inFrame(frame))
     }
 
     private fun RegionBounds?.union(other: RegionBounds): RegionBounds {
@@ -118,6 +124,8 @@ internal class RegionLane(private val batch: RegionBatch) {
     val hits = IntArray(RegionBatch.MAX_BINDINGS)
     val unresolved = IntArray(RegionBatch.MAX_BINDINGS)
     var priorSize = 0.0
+    var projectedBirths: java.util.BitSet? = null
+        private set
     var count = 0
     var indices = LongArray(8)
     var positions = DoubleArray(24)
@@ -125,6 +133,7 @@ internal class RegionLane(private val batch: RegionBatch) {
     val constrains get() = batch.constrains
 
     fun clear() {
+        projectedBirths?.clear()
         candidates.fill(0)
         hits.fill(0)
         unresolved.fill(0)
@@ -241,6 +250,9 @@ internal class RegionLane(private val batch: RegionBatch) {
             }
             if (!touched) break
         }
+        if (birth && changed != 0 && p.index in 0L until ParticleRecipe.MAX_RATE.toLong()) {
+            (projectedBirths ?: java.util.BitSet().also { projectedBirths = it }).set(p.index.toInt())
+        }
         if (shifted && !birth) {
             if (count == indices.size) {
                 indices = indices.copyOf(indices.size * 2)
@@ -258,4 +270,19 @@ internal class RegionLane(private val batch: RegionBatch) {
         private val HALF_DIAGONAL = sqrt(2.0)
         private const val MAX_PASSES = 4
     }
+}
+
+/** 从世界 AABB 转为网格坐标轴上的保守界限。误差余量只影响初筛。 */
+internal fun RegionBounds.inFrame(frame: RecipeFrame): RegionBounds {
+    val center = frame.localPosition(min.add(max).scale(0.5))
+    val half = max.subtract(min).scale(0.5)
+    val size = Vec3(
+        kotlin.math.abs(frame.localX(half.x, 0.0, 0.0)) + kotlin.math.abs(frame.localX(0.0, half.y, 0.0)) +
+            kotlin.math.abs(frame.localX(0.0, 0.0, half.z)) + 1e-6,
+        kotlin.math.abs(frame.localY(half.x, 0.0, 0.0)) + kotlin.math.abs(frame.localY(0.0, half.y, 0.0)) +
+            kotlin.math.abs(frame.localY(0.0, 0.0, half.z)) + 1e-6,
+        kotlin.math.abs(frame.localZ(half.x, 0.0, 0.0)) + kotlin.math.abs(frame.localZ(0.0, half.y, 0.0)) +
+            kotlin.math.abs(frame.localZ(0.0, 0.0, half.z)) + 1e-6,
+    )
+    return RegionBounds(center.subtract(size), center.add(size))
 }

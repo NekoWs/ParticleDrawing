@@ -1,0 +1,362 @@
+package work.nekow.particledrawing.animation.recipe
+
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.AGE
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.AX
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.AZ
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.DT
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.DX
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.LIFE
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.PROGRESS
+import work.nekow.particledrawing.animation.recipe.RecipeExpressions.Companion.SX
+import work.nekow.particledrawing.util.VisualMath
+import work.nekow.particledrawing.animation.script.Reg
+import work.nekow.particledrawing.animation.script.ScalarOp
+import work.nekow.particledrawing.api.ParticleRecipe
+import work.nekow.particledrawing.api.ProceduralSamples
+import java.util.BitSet
+
+/**
+ * 在完整的平面网格上，若每个运动槽始终只依赖行或列，第一列和第一行就包含了全部状态。
+ * 代表粒子和局部脱离的成员仍走原编译程序和积分。所有权仅限未交出粒子的实例批。
+ */
+internal class RecipeGridMotion private constructor(
+    private val width: Int,
+    private val particles: List<RecipeRuntime.Particle>,
+    dependencies: IntArray,
+    written: BooleanArray,
+    divisorAxes: Int,
+) {
+    val frame = particles[0].birthFrame
+    private val columns = Array(width) { particles[it] }
+    private val rows = Array(particles.size / width) { particles[it * width] }
+    private val columnSlots = dependencies.indices.filter { written[it] && dependencies[it] == COLUMN }.toIntArray()
+    private val rowSlots = dependencies.indices.filter { written[it] && dependencies[it] != COLUMN }.toIntArray()
+    private val xColumn = dependencies[Reg.X] == COLUMN
+    private val yColumn = dependencies[Reg.Y] == COLUMN
+    private val zColumn = dependencies[Reg.Z] == COLUMN
+    private val x = DoubleArray(if (xColumn) columns.size else rows.size)
+    private val y = DoubleArray(if (yColumn) columns.size else rows.size)
+    private val z = DoubleArray(if (zColumn) columns.size else rows.size)
+    private val independent = BitSet()
+    private val rowCounts = if (divisorAxes and ROW != 0) IntArray(rows.size) else null
+    private val columnCounts = if (divisorAxes and COLUMN != 0) IntArray(width) else null
+    private val candidates = IntArray(width)
+    var independentCount = 0
+        private set
+    var needsExpansion = false
+        private set
+
+    init { updateCoordinates() }
+
+    inline fun advance(step: (RecipeRuntime.Particle) -> Unit) {
+        for (p in columns) step(p)
+        for (i in 1 until rows.size) step(rows[i])
+        updateCoordinates()
+    }
+
+    private fun updateCoordinates() {
+        for (i in x.indices) x[i] = (if (xColumn) columns else rows)[i].x
+        for (i in y.indices) y[i] = (if (yColumn) columns else rows)[i].y
+        for (i in z.indices) z[i] = (if (zColumn) columns else rows)[i].z
+    }
+
+    inline fun forIndependent(begin: Int, end: Int, step: (RecipeRuntime.Particle) -> Unit) {
+        var i = independent.nextSetBit(begin)
+        while (i >= 0 && i < end) {
+            step(particles[i])
+            i = independent.nextSetBit(i + 1)
+        }
+    }
+
+    inline fun positions(begin: Int, end: Int, write: (Int, Double, Double, Double, RecipeRuntime.Particle?) -> Unit) {
+        var row = begin / width
+        var col = begin % width
+        var next = independent.nextSetBit(begin)
+        for (i in begin until end) {
+            if (i == next) {
+                val p = particles[i]
+                write(i, p.x, p.y, p.z, p)
+                next = independent.nextSetBit(i + 1)
+            } else {
+                write(i, x[if (xColumn) col else row], y[if (yColumn) col else row], z[if (zColumn) col else row], null)
+            }
+            if (++col == width) {
+                col = 0
+                row++
+            }
+        }
+    }
+
+    fun apply(velocity: RegionVelocity, world: Boolean, selected: LongArray?): Int {
+        val probe = RegionProbe()
+        val transform = if (world) frame else null
+        var hits = 0
+        // 先处理已经脱离的粒子，再按行列排除候选。新脱离的成员不能在本次再次命中。
+        forIndependent(0, particles.size) { p ->
+            if (velocity.applyAt(p.index, p.x, p.y, p.z, transform, selected, probe) { p }) hits++
+        }
+        val shape = velocity.geometry
+        val bounds = if (world) shape.bounds.inFrame(frame) else null
+        fun acceptsX(v: Double) = if (bounds == null) shape.mayHitX(v) else v in bounds.min.x..bounds.max.x
+        fun acceptsY(v: Double) = if (bounds == null) shape.mayHitY(v) else v in bounds.min.y..bounds.max.y
+        fun acceptsZ(v: Double) = if (bounds == null) shape.mayHitZ(v) else v in bounds.min.z..bounds.max.z
+        var count = 0
+        for (col in columns.indices) {
+            if (xColumn && !acceptsX(x[col]) || yColumn && !acceptsY(y[col]) || zColumn && !acceptsZ(z[col])) continue
+            candidates[count++] = col
+        }
+        if (count == 0) return hits
+        for (row in rows.indices) {
+            if (!xColumn && !acceptsX(x[row]) || !yColumn && !acceptsY(y[row]) || !zColumn && !acceptsZ(z[row])) continue
+            for (j in 0 until count) {
+                val col = candidates[j]
+                val i = row * width + col
+                if (independent[i]) continue
+                if (velocity.applyAt(i.toLong(), x[if (xColumn) col else row], y[if (yColumn) col else row],
+                        z[if (zColumn) col else row], transform, selected, probe) { detach(i) }) hits++
+            }
+        }
+        return hits
+    }
+
+    val age get() = columns[0].age
+
+    /** 初生投影发生在决定是否启用网格前。为被投影的代表恢复一份未受力的行列状态。 */
+    fun projectBirths(changed: BitSet) {
+        var i = changed.nextSetBit(0)
+        while (i >= 0 && i < particles.size) {
+            val p = detach(i)
+            if (i < width || i % width == 0) {
+                val r = if (i < width) columns[i].regs else rows[i / width].regs
+                // bind 已排除出生时写入位置、速度和加速度的程序。
+                r[Reg.X] = p.seed.position.x
+                r[Reg.Y] = p.seed.position.y
+                r[Reg.Z] = p.seed.position.z
+                r[Reg.VX] = 0.0; r[Reg.VY] = 0.0; r[Reg.VZ] = 0.0
+            }
+            i = changed.nextSetBit(i + 1)
+        }
+        updateCoordinates()
+    }
+
+    private class Start(val x: DoubleArray, val y: DoubleArray, val z: DoubleArray)
+    private var start: Start? = null
+    private var maxRadius = -1.0
+
+    fun saveStart() {
+        val old = start
+        if (old == null) {
+            start = Start(x.copyOf(), y.copyOf(), z.copyOf())
+            return
+        }
+        x.copyInto(old.x); y.copyInto(old.y); z.copyInto(old.z)
+    }
+
+    /** 先按行、列的运动区间剔除。只在主线程拆分命中成员，然后工作分片才读取位集。 */
+    fun applyFields(batch: RegionBatch, runtime: RecipeRuntime, fast: RecipeFast) {
+        val old = checkNotNull(start)
+        val bounds = batch.inFrame(frame)
+        // 共享路径不允许逐刻修改外观，独立成员另用各自的实际尺寸。
+        if (batch.extent && maxRadius < 0.0) {
+            maxRadius = particles.maxOf { it.regs[Reg.SC] }.toFloat() * VisualMath.EDITOR_TO_MC_SCALE * kotlin.math.sqrt(2.0)
+        }
+        val pad = if (batch.extent) maxRadius else 0.0
+        fun possible(k: Int, column: Boolean): Boolean =
+            (xColumn != column || maxOf(x[k], old.x[k]) + pad >= bounds.min.x && minOf(x[k], old.x[k]) - pad <= bounds.max.x) &&
+            (yColumn != column || maxOf(y[k], old.y[k]) + pad >= bounds.min.y && minOf(y[k], old.y[k]) - pad <= bounds.max.y) &&
+            (zColumn != column || maxOf(z[k], old.z[k]) + pad >= bounds.min.z && minOf(z[k], old.z[k]) - pad <= bounds.max.z)
+        var count = 0
+        for (col in columns.indices) if (possible(col, true)) candidates[count++] = col
+        if (count == 0) return
+        val lane = batch.lanes.last()
+        for (row in rows.indices) {
+            if (!possible(row, false)) continue
+            for (j in 0 until count) {
+                val col = candidates[j]
+                val i = row * width + col
+                if (independent[i]) continue
+                applyFieldsAt(i, lane, runtime, fast, old.x[if (xColumn) col else row],
+                    old.y[if (yColumn) col else row], old.z[if (zColumn) col else row])
+            }
+        }
+    }
+
+    private fun applyFieldsAt(
+        i: Int, lane: RegionLane, runtime: RecipeRuntime, fast: RecipeFast,
+        oldX: Double, oldY: Double, oldZ: Double,
+    ) {
+        val p = current(i)
+        val r = p.regs
+        val a = p.x; val b = p.y; val c = p.z
+        val u = r[Reg.VX]; val v = r[Reg.VY]; val w = r[Reg.VZ]
+        lane.priorSize = r[Reg.SC]
+        if (lane.accelerates) {
+            lane.accelerate(p, frame, oldX, oldY, oldZ)
+            // 与逐颗路径相同的加法顺序，不对脚本指定位置的轴重新积分。
+            if (!fast.writesX) r[Reg.X] = oldX + r[Reg.VX]
+            if (!fast.writesY) r[Reg.Y] = oldY + r[Reg.VY]
+            if (!fast.writesZ) r[Reg.Z] = oldZ + r[Reg.VZ]
+        }
+        lane.finish(p, runtime, oldX, oldY, oldZ)
+        val dx = p.x; val dy = p.y; val dz = p.z
+        val vx = r[Reg.VX]; val vy = r[Reg.VY]; val vz = r[Reg.VZ]
+        if (dx == a && dy == b && dz == c && vx == u && vy == v && vz == w) return
+        // 行列代表可能就是 p。先还原共享状态再拆分，避免单点改动传播到同一整行。
+        r[Reg.X] = a; r[Reg.Y] = b; r[Reg.Z] = c
+        r[Reg.VX] = u; r[Reg.VY] = v; r[Reg.VZ] = w
+        detach(i)
+        r[Reg.X] = dx; r[Reg.Y] = dy; r[Reg.Z] = dz
+        r[Reg.VX] = vx; r[Reg.VY] = vy; r[Reg.VZ] = vz
+    }
+
+    /** 选择器读取当前状态，不改变选区未提交时的共享关系。 */
+    fun current(i: Int): RecipeRuntime.Particle {
+        val p = particles[i]
+        if (i >= width && i % width != 0 && !independent[i] && columns[0].age != 0) {
+            restore(p, columns[i % width].regs, rows[i / width])
+        }
+        return p
+    }
+
+    fun detach(i: Int): RecipeRuntime.Particle {
+        val p = current(i)
+        if (independent[i]) return p
+        val row = i / width
+        val col = i % width
+        if (row == 0 || col == 0) {
+            // 原对象保留身份和外部修改，副本延续未受影响的运动。原点只推进一次。
+            val shared = RecipeRuntime.Particle(p.index, p.seed, p.lifetime, p.regs.copyOf(), p.slots)
+            shared.age = p.age
+            shared.birthFrame = p.birthFrame
+            if (row == 0) columns[col] = shared
+            if (col == 0) rows[row] = shared
+        }
+        independent.set(i)
+        independentCount++
+        // 仅当除数依赖该行/列时，最后一个共享成员脱离后才有额外的除零风险。
+        // 独立成员占多数时，直接按连续区间执行，省去位集查找。
+        if (rowCounts != null && ++rowCounts[row] == width ||
+            columnCounts != null && ++columnCounts[col] == rows.size || independentCount > particles.size / 2) {
+            needsExpansion = true
+        }
+        return p
+    }
+
+    fun expand() {
+        // 未推进过时临时槽还属于出生程序，各颗粒子的值可能不同。
+        if (columns[0].age == 0) return
+        // 以整行为单位分片，所有线程只读第一行和第一列，调用方在全部写回后才接管。
+        RecipeMotionWorkers(RecipeMotionWorkers.lanes, RecipeMotionWorkers.pool) { _, begin, end ->
+            for (row in maxOf(1, begin) until end) expandRow(row)
+            false
+        }.run(rows.size)
+    }
+
+    private fun expandRow(row: Int) {
+        val source = rows[row]
+        val start = row * width
+        for (col in 1 until width) {
+            if (independent[start + col]) continue
+            restore(particles[start + col], columns[col].regs, source)
+        }
+    }
+
+    private fun restore(p: RecipeRuntime.Particle, column: DoubleArray, source: RecipeRuntime.Particle) {
+        p.age = source.age
+        val target = p.regs
+        val row = source.regs
+        for (slot in columnSlots) target[slot] = column[slot]
+        for (slot in rowSlots) target[slot] = row[slot]
+    }
+
+    companion object {
+        private const val COLUMN = 1
+        private const val ROW = 2
+        private const val BOTH = COLUMN or ROW
+
+        /** 仅在直线寄存器程序绑定成功后调用，不接受随机、分支、外观写入或逐颗输入。 */
+        fun bind(recipe: ParticleRecipe, fast: RecipeFast, particles: List<RecipeRuntime.Particle>): RecipeGridMotion? {
+            val grid = recipe.seeds as? ProceduralSamples.Grid ?: return null
+            if (grid.size != particles.size || particles.first().age != 0 || recipe.lifetime > 0 || recipe.spacing != 0.0 ||
+                recipe.where.trim() != "true" || recipe.kill.trim() != "false" || recipe.state.isNotEmpty() ||
+                recipe.lets.isNotEmpty() || recipe.emitterUpdate.isNotEmpty()) return null
+            // 完整首批、无筛选或间距发射，且未交出成员。出生只改外观时，位置必为种子，速度与加速度均为 +0。
+            val changesMotion = fast.birth.program.compileRegisters { ops, args, _ ->
+                ops.indices.any { ops[it] == ScalarOp.POP_REG && motionSlot(args[it]) }
+            }
+            if (changesMotion) return null
+            val sizes = intArrayOf(grid.nx, grid.ny, grid.nz)
+            val axes = sizes.indices.filter { sizes[it] > 1 }
+            if (axes.size != 2 || axes.any { sizes[it] < 8 }) return null
+            val width = sizes[axes.first()]
+            val deps = IntArray(fast.regCount) { BOTH }
+            val written = BooleanArray(fast.regCount)
+            for (slot in intArrayOf(Reg.N, Reg.T, AGE, PROGRESS, DT, LIFE)) deps[slot] = 0
+            written[Reg.T] = true
+            written[AGE] = true
+            for (axis in sizes.indices) {
+                val mask = when (axis) {
+                    axes.first() -> COLUMN
+                    axes.last() -> ROW
+                    else -> 0
+                }
+                deps[Reg.X + axis] = mask
+                deps[DX + axis] = mask
+                deps[SX + axis] = mask
+                deps[Reg.VX + axis] = 0
+                deps[AX + axis] = 0
+                written[Reg.X + axis] = true
+                written[Reg.VX + axis] = true
+            }
+            val divisorAxes = analyze(fast, deps, written) ?: return null
+            return RecipeGridMotion(width, particles, deps, written, divisorAxes)
+        }
+
+        private fun motionSlot(slot: Int) = slot in Reg.X..Reg.Z || slot in Reg.VX..Reg.VZ || slot in AX..AZ
+
+        // 用行列依赖替代栈里的 double。反复传播到不再变化，避免下一刻通过速度或位置发生跨轴耦合。
+        private fun analyze(fast: RecipeFast, deps: IntArray, written: BooleanArray): Int? =
+            fast.tick.program.compileRegisters { ops, args, _ ->
+                val stack = IntArray(fast.tickStack.size)
+                var divisorAxes = 0
+                var changed: Boolean
+                do {
+                    changed = false
+                    var top = 0
+                    for (i in ops.indices) {
+                        val arg = args[i]
+                        when (val op = ops[i]) {
+                            ScalarOp.PUSH_CONST -> stack[top++] = 0
+                            ScalarOp.PUSH_REG -> stack[top++] = deps[arg]
+                            ScalarOp.POP_REG -> {
+                                if (arg < fast.base && !motionSlot(arg)) return@compileRegisters null
+                                val mask = stack[--top] or (if (arg < fast.base) deps[arg] else 0)
+                                if (mask == BOTH) return@compileRegisters null
+                                if (arg < fast.base && mask != deps[arg]) changed = true
+                                written[arg] = true
+                                deps[arg] = mask
+                            }
+                            else -> {
+                                if (op.pops <= 0) return@compileRegisters null
+                                if (op == ScalarOp.DIV) divisorAxes = divisorAxes or stack[top - 1]
+                                var mask = 0
+                                repeat(op.pops) { mask = mask or stack[--top] }
+                                stack[top++] = mask
+                            }
+                        }
+                    }
+                    for (axis in 0..2) {
+                        val v = Reg.VX + axis
+                        val p = Reg.X + axis
+                        val velocity = deps[v] or deps[AX + axis]
+                        val position = deps[p] or velocity
+                        if (position == BOTH) return@compileRegisters null
+                        if (deps[v] != velocity || deps[p] != position) changed = true
+                        deps[v] = velocity
+                        deps[p] = position
+                    }
+                } while (changed)
+                divisorAxes
+            }
+    }
+}

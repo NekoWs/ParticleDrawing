@@ -3,6 +3,7 @@ package work.nekow.particledrawing.core.client
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.pipeline.RenderTarget
 import com.mojang.blaze3d.vertex.DefaultVertexFormat
+import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexSorting
 import com.mojang.blaze3d.vertex.VertexConsumer
 import com.mojang.logging.LogUtils
@@ -23,6 +24,7 @@ import org.lwjgl.system.MemoryUtil
 import work.nekow.particledrawing.ParticleDrawing
 import work.nekow.particledrawing.api.ParticleSceneMaterial
 import work.nekow.particledrawing.config.ParticleDrawingConfig
+import work.nekow.particledrawing.lighting.SpotlightBeams
 import work.nekow.particledrawing.perf.ParticlePerf
 import java.nio.ByteBuffer
 import java.nio.IntBuffer
@@ -76,6 +78,8 @@ internal interface SceneQuadBatch : VertexConsumer, SceneQuadReceiver {
     fun page(index: Int): SceneGpuBufferSlice
     fun close()
 }
+
+internal class SpotlightPipelines(val air: SceneRenderPipeline, val surface: SceneRenderPipeline)
 
 /** 在世界合成后绘制场景材质与穿透方块的粒子。 */
 object SceneParticlePass {
@@ -212,7 +216,53 @@ object SceneParticlePass {
     private var worldDepthPreserved = false
     private val viewportDepthPipelines = hashMapOf<SceneGpuFormat, SceneRenderPipeline>()
 
-    private fun needsWorldDepth(): Boolean =
+    private var spotlights: List<SpotlightBeams.Beam> = emptyList()
+    private var spotPipelines: SpotlightPipelines? = null
+    private var spotVertices: StagedVertexBuffer? = null
+
+    internal fun queueSpotlights(beams: List<SpotlightBeams.Beam>, pipelines: SpotlightPipelines) {
+        spotlights = beams
+        spotPipelines = pipelines
+    }
+
+    // 复用合成后的颜色和保留的世界深度，无需再拷贝场景颜色或分配全屏目标。
+    private fun renderSpotlights(color: SceneTextureView, depth: SceneTextureView) {
+        val pipelines = spotPipelines ?: return
+        val staged = spotVertices ?: StagedVertexBuffer({ "Spotlight vertices" }, 16384).also { spotVertices = it }
+        val pose = PoseStack().last()
+        val surface = if (spotlights.any { it.field.patches.isNotEmpty() }) {
+            staged.appendDraw(DefaultVertexFormat.POSITION_COLOR, SceneTopology.QUADS).also {
+                SpotlightBeams.drawReceivers(spotlights, pose, staged.getVertexBuilder(it))
+            }
+        } else null
+        val air = if (spotlights.any { it.air }) {
+            staged.appendDraw(DefaultVertexFormat.POSITION_COLOR, SceneTopology.QUADS).also {
+                SpotlightBeams.drawAir(spotlights, pose, staged.getVertexBuilder(it))
+            }
+        } else null
+        if (surface == null && air == null) return
+        staged.upload()
+        val transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrixCopy())
+        RenderSystem.getDevice().createCommandEncoder().createRenderPass(
+            { "Particle spotlights" }, color, Optional.empty(), depth, OptionalDouble.empty(),
+        ).use { pass ->
+            RenderSystem.bindDefaultUniforms(pass)
+            pass.setUniform("DynamicTransforms", transforms)
+            fun submit(draw: StagedVertexBuffer.Draw?, pipeline: SceneRenderPipeline) {
+                if (draw == null) return
+                val info = staged.getExecuteInfo(draw) ?: return
+                pass.useScenePipeline(pipeline)
+                pass.setVertexBuffer(0, info.vertexBuffer().slice())
+                pass.setIndexBuffer(info.indexBuffer(), info.indexType())
+                ParticlePerf.draw()
+                pass.drawIndexed(info.indexCount(), 1, info.firstIndex(), info.baseVertex(), 0)
+            }
+            submit(surface, pipelines.surface)
+            submit(air, pipelines.air)
+        }
+    }
+
+    private fun needsWorldDepth(): Boolean = spotlights.isNotEmpty() ||
         !SceneParticleQuads.opaqueWorld.isEmpty ||
             (!ShaderCompat.legacyPipelines() && ParticleInstanceDraws.hasDraws()) || ParticleOitPass.hasDraws() ||
             SceneParticleQuads.batches.any { (batch, state) ->
@@ -286,7 +336,7 @@ object SceneParticlePass {
         return true
     }
 
-    private fun hasDraws(): Boolean = !SceneParticleQuads.opaqueWorld.isEmpty ||
+    private fun hasDraws(): Boolean = spotlights.isNotEmpty() || !SceneParticleQuads.opaqueWorld.isEmpty ||
         ParticleInstanceDraws.hasDraws() || ParticleOitPass.hasDraws() ||
         SceneParticleQuads.batches.values.any { !it.isEmpty }
 
@@ -311,6 +361,7 @@ object SceneParticlePass {
         worldDepthPreserved = false
         if (distant != null && distantView != null) ParticleDistantDepthPass.merge(distant, distantView, color, depth)
         renderOpaqueWorld(mc, color, depth)
+        renderSpotlights(color, depth)
         if (batches.isEmpty()) {
             ParticleInstancePass.render(color, depth)
             ParticleOitPass.render(color, depth)
@@ -620,6 +671,9 @@ object SceneParticlePass {
         if (instanceStorage.isNotEmpty()) trimInstances(frame)
         vertices?.endFrame()
         opaqueVertices?.endFrame()
+        spotlights = emptyList()
+        spotPipelines = null
+        spotVertices?.endFrame()
     }
 
     private fun trimInstances(frame: Long) {
@@ -645,6 +699,10 @@ object SceneParticlePass {
         vertices = null
         opaqueVertices?.close()
         opaqueVertices = null
+        spotlights = emptyList()
+        spotPipelines = null
+        spotVertices?.close()
+        spotVertices = null
         instanceStorage.forEach { it?.close() }
         instanceStorage.clear()
         instanceStaging.close()

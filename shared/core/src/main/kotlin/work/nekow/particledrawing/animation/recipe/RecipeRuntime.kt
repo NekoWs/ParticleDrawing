@@ -88,6 +88,9 @@ class RecipeRuntime(
     private var motion: RecipeRegisterMotion? = null
     internal var regions: RegionBatch? = null
     private var motionOutput: RecipeMotionWorkers.Output? = null
+    internal var gridMotion: RecipeGridMotion? = null
+        private set
+    private var gridEligible = true
     private var checksKill = recipe.kill.trim() != "false"
     private var integrationOnly = integrationOnly(recipe)
     private var neighbors = if (inputs.readsNeighbors) ParticleNeighbors(recipe.neighborRadius) else null
@@ -95,6 +98,7 @@ class RecipeRuntime(
     internal var motionOverrides = 0
         private set
     private var worldOverrides = 0
+    internal val mayReadEntities get() = inputs.readsEntities || worldOverrides > 0
     private val triggers = arrayListOf<Trigger>()
     internal val events: List<Trigger> get() = triggers
     private val listens = BooleanArray(ParticleEvent.entries.size)
@@ -112,10 +116,49 @@ class RecipeRuntime(
     var cursor = 0L
         private set
     var emitting = true
-    val particles = arrayListOf<Particle>()
+    private val live = arrayListOf<Particle>()
+    internal val particleCount get() = live.size
+
+    /** 外部可能长期持有列表、粒子或寄存器引用。交出前恢复独立状态，此后保持逐颗推进。 */
+    val particles: ArrayList<Particle> get() {
+        requireIndividualMotion()
+        return live
+    }
+
+    internal fun requireIndividualMotion() {
+        gridEligible = false
+        expandGrid()
+    }
+
+    /** 仅供实例批内部保存槽位和核对身份。对外移交成员仍须经过 [particles]。 */
+    internal val instanceParticles: List<Particle> get() {
+        expandGrid()
+        return live
+    }
+
+    private fun expandGrid() {
+        val grid = gridMotion ?: return
+        grid.expand()
+        if (grid.independentCount != 0) gridEligible = false
+        gridMotion = null
+    }
+
+    internal fun applyImpulse(impulse: RecipeSegmentImpulse) {
+        if (impulse.empty) return
+        applyRegion(RegionVelocity(impulse.asKick()), false, null)
+    }
+
+    internal fun applyRegion(velocity: RegionVelocity, worldSpace: Boolean, selected: LongArray?): Int {
+        val grid = gridMotion
+        if (grid == null) return velocity.apply(particles, if (worldSpace) this else null, selected)
+        val hits = grid.apply(velocity, worldSpace, selected)
+        if (grid.needsExpansion) requireIndividualMotion()
+        return hits
+    }
+
     private val removed = arrayListOf<Particle>()
     internal val removedParticles: List<Particle> get() = removed
-    val finished get() = !emitting && particles.isEmpty()
+    val finished get() = !emitting && live.isEmpty()
 
     /** 当前配方的槽位表；渲染端同步时按它直接读寄存器。 */
     val slots: RecipeSlots get() = expressions.slots
@@ -155,6 +198,7 @@ class RecipeRuntime(
         }
         val ordered = next.copy(state = recipe.state.keys.associateWith(next.state::getValue))
         val compiled = RecipeExpressions(ordered, preferFast)
+        requireIndividualMotion()
         if (next.emissions != recipe.emissions) for (particle in particles) particle.triggered = 0L
         if (recipe.spacing != ordered.spacing) {
             distance = distanceAdvance(ordered)
@@ -269,11 +313,23 @@ class RecipeRuntime(
         neighbors?.let(::snapshotNeighbors)
         val fast = expressions.fast
         val parallel = ranges
+        val grid = gridMotion
+        if (grid != null) {
+            val input = regions
+            if (input != null) grid.saveStart()
+            grid.advance { p ->
+                p.age++
+                // 共享代表只算原配方。局部作用命中后才为该成员写独立状态。
+                advanceFastParticle(p, checkNotNull(fast), inputs, null, compiled = motion)
+            }
+            if (input != null) grid.applyFields(input, this, checkNotNull(fast))
+        }
         val hasDead = when {
-            parallel != null && particles.size >= RecipeMotionWorkers.MIN_SIZE -> parallel.run(particles.size)
+            parallel != null && live.size >= RecipeMotionWorkers.MIN_SIZE -> parallel.run(live.size)
             fast != null -> advanceFast(fast)
             else -> advanceSlow()
         }
+        if (grid?.needsExpansion == true) requireIndividualMotion()
         if (hasDead) collectRemoved() else removed.clear()
         if (listens[ParticleEvent.DEATH.ordinal]) for (particle in removed) {
             trigger(ParticleEvent.DEATH, particle, frameOf(particle))
@@ -358,7 +414,7 @@ class RecipeRuntime(
                     expressions.externalInputs.isEmpty() && recipe.probes.isEmpty()
             }
             repeat(attempts) {
-                if (!emitting || particles.size >= recipe.maxAlive) return
+                if (!emitting || live.size >= recipe.maxAlive) return
                 val index = (cursor % seeds.size).toInt()
                 if (grid != null && fast != null) spawnGridCandidate(grid, index, fast, frame, followerFrame)
                 else spawn(seeds[index], frame, followerFrame = followerFrame)
@@ -451,7 +507,7 @@ class RecipeRuntime(
             lane.finish(particle, this, particle.x, particle.y, particle.z, birth = true)
             if (listens[ParticleEvent.BIRTH.ordinal]) trigger(ParticleEvent.BIRTH, particle, frameOf(particle))
         }
-        particles += particle
+        live += particle
     }
 
     private fun inputFrame(particle: Particle): RecipeFrame? =
@@ -491,16 +547,37 @@ class RecipeRuntime(
         disableRanges()
         motionOutput = output
         val fast = expressions.fast ?: return
-        if (particles.size < RecipeMotionWorkers.MIN_SIZE || !fast.tick.program.supportsRanges() ||
+        if (live.size < RecipeMotionWorkers.MIN_SIZE || !fast.tick.program.supportsRanges() ||
             !independentMotion || recipe.follow || recipe.subEmit != null || recipe.emissions.isNotEmpty()) return
         val compiled = RecipeRegisterMotion.bind(fast.tick.program)
         motion = compiled
         val count = RecipeMotionWorkers.lanes
         // 覆盖运动的读取器和求值栈需要串行使用。其余成员仍可用原有数值程序。
         if (count <= 1 || motionOverrides > 0) return
+        if (compiled != null && gridEligible && cursor == live.size.toLong() && output?.supportsGridMotion == true &&
+            expressions.externalInputs.isEmpty() && (!emitting || recipe.maxAlive == live.size ||
+                recipe.emitUntilTick >= 0 && ticks >= recipe.emitUntilTick)) {
+            gridMotion = RecipeGridMotion.bind(recipe, fast, live)
+            regions?.lanes?.first()?.projectedBirths?.let { gridMotion?.projectBirths(it) }
+            if (gridMotion?.needsExpansion == true) requireIndividualMotion()
+        }
         val readers = Array(count) { RecipeInputReader(expressions, null, recipe.entityQuery, emptyList()) }
         val stacks = Array(count) { DoubleArray(fast.tickStack.size) }
         ranges = RecipeMotionWorkers(count, RecipeMotionWorkers.pool) { lane, from, until ->
+            val grid = gridMotion
+            if (grid != null) {
+                val region = regions?.lanes?.get(lane)
+                grid.forIndependent(from, until) { p ->
+                    // 本刻刚脱离的成员已和共享代表一起积分过，不能再算一次。
+                    if (p.age != grid.age) {
+                        if (region != null) region.priorSize = p.regs[Reg.SC]
+                        p.age++
+                        advanceFastParticle(p, fast, readers[lane], region, stacks[lane], compiled)
+                    }
+                }
+                checkNotNull(output).write(this, lane, from, until)
+                return@RecipeMotionWorkers false
+            }
             val reader = readers[lane]
             val stack = stacks[lane]
             val dead = advanceParticles(from, until, lane) { p, region ->
@@ -514,6 +591,7 @@ class RecipeRuntime(
 
     internal val motionBackend: String
         get() = when {
+            gridMotion != null -> "grid"
             motion != null -> "compiled"
             integrationOnly -> "integrate"
             expressions.fast != null -> "scalar"
@@ -521,21 +599,22 @@ class RecipeRuntime(
         }
 
     internal val motionLanes get() =
-        if (ranges == null || particles.size < RecipeMotionWorkers.MIN_SIZE) 1 else RecipeMotionWorkers.lanes
+        if (ranges == null || live.size < RecipeMotionWorkers.MIN_SIZE) 1 else RecipeMotionWorkers.lanes
 
     internal fun disableRanges() {
+        expandGrid()
         motionOutput = null
         ranges = null
         motion = null
     }
 
     private inline fun advanceParticles(
-        from: Int = 0, end: Int = particles.size, lane: Int = 0, advance: (Particle, RegionLane?) -> Unit,
+        from: Int = 0, end: Int = live.size, lane: Int = 0, advance: (Particle, RegionLane?) -> Unit,
     ): Boolean {
         val region = regions?.lanes?.get(lane)
         var hasDead = false
         for (index in from until end) {
-            val p = particles[index]
+            val p = live[index]
             if (p.alive) {
                 p.age++
                 if (p.lifetime > 0 && p.age >= p.lifetime) p.alive = false
@@ -897,16 +976,19 @@ class RecipeRuntime(
         return {
             // 多来源替换会先准备全部选择。只有实际提交的非空选择才需要移交成员。
             if (selected.isNotEmpty()) beforeWrite?.invoke()
+            if (remove && selected.isNotEmpty()) requireIndividualMotion()
             for ((p, outputs) in selected) {
                 if (remove) {
                     p.alive = false
                 } else {
+                    if (outputs.isNotEmpty()) gridMotion?.detach(p.index.toInt())
                     storeOutputs(p, outputs)
                     if ("pos.x" in outputs || "pos.y" in outputs || "pos.z" in outputs) p.previousWorldPosition = null
                     validateParticle(p)
                 }
             }
-            collectRemoved()
+            if (gridMotion?.needsExpansion == true) requireIndividualMotion()
+            if (gridMotion == null) collectRemoved() else removed.clear()
             selected.size
         }
     }
@@ -953,7 +1035,7 @@ class RecipeRuntime(
         val plan = motionSelection(recipe, predicate, null)
         plan.validate()
         val selector = RecipeExpressions(plan, preferFast = false)
-        val indices = LongArray(particles.size)
+        val indices = LongArray(live.size)
         var count = 0
         forSelected(selector) { indices[count++] = it.index }
         return if (count == indices.size) indices else indices.copyOf(count)
@@ -962,8 +1044,11 @@ class RecipeRuntime(
     private inline fun forSelected(selector: RecipeExpressions, action: (Particle) -> Unit) {
         val reader = RecipeInputReader(selector, world, recipe.entityQuery, recipe.probes)
         val selectionNeighbors = if (reader.readsNeighbors) ParticleNeighbors(recipe.neighborRadius).also(::snapshotNeighbors) else null
-        val filter = if (preferFast && particles.size >= 1024) selector.selectionFilter() else null
-        for (particle in particles) {
+        val filter = if (preferFast && live.size >= 1024) selector.selectionFilter() else null
+        val grid = gridMotion
+        val range = if (grid != null && filter != null) selector.selectionRange(sampleCount) else live.indices
+        for (i in range) {
+            val particle = grid?.current(i) ?: live[i]
             if (!particle.alive) continue
             if (filter != null) {
                 if (!filter.accepts(particle, sampleCount, ticks * 50.0)) continue

@@ -134,11 +134,38 @@ func process() {
 ## 客户端配置与光影
 
 `maxDynamicLights` 和 `maxDynamicLightsPerCell` 分别限制全局和每 16 格立方区域参与照明的光源数。
-`showSpotlightBeams` 可显示附近的射灯光束，光束沿光轴遇到方块时收短。
+`showSpotlightBeams` 默认关闭。打开后，最近的 32 盏射灯可以显示光束。光锥内的采样射线分别在首次碰撞处截断，
+因此立柱挡住光束的一部分时，另一部分仍能射到后墙。空气中的亮度随锥角、距离和观察方向变化。
 `maxShadowedParticleLights` 允许最近的 0–16 盏粒子灯投射方块阴影，默认 0。
 该预算选择照射半径不超过 16 格的光源。方块碰撞形状作为遮挡体，客户端在相关方块或区块变化后，
 下一帧刷新只读遮挡索引。光源小范围移动时复用索引，地形顶点使用当前光源位置计算遮挡。
-阴影以更小的位移阈值优先提交地形重建，每批最多 128 个区段，提交间隔至少 25 毫秒。
+NeoForge 26.3 按灯移动前后的覆盖范围合并地形重建请求，跳过射程外和确定不受光锥影响的区段。
+每帧优先提交最多 24 个阴影区段，另外最多提交 64 个普通区段。未提交的区段留在队列中。
+
+在 NeoForge 26.3，最近的 4 盏射灯会计算视线穿过光锥的长度，侧看和迎光看有不同的亮度。
+分到阴影预算且外锥半角不超过 60° 时，还会在命中的方块表面补上彩色光斑。
+光斑沿实际碰撞面铺开，按入射角、内外锥和距离衰减，独立于空气光束开关。
+`spotlightEmitterRadius` 是所有近灯共用的灯盘半径，单位为格，范围 0–1，默认 0.20。
+设为 0 得到点光源的投影。增大灯盘后，离墙较远的遮挡物会投下更柔和的影子，贴墙处的轮廓仍较清楚。
+这项设置影响灯口宽度和精细光斑，地形光图仍按原来的方式采样。
+
+开启 Iris 时，保留 `shaderCompat = true` 和 `forceLegacyPipelines = false`，让 PD 在世界合成后绘制射灯。
+保留 `terrainDynamicLights = true` 和 `shaderLightPools = false` 才能看到精细光斑。
+移动相机和改变灯光强度、颜色时会复用采样结果。移动、转动或重新聚焦射灯，以及附近的遮挡变化，会更新相应缓存。
+光影包的曝光和反射不一定包含叠加的光束。见[光影兼容实测](shader-compatibility.md#客户端实测)和[计算方法与耗时](spatial-sampling.md)。
+
+可在临时世界配合[双灯测试场景](../tools/recording/scenes/spotlights.mcfunction)观察立柱投影、墙面和台阶的受光。
+场景稳定后，运行[扫光脚本](../tools/recording/scenes/spotlights-sweep.mcfunction)让两盏灯交叉移动。
+也可以单独加载[柱子投影场景](../tools/recording/scenes/spotlights-penumbra.mcfunction)，关掉空气光束，对比灯盘半径 0 和 0.8。
+把客户端配置文件中已有的同名项改为以下值。示例灯的 `light_range` 是 15.8 格，符合阴影预算的范围限制。
+
+```toml
+[dynamic_lights]
+enableDynamicLights = true
+showSpotlightBeams = true
+maxShadowedParticleLights = 4
+spotlightEmitterRadius = 0.20
+```
 
 读取原版光图的光影包可继承标量亮度。独立计算体素追踪或手持光源的管线可用
 `ParticleLights.snapshotInto(out)` 读取当帧世界坐标、强度、半径、形状和 RGB。

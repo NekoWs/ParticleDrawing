@@ -2,6 +2,7 @@ package work.nekow.particledrawing.core.client
 
 import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.animation.recipe.RecipeMotionWorkers
+import work.nekow.particledrawing.animation.recipe.RecipeGridMotion
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
 import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.ProceduralSamples
@@ -17,14 +18,18 @@ import java.util.UUID
  */
 internal class RecipeInstances private constructor(
     val owner: UUID,
-    runtime: RecipeRuntime,
+    private val source: RecipeRuntime,
     val epoch: Long,
     val visual: ResolvedVisual,
     nextId: () -> UUID,
 ) : RecipeMotionWorkers.Output {
     // 删减只压紧前 size 个槽。粒子本身及配方 i/n 不变，已分配的数值缓冲继续复用。
-    val members = runtime.particles.toTypedArray()
-    var size = members.size
+    private val slots = source.instanceParticles.toTypedArray()
+    val members: Array<RecipeRuntime.Particle> get() {
+        source.requireIndividualMotion()
+        return slots
+    }
+    var size = slots.size
         private set
     val ids = Array(size) { nextId() }
     private var separated: BitSet? = null
@@ -34,6 +39,7 @@ internal class RecipeInstances private constructor(
         private set
     var transferCount = 0
         private set
+    override val supportsGridMotion get() = transferCount == 0 && directCount == size
     private var transferLanes = 0
     private var lookup: HashMap<UUID, Int>? = null
     var failure = RouteCause.MEMBERS
@@ -128,6 +134,7 @@ internal class RecipeInstances private constructor(
     /** 先验证幸存者仍为原序列的子序列，再一起搬移身份、掩码和两端插值。 */
     fun compact(runtime: RecipeRuntime): Boolean {
         val current = runtime.particles
+        val members = slots
         if (current.isEmpty() || current.size >= size) return false
         var count = 0
         for (i in 0 until size) if (members[i].alive) {
@@ -211,18 +218,41 @@ internal class RecipeInstances private constructor(
     }
 
     fun advance(runtime: RecipeRuntime, tick: Boolean = true, sequence: Long = runtime.ticks): Boolean {
-        if (runtime.particles.size != size) return false
+        if (runtime.particleCount != size) return false
         return readFrame(runtime, birth = false, tick = tick, sequence = sequence)
     }
 
     /** 只读取本段的配方粒子，写入尚未发布的位置和外观。工作线程不接触游戏和渲染资源。 */
     override fun write(runtime: RecipeRuntime, lane: Int, from: Int, until: Int) {
-        if (runtime.particles.size != size) return
+        if (runtime.particleCount != size) return
         val start = ParticlePerf.start()
         val slice = slices[lane]
-        slice.result = readRange(runtime, false, slice, from, until)
+        val grid = runtime.gridMotion
+        slice.result = if (grid != null) readGrid(grid, slice, from, until)
+            else readRange(runtime, false, slice, from, until)
         slice.tick = runtime.ticks
         if (start != 0L) slice.elapsed = System.nanoTime() - start
+    }
+
+    private fun readGrid(grid: RecipeGridMotion, slice: Slice, begin: Int, end: Int): State {
+        val current = to
+        val output = pending
+        val point = slice.point
+        var changed = false
+        slice.first = 0
+        slice.limit = 0
+        slice.transfers?.clear()
+        grid.positions(begin, end) { i, x, y, z, individual ->
+            if (individual != null) stageAppearance(slice, i, individual.regs)
+            grid.frame.positionInto(x, y, z, point)
+            if (!ParticleOutput.position(point[0], point[1], point[2])) return State.INVALID_POSITION
+            val j = 3 * i
+            output[j] = point[0]
+            output[j + 1] = point[1]
+            output[j + 2] = point[2]
+            if (!changed && (current[j] != point[0] || current[j + 1] != point[1] || current[j + 2] != point[2])) changed = true
+        }
+        return if (changed) State.MOVED else State.STILL
     }
 
     private fun readRange(
@@ -232,28 +262,15 @@ internal class RecipeInstances private constructor(
         val output = pending
         var changed = false
         val point = slice.point
-        var staging: FloatArray? = null
+        val particles = runtime.instanceParticles
         slice.first = 0
         slice.limit = 0
         slice.transfers?.clear()
         for (i in begin until end) {
-            val p = members[i]
-            if (runtime.particles[i] !== p || !p.alive) return State.INVALID
+            val p = slots[i]
+            if (particles[i] !== p || !p.alive) return State.INVALID
             val r = p.regs
-            if ((r[Reg.GLOW] == 0.0 || r[Reg.A].toFloat() != 1f || r[Reg.LIGHT].toInt() != 0) && isDirect(i)) {
-                slice.transfer(i)
-            }
-            val k = 4 * i
-            if (birth) {
-                writeAppearance(appearance, k, r)
-            } else if (appearance[k] != r[Reg.R].toFloat() || appearance[k + 1] != r[Reg.G].toFloat() ||
-                appearance[k + 2] != r[Reg.B].toFloat() || appearance[k + 3].toRawBits() != r[Reg.SC].toFloat().toRawBits()) {
-                val target = staging ?: stagedAppearance.also { staging = it; slice.first = k }
-                // 两个变化点中间的静止段也属于本段提交区间，不能复用过期的待写值。
-                if (slice.limit > 0 && k > slice.limit) appearance.copyInto(target, slice.limit, slice.limit, k)
-                writeAppearance(target, k, r)
-                slice.limit = k + 4
-            }
+            stageAppearance(slice, i, r, birth)
             runtime.frameOf(p).positionInto(p.x, p.y, p.z, point)
             val x = point[0]; val y = point[1]; val z = point[2]
             if (!ParticleOutput.position(x, y, z)) return State.INVALID_POSITION
@@ -262,6 +279,24 @@ internal class RecipeInstances private constructor(
             if (!changed && (current[j] != x || current[j + 1] != y || current[j + 2] != z)) changed = true
         }
         return if (changed) State.MOVED else State.STILL
+    }
+
+    private fun stageAppearance(slice: Slice, i: Int, r: DoubleArray, birth: Boolean = false) {
+        if ((r[Reg.GLOW] == 0.0 || r[Reg.A].toFloat() != 1f || r[Reg.LIGHT].toInt() != 0) && isDirect(i)) {
+            slice.transfer(i)
+        }
+        val k = 4 * i
+        if (birth) {
+            writeAppearance(appearance, k, r)
+        } else if (appearance[k] != r[Reg.R].toFloat() || appearance[k + 1] != r[Reg.G].toFloat() ||
+            appearance[k + 2] != r[Reg.B].toFloat() || appearance[k + 3].toRawBits() != r[Reg.SC].toFloat().toRawBits()) {
+            val target = stagedAppearance
+            // 两个变化点中间的静止段也属于本段提交区间，不能复用过期的待写值。
+            if (slice.limit == 0) slice.first = k
+            else if (k > slice.limit) appearance.copyInto(target, slice.limit, slice.limit, k)
+            writeAppearance(target, k, r)
+            slice.limit = k + 4
+        }
     }
 
     private fun writeAppearance(target: FloatArray, k: Int, r: DoubleArray) {
@@ -296,7 +331,9 @@ internal class RecipeInstances private constructor(
             }
             moved
         } else {
-            val state = readRange(runtime, birth, slices[0], 0, size)
+            val grid = runtime.gridMotion
+            val state = if (grid != null && !birth) readGrid(grid, slices[0], 0, size)
+                else readRange(runtime, birth, slices[0], 0, size)
             state.cause?.let { failure = it; return false }
             state == State.MOVED
         }
@@ -339,9 +376,9 @@ internal class RecipeInstances private constructor(
                 var limit = size
                 while (slot < limit) {
                     val mid = (slot + limit) ushr 1
-                    if (members[mid].index < index) slot = mid + 1 else limit = mid
+                    if (slots[mid].index < index) slot = mid + 1 else limit = mid
                 }
-                if (slot < size && members[slot].index == index && ParticleOutput.position(x, y, z)) {
+                if (slot < size && slots[slot].index == index && ParticleOutput.position(x, y, z)) {
                     from[3 * slot] = x
                     from[3 * slot + 1] = y
                     from[3 * slot + 2] = z

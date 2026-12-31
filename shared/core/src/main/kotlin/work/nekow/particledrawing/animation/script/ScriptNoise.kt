@@ -33,13 +33,18 @@ private const val SIMPLEX_G3 = 1.0 / 6.0
 // octaves 上限：防止脚本传入超大值造成逐 octave 长循环。
 private const val MAX_FBM_OCTAVES = 64
 
-private class Permutation(val perm: IntArray, val permMod12: IntArray)
+internal class Permutation(val seed: Int, val perm: IntArray, val permMod12: IntArray)
 
 private const val MAX_CACHED_SEEDS = 64
 private val simplexCache = java.util.concurrent.ConcurrentHashMap<Int, Permutation>()
 
-private fun makePermutation(seed: Int): Permutation {
+// 长期种子保留在共享表，超出的脚本种子用固定大小的直映缓存，冲突时检查完整 seed。
+private val recent = java.util.concurrent.atomic.AtomicReferenceArray<Permutation?>(MAX_CACHED_SEEDS)
+
+internal fun makePermutation(seed: Int): Permutation {
     simplexCache[seed]?.let { return it }
+    val slot = (seed xor (seed ushr 16)) and (MAX_CACHED_SEEDS - 1)
+    recent[slot]?.let { if (it.seed == seed) return it }
     val p = IntArray(256) { it }
     val rng = mulberry32(seed)
     // 固定 Fisher-Yates 顺序：i 从 255 递减到 1，j = floor(rng() * (i + 1))。
@@ -51,10 +56,10 @@ private fun makePermutation(seed: Int): Permutation {
     }
     val perm = IntArray(512) { p[it and 255] }
     val permMod12 = IntArray(512) { perm[it] % 12 }
-    val permutation = Permutation(perm, permMod12)
-    // 显式 seed 来自用户脚本：只缓存前 MAX_CACHED_SEEDS 个，避免无界增长（单条约 8KB）。
-    if (simplexCache.size < MAX_CACHED_SEEDS) simplexCache.putIfAbsent(seed, permutation)
-    return simplexCache[seed] ?: permutation
+    val permutation = Permutation(seed, perm, permMod12)
+    if (simplexCache.size < MAX_CACHED_SEEDS) return simplexCache.putIfAbsent(seed, permutation) ?: permutation
+    recent.set(slot, permutation)
+    return permutation
 }
 
 private fun grad3Dot(gi: Int, x: Double, y: Double, z: Double): Double {
@@ -63,8 +68,10 @@ private fun grad3Dot(gi: Int, x: Double, y: Double, z: Double): Double {
 }
 
 /** 3D Simplex 噪声，结果 clamp 到 [-1,1]。 */
-fun noise3D(xin: Double, yin: Double, zin: Double, seed: Int): Double {
-    val p = makePermutation(seed)
+fun noise3D(xin: Double, yin: Double, zin: Double, seed: Int): Double =
+    noise3D(xin, yin, zin, makePermutation(seed))
+
+internal fun noise3D(xin: Double, yin: Double, zin: Double, p: Permutation): Double {
     val perm = p.perm
     val permMod12 = p.permMod12
 
@@ -147,8 +154,9 @@ fun fbm(x: Double, y: Double, z: Double, octaves: Int, seed: Int): Double {
     var fx = x
     var fy = y
     var fz = z
+    val permutation = makePermutation(seed)
     for (i in 0 until octaves) {
-        sum += amp * noise3D(fx, fy, fz, seed)
+        sum += amp * noise3D(fx, fy, fz, permutation)
         ampSum += amp
         amp *= 0.5
         fx *= 2.0
