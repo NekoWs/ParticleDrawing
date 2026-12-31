@@ -65,9 +65,14 @@ object ClientSources {
     }
 
     @JvmStatic
-    fun impulse(level: Level, targets: Collection<ClientSourceHandle>, impulse: RecipeSegmentImpulse) {
+    fun select(level: Level, targets: Collection<ClientSourceHandle>): SourceSelection {
         LocalParticleWorld.requireCurrent(level)
-        ClientParticleSources.impulseLocal(idsInLevel(level, targets), impulse)
+        return SourceSelection(ClientParticleSources.endpoint(level, idsInLevel(level, targets)))
+    }
+
+    @JvmStatic
+    fun impulse(level: Level, targets: Collection<ClientSourceHandle>, impulse: RecipeSegmentImpulse) {
+        select(level, targets).local().once(impulse.asKick())
     }
 
     private fun launch(level: Level, recipe: ParticleRecipe, anchor: RecipeAnchor,
@@ -98,6 +103,7 @@ class ClientSourceHandle internal constructor(val id: UUID, internal val level: 
         checkLevel()
         ClientParticleSources.motionLocal(id, predicate, motion)
     }
+    fun select() = ClientSources.select(level, listOf(this))
     fun impulse(impulse: RecipeSegmentImpulse) = apply { ClientSources.impulse(level, listOf(this), impulse) }
     fun isContinuouslyEmitting(): Boolean { checkLevel(); return ClientParticleSources.emittingLocal(id) }
     fun isActive(): Boolean { checkLevel(); return ClientParticleSources.activeLocal(id) }

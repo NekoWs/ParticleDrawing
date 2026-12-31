@@ -24,6 +24,8 @@ Face south (+Z) with 25 blocks of clear space in front of you. The first command
 /pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0
 ```
 
+The segment uses each emitter’s local coordinates. The kick has full strength within one block of its axis and fades to zero at six blocks.
+
 To recolor the first 50,000 particles while they move, save a rule and then apply it. Run the `apply` command a second time to restore the original color. This RGB edit keeps the wall batched.
 
 ```chat

@@ -484,11 +484,11 @@ internal object EmitterCommands {
         input.expect("radial")
         val radial = input.number("radial")
         input.finish()
-        val impulse = RecipeSegmentImpulse(start, end, outer, inner, speed, jitter, radial)
+        val kick = RecipeSegmentImpulse(start, end, outer, inner, speed, jitter, radial).asKick()
         return command {
             val drafts = if (grouped) CommandParticleRecipes.group(dimension, name) else listOf(CommandParticleRecipes.get(dimension, name))
             val handles = drafts.flatMap { it.activeHandles() }
-            ParticleSources.impulse(source.level, handles, impulse)
+            ParticleSources.select(source.level, handles).local().once(kick)
             success(source, name, "impulse")
         }
     }

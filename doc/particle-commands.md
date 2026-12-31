@@ -332,7 +332,7 @@ pdraw particle emitter pane at ~ ~1 ~ sample count 4 spawn vec3(mod(i,2),floor(i
 pdraw particle emitter wave at ~ ~7 ~20 sample grid from -10 -6 0 to 9.95 6.45 0 step 0.05 spawn set scale 0.28 move set velocity.z "0.8*velocity.z-0.03*pos.z" look color aqua glow normal life -1 rate all max all window 0 until 1 start instanced
 ```
 
-再执行下面的命令，墙面中间的粒子会沿 +Z 方向移开再回弹。可以在回弹途中重复执行。线段坐标相对发射器锚点，`radial 0` 让冲击只沿 Z 轴推开粒子。
+再执行下面的命令，墙面中间的粒子会沿 +Z 方向移开再回弹。可以在回弹途中重复执行。线段坐标相对各自的发射器锚点。平头柱包含起始面，不含末面。半径 1 格内全强，向外平滑减弱到 6 格处为零。`radial 0` 只沿 Z 轴施力。命令方块与函数文件可沿用这条命令。模组里调用 [`select().local().once(...)`](api-reference.md#区域作用)。
 
 ```mcfunction
 pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0

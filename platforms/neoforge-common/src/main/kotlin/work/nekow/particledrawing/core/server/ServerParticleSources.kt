@@ -12,7 +12,21 @@ import work.nekow.particledrawing.api.ProceduralSamples
 import work.nekow.particledrawing.api.RecipeAnchor
 import work.nekow.particledrawing.animation.recipe.RecipeExpressions
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
-import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
+import work.nekow.particledrawing.animation.recipe.RegionStore
+import work.nekow.particledrawing.animation.recipe.RegionChange
+import work.nekow.particledrawing.animation.recipe.RegionOwner
+import work.nekow.particledrawing.animation.recipe.requireSupported
+import work.nekow.particledrawing.animation.recipe.segmentOrNull
+import work.nekow.particledrawing.api.RegionEndpoint
+import work.nekow.particledrawing.api.RegionField
+import work.nekow.particledrawing.api.RegionKick
+import work.nekow.particledrawing.api.RegionPose
+import work.nekow.particledrawing.api.RegionSpace
+import work.nekow.particledrawing.api.RegionStats
+import work.nekow.particledrawing.api.RegionSupport
+import work.nekow.particledrawing.api.RegionTracker
+import work.nekow.particledrawing.core.network.ParticleRegionPayload
+import work.nekow.particledrawing.i18n.checkLocalized
 import work.nekow.particledrawing.animation.recipe.ParticleRecipeExecution
 import work.nekow.particledrawing.animation.recipe.SyncedRecipe
 import work.nekow.particledrawing.core.network.ParticleRecipePayload
@@ -92,6 +106,7 @@ internal object ServerParticleSources {
         }
     }
     private val entries = linkedMapOf<UUID, Entry>()
+    private val regions = RegionStore(RegionOwner.SERVER, { entries[it]?.recipe })
     // 只在来源注册、首次 stop、删除时改变，避免高频 stop/批量绑定反复扫描 entries。
     private var stoppedOnlyCount = 0
     private var activeSyncedCount = 0
@@ -172,6 +187,7 @@ internal object ServerParticleSources {
     internal fun checkUpdate(id: UUID, recipe: ParticleRecipe, anchor: RecipeAnchor) {
         val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(entry)
+        regions.validateUpdate(id, recipe)
         RecipeRuntime.requireCadence(recipe, entry.burst)
         ParticleRecipeExecution.validate(recipe, anchor, entry.burst, entry.mode)
         if (entry.replacement != null) validateReplacementRecipe(recipe, anchor)
@@ -207,6 +223,7 @@ internal object ServerParticleSources {
         recipe.validate()
         val e = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
         requireMutable(e)
+        regions.validateUpdate(id, recipe)
         RecipeRuntime.requireCadence(recipe, e.burst)
         ParticleRecipeExecution.validate(recipe, e.anchor, e.burst, e.mode)
         if (e.replacement != null) validateReplacementRecipe(recipe, e.anchor)
@@ -280,19 +297,92 @@ internal object ServerParticleSources {
         send(e, level, ParticleRecipePayload(id, RecipeOperation.EDIT, predicate = predicate, changes = changes, deleteSelected = remove))
     }
 
-    fun impulse(level: ServerLevel, targets: List<UUID>, impulse: RecipeSegmentImpulse) {
-        val intended = targets.distinct().map { id ->
-            val entry = requireNotNullLocalized(entries[id]) { translation("error.recipe.ended") }
-            requireLocalized(entry.synced == null && entry.mode != ParticleRecipeMode.GPU) {
-                translation("error.recipe.impulse_mode")
+    fun endpoint(level: ServerLevel, targets: List<UUID>) = object : RegionEndpoint {
+        private fun checkScope(): RegionSupport {
+            checkLocalized(level.server.isSameThread) { translation("error.region.thread") }
+            val dimension = ParticleUtils.dimensionUUID(level)
+            for (id in targets) {
+                val entry = entries[id] ?: return RegionSupport.ENDED
+                if (entry.dimension != dimension) return RegionSupport.WRONG_LEVEL
+                if (entry.synced != null) return RegionSupport.SYNCED
+                if (entry.mode == ParticleRecipeMode.GPU) return RegionSupport.GPU
             }
-            id to entry
+            return RegionSupport.SUPPORTED
         }
-        for (player in level.players()) {
-            intended.mapNotNull { (id, entry) -> id.takeIf { player.uuid in entry.sent } }
-                .chunked(ParticleRecipeImpulsePayload.MAX_TARGETS).forEach {
-                    LoaderPlatform.sendToPlayer(player, ParticleRecipeImpulsePayload(it, impulse))
+
+        override fun support(field: RegionField?, predicate: String?): RegionSupport {
+            val scope = checkScope()
+            if (scope != RegionSupport.SUPPORTED) return scope
+            return regions.support(targets, field, predicate)
+        }
+
+        override fun once(space: RegionSpace, predicate: String?, kick: RegionKick): RegionStats {
+            if (targets.isEmpty()) return RegionStats.EMPTY
+            val legacy = kick.segmentOrNull(space, predicate)
+            val scope = checkScope()
+            if (legacy != null) {
+                requireLocalized(scope != RegionSupport.ENDED) { translation("error.recipe.ended") }
+                requireLocalized(scope != RegionSupport.WRONG_LEVEL) { translation("error.recipe.source_level") }
+                requireLocalized(scope == RegionSupport.SUPPORTED) { translation("error.recipe.impulse_mode") }
+            } else {
+                scope.requireSupported()
+                if (predicate != null) regions.support(targets, null, predicate).requireSupported()
+            }
+            val max = if (legacy != null) ParticleRecipeImpulsePayload.MAX_TARGETS else ParticleRegionPayload.MAX_TARGETS
+            for (player in level.players()) {
+                visibleChunks(targets, max, { id -> player.uuid in entries.getValue(id).sent }) { ids ->
+                    if (legacy != null) LoaderPlatform.sendToPlayer(player, ParticleRecipeImpulsePayload(ids, legacy))
+                    else LoaderPlatform.sendToPlayer(player, ParticleRegionPayload.Once(ids, space, predicate, kick))
                 }
+            }
+            return RegionStats.EMPTY
+        }
+
+        override fun bind(
+            space: RegionSpace, predicate: String?, field: RegionField, pose: RegionPose, tracker: RegionTracker?,
+        ): RegionStore.Link {
+            checkScope().requireSupported()
+            return regions.bind(targets, space, predicate, field, pose, tracker) { link, change ->
+                publish(level, link, change)
+            }
+        }
+    }
+
+    /** targets 在选择时按出现顺序去重，过滤可见性后才切包。 */
+    internal inline fun visibleChunks(
+        targets: Collection<UUID>, limit: Int, visible: (UUID) -> Boolean, send: (List<UUID>) -> Unit,
+    ) {
+        var chunk = arrayListOf<UUID>()
+        for (id in targets) {
+            if (!visible(id)) continue
+            chunk.add(id)
+            if (chunk.size == limit) {
+                send(chunk)
+                chunk = arrayListOf()
+            }
+        }
+        if (chunk.isNotEmpty()) send(chunk)
+    }
+
+    private fun RegionStore.Link.attach(ids: List<UUID>) =
+        ParticleRegionPayload.Attach(id, ids, space, predicate, field, pose, paused)
+
+    private fun publish(level: ServerLevel, link: RegionStore.Link, change: RegionChange) {
+        for (player in level.players()) {
+            fun visible(id: UUID) = entries[id]?.sent?.contains(player.uuid) == true
+            if (change == RegionChange.ATTACH) {
+                visibleChunks(link.targets, ParticleRegionPayload.MAX_TARGETS, ::visible) {
+                    LoaderPlatform.sendToPlayer(player, link.attach(it))
+                }
+            } else if (link.targets.any(::visible)) {
+                val message = when (change) {
+                    RegionChange.MOVE -> ParticleRegionPayload.Move(link.id, link.pose, link.paused)
+                    RegionChange.UPDATE -> ParticleRegionPayload.Update(link.id, link.field)
+                    RegionChange.CLOSE -> ParticleRegionPayload.Close(link.id)
+                    RegionChange.ATTACH -> error("unreachable")
+                }
+                LoaderPlatform.sendToPlayer(player, message)
+            }
         }
     }
 
@@ -328,6 +418,7 @@ internal object ServerParticleSources {
 
     private fun removeEntry(id: UUID): Entry? {
         val entry = entries.remove(id) ?: return null
+        regions.detach(id)
         if (isStoppedOnly(entry)) stoppedOnlyCount--
         else if (entry.synced != null) activeSyncedCount--
         return entry
@@ -363,6 +454,8 @@ internal object ServerParticleSources {
             mode = e.mode, curveElapsed = if (e.curve == null) 0 else e.ticks.toInt(),
             replacementTargets = replacement?.targets.orEmpty(),
         ))
+        // 补发当前仍在生效的绑定。瞬时作用从不入表，轨迹从本次接收的姿态开始。
+        for (link in regions.forSource(id)) if (link.ready) LoaderPlatform.sendToPlayer(player, link.attach(listOf(id)))
     }
 
     fun sync(player: ServerPlayer) {
@@ -419,12 +512,16 @@ internal object ServerParticleSources {
             }
         }
         for (id in expired) {
+            val hasFields = regions.forSource(id).isNotEmpty()
             val e = removeEntry(id) ?: continue
             if (e.synced != null) {
                 e.synced.close()
                 continue
             }
             val level = levelsByDimension[e.dimension] ?: continue
+            if (hasFields) for (player in level.players()) if (player.uuid in e.sent) {
+                LoaderPlatform.sendToPlayer(player, ParticleRegionPayload.Detach(id))
+            }
             val operation = if (e.curve == null) RecipeOperation.STOP else RecipeOperation.REMOVE
             send(e, level, ParticleRecipePayload(id, operation))
         }
@@ -442,11 +539,13 @@ internal object ServerParticleSources {
             val online = playersByDimension.getOrPut(e.dimension) { level.players().associateBy { it.uuid } }
             revokeHidden(e.sent, online, { RuntimeServer.allowSourceSync(id, it) }) { player ->
                 // 无限寿命的尾粒子不会自行退出，移出 sent 前必须一并清理。
+                if (regions.forSource(id).isNotEmpty()) LoaderPlatform.sendToPlayer(player, ParticleRegionPayload.Detach(id))
                 val operation = revocationOperation(e.curve != null, e.maxLifetime)
                 LoaderPlatform.sendToPlayer(player, ParticleRecipePayload(id, operation))
                 RuntimeServer.metrics.increment("global", "visibility_revocations")
             }
         }
+        regions.advance { id, error -> logger.error(translation("log.region.failure", id).resolve(), error) }
         val recipientsByDimension = server.playerList.players.groupBy { ParticleUtils.dimensionUUID(it.level()) }
         for ((id, e) in entries) {
             if (e.synced != null || e.burst || !e.emitting) continue
@@ -476,6 +575,7 @@ internal object ServerParticleSources {
         if (removed.isNotEmpty()) refreshSourceGauges()
     }
     fun clear() {
+        regions.clear()
         entries.clear()
         stoppedOnlyCount = 0
         activeSyncedCount = 0

@@ -1141,6 +1141,23 @@ object RuntimeSelfTest {
                     run("pdraw particle delete emitter $name")
                 }
             }
+            check("发射器和分组的局部线段冲量兼容旧参数与边界") {
+                val wave = "v2_impulse_wall"
+                val group = "v2_impulse_pieces"
+                try {
+                    val shot = "pdraw particle emitter impulse $wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0"
+                    run("pdraw particle emitter $wave sample count 4 look color aqua glow normal life -1 " +
+                        "rate all max all window 0 until 1 with group $group start instanced") == 1 &&
+                        run(shot) == 1 &&
+                        run("pdraw particle emitter impulse group $group segment -2 0.5 4 -2 0.5 -4 " +
+                            "radius 1.05 inner 0.08 speed 0.28 0.19 radial 0.086") == 1 &&
+                        run(shot.replace("inner 1", "inner 6")) == 0 &&
+                        run(shot.replace("0 0 -2", "0 0 2")) == 1 &&
+                        CommandParticleRecipes.get(dimension, wave).handle?.isActive() == true
+                } finally {
+                    run("pdraw particle delete emitter $wave")
+                }
+            }
             check("大网格和多组发射器支持运行时运动覆盖") {
                 val first = "v2_grid_groups"
                 val second = "v2_small_groups"

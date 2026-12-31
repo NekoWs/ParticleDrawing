@@ -60,6 +60,7 @@ internal object LocalDrawingSmokeTest {
         if (age > 80) return verifyLevelChange(level)
         LocalAnimationSmoke.tick(level, age)
         LocalRecipeSmoke.tick(level, age)
+        LocalRegionSmoke.tick(level, age)
         if (integrated) LocalLiquidSmoke.tick(level, age)
         if (age == 0) start(level)
         LocalIsolationSmoke.tick(level, age, origin)

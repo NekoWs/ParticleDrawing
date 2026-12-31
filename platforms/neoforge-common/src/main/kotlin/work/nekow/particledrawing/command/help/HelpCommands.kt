@@ -59,6 +59,7 @@ internal object HelpCommands {
             HelpParam("with on contact", "command.help.cmd.emitter.contact"),
             HelpParam("list / inspect / edit / apply / remove_selected", "command.help.cmd.emitter.operations"),
             HelpParam("motion", "command.help.cmd.emitter.motion"),
+            HelpParam("impulse", "command.help.cmd.emitter.impulse"),
         )),
         "template" to ("emitter" to listOf(
             HelpParam("from emitter", "command.help.cmd.template.p1"),

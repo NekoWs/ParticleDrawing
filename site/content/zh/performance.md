@@ -24,6 +24,8 @@ Forge 和 NeoForge 使用客户端 TOML，Fabric 使用 `config/particledrawing-
 /pdraw particle emitter impulse wave segment 0 0 -2 0 0 2 radius 6 inner 1 speed 1.2 0.35 radial 0
 ```
 
+线段坐标相对各自的发射器。半径 1 格内全强，向外逐渐减弱，在 6 格处降到零。
+
 在墙面运动时还能给前五万颗粒子改色。先保存修改规则，再用 `apply` 执行。重复执行 `apply` 即可恢复原色。修改 RGB 分量后仍可批量绘制。
 
 ```chat

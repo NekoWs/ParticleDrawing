@@ -81,6 +81,24 @@ fun drawLocalRing(level: ClientLevel, center: Vec3): ParticleGroup =
 
 Java can also pass `ClientParticles.of(level)` to `Draw.circle`. Client-only NeoForge mods can set the dependency `side` to `"CLIENT"`. Client-only Fabric mods can set their own `environment` to `"client"`.
 
+## Push nearby particles outward
+
+Pass the source handles from one level and a world-space hit position. The kick changes velocity once. The recipe continues to control subsequent motion.
+
+```kotlin
+import net.minecraft.world.level.Level
+import work.nekow.particledrawing.api.*
+import work.nekow.particledrawing.math.Vec3
+
+fun push(level: Level, handles: List<ClientSourceHandle>, hit: Vec3) {
+    val cloud = ClientSources.select(level, handles).world()
+    cloud.once(ParticleRegion.sphere(hit, 4.0),
+        RegionVector.outward(0.8), RegionWeight.smooth(0.6))
+}
+```
+
+Use `local()` for coordinates relative to each source. For a shared effect, start with `ParticleSources.select(serverLevel, handles)`.
+
 ## Choose an effect at the point of contact
 
 For raindrops that collide with both blocks and liquids, put the water ripple before the general splash. Both `ripple` and `splash` are child recipes.

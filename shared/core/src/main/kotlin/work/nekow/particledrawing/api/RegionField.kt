@@ -81,7 +81,7 @@ data class RegionField @JvmOverloads constructor(
 }
 
 enum class RegionSupport {
-    SUPPORTED, WRONG_LEVEL, ENDED, GPU, SYNCED, SHAPE, FRAME_POSITION, VISUAL_EXTENT, COLLISION, BUDGET,
+    SUPPORTED, WRONG_LEVEL, ENDED, GPU, SYNCED, SHAPE, FRAME_POSITION, VISUAL_EXTENT, COLLISION, BUDGET, EMPTY, PREDICATE,
 }
 
 /** 一次调用或最近一个模拟刻的计数。elapsedNanos 为参与来源的模拟耗时，包含配方本身。 */
@@ -105,6 +105,7 @@ interface RegionBinding : AutoCloseable {
     val stats: RegionStats
     fun move(pose: RegionPose): RegionBinding
     fun follow(tracker: RegionTracker): RegionBinding
+    fun update(field: RegionField): RegionBinding
     fun pause(): RegionBinding
     fun resume(): RegionBinding
     override fun close()

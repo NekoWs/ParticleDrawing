@@ -5,7 +5,20 @@ import net.minecraft.world.phys.Vec3
 import work.nekow.particledrawing.config.ParticleDrawingConfig
 import work.nekow.particledrawing.animation.recipe.RecipeChildren
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
-import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
+import work.nekow.particledrawing.animation.recipe.RegionOwner
+import work.nekow.particledrawing.animation.recipe.RegionPulse
+import work.nekow.particledrawing.animation.recipe.RegionStore
+import work.nekow.particledrawing.animation.recipe.requireSupported
+import work.nekow.particledrawing.api.LocalParticleWorld
+import work.nekow.particledrawing.api.RegionEndpoint
+import work.nekow.particledrawing.api.RegionField
+import work.nekow.particledrawing.api.RegionKick
+import work.nekow.particledrawing.api.RegionPose
+import work.nekow.particledrawing.api.RegionSpace
+import work.nekow.particledrawing.api.RegionStats
+import work.nekow.particledrawing.api.RegionSupport
+import work.nekow.particledrawing.api.RegionTracker
+import work.nekow.particledrawing.core.network.ParticleRegionPayload
 import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.Color
 import work.nekow.particledrawing.api.RecipeAnchor
@@ -60,7 +73,7 @@ internal object ClientParticleSources {
         var suspension = Suspension.ACTIVE
         var warnedCurveLimit = false
         var replacement: Replacement? = null
-        var firstTickImpulses: MutableList<RecipeSegmentImpulse>? = null
+        var firstTickImpulses: MutableList<RegionPulse>? = null
         var attemptedFirstTick = false
         var instances: RecipeInstances? = null
         var instancesChecked = false
@@ -74,6 +87,13 @@ internal object ClientParticleSources {
         var spawnEpoch: Long? = null
     }
     private val sources = linkedMapOf<UUID, Entry>()
+    // 本地与共享作用分别计费。即使两端碰巧使用同一个绑定 ID 也不会互相控制。
+    private fun store(local: Boolean) = RegionStore(if (local) RegionOwner.LOCAL else RegionOwner.REPLICA,
+        { id -> sources[id]?.takeIf { it.local == local }?.runtime?.recipe },
+        { id -> sources[id]?.takeIf { it.local == local }?.runtime })
+    private val localFields = store(true)
+    private val sharedFields = store(false)
+    private fun fields(entry: Entry) = if (entry.local) localFields else sharedFields
     private val sourceOrder = arrayListOf<Entry>()
     private var localCount = 0
     private val translucentRibbons = hashSetOf<UUID>()
@@ -130,7 +150,7 @@ internal object ClientParticleSources {
                         recipe.validateParameters()
                         val runtime = ParticlePerf.measure(ParticlePerf.RECIPE_INIT) { RecipeRuntime(recipe, p.burst, world = ClientParticleWorld.forOrigin(false)) }
                         runtime.startCurveAt(p.curveElapsed)
-                        sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED).also {
+                        sources[p.id] = Entry(p.id, runtime, anchor, p.mode == ParticleRecipeMode.INSTANCED, mode = p.mode).also {
                             if (replacing) it.replacement = Replacement(p.replacementTargets, p.predicate)
                             trackRibbon(it)
                             sourceOrder.add(it)
@@ -139,6 +159,7 @@ internal object ClientParticleSources {
                 }
                 RecipeOperation.UPDATE -> sources[p.id]?.let {
                     val recipe = requireNotNull(p.recipe)
+                    sharedFields.validateUpdate(it.id, recipe)
                     it.runtime.update(recipe)
                     checkUpdatedRecipe(it)
                     trackRibbon(it)
@@ -166,13 +187,60 @@ internal object ClientParticleSources {
     }
 
     fun impulse(payload: ParticleRecipeImpulsePayload) {
-        for (id in payload.targets) {
-            val entry = sources[id] ?: continue
-            if (entry.local) continue
-            if (entry.attemptedFirstTick) payload.impulse.apply(entry.runtime.particles)
-            else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it })
-                .add(payload.impulse)
+        deliver(sharedEntries(payload.targets), RegionSpace.LOCAL, null, payload.impulse.asKick())
+    }
+
+    private fun sharedEntries(ids: List<UUID>) = ids.distinct().mapNotNull { id ->
+        sources[id]?.takeUnless { it.local || it.mode == ParticleRecipeMode.GPU }
+    }
+
+    fun region(payload: ParticleRegionPayload) {
+        try {
+            when (payload) {
+                is ParticleRegionPayload.Once -> {
+                    val entries = sharedEntries(payload.targets)
+                    if (entries.isEmpty()) return
+                    sharedFields.support(entries.map { it.id }, null, payload.predicate).requireSupported()
+                    deliver(entries, payload.space, payload.predicate, payload.kick)
+                }
+                is ParticleRegionPayload.Attach -> {
+                    val ids = sharedEntries(payload.targets).map { it.id }
+                    if (ids.isNotEmpty()) sharedFields.bind(ids, payload.space, payload.predicate, payload.field,
+                        payload.pose, id = payload.id, paused = payload.paused)
+                }
+                is ParticleRegionPayload.Move -> sharedFields.find(payload.id)?.apply {
+                    move(payload.pose)
+                    setPaused(payload.paused)
+                }
+                is ParticleRegionPayload.Update -> sharedFields.find(payload.id)?.update(payload.field)
+                is ParticleRegionPayload.Close -> sharedFields.find(payload.id)?.close()
+                is ParticleRegionPayload.Detach -> sharedFields.detach(payload.source)
+            }
+        } catch (error: RuntimeException) {
+            logger.error(translation("error.region.packet").resolve(), error)
         }
+    }
+
+    private fun deliver(entries: List<Entry>, space: RegionSpace, predicate: String?, kick: RegionKick): RegionStats {
+        if (entries.isEmpty()) return RegionStats.EMPTY
+        val start = System.nanoTime()
+        // 先求出全部已有选区，不能先改变 A 的速度再因 B 的谓词失败而中断。
+        val selections = predicate?.let { text ->
+            entries.map { if (it.attemptedFirstTick) it.runtime.regionIndices(text) else null }
+        }
+        val pulse = RegionPulse(space, predicate, kick)
+        var candidates = 0L
+        var hits = 0L
+        for ((i, entry) in entries.withIndex()) {
+            if (entry.attemptedFirstTick) {
+                val selected = selections?.get(i)
+                candidates += selected?.size ?: entry.runtime.particles.size
+                hits += pulse.apply(entry.runtime, selected)
+            } else {
+                (entry.firstTickImpulses ?: arrayListOf<RegionPulse>().also { entry.firstTickImpulses = it }).add(pulse)
+            }
+        }
+        return RegionStats(candidates, hits, 0, System.nanoTime() - start)
     }
 
     private fun isLocal(id: UUID) = sources[id]?.local == true || ClientGpuParticles.isLocal(id)
@@ -243,6 +311,7 @@ internal object ClientParticleSources {
         frozen.validate()
         ParticleRecipeExecution.validate(frozen, entry.anchor, entry.burst, entry.mode)
         if (entry.replacement != null) validateReplacement(frozen, entry.anchor)
+        localFields.validateUpdate(id, frozen)
         entry.runtime.update(frozen)
         checkUpdatedRecipe(entry)
         trackRibbon(entry)
@@ -318,11 +387,30 @@ internal object ClientParticleSources {
         trackRibbonEdit(entry, motion.orEmpty())
     }
 
-    fun impulseLocal(targets: List<UUID>, impulse: RecipeSegmentImpulse) {
-        val entries = targets.distinct().map(::mutableLocal)
-        for (entry in entries) {
-            if (entry.attemptedFirstTick) impulse.apply(entry.runtime.particles)
-            else (entry.firstTickImpulses ?: arrayListOf<RecipeSegmentImpulse>().also { entry.firstTickImpulses = it }).add(impulse)
+    fun endpoint(level: net.minecraft.world.level.Level, targets: List<UUID>) = object : RegionEndpoint {
+        override fun support(field: RegionField?, predicate: String?): RegionSupport {
+            LocalParticleWorld.requireCurrent(level)
+            for (id in targets) {
+                val e = sources[id]
+                if (ClientGpuParticles.isLocal(id) || e?.mode == ParticleRecipeMode.GPU) return RegionSupport.GPU
+                if (e?.local != true) return RegionSupport.ENDED
+            }
+            return localFields.support(targets, field, predicate)
+        }
+
+        override fun once(space: RegionSpace, predicate: String?, kick: RegionKick): RegionStats {
+            LocalParticleWorld.requireCurrent(level)
+            val entries = targets.map(::mutableLocal)
+            if (predicate != null && targets.isNotEmpty()) localFields.support(targets, null, predicate).requireSupported()
+            return deliver(entries, space, predicate, kick)
+        }
+
+        override fun bind(
+            space: RegionSpace, predicate: String?, field: RegionField, pose: RegionPose, tracker: RegionTracker?,
+        ): RegionStore.Link {
+            LocalParticleWorld.requireCurrent(level)
+            targets.forEach(::mutableLocal)
+            return localFields.bind(targets, space, predicate, field, pose, tracker)
         }
     }
 
@@ -351,7 +439,13 @@ internal object ClientParticleSources {
         }
     )
 
+    private fun regionFailure(id: UUID, error: RuntimeException) {
+        logger.error(translation("log.region.failure", id).resolve(), error)
+    }
+
     fun tick() {
+        localFields.advance(::regionFailure)
+        sharedFields.advance(::regionFailure)
         var childBudget = CHILD_ATTEMPTS_PER_TICK
         var camera: CoreVec3? = null
         for ((id, e) in sources.toList()) {
@@ -387,8 +481,13 @@ internal object ClientParticleSources {
                     setPresentationSuspended(e, false)
                 }
                 e.suspension = Suspension.ACTIVE
+                val fields = fields(e)
+                val batch = fields.prepare(id, e.runtime.regions)
+                e.runtime.regions = batch
+                val start = if (batch != null) System.nanoTime() else 0L
                 ParticlePerf.measure(ParticlePerf.CORE_TICK) { e.runtime.tickInFrame(anchor, orbitOut = orbitOut) }
-                impulses?.forEach { it.apply(e.runtime.particles) }
+                if (batch != null) fields.record(id, batch, System.nanoTime() - start)
+                impulses?.forEach { it.apply(e.runtime) }
                 if (e.runtime.curveLimited && !e.warnedCurveLimit) {
                     logger.warn("{}", translation("log.recipe.curve_limited", id).resolve())
                     e.warnedCurveLimit = true
@@ -413,6 +512,7 @@ internal object ClientParticleSources {
                 e.childOrder.clear()
                 for (child in e.childViews.values) e.childOrder.add(child)
                 if (e.runtime.finished && e.children.active.isEmpty()) {
+                    fields.detach(id)
                     sources.remove(id)
                     ParticleRoutes.session?.release(id, ClientParticleEngine.tickSequence())
                     if (e.local) localCount--
@@ -421,6 +521,7 @@ internal object ClientParticleSources {
                 }
             } catch (ex: RuntimeException) { remove(id); error(id, ex) }
         }
+        localFields.finishTick()
     }
 
     private fun requireReplacementEngine() =
@@ -882,6 +983,7 @@ internal object ClientParticleSources {
     }
 
     private fun resetOutsideRange(e: Entry) {
+        fields(e).resetSelection(e.id)
         ClientParticleEngine.instance()?.let {
             releaseInstances(it, e)
             it.destroyParticles(e.particleIds().toTypedArray())
@@ -906,6 +1008,7 @@ internal object ClientParticleSources {
     private fun remove(id: UUID) {
         val e = sources.remove(id)
         if (e != null) {
+            fields(e).detach(id)
             ParticleRoutes.session?.release(id, ClientParticleEngine.tickSequence())
             sourceOrder.remove(e)
             if (e.local) localCount--
@@ -922,6 +1025,8 @@ internal object ClientParticleSources {
 
     fun clear() {
         ParticleRoutes.setEnabled(false)
+        localFields.clear()
+        sharedFields.clear()
         sources.clear()
         localCount = 0
         sourceOrder.clear()

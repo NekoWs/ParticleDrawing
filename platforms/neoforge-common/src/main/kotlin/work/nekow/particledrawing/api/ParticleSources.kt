@@ -73,10 +73,14 @@ object ParticleSources {
             replacement = Replacement(targets, predicate))()
     }
 
-    /** Applies one segment impulse to the existing particles of multiple sources in the same level. */
+    @JvmStatic
+    fun select(level: ServerLevel, targets: Collection<ParticleSourceHandle>): SourceSelection {
+        return SourceSelection(ServerParticleSources.endpoint(level, idsInLevel(level, targets)))
+    }
+
     @JvmStatic
     fun impulse(level: ServerLevel, targets: Collection<ParticleSourceHandle>, impulse: RecipeSegmentImpulse) {
-        ServerParticleSources.impulse(level, idsInLevel(level, targets), impulse)
+        select(level, targets).local().once(impulse.asKick())
     }
 
     internal data class Replacement(val targets: Collection<ParticleSourceHandle>, val predicate: String)
@@ -119,7 +123,7 @@ class ParticleSourceHandle internal constructor(val id: UUID, internal val level
     fun motionWhere(predicate: String, motion: Map<String, String>?) = apply {
         prepareMotion(predicate, motion)()
     }
-    /** Applies the impulse once in the source's local coordinates. */
+    fun select() = ParticleSources.select(level, listOf(this))
     fun impulse(impulse: RecipeSegmentImpulse) = apply { ParticleSources.impulse(level, listOf(this), impulse) }
 
     /** Whether this continuous source is still emitting. Bursts always return false. */

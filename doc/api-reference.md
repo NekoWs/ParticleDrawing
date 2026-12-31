@@ -139,7 +139,7 @@ Kotlin 调用构造器时省略 `new`。
 | `ParticleSources`、`ParticleSourceHandle` | 启动单轮或持续生成，修改现有实例并停止或移除 |
 | `ParticleSources.startBlock(level, plan, anchor)` / `startComposition(level, plan, anchor)` | 从区块发射计划或组合批次计划启动配方，返回运行句柄。区块 `dryRun` 时返回空值 |
 | `ParticleSources.startReplacing(level, recipe, anchor, targets, predicate)` | 启动实例化发射器，并按同一谓词替换目标实例中已出生的粒子 |
-| `ParticleSources.impulse(level, targets, spec)` / `handle.impulse(spec)` | 向存活粒子施加 `RecipeSegmentImpulse`。用 `handle.isContinuouslyEmitting()` 检查是否仍在持续发射 |
+| `ClientSources.select(level, handles)` / `ParticleSources.select(level, handles)` / `handle.select()` | 同一关卡内按来源 ID 去重。选择 `world()` 或 `local()` 后调用 `once`、`bind` 或 `support`。见[区域作用](#区域作用) |
 | `EntityParticleEffects.bind(entity, name, emission, events, emissionMode)` | 在服务端为实体登记命名绑定。持续发射和事件爆发可独立使用。重复登记同名绑定返回 `false` |
 | `EntityParticleBurst(recipe, each, stopEmission, mode)` | 按事件位置爆发，选择执行模式、重复触发，以及是否停止同一绑定的持续发射 |
 | `EntityParticleEffects.trigger(entity, event, position)` | 在服务端发出自定义事件，返回实际启动的爆发数。内置碰撞和死亡事件由模组派发 |
@@ -203,13 +203,12 @@ fun rainContacts(rain: ParticleRecipe, ripple: ParticleRecipe, splash: ParticleR
 | `source.changeWhere(predicate, changes)` / `source.removeWhere(predicate)` | 对匹配的当前粒子应用公式或移除 |
 | `source.stop()` / `source.remove()` / `source.isActive()` | 停止新生、立即移除和检查句柄登记。已停发但还在扫尾时，句柄仍可有效 |
 
-在客户端主线程用 `ClientSources.startInstanced(level, recipe, anchor)` 启动本机效果。十万点的规则采样可直接传 `ParticleSampling.countSequence(100_000)`，将 `rate` 和 `maxAlive` 设为 `100_000`，`emitUntilTick` 设为 `1`。显式的 `List<ParticleSeed>` 每份上限仍为 65,536，分批时每个来源有各自的 `i` 和 `n`。用 `source.variable(name, value)` 改变已声明的目标参数，用 `ClientSources.impulse(level, handles, impulse)` 对多个来源施加同一次冲击。[实例绘制条件](known-issues.md#大批量实例绘制)
+在客户端主线程用 `ClientSources.startInstanced(level, recipe, anchor)` 启动本机效果。十万点的规则采样可直接传 `ParticleSampling.countSequence(100_000)`，将 `rate` 和 `maxAlive` 设为 `100_000`，`emitUntilTick` 设为 `1`。显式的 `List<ParticleSeed>` 每份上限仍为 65,536，分批时每个来源有各自的 `i` 和 `n`。用 `source.variable(name, value)` 改变已声明的目标参数，用 `ClientSources.select(level, handles).local().once(kick)` 对多个来源施加同一次冲击。[实例绘制条件](known-issues.md#大批量实例绘制)
 
 下面的 Kotlin 用例在 `level`（当前客户端关卡）中生成一面会回弹的粒子墙。`origin` 是世界坐标中心，`Vec3` 来自 `work.nekow.particledrawing.math`。示例只调用一次启动函数，运动由配方逐刻计算。
 
 ```kotlin
 import net.minecraft.world.level.Level
-import work.nekow.particledrawing.animation.recipe.RecipeSegmentImpulse
 import work.nekow.particledrawing.api.*
 import work.nekow.particledrawing.math.Vec3
 
@@ -231,13 +230,77 @@ fun startWall(level: Level, origin: Vec3): ClientSourceHandle {
 }
 
 fun hitWall(wall: ClientSourceHandle) {
-    wall.impulse(RecipeSegmentImpulse(
-        Vec3(0.0, 0.0, -5.0), Vec3(0.0, 0.0, 5.0), 6.0, 1.0, 1.2, 0.35, 0.0
-    ))
+    wall.select().local().once(
+        ParticleRegion.cylinder(Vec3(0.0, 0.0, -5.0), Vec3(0.0, 0.0, 5.0), 6.0),
+        RegionVector.axis(1.2, 0.35), RegionWeight.smooth(1.0)
+    )
 }
 ```
 
 保存 `val wall = startWall(level, origin)`。在后续输入回调中调用 `hitWall(wall)` 打出冲击，再用 `wall.variable("east", 4.0)` 将目标向东平移四格。途中可改成 `wall.variable("east", -2.0)`，也可以设为 `0.0` 归位。这些操作保留当前速度。用 `wall.remove()` 清场，无限寿命的粒子在停发后仍会留在场中。
+
+### 区域作用
+
+`world()` 让不同来源共用世界坐标。`local()` 按每个来源自己的坐标系解释位置和向量。世界速度只旋转，不加锚点平移。瞬时作用调用一次就结束。
+
+```kotlin
+val cloud = ClientSources.select(level, handles).world()
+cloud.once(ParticleRegion.sphere(hit, 4.0), RegionVector.outward(0.8), RegionWeight.smooth(0.6))
+```
+
+给移动物体绑定碰撞盒。每刻只在主线程采集一次姿态，同一绑定的所有来源共用。物体停下时不必重建绑定。`pose` 使用 PD 的 `math.Vec3`，角度单位为度。
+
+```java
+var box = ParticleRegion.box(new Vec3(-0.3, 0, -0.3), new Vec3(0.3, 1.8, 0.3));
+var solid = RegionField.builder(box, new RegionAction.KeepOutside(0.02, true))
+    .breakDistance(5.0).build();
+var scope = ClientSources.select(level, handles).world();
+if (scope.support(solid) == RegionSupport.SUPPORTED) {
+    RegionBinding barrier = scope.bind(solid, () -> new RegionPose(
+        new Vec3(entity.getX(), entity.getY(), entity.getZ())));
+    // 在实体离场时调用 barrier.close()
+}
+```
+
+用同一条轨迹带动附近的粒子。下例的 `tracker` 是返回 `RegionPose` 的 `RegionTracker`，移动段在 18 刻内逐渐衰减。离轴比例从正变负，粒子先散开再向路径回卷。
+
+```kotlin
+val path = RegionHistory(18, minSpeed = 0.03, fullSpeed = 0.45)
+val wind = RegionVector.pathVelocity(0.35) + RegionVector.fixed(Vec3(0.0, 0.04, 0.0)) +
+    RegionVector.perpendicularOffset(0.12, -0.16)
+val wake = RegionField(
+    ParticleRegion.ellipsoid(Vec3.ZERO, Vec3(3.35, 4.295, 3.35)),
+    RegionAction.Advect(wind, 0.1, RegionWeight.quadratic()), path, breakDistance = 5.0
+)
+val air = cloud.bind(wake, tracker)
+```
+
+| 操作 | 生效时机 |
+| --- | --- |
+| `where("i % 2 == 0")` | 冻结当时已存活的原始序号。每个客户端在安装绑定时独立取样，空选区不会在下一刻重选。未筛选的绑定包含后续新生粒子 |
+| `once(kick)` | 已尝试过模拟的来源立即改速度，不移位置。首次尝试前按到达顺序排队，在首次正常推进后执行一次。暂停、越界或空发射不延到下次。返回值只统计本机即时执行的部分 |
+| `bind(field)` | 先运行配方，再叠加速度变化、积分、平流、约束，最后发布渲染端点。新生粒子只做约束，从下一刻起受加速度与平流影响。脚本直接写位置仍接受平流与约束 |
+| `move(pose)` / `follow(tracker)` | 切换到手动位置或每刻跟随。超过断开距离即清空路径，从新位置开始检测 |
+| `update(field)` | 整组预检通过才替换作用，保留选区，重新计算时限和历史 |
+| `pause()` / `resume()` / `close()` | 暂停时冻结时限并清空轨迹。可重复关闭。停发保留存活粒子，移除最后一个来源或卸载关卡时自动释放 |
+| `binding.stats` | 本机上刻的候选、命中、未解冲突和来源模拟纳秒，耗时包括配方。多绑定可能共享这段耗时。服务端仅分发声明，不回传粒子统计 |
+
+先用 `support()` 或 `support(field)` 查询能力和拒绝原因。STANDARD 与 INSTANCED 共用模拟，符合原有条件的实例仍可直绘。GPU 和服务端逐粒同步的来源拒绝区域作用。硬约束拒绝柱、胶囊、方块或实体碰撞、逐帧位置覆盖、动态重采样与带状几何。无法确定片元范围时可显式选择 `includeVisualExtent = false`，只检查粒子中心。
+
+每个来源最多 16 项绑定，每项最多 4096 个来源。每个作用表最多 4096 项绑定，来源数乘轨迹刻数的合计不超过 65536，无历史按 1 计。客户端本地与共享分开计费，每表最多预留 4194304 个筛选序号。超限或不支持时会拒绝注册，不会改变原绑定。
+
+#### 从线段冲量迁移
+
+保留 `RecipeSegmentImpulse` 的构造、复制和解构。已有 `spec` 可直接写 `handle.select().local().once(spec.asKick())`。旧集合调用返回 Unit，旧句柄调用仍返回自身。新代码直接组合半开柱、轴向随机速度、离轴比例和空间权重。
+
+```java
+var axis = RegionVector.axis(speed, jitter).plus(RegionVector.perpendicularOffset(radial));
+ParticleSources.select(level, sources).local().once(
+    ParticleRegion.cylinder(start, end, outer), axis, RegionWeight.smooth(inner));
+```
+
+聊天和函数文件里的 [`impulse … segment`](particle-commands.md) 原样保留。旧组合仍用 `recipe_impulse`，每包最多 4096 个可见来源。新增 `recipe_region` 每包最多 1024 个，限服务端下发。后加入者只接收当时仍有效的绑定，从当前姿态开始，不重放瞬时作用或旧轨迹。跨端使用时服务端与客户端均需支持协议 68。
+
 
 让整面墙逐刻变色并缩放时，在上面的 `motion` 映射中追加 `"color.r" to "0.5 + 0.4 * cos(time.s * 2)"` 和 `"scale" to "0.28 + 0.07 * sin(time.s * 2)"` 即可。原有两条速度公式继续执行。全亮、不透明等[直写条件](known-issues.md#大批量实例绘制)满足时，GPU 仍按前后两刻插值。若只想让部分粒子变化，可用 `motionWhere`，它会替换所选成员的整套运动公式。清除覆盖后恢复来源的计算规则，不会倒带到选中前的状态。
 

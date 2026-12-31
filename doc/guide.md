@@ -83,7 +83,12 @@ val area = ParticleRegion.sphere(center, 4.0)
 val burst = RegionKick(area, RegionVector.outward(0.8), RegionWeight.smooth(0.6))
 val up = RegionAction.Acceleration(RegionVector.fixed(Vec3(0.0, 0.02, 0.0)))
 val lift = RegionField.builder(area, up).duration(20).build()
+val selected = ClientSources.select(level, handles).world()
+selected.once(burst)
+val binding = selected.bind(lift)
 ```
+
+`handles` 来自同一客户端关卡。共享效果用 `ParticleSources.select(serverLevel, handles)`。坐标相对发射器时选 `local()`。可以提前调用 `binding.close()` 停止上升。更多示例见[移动碰撞盒和尾流](api-reference.md#区域作用)。
 
 
 `Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 和 `Draw.cuboidEdgePoints` 返回采样坐标。
