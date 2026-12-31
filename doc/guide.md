@@ -296,6 +296,11 @@ val custom = EasingType.custom(0.68, -0.55, 0.265, 1.55)   // (x1, y1, x2, y2)
 ## 绘制示例
 
 ```kotlin
+import kotlin.math.cos
+import kotlin.math.sin
+import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.api.*
+
 // 上升的螺旋烟雾环
 fun smokeRing(m: ParticleManager, c: Vec3) {
     Draw.curve(m, { t ->
@@ -313,8 +318,8 @@ fun dance(m: ParticleManager, c: Vec3) {
     val inner = Draw.circle(m, c, 2.0, 50, colorFn = ColorSource.of(Color.CYAN))
     val outer = Draw.sphere(m, c, 4.0, 250, scale = 0.25f)
 
-    inner.fadeIn(10).spin(Vec3(0, 1, 0), Math.PI / 30)
-    outer.fadeIn(30).spin(Vec3(0, 1, 0), -Math.PI / 90)
+    inner.fadeIn(10).spin(Vec3(0.0, 1.0, 0.0), Math.PI / 30)
+    outer.fadeIn(30).spin(Vec3(0.0, 1.0, 0.0), -Math.PI / 90)
          .oscillate(1.15f, halfPeriodTicks = 15)
 }
 
@@ -516,16 +521,11 @@ Shape s = Draw.polygon(manager, p);
 
 #### Java 的配方爆发
 
-`ParticleRecipe` 是 Kotlin 数据类，Java 构造时传入全部参数。此例用相同的出生位置和速度生成 32 点圆环。
-Kotlin 与 Java 混合的项目也可以直接调用上文的 Kotlin 工厂。
+Java 用 `ParticleRecipe.builder()` 创建配方。`samples` 必填，其他设置与 Kotlin 主构造器默认值一致。`build()` 校验参数与公式，返回独立快照，可以复用构建器。此例一次生成向上移动的 32 点圆环。
 
 ```java
-import java.util.List;
-import java.util.Map;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
-import work.nekow.particledrawing.animation.recipe.ParticleEntityQuery;
-import work.nekow.particledrawing.animation.recipe.RecipeCollision;
 import work.nekow.particledrawing.api.ParticleRecipe;
 import work.nekow.particledrawing.api.ParticleSampling;
 import work.nekow.particledrawing.api.ParticleSourceHandle;
@@ -538,15 +538,13 @@ import work.nekow.particledrawing.platform.VectorInteropKt;
 public final class RecipeRing {
     public static ParticleSourceHandle burst(ServerLevel level, Vec3 origin) {
         ParticleVisual visual = new ParticleVisual().style(ParticleStyle.SOFT_DOT).anisoWorld(0.12f, 0.12f);
-        ParticleRecipe recipe = new ParticleRecipe(
-            ParticleSampling.count(32), 32, 1, 30, 4096, false,       // samples, rate, interval, life, maxAlive, follow
-            Map.of(), Map.of(), Map.of(),                             // variables, state, lets
-            Map.of("position", "vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))", "vy", "0.04"),
-            Map.of(), "true", "false", visual, null, "",               // motion, where, kill, visual, lifeCurve, orbit
-            RecipeCollision.NONE, 0.35, 0.55, null, List.of(),         // collision, bounce, friction, subEmit, emissions
-            0.0, 0.0, 1, new ParticleEntityQuery(), 2.0, List.of(),     // spacing, collisionHalfSize, collisionSteps, entityQuery, neighborRadius, probes
-            0.0, false, 0, -1, 0                                     // simulationRange, preserveSimulation, emitFromTick, emitUntilTick, strandSamples
-        );
+        ParticleRecipe recipe = ParticleRecipe.builder()
+            .samples(ParticleSampling.count(32))
+            .rate(32).lifetime(30)
+            .birth("pos", "vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))")
+            .birth("velocity.y", "0.04")
+            .visual(visual)
+            .build();
         RecipeAnchor anchor = new RecipeAnchor(
             VectorInteropKt.toCore(origin), null, -1, work.nekow.particledrawing.math.Vec3.ZERO, false
         );

@@ -430,17 +430,7 @@ internal object ClientParticleSources {
         }
     }
 
-    internal fun freezeRecipe(recipe: ParticleRecipe): ParticleRecipe = recipe.copy(
-        seeds = if (recipe.seeds is ProceduralSamples) recipe.seeds else recipe.seeds.toList(),
-        visual = recipe.visual.copy(),
-        variables = LinkedHashMap(recipe.variables), state = LinkedHashMap(recipe.state), lets = LinkedHashMap(recipe.lets),
-        birth = LinkedHashMap(recipe.birth), motion = LinkedHashMap(recipe.motion), emitterUpdate = LinkedHashMap(recipe.emitterUpdate),
-        probes = recipe.probes.toList(), emissions = recipe.emissions.map { it.copy(child = freezeRecipe(it.child)) },
-        phases = recipe.phases?.let {
-            it.copy(initLets = LinkedHashMap(it.initLets), tickLets = LinkedHashMap(it.tickLets),
-                frameLets = LinkedHashMap(it.frameLets), frame = LinkedHashMap(it.frame))
-        }
-    )
+    internal fun freezeRecipe(recipe: ParticleRecipe): ParticleRecipe = recipe.snapshot()
 
     private fun regionFailure(id: UUID, error: RuntimeException) {
         logger.error(translation("log.region.failure", id).resolve(), error)
@@ -1060,4 +1050,3 @@ internal object ClientParticleSources {
         }
     }
 }
-

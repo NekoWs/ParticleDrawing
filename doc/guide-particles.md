@@ -402,9 +402,9 @@ trail.isActive()
 
 多股光带可用公式生成方向点集，再在 `sample pointset` 后用 `repeat_each` 设置每个方向的节点数。模组代码可用 `ParticleRecipe(seeds = ParticleSampling.points(points, repeatEach = 8))`，其中 `points` 是核心 `math.Vec3` 坐标列表。 [采样与发射窗口](particle-commands.md#采样与发射窗口)
 
-用 `source.motionWhere("age > 10", mapOf("vy" to "0.2"))` 替换当前选中粒子的后续运动公式，后续出生仍使用配方的 `motion`。传 `null` 恢复当前配方的运动公式。
+用 `source.motionWhere("age > 10", mapOf("velocity.y" to "0.2"))` 替换当前选中粒子的后续运动公式，后续出生仍使用配方的 `motion`。传 `null` 恢复当前配方的运动公式。
 
-下面的函数用 32 个样本一次发出圆周状的点。出生位置相对锚点，`vy` 让粒子出生后向上漂移。
+下面的函数用 32 个样本一次发出圆周状的点。出生位置相对锚点，`velocity.y` 让粒子出生后向上漂移。
 寿命单位为游戏刻。调用方可以保存返回的句柄，用 `remove()` 提前移除。
 
 ```kotlin
@@ -424,7 +424,7 @@ fun burstRing(level: ServerLevel, origin: Vec3): ParticleSourceHandle {
         seeds = ParticleSampling.count(32),
         rate = 32,
         lifetime = 30,
-        birth = mapOf("position" to "vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))", "vy" to "0.04"),
+        birth = mapOf("pos" to "vec3(cos(2*PI*i/n),0,sin(2*PI*i/n))", "velocity.y" to "0.04"),
         visual = ParticleVisual().style(ParticleStyle.SOFT_DOT).anisoWorld(0.12f, 0.12f),
     )
     return ParticleSources.start(level, recipe, RecipeAnchor(origin.toCore()), burst = true)

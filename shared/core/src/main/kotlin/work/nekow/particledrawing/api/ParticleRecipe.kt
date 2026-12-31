@@ -256,7 +256,93 @@ data class ParticleRecipe(
         emissions.forEach(RecipeEmission::validate)
     }
 
+    /** 复制可变输入。程序化采样保留索引声明，不能展开为显式样本表。 */
+    internal fun snapshot(): ParticleRecipe = copy(
+        seeds = if (seeds is ProceduralSamples) seeds else seeds.toList(),
+        visual = visual.copy(),
+        variables = LinkedHashMap(variables), state = LinkedHashMap(state), lets = LinkedHashMap(lets),
+        birth = LinkedHashMap(birth), motion = LinkedHashMap(motion), emitterUpdate = LinkedHashMap(emitterUpdate),
+        probes = probes.toList(), emissions = emissions.map { it.copy(child = it.child.snapshot()) },
+        phases = phases?.let {
+            it.copy(initLets = LinkedHashMap(it.initLets), tickLets = LinkedHashMap(it.tickLets),
+                frameLets = LinkedHashMap(it.frameLets), frame = LinkedHashMap(it.frame))
+        },
+    )
+
+    /**
+     * Java 链式配方。先用 [samples] 指定样本，其余项沿用主构造器默认值。
+     * 单项设置保留声明顺序，同名覆盖；传 Map 会替换整张表。
+     */
+    class Builder internal constructor() {
+        private val variables = linkedMapOf<String, Double>()
+        private val state = linkedMapOf<String, Double>()
+        private val lets = linkedMapOf<String, String>()
+        private val birth = linkedMapOf<String, String>()
+        private val motion = linkedMapOf<String, String>()
+        private val emitterUpdate = linkedMapOf<String, String>()
+        private var draft = ParticleRecipe(emptyList(), variables = variables, state = state, lets = lets,
+            birth = birth, motion = motion, emitterUpdate = emitterUpdate)
+
+        fun samples(value: List<ParticleSeed>) = apply { draft = draft.copy(seeds = value) }
+        fun rate(value: Int) = apply { draft = draft.copy(rate = value) }
+        fun interval(ticks: Int) = apply { draft = draft.copy(interval = ticks) }
+        fun lifetime(ticks: Int) = apply { draft = draft.copy(lifetime = ticks) }
+        fun maxAlive(value: Int) = apply { draft = draft.copy(maxAlive = value) }
+        fun follow(value: Boolean) = apply { draft = draft.copy(follow = value) }
+        fun spacing(blocks: Double) = apply { draft = draft.copy(spacing = blocks) }
+        fun emitFromTick(tick: Int) = apply { draft = draft.copy(emitFromTick = tick) }
+        fun emitUntilTick(tick: Int) = apply { draft = draft.copy(emitUntilTick = tick) }
+
+        fun variable(name: String, value: Double) = apply { variables[name] = value }
+        fun variables(values: Map<String, Double>) = apply { variables.replaceWith(values) }
+        fun state(name: String, value: Double) = apply { state[name] = value }
+        fun state(values: Map<String, Double>) = apply { state.replaceWith(values) }
+        fun let(name: String, expression: String) = apply { lets[name] = expression }
+        fun lets(values: Map<String, String>) = apply { lets.replaceWith(values) }
+        fun birth(field: String, expression: String) = apply { birth[field] = expression }
+        fun birth(values: Map<String, String>) = apply { birth.replaceWith(values) }
+        fun motion(field: String, expression: String) = apply { motion[field] = expression }
+        fun motion(values: Map<String, String>) = apply { motion.replaceWith(values) }
+        fun emitterUpdate(name: String, expression: String) = apply { emitterUpdate[name] = expression }
+        fun emitterUpdate(values: Map<String, String>) = apply { emitterUpdate.replaceWith(values) }
+        fun where(expression: String) = apply { draft = draft.copy(where = expression) }
+        fun kill(expression: String) = apply { draft = draft.copy(kill = expression) }
+        fun orbit(expression: String) = apply { draft = draft.copy(orbit = expression) }
+        fun phases(value: ParticleEmitterPhases?) = apply { draft = draft.copy(phases = value) }
+
+        fun visual(value: ParticleVisual) = apply { draft = draft.copy(visual = value) }
+        fun lifeCurve(value: ParticleLifeCurve?) = apply { draft = draft.copy(lifeCurve = value) }
+        fun strandSamples(value: Int) = apply { draft = draft.copy(strandSamples = value) }
+        fun strandEdgePairs(value: Boolean) = apply { draft = draft.copy(strandEdgePairs = value) }
+        fun collision(value: RecipeCollision) = apply { draft = draft.copy(collision = value) }
+        fun bounce(value: Double) = apply { draft = draft.copy(bounce = value) }
+        fun friction(value: Double) = apply { draft = draft.copy(friction = value) }
+        fun collisionHalfSize(blocks: Double) = apply { draft = draft.copy(collisionHalfSize = blocks) }
+        fun collisionSteps(value: Int) = apply { draft = draft.copy(collisionSteps = value) }
+        fun subEmit(value: SubEmit?) = apply { draft = draft.copy(subEmit = value) }
+        fun emissions(value: List<RecipeEmission>) = apply { draft = draft.copy(emissions = value) }
+        fun entityQuery(value: ParticleEntityQuery) = apply { draft = draft.copy(entityQuery = value) }
+        fun neighborRadius(blocks: Double) = apply { draft = draft.copy(neighborRadius = blocks) }
+        fun probes(value: List<ParticleProbe>) = apply { draft = draft.copy(probes = value) }
+        fun simulationRange(blocks: Double) = apply { draft = draft.copy(simulationRange = blocks) }
+        fun preserveSimulation(value: Boolean) = apply { draft = draft.copy(preserveSimulation = value) }
+
+        private fun <T> MutableMap<String, T>.replaceWith(values: Map<String, T>) {
+            clear()
+            putAll(values)
+        }
+
+        /** 校验参数、子发射和公式。复用构建器不会改变已返回的配方。 */
+        fun build(): ParticleRecipe {
+            // 先拒绝过大的显式表和嵌套子发射，再分配快照。
+            draft.validate()
+            return draft.snapshot()
+        }
+    }
+
     companion object {
+        @JvmStatic fun builder(): Builder = Builder()
+
         const val MAX_FACE_INDEX = 1_000_000
         const val MAX_MEMBERS = 100_000
         const val MAX_PROBES = 64
