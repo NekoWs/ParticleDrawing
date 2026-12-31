@@ -34,8 +34,8 @@ internal object ParticlePerf {
     private val networkTimes = AtomicLongArray(2)
     private var owner: Thread? = null
     private var renderDraws = 0L
-    private val instanceCounts = LongArray(3)
-    val instanceNames = arrayOf("instance_draws", "instance_count", "instance_texel_draws")
+    val instanceNames = arrayOf("instance_draws", "instance_count", "instance_texel_draws", "instance_texel_bytes")
+    private val instanceCounts = LongArray(instanceNames.size)
 
     fun attach() {
         java.util.Arrays.fill(renderTimes, 0L)
@@ -74,6 +74,10 @@ internal object ParticlePerf {
         instanceCounts[0]++
         instanceCounts[1] += count.toLong()
         if (texels) instanceCounts[2]++
+    }
+
+    fun instanceTexelUpload(bytes: Long) {
+        if (enabled && Thread.currentThread() === owner) instanceCounts[3] += bytes
     }
 
     fun drainInstances(values: LongArray) {

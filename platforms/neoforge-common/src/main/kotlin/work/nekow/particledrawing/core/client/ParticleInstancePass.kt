@@ -27,7 +27,7 @@ internal object ParticleInstancePass {
     private val shader = Identifier.fromNamespaceAndPath("particledrawing", "core/particle_instances")
     private fun pipeline(
         name: String, blend: SceneBlendFunction, topology: SceneTopology, depth: SceneDepthStencilState, colorFormat: SceneGpuFormat,
-        texels: Boolean, capacity: Int,
+        texels: Boolean, capacity: Int, directTexels: Boolean,
     ) =
         SceneRenderPipeline.builder()
             .withLocation(Identifier.fromNamespaceAndPath("particledrawing", name))
@@ -40,6 +40,7 @@ internal object ParticleInstancePass {
             .withBindGroupLayout(particleInstanceLayout(texels))
             .apply {
                 if (texels) withShaderDefine("PD_INSTANCE_TEXELS", 1)
+                if (directTexels) withShaderDefine("PD_DIRECT_TEXELS", 1)
                 if (capacity > ParticleInstanceDraws.CAPACITY) withShaderDefine("PD_INSTANCE_CAPACITY", capacity)
             }
             .withVertexBinding(0, SceneVertexFormat.builder(0)
@@ -52,15 +53,16 @@ internal object ParticleInstancePass {
             .withCull(false)
             .build()
     private val pipelines = Array(SceneGpuFormat.entries.size) {
-        Array(ParticleInstanceDraws.Blend.entries.size) { arrayOfNulls<SceneRenderPipeline>(8) }
+        Array(ParticleInstanceDraws.Blend.entries.size) { arrayOfNulls<SceneRenderPipeline>(16) }
     }
 
     internal fun pipeline(
         material: ParticleInstanceDraws.Material, colorFormat: SceneGpuFormat, texels: Boolean,
-        capacity: Int = ParticleInstanceDraws.CAPACITY,
+        capacity: Int = ParticleInstanceDraws.CAPACITY, directTexels: Boolean = false,
     ): SceneRenderPipeline {
         val mesh = material.model != null
-        val flags = (if (mesh) 1 else 0) or (if (material.throughBlocks) 2 else 0) or (if (texels) 4 else 0)
+        val flags = (if (mesh) 1 else 0) or (if (material.throughBlocks) 2 else 0) or
+            (if (texels) 4 else 0) or (if (directTexels) 8 else 0)
         val variants = pipelines[colorFormat.ordinal][material.blend.ordinal]
         val wide = capacity > ParticleInstanceDraws.CAPACITY
         if (!wide) variants[flags]?.let { return it }
@@ -68,6 +70,7 @@ internal object ParticleInstancePass {
         val topology = if (mesh) SceneTopology.TRIANGLES else SceneTopology.TRIANGLE_STRIP
         val shape = if (mesh) "mesh" else "quad"
         val suffix = (if (material.throughBlocks) "_through_blocks" else "") + when {
+            directTexels -> "_direct_texels"
             texels -> "_texels"
             wide -> "_ubo_$capacity"
             else -> ""
@@ -78,7 +81,7 @@ internal object ParticleInstancePass {
         )
         return pipeline("particle_instances_${material.blend.name.lowercase()}_$shape$suffix",
             if (additive) SceneBlendFunction.LIGHTNING else SceneBlendFunction.TRANSLUCENT,
-            topology, depth, colorFormat, texels, capacity).also { if (!wide) variants[flags] = it }
+            topology, depth, colorFormat, texels, capacity, directTexels).also { if (!wide) variants[flags] = it }
     }
 
     private class Arena {
@@ -130,6 +133,7 @@ internal object ParticleInstancePass {
         var variant: SceneUniformBatches.Variant? = null
         var count = 0
         var texels = false
+        var directTexels = false
 
         fun clear() {
             material = null
@@ -201,6 +205,7 @@ internal object ParticleInstancePass {
                                     sceneQuadBufferUsage(), input))
                             } else encoder.writeToBuffer(arena.view(), input)
                         }
+                        ParticlePerf.instanceTexelUpload(bytes)
                         arena.revision = block.revision
                     }
                     arena.view()
@@ -233,6 +238,7 @@ internal object ParticleInstancePass {
                 draw.data = data
                 draw.count = count
                 draw.texels = block.texels
+                draw.directTexels = block.directTexels
             }
             val position = PlatformCompat.cameraPosition(mc)
             if (capacity > ParticleInstanceDraws.CAPACITY) {
@@ -285,7 +291,8 @@ internal object ParticleInstancePass {
             for (index in 0 until drawCount) {
                 val draw = draws[index]
                 val material = checkNotNull(draw.material)
-                val pipeline = draw.variant?.pipeline ?: pipeline(material, color.texture().format, draw.texels)
+                val pipeline = draw.variant?.pipeline ?: pipeline(material, color.texture().format,
+                    draw.texels, directTexels = draw.directTexels)
                 if (currentPipeline !== pipeline) {
                     currentPipeline = pipeline
                     pass.useScenePipeline(pipeline)

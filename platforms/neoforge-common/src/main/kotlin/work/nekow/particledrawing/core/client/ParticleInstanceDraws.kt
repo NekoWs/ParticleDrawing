@@ -25,10 +25,11 @@ internal const val PARTICLE_ALPHA_CUTOFF = 0.001f
 /** CPU 快照和 GPU 弹道共用实例页。透明实例按深度提交，同材质实例可按此顺序装入连续页。 */
 internal object ParticleInstanceDraws {
     const val CAPACITY = 128
-    // 每条记录使用 8 个 RGBA32F 纹素。大页不超过纹理缓冲区的最低上限。
+    // 通用记录使用 8 个 RGBA32F 纹素，直绘大页用 4 个。大页不超过纹理缓冲区的最低上限。
     private const val LARGE_CAPACITY = 65_536 / 8
     val unorderedCapacity get() = if (SceneParticlePass.supportsSceneTexels) LARGE_CAPACITY else CAPACITY
     private const val RECORD_BYTES = 8 * 16
+    private const val DIRECT_BYTES = 4 * 16
     const val BLOCK_BYTES = CAPACITY * RECORD_BYTES
     private const val SMALL_RESERVE = SceneBufferUsage.SMALL_WORDS * Int.SIZE_BYTES / BLOCK_BYTES
     const val FRAME_BYTES = 2 * 16 + CAPACITY * Int.SIZE_BYTES
@@ -97,6 +98,15 @@ internal object ParticleInstanceDraws {
         private var uploadView = data.duplicate().order(data.order())
         private var address = MemoryUtil.memAddress(data, 0)
         val texels get() = capacity > CAPACITY
+        private var recordBytes = RECORD_BYTES
+        val directTexels get() = recordBytes == DIRECT_BYTES
+
+        /** 仅直绘大页使用。通用四边形从同一个池取页，归还时恢复通用布局。 */
+        fun beginDirectPage() {
+            check(count == 0)
+            if (texels) recordBytes = DIRECT_BYTES
+        }
+
         var revision = 0L
             private set
         var count = 0
@@ -107,8 +117,8 @@ internal object ParticleInstanceDraws {
 
         private fun prepare() {
             check(count < capacity)
-            if (data.remaining() >= RECORD_BYTES) return
-            data = MemoryUtil.memRealloc(data, minOf(capacity * RECORD_BYTES, data.capacity() * 2))
+            if (data.remaining() >= recordBytes) return
+            data = MemoryUtil.memRealloc(data, minOf(capacity * recordBytes, data.capacity() * 2))
             // memRealloc 保留写入位置。append 和 appendRecord 各自从缓冲区起点计算偏移。
             address = MemoryUtil.memAddress(data, 0)
             uploadView = data.duplicate().order(data.order())
@@ -144,6 +154,7 @@ internal object ParticleInstanceDraws {
             from: DoubleArray, to: DoubleArray, colors: FloatArray, first: Int, origin: Vec3, point: Sample,
         ): Boolean {
             val bounds = checkNotNull(directBounds)
+            val stride = recordBytes
             var record = address
             for (i in first until first + count) {
                 val j = i * 3
@@ -160,8 +171,8 @@ internal object ParticleInstanceDraws {
                 point.width1 = half + (half - half)
                 bounds.include(point, i == first)
                 write(record, offset(x - origin.x), offset(y - origin.y), offset(z - origin.z), half)
-                write(record + 16, offset(u - x), offset(v - y), offset(w - z), half)
-                record += RECORD_BYTES
+                write(record + 16, offset(u - x), offset(v - y), offset(w - z), if (stride == DIRECT_BYTES) point.width1 else half)
+                record += stride
             }
             revision++
             return true
@@ -174,10 +185,20 @@ internal object ParticleInstanceDraws {
             prepare()
             val record = address + start
             write(record, offset(from.x - origin.x), offset(from.y - origin.y), offset(from.z - origin.z), sample.width0)
-            write(record + 16, offset(to.x - from.x), offset(to.y - from.y), offset(to.z - from.z), sample.height0)
-            write(record + 32, sample.width1, sample.height1, sample.light.toFloat(), 0f)
+            val compact = directTexels
+            write(record + 16, offset(to.x - from.x), offset(to.y - from.y), offset(to.z - from.z),
+                if (compact) sample.width1 else sample.height0)
             val before = sample.color0
             val after = sample.color1
+            if (compact) {
+                // 两个 w 分别为起止半径。保留完整打包计算出的终点，包括舍入与零符号。
+                write(record + 32, before.x, before.y, before.z, before.w)
+                write(record + 48, after.x, after.y, after.z, after.w)
+                data.position(start + DIRECT_BYTES)
+                count++
+                return
+            }
+            write(record + 32, sample.width1, sample.height1, sample.light.toFloat(), 0f)
             val uv = sample.uv
             val orientation = sample.orientation
             write(record + 48, before.x, before.y, before.z, before.w)
@@ -224,7 +245,7 @@ internal object ParticleInstanceDraws {
         }
 
         fun bytes(): ByteBuffer = uploadView.clear().apply {
-            if (texels) limit(count * RECORD_BYTES)
+            if (texels) limit(count * recordBytes)
         }
 
         fun copyPageTo(target: ByteBuffer, offset: Int) {
@@ -233,6 +254,7 @@ internal object ParticleInstanceDraws {
 
         fun appendRecord(source: Block, index: Int) {
             val offset = data.position()
+            check(!directTexels && !source.directTexels)
             check(offset <= BLOCK_BYTES - RECORD_BYTES && index in 0 until source.count)
             MemoryUtil.memCopy(source.address + index * RECORD_BYTES, address + offset, RECORD_BYTES.toLong())
             data.position(offset + RECORD_BYTES)
@@ -243,6 +265,7 @@ internal object ParticleInstanceDraws {
             data.clear()
             count = 0
             pageSet = null
+            recordBytes = RECORD_BYTES
             revision++
         }
 
@@ -514,7 +537,7 @@ internal object ParticleInstanceDraws {
         if (batch.transparent.size != 0) invalidateTransparent()
     }
 
-    /** 大批实例从模拟端点直接装入现有不透明页，沿用相同的坐标分区、浮点布局和上传缓存。 */
+    /** 大批实例从模拟端点直接装入现有不透明页，沿用相同的坐标分区、浮点精度和上传缓存。 */
     private class DirectPages(val owner: RecipeInstanceSet) {
         val batch = Batches()
         private val point = Sample().apply { uv.set(0f, 0f, 1f, 1f) }
@@ -605,6 +628,7 @@ internal object ParticleInstanceDraws {
                     val tail = group.pages.lastOrNull()?.block
                     val block = if (tail != null && tail.count < tail.capacity) tail else {
                         val fresh = pool.removeFirstOrNull() ?: Block(capacity)
+                        fresh.beginDirectPage()
                         if (!groupPages && !fresh.texels) batch.data.add(fresh)
                         group.pages.add(Page(group, fresh))
                         fresh

@@ -13,6 +13,16 @@ struct PDParticle {
 uniform samplerBuffer PDInstanceTexels;
 
 PDParticle pdParticle(int slot) {
+#ifdef PD_DIRECT_TEXELS
+    int at = slot * 4;
+    vec4 start = texelFetch(PDInstanceTexels, at);
+    vec4 delta = texelFetch(PDInstanceTexels, at + 1);
+    return PDParticle(
+        start, vec4(delta.xyz, start.w), vec4(delta.ww, -1.0, 0.0),
+        texelFetch(PDInstanceTexels, at + 2), vec4(0.0, 0.0, 1.0, 1.0),
+        texelFetch(PDInstanceTexels, at + 3), vec4(0.0), vec4(0.0)
+    );
+#else
     int at = slot * 8;
     return PDParticle(
         texelFetch(PDInstanceTexels, at), texelFetch(PDInstanceTexels, at + 1),
@@ -20,6 +30,7 @@ PDParticle pdParticle(int slot) {
         texelFetch(PDInstanceTexels, at + 4), texelFetch(PDInstanceTexels, at + 5),
         texelFetch(PDInstanceTexels, at + 6), texelFetch(PDInstanceTexels, at + 7)
     );
+#endif
 }
 #else
 #ifndef PD_INSTANCE_CAPACITY
