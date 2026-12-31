@@ -497,6 +497,28 @@ class GridMotionTest {
         run.compareParticles(old)
     }
 
+    @Test fun localFieldDoesNotShareAChangedZeroSignWithOtherGridMembers() {
+        val recipe = spec.copy(motion = mapOf("pos.z" to "-0.0"))
+        for (column in 0..1) {
+            val run = Run(recipe)
+            val old = Run(recipe, expose = true)
+            run.checkShared()
+            val drift = RegionField(ParticleRegion.sphere(Vec3(column.toDouble(), 1.0, 0.0), 0.25),
+                RegionAction.Advect(RegionVector.fixed(Vec3.ZERO)))
+            val step = assertNotNull(RegionTimeline(drift, RegionSpace.LOCAL).advance(RegionPose.IDENTITY))
+            for (r in listOf(run, old)) {
+                r.runtime.regions = RegionBatch().apply { configure(listOf(RegionUse(step))) }
+                r.step()
+            }
+            val hit = 129 + column
+            val reference = old.runtime.particles
+            assertEquals(0.0.toRawBits(), reference[hit].z.toRawBits())
+            assertEquals((-0.0).toRawBits(), reference[hit + 1].z.toRawBits())
+            run.checkIndependent(1)
+            run.compareParticles(old)
+        }
+    }
+
     @Test fun fullRowWithPotentialZeroDivisorAndDeletionBelowWorkerThresholdRestoreIndividualMotion() {
         val divide = spec.copy(
             variables = mapOf("east" to 1.0),

@@ -222,7 +222,9 @@ internal class RecipeGridMotion private constructor(
         lane.finish(p, runtime, oldX, oldY, oldZ)
         val dx = p.x; val dy = p.y; val dz = p.z
         val vx = r[Reg.VX]; val vy = r[Reg.VY]; val vz = r[Reg.VZ]
-        if (dx == a && dy == b && dz == c && vx == u && vy == v && vz == w) return
+        // 与重新归并的规则一致，正负零也能改变下一刻的公式结果。
+        if (dx.toRawBits() == a.toRawBits() && dy.toRawBits() == b.toRawBits() && dz.toRawBits() == c.toRawBits() &&
+            vx.toRawBits() == u.toRawBits() && vy.toRawBits() == v.toRawBits() && vz.toRawBits() == w.toRawBits()) return
         // 行列代表可能就是 p。先还原共享状态再拆分，避免单点改动传播到同一整行。
         r[Reg.X] = a; r[Reg.Y] = b; r[Reg.Z] = c
         r[Reg.VX] = u; r[Reg.VY] = v; r[Reg.VZ] = w
