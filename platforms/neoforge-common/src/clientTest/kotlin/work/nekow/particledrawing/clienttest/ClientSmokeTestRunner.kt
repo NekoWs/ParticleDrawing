@@ -29,6 +29,7 @@ internal object ClientSmokeTestRunner {
             }
             val passed = when (mode) {
                 "local", "server", "dedicated", "transition" -> LocalDrawingSmokeTest.tick()
+                "sync", "rejoin" -> DedicatedSyncSmoke.tick(mode == "rejoin")
                 "soak" -> LocalDrawingSoak.tick()
                 "benchmark" -> checkNotNull(benchmark) { "This client has no benchmark frame callback" }.invoke()
                 else -> error("Unknown pd.clientSelfTest mode: $mode")

@@ -7,13 +7,13 @@
 先准备与根 `gradle.properties` 的 `mod_version` 相同的成品。已有成品可跳过这一步。
 
 ```powershell
-.\gradlew.bat -p platforms/fabric -PminecraftVersion=26.3 build
-.\gradlew.bat -p platforms/forge -PminecraftVersion=1.20.1 build
+python -B tools/recording/gradle_job.py -- -p platforms/fabric -PminecraftVersion=26.3 build
+python -B tools/recording/gradle_job.py -- -p platforms/forge -PminecraftVersion=1.20.1 build
 ```
 
 ```powershell
-.\gradlew.bat -p tools/loader-consumers/fabric clean verifyConsumer
-.\gradlew.bat -p tools/loader-consumers/forge clean verifyConsumer
+python -B tools/recording/gradle_job.py -- -p tools/loader-consumers/fabric clean verifyConsumer
+python -B tools/recording/gradle_job.py -- -p tools/loader-consumers/forge clean verifyConsumer
 ```
 
 默认读取 `platforms/<loader>/build/<mc>/libs`。可给消费工程传 `"-PpdLibs=<绝对目录>"` 指向保留原文件名的成品目录。不会选取其他版本或从远程补取 PD。
@@ -29,8 +29,8 @@
 测双宿主时，另构建同一加载器的第二个模组：
 
 ```powershell
-.\gradlew.bat -p tools/loader-consumers/fabric -PpdPeer clean verifyConsumer
-.\gradlew.bat -p tools/loader-consumers/forge -PpdPeer clean verifyConsumer
+python -B tools/recording/gradle_job.py -- -p tools/loader-consumers/fabric -PpdPeer clean verifyConsumer
+python -B tools/recording/gradle_job.py -- -p tools/loader-consumers/forge -PpdPeer clean verifyConsumer
 ```
 
 从 `build/pdpeer/libs/` 取第二个无分类后缀的宿主 JAR，与第一个一起安装。用 JVM 参数 `-Dpd.consumer.pair=true` **重新启动正式测试服**。两个模组的 ID、包名不同；先运行者只传出粒子组 UUID，后运行者必须通过自己的 `ParticleManager` 找到并删除该组。日志应先有 `[PD-CONSUMER] READY`，再有另一个宿主的 `[PD-CONSUMER] PASS pair`；仅有 READY 不算通过。

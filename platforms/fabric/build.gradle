@@ -243,6 +243,11 @@ loom {
                 }
             }
             if (project.hasProperty('pdClientSelfTest')) {
+                // 两次独立启动需要同一离线玩家，不能使用开发客户端的随机名字。
+                if (project.property('pdClientSelfTest') in ['sync', 'rejoin']) {
+                    programArg '--username'
+                    programArg 'PDSyncTest'
+                }
                 vmArg "-Dpd.clientSelfTest=${project.property('pdClientSelfTest').toString() ?: 'local'}"
                 vmArg "-Dpd.clientSelfTestResult=${project.layout.buildDirectory.file('clientSelfTest/result.txt').get().asFile.absolutePath}"
                 vmArg "-Dpd.clientSelfTestTimeoutSeconds=${providers.gradleProperty('pdClientSelfTestTimeoutSeconds').getOrElse('120')}"

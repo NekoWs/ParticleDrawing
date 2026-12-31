@@ -178,12 +178,20 @@ python tools/recording/gradle_job.py -- -p platforms/fabric -PminecraftVersion=2
 
 - `local` 确认没有协商 PD 通道，并检查本地生成、运动、组程序、发射器、预算、贴图、配方、关键帧和动画回收。
 - `dedicated` 使用同版本且安装了 PD 的专用服务器，确认已协商 PD 通道后运行同一组本地绘制测试。
+- `sync` 和 `rejoin` 分两次连接同一台独立安装 PD 的专服，核对实际下发、重连补发和删除，步骤见下。
 - `server` 使用集成服务端。将 `-PpdQuickConnect` 换成 `-PpdQuickPlay=<测试存档名>`，检查服务端下发和本机创建的同 ID 组互不干扰，验证液体接触、流动水投影和岸边裁剪。
 - `transition` 连接原版测试服。看到 `READY FOR LEVEL CHANGE` 后，通过测试服控制台把玩家传送到另一个维度，检查旧句柄失效、待执行操作清理和新关卡绘制。
 - `soak` 在同一关卡反复创建和销毁粒子组、实例及 GPU 粒子，核对每轮释放的容量，见[长跑设置](background-capture.md#循环回收与长跑)。
 - NeoForge、Forge 和 1.20 系列 Fabric 的 `benchmark` 固定视角，依次测空场景、普通粒子、本地静态组、一组和四组旋转粒子。每组 1024 颗，预热 150 帧后记录 600 帧的帧间隔与渲染线程分配量。
 
 通过时日志显示 `[PD-CLIENT-SELFTEST] PASS`，客户端自行关闭。断言失败或未生成通过标记时 Gradle 任务失败。测试入口和夹具仅在传入 `-PpdClientSelfTest` 时编入，打包前移除该参数。
+
+### 专服重连
+
+1. 使用全新的测试目录和空测试服，只允许一个测试玩家加入。将 `local` 换成 `sync`。看到 `READY FOR SYNC` 后，在专服控制台执行 `execute at @p run pdraw draw circle as pd_sync at ~ ~1 ~ radius 2 count 32 life -1`。客户端把收到的 32 个成员 UUID 记入测试目录的 `pd-sync-ids.txt`，通过后退出。
+2. 保持专服运行，不再发绘制命令。保留客户端目录和玩家位置，将 `sync` 换成 `rejoin` 再启动。只有补发的 UUID 全部相同才会显示 `READY FOR DELETE`。此时在专服控制台执行 `pdraw particle delete group pd_sync`。客户端确认活跃数归零后通过。每轮换新目录，不复用旧记录。
+
+如果第二次登录在 Forge 的 `FMLHANDSHAKE` 阶段超时，先检查服务端是否收到模组列表回复、是否有第二次 `joined the game`。用不装 PD 的 Forge 测试服连续运行两次 `local` 做对照。未进入游戏的连接不能验证补发。
 
 ## 适配与迁移
 
