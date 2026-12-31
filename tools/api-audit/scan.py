@@ -18,7 +18,7 @@ API = {
     "sampling": "ClientPointSets PointSets PointSource SampleAsset ParticleSampling ParticleImageSampler ParticleMeshSampler ParticleTextSampler ParticleTerrainSnapshot ClientParticleTerrain",
     "source": "ClientSources ParticleSources ParticleRecipe ParticleRecipeMode RecipeEmission ClientEntityParticleEffects EntityParticleEffects",
     "field": "ClientForceFields ParticleForceField ParticleForceFields",
-    "region": "ParticleRegion",
+    "region": "ParticleRegion RegionField",
     "light": "LightSample ParticleLights",
     "appearance": "ParticleVisual ParticleStyle ParticleTextures ParticleUvGrid ParticleSheets ParticleRenderOptions ParticleSceneMaterial ReadableAppearance SoftFade VelocityStretch ParticleTrailGeometry ParticleTrailStyle",
     "curve": "ParticleCurve ReadableCurves LifeCurveSugar Ease",

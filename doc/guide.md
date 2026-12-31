@@ -76,6 +76,16 @@ val aqua = ParticleVisual().apply {
 
 已有点集可以先按区域选点。`points.indicesIn(ParticleRegion.sphere(center, 4.0))` 返回离中心不足 4 格的原索引。换成 `ParticleRegion.box(min, max)` 就能选一个长方体内的点。这里的向量用 `work.nekow.particledrawing.math.Vec3`。
 
+同一形状可以搭配不同运动。例如给半径 4 格内的点一个向外的速度增量，或让粒子在这个范围内持续上升 20 刻。
+
+```kotlin
+val area = ParticleRegion.sphere(center, 4.0)
+val burst = RegionKick(area, RegionVector.outward(0.8), RegionWeight.smooth(0.6))
+val up = RegionAction.Acceleration(RegionVector.fixed(Vec3(0.0, 0.02, 0.0)))
+val lift = RegionField.builder(area, up).duration(20).build()
+```
+
+
 `Draw` 的绘制方法通常返回 `ParticleGroup`，可以继续编排。`Draw.polygon` 返回带命名部件的 `Shape`，`Draw.textPoints` 和 `Draw.cuboidEdgePoints` 返回采样坐标。
 
 通用可选参数：

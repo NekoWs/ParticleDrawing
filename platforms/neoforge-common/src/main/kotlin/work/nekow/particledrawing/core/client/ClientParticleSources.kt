@@ -710,6 +710,7 @@ internal object ClientParticleSources {
         if (!direct && particles.size > order.size) order.ensureCapacity(particles.size)
         var slot = 0
 
+        val corrected = if (emitChildren && !hidden) e.runtime.regions?.takeIf { it.hasCorrections } else null
         val length = if (direct) order.size else particles.size
         for (index in 0 until length) {
             val p = if (direct) order[index].particle else particles[index]
@@ -781,6 +782,14 @@ internal object ClientParticleSources {
                 if (validPosition) engine.applyRecipeFrame(binding, position, color, scale, glow, light)
                 else binding.particle.formulaPositionHidden = true
                 continue
+            }
+            // 桥接表可能混有从实例绘制移交的成员，按原始序号查本刻的稀疏修正。
+            corrected?.correctStart(p.index) { sx, sy, sz ->
+                if (ParticleOutput.position(sx, sy, sz)) {
+                    member.binding.particle.setRecipePositionDirect(sx, sy, sz, snap = true)
+                    member.binding.bridge?.syncPosition(sx, sy, sz, snap = true, resetEffects = false)
+                    member.settled = false
+                }
             }
             val samePosition = member.x == x && member.y == y && member.z == z
             val sameColor = member.r == r && member.g == g && member.b == b && member.a == alpha

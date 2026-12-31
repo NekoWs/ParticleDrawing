@@ -264,6 +264,11 @@ fun hitWall(wall: ClientSourceHandle) {
 | `PointSet` | `work.nekow.particledrawing.pointset` 中的不可变点集，每集最多 65,536 点：`transformed` / `concatenated` / `filteredByFormula` / `sortedBy` / `shuffled`，所有操作返回新对象 |
 | `PointSet.indicesIn(region, pose)` | 用 `ParticleRegion` 的球、椭球、盒、平头柱或胶囊筛选原索引。表面不计入，柱体含起始面、不含结束面。`indicesNearSegment` 保留闭段和边界 |
 | `ParticleRegion.bounds(pose)` / `sample(point, pose, index)` | 取得包围盒或命中距离、单位法线和离轴向量。姿态按缩放、Z/X/Y 旋转、平移的顺序应用。无命中返回 null |
+| `RegionKick(region, vector, weight, pose)` | 一次性增加速度，单位格/刻。轴向随机使用粒子原始序号，`outward` 使用单位法线，`perpendicularOffset` 乘离轴距离 |
+| `RegionField.builder(region, action)` | 可选 `duration(ticks)`、`history(path)` 和 `breakDistance(blocks)`。0 刻表示持续生效，默认超过 16 格断开 |
+| `RegionAction.Acceleration` / `Advect` | 加速度单位为格/刻²，平流在积分后追加位移，`transfer` 指定写回速度的比例。配方直接指定位置的轴跳过常规速度积分 |
+| `RegionAction.KeepOutside` | 盒、球和椭球扫相对线段。默认含片元半对角线，`gap` 另加间隙。变尺寸取两帧外包尺寸，转动期间用包围球。冲突按绑定顺序迭代四轮，剩余冲突计入 `unresolved` |
+| `RegionHistory` | 记录最近 1–64 刻移动段的中点。低于或等于 `minSpeed` 不再留样，`fullSpeed` 达到满强度。支持常量、线性、二次淡出及取最强、求和、限幅求和。等权时最新段优先 |
 | `PointAxis`、`PointTransform` | 平移、绕轴旋转、缩放、镜像；旋转与缩放相对原点，按顺序应用 |
 | `ParticleGroup.morph(source)` / `morph(pointSet)` | 直接以点源或核心点集为目标，槽位数按点集长度生成 |
 | `PointSets` | 维度内命名点集库：`define` / `find` / `get` / `names` / `remove` / `discard`，只存相对坐标 |

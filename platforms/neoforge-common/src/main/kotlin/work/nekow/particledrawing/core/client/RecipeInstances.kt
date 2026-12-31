@@ -313,9 +313,10 @@ internal class RecipeInstances private constructor(
             }
             return false
         }
+        val corrected = if (tick && !birth) runtime.regions?.takeIf { it.hasCorrections } else null
         val lastPosition = positionTick != Long.MIN_VALUE && positionTick != sequence
         val lastAppearance = appearanceTick != Long.MIN_VALUE && appearanceTick != sequence
-        dirty = birth || changed || lastPosition || lastAppearance
+        dirty = birth || changed || corrected != null || lastPosition || lastAppearance
         if (lastAppearance) appearanceTick = Long.MIN_VALUE
         for (i in 0 until (if (parallel) lanes else 1)) {
             val slice = slices[i]
@@ -324,7 +325,7 @@ internal class RecipeInstances private constructor(
                 dirty = true
             }
         }
-        if (birth || changed || lastPosition) {
+        if (birth || changed || lastPosition || corrected != null) {
             val output = pending
             val current = to
             // 明确改位置时依旧从最近端点衔接，仅修改外观时保留本刻位置插值。
@@ -332,7 +333,21 @@ internal class RecipeInstances private constructor(
             from = current
             to = output
             if (birth) output.copyInto(from)
-            positionTick = if (changed && !birth) sequence else Long.MIN_VALUE
+            // 通过全部分片校验后再发布起点。删除和压紧后，原发射序号仍有序，但不再等于槽位。
+            corrected?.forEachCorrection { index, x, y, z ->
+                var slot = 0
+                var limit = size
+                while (slot < limit) {
+                    val mid = (slot + limit) ushr 1
+                    if (members[mid].index < index) slot = mid + 1 else limit = mid
+                }
+                if (slot < size && members[slot].index == index && ParticleOutput.position(x, y, z)) {
+                    from[3 * slot] = x
+                    from[3 * slot + 1] = y
+                    from[3 * slot + 2] = z
+                }
+            }
+            positionTick = if ((changed || corrected != null) && !birth) sequence else Long.MIN_VALUE
         }
         return true
     }

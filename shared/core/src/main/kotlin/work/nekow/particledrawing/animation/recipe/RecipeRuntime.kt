@@ -86,6 +86,7 @@ class RecipeRuntime(
     private var candidateRegs: DoubleArray? = null
     private var ranges: RecipeMotionWorkers? = null
     private var motion: RecipeRegisterMotion? = null
+    internal var regions: RegionBatch? = null
     private var motionOutput: RecipeMotionWorkers.Output? = null
     private var checksKill = recipe.kill.trim() != "false"
     private var integrationOnly = integrationOnly(recipe)
@@ -253,6 +254,7 @@ class RecipeRuntime(
         orbitOut: DoubleArray? = null,
     ) {
         triggers.clear()
+        regions?.begin(frame)
         if (curveExpired) {
             this.frame = anchor
             emitting = false
@@ -431,7 +433,9 @@ class RecipeRuntime(
         if (world != null && recipe.follow && recipe.collision != RecipeCollision.NONE) {
             particle.previousWorldPosition = frame.position(particle.x, particle.y, particle.z).takeIf(ParticleOutput::position)
         }
-        if (listens[ParticleEvent.BIRTH.ordinal]) trigger(ParticleEvent.BIRTH, particle, frame)
+        val lane = regions?.lanes?.get(0)
+        val constrain = lane?.constrains == true
+        if (!constrain && listens[ParticleEvent.BIRTH.ordinal]) trigger(ParticleEvent.BIRTH, particle, frame)
         if (recipe.follow && followerFrame !== frame) {
             val worldPosition = frame.position(particle.x, particle.y, particle.z)
             val local = followerFrame.localPosition(worldPosition)
@@ -442,6 +446,10 @@ class RecipeRuntime(
             regs[RecipeExpressions.DY] = local.y
             regs[RecipeExpressions.DZ] = local.z
             particle.initialPosition = local
+        }
+        if (constrain) {
+            lane.finish(particle, this, particle.x, particle.y, particle.z, birth = true)
+            if (listens[ParticleEvent.BIRTH.ordinal]) trigger(ParticleEvent.BIRTH, particle, frameOf(particle))
         }
         particles += particle
     }
@@ -495,9 +503,9 @@ class RecipeRuntime(
         ranges = RecipeMotionWorkers(count, RecipeMotionWorkers.pool) { lane, from, until ->
             val reader = readers[lane]
             val stack = stacks[lane]
-            val dead = advanceParticles(from, until) { p ->
+            val dead = advanceParticles(from, until, lane) { p, region ->
                 writeVariables(p.regs)
-                advanceFastParticle(p, fast, reader, stack, compiled)
+                advanceFastParticle(p, fast, reader, region, stack, compiled)
             }
             if (!dead) output?.write(this, lane, from, until)
             dead
@@ -522,31 +530,36 @@ class RecipeRuntime(
     }
 
     private inline fun advanceParticles(
-        from: Int = 0, end: Int = particles.size, advance: (Particle) -> Unit,
+        from: Int = 0, end: Int = particles.size, lane: Int = 0, advance: (Particle, RegionLane?) -> Unit,
     ): Boolean {
+        val region = regions?.lanes?.get(lane)
         var hasDead = false
         for (index in from until end) {
             val p = particles[index]
             if (p.alive) {
                 p.age++
                 if (p.lifetime > 0 && p.age >= p.lifetime) p.alive = false
-                else advance(p)
+                else {
+                    if (region != null) region.priorSize = p.regs[Reg.SC]
+                    advance(p, region)
+                }
             }
             if (!p.alive) hasDead = true
         }
         return hasDead
     }
 
-    private fun advanceFast(fast: RecipeFast): Boolean = advanceParticles { p ->
+    private fun advanceFast(fast: RecipeFast): Boolean = advanceParticles { p, region ->
         val override = p.motionOverride
         if (override == null) {
             writeVariables(p.regs)
-            advanceFastParticle(p, fast, inputs, compiled = motion)
-        } else advanceOverride(p, override)
+            advanceFastParticle(p, fast, inputs, region, compiled = motion)
+        } else advanceOverride(p, override, region)
     }
 
     private fun advanceFastParticle(
-        p: Particle, fast: RecipeFast, reader: RecipeInputReader, stack: DoubleArray = fast.tickStack,
+        p: Particle, fast: RecipeFast, reader: RecipeInputReader, region: RegionLane?,
+        stack: DoubleArray = fast.tickStack,
         compiled: RecipeRegisterMotion? = null,
     ) {
         val r = p.regs
@@ -561,12 +574,12 @@ class RecipeRuntime(
         if (compiled != null) compiled.run(r) else fast.tick.program.exec(r, stack, null)
         if (r[fast.base] != 0.0) p.alive = false
         else {
-            integrate(p, x, y, z, fast.writesX, fast.writesY, fast.writesZ)
+            integrate(region, p, x, y, z, fast.writesX, fast.writesY, fast.writesZ)
             validateParticle(p)
         }
     }
 
-    private fun advanceOverride(p: Particle, override: MotionOverride) {
+    private fun advanceOverride(p: Particle, override: MotionOverride, region: RegionLane?) {
         if (checksKill) {
             prepare(p)
             if (expressions.kills()) {
@@ -576,10 +589,10 @@ class RecipeRuntime(
         }
         val plan = override.expressions
         val fast = plan.fast
-        if (fast != null) advanceFastParticle(p, fast, override.inputs)
+        if (fast != null) advanceFastParticle(p, fast, override.inputs, region)
         else {
             prepare(p, expressions = plan, inputs = override.inputs, variables = override.variables)
-            applyMotion(p, plan)
+            applyMotion(p, plan, region)
         }
     }
 
@@ -636,21 +649,21 @@ class RecipeRuntime(
         expressions.externalInputs.none { it.needsWorld || it.readsNeighbors }
 
     private fun advanceSlow(): Boolean {
-        if (integrationOnly) return advanceParticles { p ->
+        if (integrationOnly) return advanceParticles { p, region ->
             val override = p.motionOverride
-            if (override != null) advanceOverride(p, override)
+            if (override != null) advanceOverride(p, override, region)
             else {
-                integrate(p, p.x, p.y, p.z, false, false, false)
+                integrate(region, p, p.x, p.y, p.z, false, false, false)
                 validateParticle(p)
             }
         }
         val numeric = expressions.numeric
         val count = sampleCount
         val time = ticks * 50.0
-        return advanceParticles { p ->
+        return advanceParticles { p, region ->
             val override = p.motionOverride
-            if (override != null) advanceOverride(p, override)
-            else if (numeric == null || !advanceNumeric(p, numeric, count, time)) {
+            if (override != null) advanceOverride(p, override, region)
+            else if (numeric == null || !advanceNumeric(p, numeric, count, time, region)) {
                 formulaExecutionCounts?.let {
                     it.interpretedUpdates++
                     if (numeric != null) it.generatedReplays++
@@ -659,28 +672,28 @@ class RecipeRuntime(
                 if (expressions.kills()) p.alive = false
                 else {
                     if (recipe.phases != null) expressions.prepareTick(p.initBindings)
-                    applyMotion(p, expressions)
+                    applyMotion(p, expressions, region)
                 }
             }
         }
     }
 
-    private fun advanceNumeric(p: Particle, numeric: RecipeNumericProgram, count: Int, time: Double): Boolean {
+    private fun advanceNumeric(p: Particle, numeric: RecipeNumericProgram, count: Int, time: Double, region: RegionLane?): Boolean {
         val x = p.x
         val y = p.y
         val z = p.z
         if (!numeric.write(p, count, time)) return false
-        integrate(p, x, y, z, expressions.writesMotionX, expressions.writesMotionY, expressions.writesMotionZ)
+        integrate(region, p, x, y, z, expressions.writesMotionX, expressions.writesMotionY, expressions.writesMotionZ)
         validateParticle(p)
         return true
     }
 
-    private fun applyMotion(p: Particle, plan: RecipeExpressions) {
+    private fun applyMotion(p: Particle, plan: RecipeExpressions, region: RegionLane?) {
         val x = p.x
         val y = p.y
         val z = p.z
         plan.writeParticleOutputs(plan.motion, p.regs)
-        integrate(p, x, y, z, plan.writesMotionX, plan.writesMotionY, plan.writesMotionZ)
+        integrate(region, p, x, y, z, plan.writesMotionX, plan.writesMotionY, plan.writesMotionZ)
         validateParticle(p)
     }
 
@@ -743,16 +756,19 @@ class RecipeRuntime(
 
     /** 快慢路径用同一积分，显式写位置的轴仍参与碰撞。 */
     private fun integrate(
-        p: Particle, oldX: Double, oldY: Double, oldZ: Double,
+        region: RegionLane?, p: Particle, oldX: Double, oldY: Double, oldZ: Double,
         writesX: Boolean, writesY: Boolean, writesZ: Boolean,
     ) {
         val r = p.regs
         r[Reg.VX] += r[RecipeExpressions.AX]
         r[Reg.VY] += r[RecipeExpressions.AY]
         r[Reg.VZ] += r[RecipeExpressions.AZ]
+        if (region?.accelerates == true) region.accelerate(p, frameOf(p), oldX, oldY, oldZ)
         if (!writesX) r[Reg.X] = oldX + r[Reg.VX]
         if (!writesY) r[Reg.Y] = oldY + r[Reg.VY]
         if (!writesZ) r[Reg.Z] = oldZ + r[Reg.VZ]
+
+        region?.finish(p, this, oldX, oldY, oldZ)
 
         val mode = recipe.collision
         if (mode == RecipeCollision.NONE) {
@@ -930,6 +946,17 @@ class RecipeRuntime(
         motionOverrides += delta
         if (value.inputs.readsNeighbors) neighborOverrides += delta
         if (value.readsWorld) worldOverrides += delta
+    }
+
+    /** 选区在绑定时冻结。索引随出生单调递增，删除成员不改变其余成员的编号。 */
+    internal fun regionIndices(predicate: String): LongArray {
+        val plan = motionSelection(recipe, predicate, null)
+        plan.validate()
+        val selector = RecipeExpressions(plan, preferFast = false)
+        val indices = LongArray(particles.size)
+        var count = 0
+        forSelected(selector) { indices[count++] = it.index }
+        return if (count == indices.size) indices else indices.copyOf(count)
     }
 
     private inline fun forSelected(selector: RecipeExpressions, action: (Particle) -> Unit) {

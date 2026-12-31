@@ -5,6 +5,15 @@ import org.joml.Matrix4f
 import work.nekow.particledrawing.core.client.ParticleInstanceDraws
 import work.nekow.particledrawing.animation.recipe.ParticleEmitterBlock
 import work.nekow.particledrawing.animation.recipe.RecipeRuntime
+import work.nekow.particledrawing.animation.recipe.RecipeMotionWorkers
+import work.nekow.particledrawing.animation.recipe.RegionBatch
+import work.nekow.particledrawing.animation.recipe.RegionTimeline
+import work.nekow.particledrawing.animation.recipe.RegionUse
+import work.nekow.particledrawing.api.ParticleRegion
+import work.nekow.particledrawing.api.RegionAction
+import work.nekow.particledrawing.api.RegionField
+import work.nekow.particledrawing.api.RegionPose
+import work.nekow.particledrawing.api.RegionSpace
 import work.nekow.particledrawing.animation.script.Reg
 import work.nekow.particledrawing.api.ParticleRecipe
 import work.nekow.particledrawing.api.ParticleSampling
@@ -62,6 +71,44 @@ class RecipeInstancesTest {
         assertTrue(RecipeInstances.supports(runtime, anchor))
         var index = 0L
         return assertNotNull(RecipeInstances.create(UUID(1, 2), runtime, 17L) { UUID(2, index++) })
+    }
+
+    @Test fun projectedStartsFollowOriginalIndicesAcrossCompactionAndParallelPublication() {
+        val count = RecipeMotionWorkers.MIN_SIZE + 82
+        val r = RecipeRuntime(template.copy(seeds = ParticleSampling.count(count), rate = count,
+            maxAlive = count, birth = mapOf("pos.x" to "i - 4100"),
+            motion = mapOf(
+                "velocity.y" to "velocity.y * 0.8 + 0.5 + 0.03 * (initial.pos.y - pos.y)",
+                "velocity.z" to "velocity.z * 0.8 + 0.03 * (0.8 * sin(time.s + seed.pos.y) - pos.z)",
+            )), false)
+        val batch = instances(r)
+        val id = batch.ids[4100]
+        assertEquals(2, r.edit("i == 0 || i == 4099", emptyMap(), true))
+        assertTrue(batch.compact(r))
+        val solid = RegionField(ParticleRegion.Sphere(Vec3.ZERO, 0.8), RegionAction.KeepOutside())
+        val step = RegionTimeline(solid, RegionSpace.WORLD).advance(RegionPose.IDENTITY)!!
+        r.regions = RegionBatch().apply { configure(listOf(RegionUse(step))) }
+        assertTrue(RecipeInstances.supports(r, anchor))
+        r.enableRanges(batch)
+        assertEquals("compiled", r.motionBackend)
+        r.tick()
+        assertTrue(batch.advance(r))
+        val slot = batch.indexOf(id)
+        assertEquals(4098, slot)
+        assertEquals(4100L, batch.members[slot].index)
+        assertEquals(count - 2, batch.directCount)
+        val start = batch.position(slot, batch.from)
+        val end = batch.position(slot)
+        assertTrue(start.x > 0.94)
+        assertEquals(0.0, start.y)
+        assertEquals(0.5, end.y)
+        assertEquals(start.x, end.x)
+        assertEquals(r.particles[slot].position, Vec3(end.x, end.y, end.z))
+        assertEquals(-2.0, batch.position(slot - 1, batch.from).x)
+        assertEquals(1.0, batch.position(slot + 1, batch.from).x)
+        val old = batch.from.copyOf()
+        assertTrue(batch.advance(r, tick = false))
+        assertContentEquals(old, batch.from)
     }
 
     @Test
