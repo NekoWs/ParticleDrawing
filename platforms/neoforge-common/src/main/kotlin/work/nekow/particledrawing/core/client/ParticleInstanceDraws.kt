@@ -139,6 +139,34 @@ internal object ParticleInstanceDraws {
 
         fun visible(frustum: Frustum) = directBounds?.visible(frustum) != false
 
+        /** 仅限原序、单分区且外观未变的直绘页。越出分区时整批重打包，部分写入不会提交。 */
+        fun rewriteMotion(
+            from: DoubleArray, to: DoubleArray, colors: FloatArray, first: Int, origin: Vec3, point: Sample,
+        ): Boolean {
+            val bounds = checkNotNull(directBounds)
+            var record = address
+            for (i in first until first + count) {
+                val j = i * 3
+                val x = from[j]; val y = from[j + 1]; val z = from[j + 2]
+                if (cell(x) != origin.x || cell(y) != origin.y || cell(z) != origin.z) return false
+                // 保留完整打包中的两次舍入，不能直接把 to 当作插值终点。
+                val u = x + (to[j] - x)
+                val v = y + (to[j + 1] - y)
+                val w = z + (to[j + 2] - z)
+                point.from.set(x, y, z)
+                point.to.set(u, v, w)
+                val half = colors[4 * i + 3] * VisualMath.EDITOR_TO_MC_SCALE
+                point.width0 = half
+                point.width1 = half + (half - half)
+                bounds.include(point, i == first)
+                write(record, offset(x - origin.x), offset(y - origin.y), offset(z - origin.z), half)
+                write(record + 16, offset(u - x), offset(v - y), offset(w - z), half)
+                record += RECORD_BYTES
+            }
+            revision++
+            return true
+        }
+
         fun append(sample: Sample, origin: Vec3) {
             val from = sample.from
             val to = sample.to
@@ -250,6 +278,8 @@ internal object ParticleInstanceDraws {
             blocks.clear()
             revision++
         }
+
+        fun positionsChanged() { revision++ }
 
         fun releaseStaging() {
             staging?.let { MemoryUtil.memFree(it) }
@@ -493,12 +523,38 @@ internal object ParticleInstanceDraws {
         private val probe = Bounds()
         private var cameraDependent = false
         private var pageSize = 0
+        private var packedSource: RecipeInstances? = null
+        private var packedSize = 0
+        private var packedAppearance = 0L
+
+        private fun rewriteMotion(source: RecipeInstances): Boolean {
+            if (source !== packedSource || packedSize != source.size ||
+                packedAppearance != source.appearanceRevision) return false
+            val group = batch.groups.values.single()
+            var first = 0
+            for (page in group.pages) {
+                val block = page.block
+                if (!block.rewriteMotion(source.from, source.to, source.appearance, first, group.origin, point)) return false
+                first += block.count
+            }
+            batch.data.positionsChanged()
+            return true
+        }
 
         fun pack(camera: Vec3, epoch: Long, frustum: Frustum?, groupPages: Boolean) {
             val lod = ParticleDrawingConfig.CLIENT.particleLodDistance.get() > 0.0
             val capacity = unorderedCapacity
-            if (!lod && !cameraDependent && revision == owner.revision && textureVersion == TextureCache.version() &&
-                pageSize == capacity) return
+            val stable = !lod && !cameraDependent && textureVersion == TextureCache.version() && pageSize == capacity
+            if (stable && revision == owner.revision) return
+            val single = owner.batches.singleOrNull()?.takeIf {
+                !lod && it.epoch != epoch && it.size == it.directCount && it.previousAppearance == null &&
+                    ParticleRoutes.session == null
+            }
+            if (stable && single != null && rewriteMotion(single)) {
+                revision = owner.revision
+                return
+            }
+            packedSource = null
             val pool = if (capacity == CAPACITY) available else availableLarge
             pageSize = capacity
             cameraDependent = lod
@@ -569,6 +625,11 @@ internal object ParticleInstanceDraws {
                 }
             }
             if (groupPages) batch.indexUniformPages()
+            if (single != null && !cameraDependent && batch.groups.size == 1) {
+                packedSource = single
+                packedSize = single.size
+                packedAppearance = single.appearanceRevision
+            }
             revision = owner.revision
             textureVersion = TextureCache.version()
         }

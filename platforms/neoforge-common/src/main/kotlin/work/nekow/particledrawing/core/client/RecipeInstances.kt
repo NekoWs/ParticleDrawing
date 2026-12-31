@@ -61,6 +61,9 @@ internal class RecipeInstances private constructor(
     }
     private val slices = Array(if (size >= RecipeMotionWorkers.MIN_SIZE) RecipeMotionWorkers.lanes else 1) { Slice() }
     val appearance = FloatArray(size * 4) // RGB, scale
+    // 两次绘制之间可能跨过整个改色插值周期，不能只检查 previousAppearance。
+    var appearanceRevision = 0L
+        private set
     // 首次外观变化才分配。分片按下标写互不重叠的区间，主线程等待所有分片后才发布。
     private val stagedAppearance by lazy { FloatArray(appearance.size) }
     private var savedAppearance: FloatArray? = null
@@ -315,6 +318,7 @@ internal class RecipeInstances private constructor(
     }
 
     private fun publishAppearance(sequence: Long, slice: Slice) {
+        appearanceRevision++
         // 与 AppearanceBlend 一致，同一引擎刻的多次改色或缩放只保留第一个起点和最后一个终点。
         if (appearanceTick != sequence) {
             val saved = savedAppearance ?: FloatArray(appearance.size).also { savedAppearance = it }
