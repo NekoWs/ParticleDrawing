@@ -282,7 +282,7 @@ val specs = (0 until 12).map { i ->
         .visual(ParticleVisual().style(ParticleStyle.SOFT_DOT).additive(true))
 }
 
-manager.spawnAll(specs)       // 一次包，返回与 specs 一一对应的句柄
+manager.spawnAll(specs)       // 自动分包，按输入顺序返回句柄，容量不足的项为 null
 val batch = ParticleBatch(manager)
 batch.spawnAll(specs)         // 直接建一个粒子集
 ```

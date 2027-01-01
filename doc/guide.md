@@ -494,8 +494,9 @@ for (r in results) {
 }
 ```
 
-`SpawnResult.index` 始终是原始输入下标；容量拒绝是 `SpawnRejection.CAPACITY`，不会让后面的速度
-错配到另一颗粒子上。
+`SpawnResult.index` 始终是原始输入下标。容量不足的项返回 `SpawnRejection.CAPACITY`，其余粒子仍按原下标匹配速度。
+给批量规格设置 `fadeOut` 或 `shrinkTo` 时，要同时指定有限寿命。例如 `ParticleSpawnSpec().lifetime(20).fadeOut(4)`。
+容量内任一规格的寿命曲线无效，整批都会失败，修正后可直接重试。
 
 ### Java
 

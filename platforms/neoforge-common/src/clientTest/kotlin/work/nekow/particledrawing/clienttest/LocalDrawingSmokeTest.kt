@@ -220,7 +220,11 @@ internal object LocalDrawingSmokeTest {
         attached = checkNotNull(manager.create().position(origin).lifetime(20).spawn())
             .attachTo(player.uuid, Vec3(0.0, 2.0, 0.0))
         batch = ClientParticles.of(level, "batch", ParticleBudget(257, 0, 0))
-        val results = batch.spawnAllDetailed(List(258) { ParticleSpawnSpec.at(origin).velocity(0, 0.01, 0).lifetime(5) })
+        val beforeBatch = engine.activeCount()
+        val invalid = listOf(ParticleSpawnSpec.at(origin), ParticleSpawnSpec.at(origin).fadeOut(1))
+        check(runCatching { batch.spawnAll(invalid) }.exceptionOrNull() is IllegalArgumentException)
+        check(batch.budgetSnapshot()?.activeParticles == 0 && engine.activeCount() == beforeBatch)
+        val results = batch.spawnAllDetailed(List(257) { ParticleSpawnSpec.at(origin).velocity(0, 0.01, 0).lifetime(5) } + invalid.last())
         check(results.take(257).all { it.success } && results.last().rejection == SpawnRejection.CAPACITY)
         check(Draw.availableCapacity(batch) == 0)
         // Batches may mix owners within one world. Only groups transfer ownership.

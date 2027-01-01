@@ -134,6 +134,7 @@ object ServerEffectManager {
         dimensionId: UUID, ids: Set<UUID>, key: Identifier, anchor: Anchor, options: EffectOptions,
         startGameTick: Long, send: (PlayEffectPayload) -> Unit,
     ): UUID {
+        ServerAnimationManager.requireOpen(dimensionId)
         val data = EffectRegistry.dataFor(key)
             ?: throw LocalizedArgumentException(translation("error.effect.not_registered", key))
         val anim = try {

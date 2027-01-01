@@ -1,6 +1,8 @@
 package work.nekow.particledrawing
 
 import net.minecraft.world.phys.Vec3
+import work.nekow.particledrawing.animation.ParticleAnimation
+import work.nekow.particledrawing.animation.ServerAnimationManager
 import work.nekow.particledrawing.animation.ServerEffectManager
 import work.nekow.particledrawing.api.Anchor
 import work.nekow.particledrawing.api.Authority
@@ -68,6 +70,38 @@ class EffectApiContractTest {
         ServerEffectManager.stopAll(world, emptyList())
         assertTrue(ids.none(ServerEffectManager::isActive))
         assertEquals(ids.sorted(), finished.sorted())
+    }
+
+    @Test
+    fun unloadingRejectsPlaybackFromFinishCallbacksOnlyInTheClosingWorld() {
+        val key = ResourceId("test", "unload").toMinecraft()
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/editor-fixture/effect-additive.pdrawc")).use { it.readBytes() }
+        assertTrue(Effects.register(key, bytes))
+        val world = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val model = ParticleAnimation(true, emptyList(), emptyList(), emptyMap())
+        fun play(dim: UUID) = ServerEffectManager.play(dim, emptyList(), key, Anchor.Fixed(Vec3.ZERO), EffectOptions().loop(true))
+        try {
+            val first = play(world)
+            var otherPlayback: UUID? = null
+            EffectCallbacks.onFinished(first) {
+                assertFailsWith<IllegalStateException> { play(world) }
+                assertFailsWith<IllegalStateException> { ServerAnimationManager.play(world, emptyList(), bytes, Vec3.ZERO) }
+                assertFailsWith<IllegalStateException> { ServerAnimationManager.play(model, world, emptyList(), Vec3.ZERO) }
+                otherPlayback = play(other)
+            }
+            ServerAnimationManager.unload(world, emptyList())
+            assertTrue(!ServerEffectManager.isActive(first))
+            assertTrue(ServerEffectManager.isActive(checkNotNull(otherPlayback)))
+            val next = play(world)
+            var successor: UUID? = null
+            EffectCallbacks.onFinished(next) { successor = play(world) }
+            assertTrue(ServerEffectManager.stop(next, emptyList()))
+            assertTrue(ServerEffectManager.isActive(checkNotNull(successor)))
+        } finally {
+            ServerAnimationManager.unload(world, emptyList())
+            ServerAnimationManager.unload(other, emptyList())
+        }
     }
 
     @Test

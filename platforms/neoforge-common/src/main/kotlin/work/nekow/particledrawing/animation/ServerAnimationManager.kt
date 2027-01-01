@@ -40,6 +40,11 @@ object ServerAnimationManager {
     )
 
     private val playbacks = ConcurrentHashMap<UUID, Playback>()
+    private val unloading = hashSetOf<UUID>()
+
+    internal fun requireOpen(dimensionId: UUID) {
+        checkLocalized(dimensionId !in unloading) { translation("error.animation.unloading") }
+    }
 
     /** 全局播放记录上限；循环动画不会被 removeFinished 回收，必须有硬上限。 */
     private const val MAX_PLAYBACKS = 128
@@ -51,6 +56,7 @@ object ServerAnimationManager {
     /** 启动播放：向玩家下发 .pdrawc 字节、原点与服务端进度起点，返回动画 ID。 */
     @JvmStatic
     fun play(dimensionId: UUID, players: Collection<ServerPlayer>, data: ByteArray, origin: Vec3): UUID {
+        requireOpen(dimensionId)
         checkPlaybackRoom()
         // 解析失败必须在登记/下发前失败：否则会留下 maxMs=0、永远清不掉的播放记录，
         // 且客户端收到的坏文件只会各自 warn，命令却显示成功。
@@ -80,6 +86,7 @@ object ServerAnimationManager {
      */
     @JvmStatic
     fun play(animation: ParticleAnimation, dimensionId: UUID, players: Collection<ServerPlayer>, origin: Vec3): UUID {
+        requireOpen(dimensionId)
         checkPlaybackRoom()
         val id = UUID.randomUUID()
         val startGameTick = players.firstOrNull()?.level()?.gameTime ?: 0L
@@ -165,6 +172,17 @@ object ServerAnimationManager {
     fun stopAll(dimensionId: UUID, players: Collection<ServerPlayer>) {
         val ids = playbacks.values.filter { it.dimensionId == dimensionId }.map { it.animationId }
         for (id in ids) stop(id, players)
+    }
+
+    internal fun unload(dimensionId: UUID, players: Collection<ServerPlayer>) {
+        // stop 同步通知 onFinished；只在卸载期间阻止回调向这个维度续播。
+        if (!unloading.add(dimensionId)) return
+        try {
+            stopAll(dimensionId, players)
+            ServerEffectManager.stopAll(dimensionId, players)
+        } finally {
+            unloading.remove(dimensionId)
+        }
     }
 
     /**

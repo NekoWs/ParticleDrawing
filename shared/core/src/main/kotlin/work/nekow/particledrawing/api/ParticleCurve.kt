@@ -97,7 +97,7 @@ class ParticleCurve(
 
     /** 关键帧，按时刻升序。 */
     @JvmField
-    val keys: List<CurveKey> = keys.sortedBy { it.tTicks }
+    val keys: List<CurveKey> = java.util.List.copyOf(keys.sortedBy { it.tTicks })
 
     init {
         requireLocalized(this.keys.isNotEmpty()) { translation("error.curve.empty") }
@@ -127,7 +127,7 @@ class ParticleCurve(
     }
 
     /** 复制一份。 */
-    fun copy(): ParticleCurve = ParticleCurve(channel, keys.toList())
+    fun copy(): ParticleCurve = ParticleCurve(channel, keys)
 
     companion object {
         /** 单条曲线的关键帧上限（超出报错，不截断）。 */
@@ -167,7 +167,7 @@ class ParticleLifeCurve(curves: List<ParticleCurve>) {
 
     /** 全部曲线（同通道可有多条，取值时相乘）。 */
     @JvmField
-    val curves: List<ParticleCurve> = curves.toList()
+    val curves: List<ParticleCurve> = java.util.List.copyOf(curves)
 
     init {
         requireLocalized(this.curves.size <= MAX_CURVES) { translation("error.curve.limit", this.curves.size, MAX_CURVES) }

@@ -67,6 +67,17 @@ class ParticleRecipeBuilderTest {
     }
 
     @Test
+    fun sharedLifeCurvesCannotBeChangedThroughJavaListFields() {
+        val alpha = ParticleCurve.alpha(CurveKey.at(0, 1), CurveKey.at(10, 0))
+        val curves = ParticleLifeCurve(listOf(alpha, ParticleCurve.scale(CurveKey.at(0, 2))))
+        val recipe = ParticleRecipe.builder().samples(ParticleSampling.count(1)).lifeCurve(curves).build()
+        assertFailsWith<UnsupportedOperationException> { (alpha.keys as MutableList)[0] = CurveKey.at(0, 0) }
+        assertFailsWith<UnsupportedOperationException> { (curves.curves as MutableList).clear() }
+        assertEquals(1f, recipe.lifeCurve!!.valueAt(CurveChannel.ALPHA, 0f))
+        assertEquals(2f, recipe.lifeCurve.valueAt(CurveChannel.SCALE, 0f))
+    }
+
+    @Test
     fun validatesBeforeReturningAndCanRecoverFromInvalidSettings() {
         val builder = ParticleRecipe.builder()
         assertFailsWith<IllegalArgumentException> { builder.build() }

@@ -1286,7 +1286,7 @@ class ClientParticleEngine {
      * 记录一次「渲染粒子上限已满」。每 10 秒最多提示一次并带上被丢的颗数——
      * 效果被截断时用户要能看到原因，而不是只看到半截画面。
      */
-    private fun noteRenderCapDrop() {
+    internal fun noteRenderCapDrop() {
         capDropCount++
         val now = System.nanoTime()
         if (capDropWarnedAt != 0L && now - capDropWarnedAt < CAP_DROP_WARN_INTERVAL_NANOS) return

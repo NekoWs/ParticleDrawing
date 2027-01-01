@@ -48,8 +48,7 @@ object ServerParticleHandler {
     fun onLevelUnload(level: ServerLevel) {
         RuntimeServer.onLevelUnload(level)
         val dim = ParticleUtils.dimensionUUID(level)
-        ServerAnimationManager.stopAll(dim, level.players())
-        ServerEffectManager.stopAll(dim, level.players())
+        ServerAnimationManager.unload(dim, level.players())
         ServerEmitterManager.clearDimension(dim, level.players())
         // 完成信号登记随关卡作废；关卡没了，客户端不会再上报
         ServerProgramCompletion.clearDimension(dim)

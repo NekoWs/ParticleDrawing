@@ -81,6 +81,8 @@ fun playCircle(level: ServerLevel, origin: Vec3): EffectHandle? {
 
 每次本地播放都返回独立的 `ClientEffectHandle`，时钟只在本机推进。用这个句柄停止或修改该次播放。远端的停止全部动画操作不会停止本地播放。`ClientEffects.unregister(key)` 释放本地登记的数据，已播放的实例继续运行。按名称查找时本地登记优先，同时兼容已有的 `Effects.register` 公共资源。
 
+服务端特效自然结束或主动停止时，可以在 `onFinished` 中续播。关卡卸载也会触发此回调，此时在该关卡调用 `Animation.play` 或 `Effects.play` 会抛出 `IllegalStateException`。可在其他仍加载的关卡播放，或等原关卡重新加载。
+
 每次播放都会保存一份选项。重用并修改同一个 `EffectOptions` 不会影响之前的播放。
 重连或返回原维度后，仍在播放的服务端权威特效会恢复当前位置、暂停状态和倍速。
 动画和特效会分别恢复该玩家收到过的有效变量值。等待资源期间调用 `stop()` 可取消该次播放。

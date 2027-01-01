@@ -21,7 +21,7 @@
 - 1.20 至 1.20.4 的 Forge 和 NeoForge 主包与 Kotlin for Forge 4 同装会重复导出 `kotlin.*`。如果启动时提示 `ResolutionException` 并提到这两个模块，按[安装说明](getting-started.md#安装)换用 `-kff.jar`。
 - Forge 的全部 1.20 系列目标、NeoForge 1.20.2 和 1.20.3、Fabric 1.20 至 1.20.4 都在玩家进入后同步磁盘动画目录。大目录可能在进服后继续写入本地缓存。服务端播放已有动画时仍直接下发播放数据。
 - 数据包函数和标签使用复数目录。1.20、1.20.1 不支持宏和续行，1.20 至 1.20.2 不支持 `return run`。参照[各版本的函数写法](datapacks.md#从空目录建包)。
-- 1.20.1 三种加载器在本机用 `--quickPlayMultiplayer` 快速连接测试专服时，都遇到过登录握手超时。NeoForge 47.1.106 不装任何模组也复现过。重新连接后可进入并同步动画。
+- 1.20.1 三种加载器在本机用 `--quickPlayMultiplayer` 快速连接测试专服时，都遇到过登录握手超时。Forge 版客户端现于启动时初始化原版协议表，Forge 47.4.32 已通过本机直连与重连复测。其他环境仍可能超时，可从服务器列表重连。NeoForge 47.1.106 不装任何模组也复现过超时。见[验证记录](development/stability-check.md#客户端和专服)。
 - Forge 49.0.2（1.20.3）扫描内嵌依赖时，Mixin 0.8.5 可能打印 `MainAttributes.getNioAttributes` 的 `FileSystemNotFoundException`。PD 会在插件加载时初始化 MixinExtras。该组合已通过专服启动、客户端渲染和联机验证。
 - Embeddium 0.3.31 检测到 PD 向区块顶点写入动态光照时，会记录 `Embeddium-MixinTaintDetector` 提示。该提示说明 Embeddium 的内部类被修改。如果画面异常，排查时请注明两个模组的版本，并在移除 PD 后复查。已验证的组合见[渲染兼容性](shader-compatibility.md#minecraft-120-系列)。
 

@@ -110,6 +110,8 @@ Kotlin 调用构造器时省略 `new`。
 | `batch.add(handle)` / `batch.remove(handle)` / `batch.clear()` | 加入句柄、从批次移出已出生的粒子、销毁批次成员。移出待出生的成员会取消排程。批次控制各成员，适合不断补充的粒子流 |
 | `ParticleManager.registerTexture(name: String, pngBytes: ByteArray): Boolean` | 登记并同步内嵌 PNG。相同名称沿用第一次登记。返回值表示登记是否成功，实际纹理由客户端解码 |
 
+批量生成按输入顺序使用可用容量。容量内的寿命曲线无效时会抛出 `IllegalArgumentException`，本批不留下粒子或预算占用。超出容量的规格不再展开曲线，`spawnAllDetailed` 对应项返回 `CAPACITY`。
+
 [按命名空间限制粒子](guide.md#按命名空间限制粒子) · [更多形状与尺寸参数](guide.md#绘制形状) · [动画组](guide-groups.md#编排式动画) · [批量生成](guide-particles.md#批量生成与粒子集)
 
 ## 外观与光照
@@ -128,6 +130,8 @@ Kotlin 调用构造器时省略 `new`。
 | `LightShape`、`LightFalloff` | `work.nekow.particledrawing.light` 中的点光、射灯和衰减配置 |
 | `ParticleLights`、`LightSample` | 在客户端读取光源位置、亮度、形状和 RGB。用 `sampleLevel(pos)` 采样指定坐标，用 `status()` 获取光场版本和地形更新计数 |
 | `ParticleForceFields`、`ParticleForceField` | 在维度内设置、改锚、读取或移除力场。配方通过 `field.acceleration` 读取合成加速度 |
+
+`ParticleCurve.keys` 和 `ParticleLifeCurve.curves` 为只读快照，可供不同配方共享。Java 通过列表修改元素会抛出 `UnsupportedOperationException`。需要调整时，用修改后的关键帧列表新建曲线。
 
 逐颗生成、批量规格和发射器都能用 `fadeOut(4)`、`shrinkTo(0.25f, 3)` 指定寿命末尾的变化。每种简写保留最后一次设置，按淡出、缩放顺序追加到显式曲线，同通道相乘，合计最多 8 条。持续时间应为正且不超过有限寿命。发射器设置时就检查时长和倍率，生成或更新时再核对寿命。逐颗和批量入口保留旧约定，非正时长关闭对应简写。
 

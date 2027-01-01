@@ -180,6 +180,7 @@
   "particledrawing.diagnostic.light.terrain": "地形光写入 %1$s｜更新区段 %2$s",
   "particledrawing.error.animation.not_found": "找不到动画 %1$s",
   "particledrawing.error.animation.limit": "同时播放的动画超过上限（%1$s）。",
+  "particledrawing.error.animation.unloading": "关卡正在卸载，不能在此关卡开始新的动画或特效。",
   "particledrawing.error.animation.play": "播放动画失败：%1$s。",
   "particledrawing.error.animation.players": "至少选择一名玩家。",
   "particledrawing.error.animation.player_world": "所有接收玩家必须在播放所在的同一关卡内。",

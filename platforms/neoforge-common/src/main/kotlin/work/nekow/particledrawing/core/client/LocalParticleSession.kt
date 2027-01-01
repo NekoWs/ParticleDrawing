@@ -79,9 +79,26 @@ internal class LocalParticleSession private constructor(
         return data
     }
 
-    override fun spawnAll(budget: NamespaceBudget?, specs: List<ParticleSpawnSpec>) = specs.map { spec ->
-        spawn(budget, UUID.randomUUID(), spec.position, spec.color, spec.scale, spec.lifetime, null,
-            spec.glowing, spec.lightLevel, null, spec.resolvedVisual(), spec.resolvedLifeCurve(), spec.prev)
+    override fun spawnAll(budget: NamespaceBudget?, specs: List<ParticleSpawnSpec>): List<ParticleData?> {
+        val capacity = store.availableDrawCapacity(null, budget).coerceAtLeast(0)
+        val created = ArrayList<ParticleData?>(specs.size)
+        try {
+            for (spec in specs) {
+                // 与服务端一样，超出可用容量的规格只返回拒绝结果，不再展开寿命曲线。
+                if (created.size >= capacity) {
+                    if (budget?.available != 0) engine.noteRenderCapDrop()
+                    created.add(null)
+                    continue
+                }
+                created.add(spawn(budget, UUID.randomUUID(), spec.position, spec.color, spec.scale, spec.lifetime, null,
+                    spec.glowing, spec.lightLevel, null, spec.resolvedVisual(), spec.resolvedLifeCurve(), spec.prev))
+            }
+        } catch (failure: Exception) {
+            // 本地逐条在引擎落地。未能返回句柄时走正常回收路径，同时释放桥接和预算。
+            for (data in created) if (data != null) remove(data.id)
+            throw failure
+        }
+        return created
     }
 
     override fun update(data: ParticleData, duration: Int, easing: EasingType, position: Vec3?, color: Color?, scale: Float?) {

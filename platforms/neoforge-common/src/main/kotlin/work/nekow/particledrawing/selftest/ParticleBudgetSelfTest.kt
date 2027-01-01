@@ -43,7 +43,14 @@ internal object ParticleBudgetSelfTest {
             check(same.getGroup(group.id) === group && b.getGroup(group.id) == null)
             Draw.place(group, listOf(Draw.Placement(Vec3.ZERO, delay = 2)))
             check(Draw.availableCapacity(same) == 2)
-            val batch = same.spawnAllDetailed(List(3) { ParticleSpawnSpec() })
+            val count = a.getEngine().particleCount()
+            val invalid = listOf(ParticleSpawnSpec(), ParticleSpawnSpec().fadeOut(1))
+            check(runCatching { same.spawnAllDetailed(invalid) }.exceptionOrNull() is IllegalArgumentException)
+            val occupied = checkNotNull(a.budgetSnapshot())
+            check(occupied.activeParticles == 0 && occupied.reservedParticles == 1 && a.getEngine().particleCount() == count) {
+                "Invalid batch left particles or budget allocations behind"
+            }
+            val batch = same.spawnAllDetailed(listOf(ParticleSpawnSpec(), ParticleSpawnSpec(), invalid.last()))
             check(batch.map { it.success } == listOf(true, true, false))
             check(batch.last().rejection == SpawnRejection.CAPACITY)
             batch.forEach { group.add(it.handle) }

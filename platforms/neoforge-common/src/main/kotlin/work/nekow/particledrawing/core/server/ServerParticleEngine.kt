@@ -119,7 +119,7 @@ class ServerParticleEngine(
     }
 
     /**
-     * 批量生成：先逐条登记（超出维度上限的给 null），再逐玩家按可见性裁剪成一包下发。
+     * 批量生成：先解析容量内的规格，全部成功后登记，再逐玩家按可见性裁剪并分包下发。
      * 每条记录的字段布局与 [spawnParticle] 一致，客户端落地走同一条路径。
      *
      * @return 与 [specs] 一一对应的粒子数据，被拒绝的为 null
@@ -134,14 +134,15 @@ class ServerParticleEngine(
                                 groupId: UUID? = null): List<ParticleData?> {
         if (specs.isEmpty()) return emptyList()
         if (groupId != null) store.requireOwner(groupId, budget)
-        val maxTotal = ParticleDrawingConfig.SERVER.maxParticlesPerDimension.get()
+        // 先解析可接纳的规格。后面的寿命曲线可能报错，此时还不能占用额度或挂入组。
+        val capacity = store.availableDrawCapacity(null, budget).coerceAtLeast(0)
 
         val created = ArrayList<ParticleData?>(specs.size)
         val hasPlayers = playersInDimension.isNotEmpty()
-        val payloads = ArrayList<ParticleSpawnPayload>(if (hasPlayers) specs.size else 0)
+        val payloads = ArrayList<ParticleSpawnPayload>(if (hasPlayers) minOf(capacity, specs.size) else 0)
         for (spec in specs) {
-            if (budget?.available == 0 || particles.size + store.reservedDrawCount >= maxTotal) {
-                if (budget?.available != 0) warnWhenOverCapacity()
+            if (created.size >= capacity) {
+                if (created.size == capacity && budget?.available != capacity) warnWhenOverCapacity()
                 created.add(null)
                 continue
             }
@@ -151,7 +152,6 @@ class ServerParticleEngine(
                 id, spec.position, spec.color, spec.scale, spec.lifetime,
                 groupId, spec.glowing, spec.lightLevel, null, visual, spec.resolvedLifeCurve(),
             )
-            store.add(data, budget)
             created.add(data)
             if (!hasPlayers) continue
             payloads.add(
@@ -163,6 +163,8 @@ class ServerParticleEngine(
                 )
             )
         }
+
+        for (data in created) if (data != null) store.add(data, budget)
 
         // 逐玩家裁剪：可见性与每玩家上限都和单发同一套判定，再按 MAX_BATCH 拆包
         val maxPerPlayer = ParticleDrawingConfig.SERVER.maxParticlesPerPlayer.get()
