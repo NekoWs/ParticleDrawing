@@ -2039,6 +2039,7 @@ object RuntimeSelfTest {
 
         val logger = org.apache.logging.log4j.LogManager.getLogger("ParticleDrawing")
         if (failures.isEmpty()) {
+            System.getProperty("pd.selftest.result")?.let { java.io.File(it).writeText("PASS") }
             logger.info("$MARK PASS ($checks 项)")
         } else {
             for (failure in failures) logger.error("$MARK FAIL: {}", failure)

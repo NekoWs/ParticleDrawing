@@ -156,6 +156,7 @@ sourceSets.test.kotlin {
 
 apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
 apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
+apply from: new File(repositoryRoot, 'gradle/server-self-test.gradle')
 
 // Loom 的开发专服使用完整入口表，重映射和分发只使用打包后的入口表。
 tasks.withType(Jar).configureEach {
@@ -261,6 +262,7 @@ loom {
             if (providers.gradleProperty('pdSelfTest').isPresent()) {
                 vmArg '-Dpd.selftest=1'
                 vmArg '-Dpd.selftest.exit=true'
+                vmArg "-Dpd.selftest.result=${project.layout.buildDirectory.file('serverSelfTest/runServer.txt').get().asFile.absolutePath}"
             }
         }
     }

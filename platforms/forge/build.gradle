@@ -54,6 +54,7 @@ minecraft {
             if (project.hasProperty('pdSelfTest')) {
                 systemProperty 'pd.selftest', '1'
                 systemProperty 'pd.selftest.exit', 'true'
+                systemProperty 'pd.selftest.result', project.layout.buildDirectory.file('serverSelfTest/runServer.txt').get().asFile.absolutePath
             }
         }
     }
@@ -144,6 +145,7 @@ sourceSets.main {
 }
 apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
 apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
+apply from: new File(repositoryRoot, 'gradle/server-self-test.gradle')
 def stdlibVersion = '2.4.10'
 def embedded = configurations.create('pdEmbedded') { transitive = false }
 def extras = configurations.create('pdMixinExtras') { transitive = false }

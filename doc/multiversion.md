@@ -63,7 +63,7 @@ OGG 解码通过 `ScriptWavePcm.OggReader` 服务接口接入，NeoForge 目标�
 
 ## 构建与运行
 
-各目标共用 `-PpdSelfTest`。服务端启动后会检查射灯的创建、形状、转向、聚焦缓动、热更新与移除，以及光照数学和语言表。CI 会检查日志中的 `[PD-SELFTEST] PASS`。26.x 没有注解式 GameTest，需要用这行标记确认自检已执行。
+各目标共用 `-PpdSelfTest`。服务端启动后会检查粒子预算、动画、命令、光照和语言表等。Gradle 在启动前将当前构建目录的 `serverSelfTest/<任务名>.txt` 重置为 `RUNNING`，自检全部通过后才写入 `PASS`。即使 GameTest 正常退出，缺少本次通过标记也会使任务失败。CI 另查日志中的 `[PD-SELFTEST] PASS`。
 
 服务端自检使用开发环境的类和资源。即使将 `build` 与自检放在同一条命令里，主 JAR 和源码 JAR
 也会排除自检入口、用例和夹具。组合文字的 Unifont 字库在构建时转成二进制点阵，主 JAR 保留全部字形和许可，

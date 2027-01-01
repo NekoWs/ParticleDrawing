@@ -1,0 +1,16 @@
+// GameTest 可在 PD 自检失败时正常退出；每次启动都要有本次写入的通过标记。
+if (project.hasProperty('pdSelfTest')) {
+    tasks.matching { it.name in ['runServer', 'runGameTestServer'] }.configureEach { task ->
+        def result = project.layout.buildDirectory.file("serverSelfTest/${task.name}.txt")
+        doFirst {
+            def marker = result.get().asFile
+            marker.parentFile.mkdirs()
+            marker.setText('RUNNING', 'UTF-8')
+        }
+        doLast {
+            if (result.get().asFile.getText('UTF-8') != 'PASS') {
+                throw new GradleException('Server self-test failed or did not run. Check the [PD-SELFTEST] log.')
+            }
+        }
+    }
+}

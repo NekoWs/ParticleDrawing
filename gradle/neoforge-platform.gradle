@@ -276,6 +276,7 @@ if (legacyFml) {
 java.withSourcesJar()
 apply from: new File(repositoryRoot, 'gradle/pack-font.gradle')
 apply from: new File(repositoryRoot, 'gradle/mod-jar.gradle')
+apply from: new File(repositoryRoot, 'gradle/server-self-test.gradle')
 if (irisCapture) {
     tasks.withType(Jar).configureEach {
         doFirst { throw new GradleException('Remove -PpdIrisCapture before building a distribution jar.') }
@@ -376,6 +377,7 @@ runs {
         if (project.hasProperty('pdSelfTest')) {
             systemProperty 'pd.selftest', '1'
             systemProperty 'pd.selftest.exit', 'true'
+            systemProperty 'pd.selftest.result', project.layout.buildDirectory.file('serverSelfTest/runServer.txt').get().asFile.absolutePath
         }
     }
 
@@ -384,6 +386,7 @@ runs {
         // GameTest 管理自己的退出时机。
         if (project.hasProperty('pdSelfTest')) {
             systemProperty 'pd.selftest', '1'
+            systemProperty 'pd.selftest.result', project.layout.buildDirectory.file('serverSelfTest/runGameTestServer.txt').get().asFile.absolutePath
         }
     }
 
